@@ -55,6 +55,8 @@ pub type MessageCallback = unsafe extern "C" fn(*const c_char, *mut c_void);
 
 #[link(name = "openjp2")]
 unsafe extern "C" {
+    /// The library's version, e.g. `2.5.4`, as a static string.
+    pub fn opj_version() -> *const c_char;
     pub fn opj_create_decompress(format: c_int) -> *mut c_void;
     pub fn opj_destroy_codec(codec: *mut c_void);
     pub fn opj_set_error_handler(

@@ -36,6 +36,30 @@ impl OpenJpeg {
     pub fn with_threads(threads: NonZeroU16) -> Self {
         Self { threads }
     }
+
+    /// The version of the system's `OpenJPEG`, if its structs have the layout mirrored here:
+    /// that of 2.1 and every later 2.x. `Unsupported` for any other, which must not decode.
+    pub fn checked_version() -> Result<String> {
+        // SAFETY: `opj_version` takes nothing and returns a static, NUL-terminated string
+        let version = unsafe { CStr::from_ptr(ffi::opj_version()) };
+        let version = version.to_string_lossy().into_owned();
+        if !has_known_layout(&version) {
+            return UnsupportedSnafu {
+                what: format!(
+                    "OpenJPEG {version}, whose structs may differ from those of 2.1 to 2.x"
+                ),
+            }
+            .fail();
+        }
+        Ok(version)
+    }
+}
+
+/// Whether `OpenJPEG` of `version` has the layout of `opj_image_t` and `opj_image_comp_t` that
+/// is mirrored here: from 2.1 on, before 3.
+fn has_known_layout(version: &str) -> bool {
+    let mut numbers = version.split('.').map(str::parse::<u32>);
+    matches!((numbers.next(), numbers.next()), (Some(Ok(2)), Some(Ok(minor))) if minor >= 1)
 }
 
 impl TileDecoder for OpenJpeg {
@@ -281,6 +305,25 @@ mod tests {
     use gdal::raster::GdalType;
     use gdal::{Dataset, DatasetOptions};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn it_accepts_openjpeg_versions_with_the_known_layout() {
+        for (version, known) in [
+            ("2.5.4", true),
+            ("2.1.0", true),
+            ("2.10.1", true),
+            ("2.0.1", false),
+            ("1.5.2", false),
+            ("3.0.0", false),
+            ("2", false),
+            ("", false),
+            ("x.y", false),
+        ] {
+            assert_eq!(has_known_layout(version), known, "{version}");
+        }
+        // the library the tests link
+        assert!(OpenJpeg::checked_version().is_ok());
+    }
 
     /// The creation options of the test files: tiles of 128 by 128 pixels, three resolutions.
     const TILES: [&str; 3] = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"];

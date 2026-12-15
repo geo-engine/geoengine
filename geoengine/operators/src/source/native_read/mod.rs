@@ -154,13 +154,24 @@ impl NativeRasterReader {
     }
 
     /// `worker_options` are the GDAL config options of the workers, from which it takes the S3
-    /// settings; none of them may be [unknown](Self::unknown_worker_options).
+    /// settings; none of them may be [unknown](Self::unknown_worker_options). It reads no JPEG
+    /// 2000 if the system's `OpenJPEG` is of a version whose structs it does not know.
     pub fn new<'a>(
         config: &NativeReaderConfig,
         worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
     ) -> Self {
         let decoder = Arc::new(OpenJpeg::with_threads(config.jp2_decoding.threads));
-        Self::with_jp2_decoder(config, worker_options, decoder)
+        let mut reader = Self::with_jp2_decoder(config, worker_options, decoder);
+        if reader.formats.contains(&NativeFormat::Jp2) {
+            match OpenJpeg::checked_version() {
+                Ok(version) => tracing::info!(version, "JPEG 2000 tiles decode with OpenJPEG"),
+                Err(error) => {
+                    tracing::error!(%error, "the native raster reader reads no JPEG 2000");
+                    reader.formats.retain(|format| *format != NativeFormat::Jp2);
+                }
+            }
+        }
+        reader
     }
 
     /// [`Self::new`] with `decoder` for JPEG 2000 tiles; tests pass one that makes tiles fail.
