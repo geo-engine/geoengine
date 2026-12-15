@@ -834,6 +834,8 @@ mod tests {
         // the same account shares reads, headers and blocks despite other credentials
         assert_eq!(file_id(&alice), file_id(&alice_again));
         assert_eq!(routing_hash(&alice), routing_hash(&alice_again));
+        // and its reads pause together after a rate limit
+        assert_eq!(alice.rate_limit_domain(), alice_again.rate_limit_domain());
         // anonymous visitors and the service share the provider's keys and their reads
         assert_eq!(file_id(&anonymous), file_id(&anonymous_again));
         assert_eq!(file_id(&anonymous), file_id(&service));
@@ -848,6 +850,7 @@ mod tests {
         ] {
             assert_ne!(file_id(a), file_id(b));
             assert_ne!(routing_hash(a), routing_hash(b));
+            assert_ne!(a.rate_limit_domain(), b.rate_limit_domain());
         }
 
         // neither the subject nor delegated credentials appear in the cache key

@@ -4590,6 +4590,101 @@ mod tests {
         assert_eq!(*b_status.borrow(), None, "the other account is not told");
     }
 
+    #[test]
+    fn it_pauses_the_s3_reads_of_an_account_together_whichever_credentials_they_carry() {
+        // a read of `file` with the credentials `identity`, shared within `scope` if any
+        let request = |file: &str, identity: &str, scope: Option<u128>| {
+            let mut request = make_request(42, 1, window([0, 0], [255, 255])).0.request;
+            let params = &mut request.0.dataset_params;
+            params.file_path = format!("s3://bucket/{file}").into();
+            params.gdal_config_options = Some(s3_read_options(identity));
+            if let Some(scope) = scope {
+                params.share_s3_reads(uuid::Uuid::from_u128(scope));
+            }
+            request
+        };
+        let domain = |request: &IpcChannelMessage| request.0.dataset_params.rate_limit_domain();
+
+        let grant_1 = request("x.tif", "grant-1", Some(1));
+        let grant_2 = request("y.tif", "grant-2", Some(1));
+        assert_eq!(domain(&grant_1), domain(&grant_2));
+        for other in [
+            request("y.tif", "grant-1", Some(2)),
+            request("y.tif", "grant-1", None),
+            request("y.tif", "grant-2", None),
+        ] {
+            assert_ne!(domain(&grant_1), domain(&other));
+            assert_ne!(domain(&grant_2), domain(&other));
+        }
+        // reads without a scope keep their domain per credentials
+        assert_ne!(
+            domain(&request("x.tif", "grant-1", None)),
+            domain(&request("y.tif", "grant-2", None))
+        );
+        assert_eq!(
+            domain(&request("x.tif", "grant-1", None)),
+            domain(&request("y.tif", "grant-1", None))
+        );
+
+        let queued = |request: IpcChannelMessage| {
+            let (respond_to, response) = oneshot::channel();
+            let queued = Box::new(QueuedRequest {
+                dataset_hash: routing_hash(&request),
+                domain: domain(&request),
+                request,
+                respond_to,
+                status: Arc::default(),
+                deferred: None,
+            });
+            (queued, response)
+        };
+        let workers: Vec<_> = (0..4).map(dummy_worker).collect();
+        let (workers, mut receivers): (Vec<_>, Vec<_>) = workers.into_iter().unzip();
+        let mut state = BrokerState::new(workers, 2, 4, SchedulingStrategy::GlobalMatrix);
+        let (first, _first_rx) = queued(grant_1);
+        let (renewed, _renewed_rx) = queued(grant_2);
+        let (other_account, _other_account_rx) = queued(request("y.tif", "grant-1", Some(2)));
+        let other_account_hash = other_account.dataset_hash;
+        let (unscoped, _unscoped_rx) = queued(request("y.tif", "grant-2", None));
+        let unscoped_hash = unscoped.dataset_hash;
+
+        state.enqueue_request(first);
+        state.try_dispatch();
+        let (worker, job) = receivers
+            .iter_mut()
+            .enumerate()
+            .find_map(|(id, rx)| {
+                rx.try_recv()
+                    .ok()
+                    .map(|command| (WorkerId(id), read_job(command)))
+            })
+            .unwrap();
+        defer(
+            &mut state,
+            worker,
+            job,
+            Instant::now(),
+            Duration::from_secs(5),
+        );
+        state.enqueue_request(renewed);
+        state.enqueue_request(other_account);
+        state.enqueue_request(unscoped);
+
+        state.try_dispatch();
+        let mut dispatched: Vec<u64> = receivers
+            .iter_mut()
+            .filter_map(|rx| rx.try_recv().ok())
+            .map(|command| read_job(command).dataset_hash)
+            .collect();
+        dispatched.sort_unstable();
+        let mut expected = vec![other_account_hash, unscoped_hash];
+        expected.sort_unstable();
+        assert_eq!(
+            dispatched, expected,
+            "the other file of the account waits under its renewed credentials, other accounts go on"
+        );
+    }
+
     #[tokio::test]
     async fn shared_s3_reads_use_the_first_callers_credentials() {
         check_shared_s3_read(false).await;

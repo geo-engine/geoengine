@@ -125,6 +125,10 @@ impl GdalDatasetParameters {
 
     /// The data source that rate limits the reads of this dataset together with those of other
     /// datasets, see [`RateLimitDomain`]; `None` for local files.
+    ///
+    /// Like the read identity, the domain of S3 reads shared within a scope leaves out the AWS
+    /// credentials and includes the scope, see [`Self::share_s3_reads`]: all reads of an account
+    /// pause together, whichever of its credentials they carry.
     pub fn rate_limit_domain(&self) -> Option<RateLimitDomain> {
         let path = self.file_path_for_open();
         let path = path.to_string_lossy();
@@ -141,7 +145,8 @@ impl GdalDatasetParameters {
             rest.split('/').next().unwrap_or_default()
         };
 
-        let mut credentials: Vec<&(String, String)> = self
+        let identity = self.read_identity();
+        let mut credentials: Vec<&(String, String)> = identity
             .gdal_config_options
             .iter()
             .flatten()
@@ -156,6 +161,10 @@ impl GdalDatasetParameters {
             .hash(&mut hasher);
         root.to_ascii_lowercase().hash(&mut hasher);
         credentials.hash(&mut hasher);
+        // the scope stands in for the credentials that the read identity leaves out
+        if let Some(scope) = identity.s3_read_scope() {
+            scope.hash(&mut hasher);
+        }
         Some(RateLimitDomain(hasher.finish()))
     }
 
@@ -436,7 +445,9 @@ impl GdalMetadataMapping {
 /// system with its host (`/vsicurl/`) or bucket or container (`/vsis3/`, `/vsigs/`, `/vsiaz/`,
 /// …), and the credentials and endpoint among the GDAL config options of a dataset, see
 /// [`is_credential_option`]. Datasets of another user with own credentials thus get another
-/// domain.
+/// domain. For S3 reads shared within a scope, the scope takes the place of the AWS credentials,
+/// so that the reads of an account share one domain across its sessions and renewed credentials,
+/// see [`GdalDatasetParameters::share_s3_reads`].
 ///
 /// It is a hash of these values, never the values themselves, so that secrets do not end up in
 /// logs or in memory of the broker. Equal hashes of different data sources only make them wait
