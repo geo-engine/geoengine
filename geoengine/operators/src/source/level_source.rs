@@ -202,22 +202,32 @@ impl HeaderCache {
     /// Caches `header`, which the GDAL workers read after a late refusal of the native reader,
     /// in place of the native header the refused read planned with. If a valid header of the
     /// workers is cached already, e.g. one that another refused read cached meanwhile, that one
-    /// stays. Returns the header that is cached now.
+    /// stays. Returns the header that is cached now, and whether this call put it.
     pub fn replace_native(
         &self,
         file: Arc<str>,
         header: ReadHeader,
         cache_hint: CacheHint,
-    ) -> ReadHeader {
+    ) -> (ReadHeader, bool) {
         let mut infos = safe_lock_mutex(&self.0);
-        if let Some((cached_hint, cached)) = infos.peek(&*file)
-            && cached_hint.may_cache()
-            && !cached.reader.is_native()
-        {
-            return cached.clone();
+        if let Some(cached) = Self::valid_gdal_header(&infos, &file) {
+            return (cached, false);
         }
         infos.put(file, (cache_hint, header.clone()));
-        header
+        (header, true)
+    }
+
+    /// The valid header of the workers cached for `file`, if there is one.
+    pub fn gdal_header(&self, file: &str) -> Option<ReadHeader> {
+        Self::valid_gdal_header(&safe_lock_mutex(&self.0), file)
+    }
+
+    fn valid_gdal_header(
+        infos: &LruCache<Arc<str>, (CacheHint, ReadHeader)>,
+        file: &str,
+    ) -> Option<ReadHeader> {
+        let (cache_hint, cached) = infos.peek(file)?;
+        (cache_hint.may_cache() && !cached.reader.is_native()).then(|| cached.clone())
     }
 
     /// Forgets every header.
@@ -310,30 +320,22 @@ mod tests {
             },
             hint,
         );
+        let no_data = |(header, put): (ReadHeader, bool)| (header.info.no_data_value, put);
         assert_eq!(
-            headers
-                .replace_native("a".into(), header(1.), hint)
-                .info
-                .no_data_value,
-            Some(1.)
+            no_data(headers.replace_native("a".into(), header(1.), hint)),
+            (Some(1.), true)
         );
         // the workers' header another read cached: kept
         assert_eq!(
-            headers
-                .replace_native("a".into(), header(2.), hint)
-                .info
-                .no_data_value,
-            Some(1.)
+            no_data(headers.replace_native("a".into(), header(2.), hint)),
+            (Some(1.), false)
         );
         assert_eq!(headers.get("a").unwrap().info.no_data_value, Some(1.));
         // an expired one: replaced
         headers.put("b".into(), header(1.), CacheHint::no_cache());
         assert_eq!(
-            headers
-                .replace_native("b".into(), header(2.), hint)
-                .info
-                .no_data_value,
-            Some(2.)
+            no_data(headers.replace_native("b".into(), header(2.), hint)),
+            (Some(2.), true)
         );
     }
 }

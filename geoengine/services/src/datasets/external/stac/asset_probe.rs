@@ -208,13 +208,15 @@ impl AssetProber {
         {
             return;
         }
-        // with who read it, who then reads the tile's file
+        // with who read it, who then reads the tile's file; not over the workers' header that a
+        // refusal of the native reader cached for the tile
+        let tile_key = file_id(tile_params);
+        if self.headers.gdal_header(&tile_key).is_some() {
+            return;
+        }
         if let Some(header) = self.headers.get(&file_id(&probe_params)) {
-            self.headers.put(
-                file_id(tile_params),
-                header,
-                CacheHint::seconds(ttl.seconds()),
-            );
+            self.headers
+                .put(tile_key, header, CacheHint::seconds(ttl.seconds()));
         }
     }
 }
@@ -448,6 +450,48 @@ mod tests {
             .unwrap();
         assert_eq!(cached, probe);
         assert_eq!(pool.request_stats().headers, 1);
+    }
+
+    /// The probed header is not copied over the workers' header that a refusal of the native
+    /// reader cached for the tile, which the tile would else refuse once more.
+    #[tokio::test]
+    async fn it_does_not_copy_the_probed_header_over_the_workers_header_of_a_tile() {
+        use crate::util::tests::gdal_process_pool_without_workers;
+        use geoengine_operators::source::level_source::{HeaderReader, ReadHeader};
+
+        let prober = AssetProber::new(gdal_process_pool_without_workers());
+        let header = |no_data_value| ReadHeader {
+            info: RasterInfo {
+                data_type: RasterDataType::U8,
+                spatial_reference:
+                    geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
+                geo_transform: None,
+                no_data_value: Some(no_data_value),
+                levels: vec![],
+            },
+            reader: HeaderReader::Gdal,
+        };
+        let probe_params = header_params("/a.tif".into(), None);
+        let mut tile_params = probe_params.clone();
+        tile_params.no_data_value = Some(9.);
+        let ttl = Some(CacheTtlSeconds::new(60));
+        let hint = CacheHint::seconds(60);
+        prober
+            .headers()
+            .put(file_id(&probe_params), header(1.), hint);
+
+        prober.cache_header_for_tile(&tile_params, None, ttl);
+        let cached = |prober: &AssetProber| {
+            let header = prober.headers().get(&file_id(&tile_params)).unwrap();
+            header.info.no_data_value
+        };
+        assert_eq!(cached(&prober), Some(1.));
+
+        prober
+            .headers()
+            .put(file_id(&tile_params), header(2.), hint);
+        prober.cache_header_for_tile(&tile_params, None, ttl);
+        assert_eq!(cached(&prober), Some(2.));
     }
 
     #[tokio::test]

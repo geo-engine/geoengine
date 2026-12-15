@@ -210,8 +210,19 @@ impl BlockIo {
             header.clone(),
             block_cache_hint(cache_hint, self.min_ttl),
         );
+        if newly_cached {
+            self.log_min_ttl(params, cache_hint);
+        }
+        Ok(Some(Header {
+            header,
+            newly_cached,
+        }))
+    }
+
+    /// Says once per cached header if the blocks outlive the dataset's cache lifetime.
+    fn log_min_ttl(&self, params: &GdalDatasetParameters, cache_hint: CacheHint) {
         let ttl = cache_hint.total_ttl_seconds();
-        if newly_cached && ttl < self.min_ttl {
+        if ttl < self.min_ttl {
             tracing::debug!(
                 "{} has a cache TTL of {} s, its blocks stay cached for at least {} s",
                 params.file_path.display(),
@@ -219,10 +230,6 @@ impl BlockIo {
                 self.min_ttl.seconds(),
             );
         }
-        Ok(Some(Header {
-            header,
-            newly_cached,
-        }))
     }
 
     /// Reads `read_advise` of the file at the level `factor` times coarser than the full
@@ -285,17 +292,24 @@ impl BlockIo {
                     reason = &*source,
                     "refused by the native reader, read with the GDAL workers"
                 );
-                let Some(header) = self.sources.gdal_raster_info(params).await? else {
-                    return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
+                // another read of the file may have read it already
+                let headers = self.sources.headers();
+                let (header, newly_cached) = match headers.gdal_header(&file) {
+                    Some(header) => (header, false),
+                    None => {
+                        let Some(header) = self.sources.gdal_raster_info(params).await? else {
+                            return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
+                        };
+                        let hint = block_cache_hint(cache_hint, self.min_ttl);
+                        headers.replace_native(file.clone(), header, hint)
+                    }
                 };
-                let header = self.sources.headers().replace_native(
-                    file.clone(),
-                    header,
-                    block_cache_hint(cache_hint, self.min_ttl),
-                );
+                if newly_cached {
+                    self.log_min_ttl(params, cache_hint);
+                }
                 read(Header {
                     header,
-                    newly_cached: false,
+                    newly_cached,
                 })
                 .await
             }

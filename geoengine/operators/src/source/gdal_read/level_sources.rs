@@ -143,6 +143,13 @@ impl LevelSources {
     ) -> Result<LevelRead<T>, LevelReadError> {
         // a header the native reader read, in a cache shared with block reads without it
         if let (HeaderReader::Native(target), Some(native)) = (reader, self.native.as_deref()) {
+            // turned down in a read of another dataset on the file since its header was read
+            if native.has_turned_down(target) {
+                return Err(LevelReadError::not_read(
+                    file.file_path.display().to_string(),
+                    "a file it turned down in an earlier read",
+                ));
+            }
             let listener = &*self.listener;
             // boxed: the futures of block reads that hold it stay small
             let read = Box::pin(native.read_level(target, file, factor, window));
