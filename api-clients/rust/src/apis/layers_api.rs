@@ -511,7 +511,7 @@ pub async fn layer_handler(configuration: &configuration::Configuration, provide
     }
 }
 
-/// The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
+/// The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently, and the task reports its quota under it.
 pub async fn layer_to_dataset(configuration: &configuration::Configuration, provider: &str, layer: &str, layer_to_dataset: Option<models::LayerToDataset>) -> Result<models::TaskResponse, Error<LayerToDatasetError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_provider = provider;

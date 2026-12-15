@@ -762,7 +762,8 @@ pub struct LayerToDataset {
 /// Persist a raster layer from a provider as a dataset.
 ///
 /// The optional body binds values to the parameters of the layer's processing graph.
-/// The bound graph is registered, because the dataset refers to it permanently.
+/// The bound graph is registered, because the dataset refers to it permanently,
+/// and the task reports its quota under it.
 #[utoipa::path(
     tag = "Layers",
     post,
@@ -3093,8 +3094,9 @@ mod tests {
         let (session_id, provider_id, layer_id) =
             session_and_layer_with_invalid_declaration(&app_ctx).await;
 
-        // the declarations of a stored layer are a fault of the catalogue, with and without bindings
-        for bindings in ["", "&param.shift=1"] {
+        // the declarations of a stored layer are a fault of the catalogue, with and without
+        // bindings, also with bindings that do not fit
+        for bindings in ["", "&param.shift=1", "&param.nope=1", "&param.shift=abc"] {
             let plot = TestRequest::get()
                 .uri(&format!(
                     "/plot/{provider_id}/{layer_id}?bbox=-180,-90,180,90&time=2014-04-01T00:00:00.0Z{bindings}"
@@ -3117,6 +3119,7 @@ mod tests {
         for body in [
             None,
             Some(serde_json::json!({ "bindings": { "shift": 1 } })),
+            Some(serde_json::json!({ "bindings": { "nope": 1 } })),
         ] {
             let mut req = TestRequest::post()
                 .uri(&format!("/layers/{provider_id}/{layer_id}/dataset"))

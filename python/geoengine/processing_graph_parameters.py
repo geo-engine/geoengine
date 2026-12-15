@@ -30,8 +30,16 @@ Bindings = Mapping[str, ParameterValue]
 """
 Values for the parameters of a processing graph, keyed by parameter name (without the `param.` prefix).
 
-Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
-parameter rejects. NumPy scalars are accepted.
+All values are sent as text, in the query and in request bodies alike, and Geo Engine parses them
+by the declared type of the parameter:
+
+- Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
+  parameter rejects.
+- A `bool` or a number bound to a `string` parameter arrives as its text (`"true"`, `"5"`) and is
+  accepted, unlike a raw JSON `true` or `5` in a body that a client builds by hand.
+- Integers stay exact, also above 2**53.
+
+NumPy scalars are accepted. NaN and infinite numbers raise an `InputException`.
 """
 
 BINDING_QUERY_PREFIX = "param."
@@ -80,6 +88,19 @@ def _check_parameter_value(name: str, value: Any) -> ParameterValue:
     )
 
 
+MAX_EXACT_INTEGER = 2**53
+"""The largest integer that a declaration can hold exactly, see `ProcessingGraphParameter`."""
+
+
+def _check_exact_number(name: str, label: str, value: Any) -> None:
+    """Raise an `InputException` for an integer that would lose precision as a float"""
+    is_integer = isinstance(value, numbers.Integral) and not isinstance(value, bool | np.bool_)
+    if is_integer and abs(int(value)) > MAX_EXACT_INTEGER:
+        raise InputException(
+            f"The {label} {value} of parameter `{name}` is outside ±2**53 and cannot be declared exactly"
+        )
+
+
 @dataclass(frozen=True)
 class ProcessingGraphParameter:
     """
@@ -110,6 +131,11 @@ class ProcessingGraphParameter:
         The largest allowed value of a `number` or `integer` parameter.
     enum : Sequence[ParameterValue], optional
         The allowed values. Each must be of the parameter's type.
+
+    Integers in `minimum`, `maximum` and `enum` must lie within ±2**53. Geo Engine stores the bounds
+    as floats, and the API client sends `enum` numbers as floats, so a larger integer would silently
+    change (e.g. 2**60 + 1 becomes 2**60). Such a value raises an `InputException`.
+    Bound values are not limited: they are sent as text and stay exact.
     default : ParameterValue, optional
         The value at the first target in the graph. It is filled in when a declaration is read from a
         graph (e.g. by `ProcessingGraph.parameters()` or `Layer.parameters()`) and is never sent to
@@ -170,11 +196,13 @@ class ProcessingGraphParameter:
         object.__setattr__(self, "title", title)
         object.__setattr__(self, "description", description)
         object.__setattr__(self, "required", required)
+        checked_enum = tuple(_check_parameter_value(name, v) for v in enum) if enum is not None else None
+        for label, value in [("minimum", minimum), ("maximum", maximum), *(("enum", v) for v in checked_enum or ())]:
+            _check_exact_number(name, label, value)
+
         object.__setattr__(self, "minimum", minimum)
         object.__setattr__(self, "maximum", maximum)
-        object.__setattr__(
-            self, "enum", tuple(_check_parameter_value(name, v) for v in enum) if enum is not None else None
-        )
+        object.__setattr__(self, "enum", checked_enum)
         object.__setattr__(self, "default", default)
 
     @classmethod
@@ -210,6 +238,7 @@ class ProcessingGraphParameter:
                 parameter_type == ProcessingGraphParameterType.INTEGER
                 and isinstance(actual, float)
                 and actual.is_integer()
+                and abs(actual) <= MAX_EXACT_INTEGER  # a larger one stays a float, as it came
             ):
                 return int(actual)
             return actual
