@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import os
+import tempfile
 import unittest
 import unittest.mock
 from datetime import datetime
@@ -11,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 import geoengine_api_client as geoc
+import numpy as np
 import owslib.util
 import requests_mock
 import urllib3
@@ -93,6 +96,9 @@ QUERY = ge.QueryRectangle(
 )
 
 BINDINGS: dict[str, ge.ParameterValue] = {"threshold": "A + 2", "mapNoData": True, "shift": 3, "factor": 0.5}
+
+SPECIAL = "a&b=c#d ä€"
+"""A string value with characters that need escaping in a URL"""
 
 EXPECTED_QUERY = {
     "param.threshold": ["A + 2"],
@@ -242,6 +248,26 @@ class ParameterDeclarationTests(unittest.TestCase):
             ge.ProcessingGraphParameter("a", "number", [])
         with self.assertRaises(ge.InputException):
             ge.ProcessingGraphParameter("a", "number", ["operator/params/a"])
+        with self.assertRaises(ge.InputException):
+            ge.ProcessingGraphParameter("a", "number", None)  # type: ignore[arg-type]
+        with self.assertRaises(ge.InputException):
+            ge.ProcessingGraphParameter("a", "number", [1])  # type: ignore[list-item]
+        with self.assertRaises(ge.InputException):
+            ge.ProcessingGraphParameter("name\n", "number", ["/operator/params/a"])
+
+    def test_json_pointer_array_index(self) -> None:
+        graph: dict[str, Any] = {"operator": {"params": {"a": [10, 11]}}}
+        for pointer, expected in [
+            ("/operator/params/a/1", 11),
+            ("/operator/params/a/01", None),
+            ("/operator/params/a/+1", None),
+            ("/operator/params/a/2", None),
+        ]:
+            parameter = ge.ProcessingGraphParameter("x", "integer", [pointer])
+            [parsed] = ge.ProcessingGraphParameter.from_processing_graph_dict(
+                {**graph, "parameters": [parameter.to_dict()]}
+            )
+            self.assertEqual(parsed.default, expected, pointer)
 
     def test_builder_declares_parameters(self) -> None:
         workflow = operators.Expression(
@@ -309,7 +335,51 @@ class BindingConversionTests(unittest.TestCase):
         self.assertEqual({k: v.to_dict() for k, v in body.items()}, {"a": "true", "b": "x", "c": "1.5"})
         self.assertIsNone(bindings_to_body(None))
 
+    def test_numbers(self) -> None:
+        big = 2**60 + 1  # not exact as a float
+        self.assertEqual(
+            bindings_to_query({"whole": 5.0, "big": big, "small": 1e-20}),
+            {"param.whole": "5.0", "param.big": str(big), "param.small": "1e-20"},
+        )
+        body = bindings_to_body({"big": big})
+        assert body is not None
+        self.assertEqual(body["big"].to_dict(), "1152921504606846977")
+
+    def test_numpy(self) -> None:
+        self.assertEqual(
+            bindings_to_query(
+                {
+                    "i": np.int64(3),  # type: ignore[dict-item]
+                    "f": np.float32(0.5),  # type: ignore[dict-item]
+                    "d": np.float64(2.25),
+                    "b": np.bool_(True),  # type: ignore[dict-item]
+                    "s": np.str_("x"),
+                }
+            ),
+            {"param.i": "3", "param.f": "0.5", "param.d": "2.25", "param.b": "true", "param.s": "x"},
+        )
+        self.assertEqual(
+            ge.ProcessingGraphParameter("a", "integer", "/x", enum=[np.int64(1)]).enum,  # type: ignore[list-item]
+            (1,),
+        )
+
+    def test_body_equals_query(self) -> None:
+        bindings: dict[str, Any] = {**BINDINGS, "big": 2**60, "whole": 5.0, "n": np.int32(-7), "text": "a&b=c#d ä€"}
+        query = bindings_to_query(bindings)
+        body = bindings_to_body(bindings)
+        assert query is not None and body is not None
+        self.assertEqual({f"param.{k}": v.to_dict() for k, v in body.items()}, query)
+
+    def test_non_finite(self) -> None:
+        for value in [float("nan"), float("inf"), -float("inf"), np.float64("nan")]:
+            with self.assertRaises(ge.InputException):
+                bindings_to_query({"a": value})
+            with self.assertRaises(ge.InputException):
+                bindings_to_body({"a": value})
+
     def test_invalid(self) -> None:
+        with self.assertRaises(ge.InputException):
+            bindings_to_query({"name\n": 1})
         with self.assertRaises(ge.InputException):
             bindings_to_query({"param.a": 1})
         with self.assertRaises(ge.InputException):
@@ -539,6 +609,32 @@ class BindingTests(unittest.TestCase):
             self.assertTrue(uri.startswith(f"ws://mock-instance/processingGraphs/{GRAPH_ID}/vectorStream?"))
             self.assertEqual(_bindings_of(uri), EXPECTED_QUERY)
 
+    def test_raster_stream_special_characters(self) -> None:
+        with RecordingMocker() as m:
+            graph = self._graph(m, RASTER_METADATA).bind(text=SPECIAL)
+
+        with unittest.mock.patch("websockets.asyncio.client.connect", return_value=ClosedWebsocket()) as connect:
+
+            async def stream() -> None:
+                async for _tile in graph.raster_stream(QUERY):
+                    pass
+
+            asyncio.run(stream())
+
+            uri = connect.call_args.kwargs["uri"]
+            self.assertNotIn("#", uri)
+            self.assertEqual(_bindings_of(uri), {"param.text": [SPECIAL]})
+            self.assertEqual(parse_qs(urlparse(uri).query)["resultType"], ["arrow"])
+
+    def test_vector_stream_into_geopandas(self) -> None:
+        with RecordingMocker() as m:
+            graph = self._graph(m, VECTOR_METADATA).bind(BINDINGS)
+
+        with unittest.mock.patch("websockets.asyncio.client.connect", return_value=ClosedWebsocket()) as connect:
+            asyncio.run(graph.vector_stream_into_geopandas(QUERY))
+
+            self.assertEqual(_bindings_of(connect.call_args.kwargs["uri"]), EXPECTED_QUERY)
+
     def test_streams_without_bindings(self) -> None:
         with RecordingMocker() as m:
             graph = self._graph(m, RASTER_METADATA)
@@ -575,6 +671,50 @@ class BindingTests(unittest.TestCase):
             # the capabilities do not depend on the graph
             self.assertEqual(_bindings_of(capabilities.url), {})
             self.assertEqual(_bindings_of(coverage.url), EXPECTED_QUERY)
+
+    def _wcs_coverage_url(self, graph: ge.ProcessingGraph, query: Any) -> str:
+        """Run a WCS query of the graph and return the GetCoverage url"""
+        with requests_mock.Mocker() as m_requests, open("tests/responses/ndvi.tiff", "rb") as ndvi_tiff:
+            m_requests.get(
+                f"http://mock-instance/wcs/{GRAPH_ID}?service=WCS&request=GetCapabilities&version=1.1.1",
+                text=_wcs_capabilities(),
+            )
+            m_requests.get(f"http://mock-instance/wcs/{GRAPH_ID}?request=GetCoverage", body=ndvi_tiff)
+
+            query(graph)
+
+            [_capabilities, coverage] = m_requests.request_history
+            return coverage.url
+
+    def test_wcs_xarray_and_download(self) -> None:
+        with RecordingMocker() as m:
+            graph = self._graph(m, RASTER_METADATA).bind(BINDINGS)
+
+        resolution = ge.SpatialResolution(45.0, 22.5)
+
+        def xarray(g: ge.ProcessingGraph) -> None:
+            self.assertEqual(g.get_xarray(QUERY, spatial_resolution=resolution).shape, (1, 8, 8))
+
+        self.assertEqual(_bindings_of(self._wcs_coverage_url(graph, xarray)), EXPECTED_QUERY)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "out.tiff")
+
+            def download(g: ge.ProcessingGraph) -> None:
+                g.download_raster(QUERY, path, spatial_resolution=resolution)
+
+            self.assertEqual(_bindings_of(self._wcs_coverage_url(graph, download)), EXPECTED_QUERY)
+            self.assertGreater(os.path.getsize(path), 0)
+
+    def test_wcs_special_characters(self) -> None:
+        with RecordingMocker() as m:
+            graph = self._graph(m, RASTER_METADATA).bind(text=SPECIAL)
+
+        url = self._wcs_coverage_url(
+            graph, lambda g: g.get_array(QUERY, spatial_resolution=ge.SpatialResolution(45.0, 22.5))
+        )
+        self.assertNotIn("#", url)
+        self.assertEqual(_bindings_of(url), {"param.text": [SPECIAL]})
 
     def test_wcs_error(self) -> None:
         with RecordingMocker() as m:
