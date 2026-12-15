@@ -22,6 +22,15 @@ use strum::IntoStaticStr;
 /// The prefix of query parameters that bind a processing graph parameter, e.g. `param.threshold=5`.
 pub const BINDING_QUERY_PREFIX: &str = "param.";
 
+/// The largest number of parameters that a processing graph may declare.
+///
+/// Declarations are written by graph authors for clients that render a control per parameter,
+/// so a handful is typical. The limit bounds the work of validating and binding user input.
+pub const MAX_PARAMETERS: usize = 64;
+
+/// The largest number of targets of one parameter, e.g. the sources of one large stack that share a value.
+pub const MAX_TARGETS_PER_PARAMETER: usize = 64;
+
 /// Errors of parameter declarations and bindings. All of them are client errors.
 #[derive(Debug, Snafu, IntoStaticStr)]
 #[snafu(visibility(pub(crate)), context(suffix(false)))]
@@ -152,7 +161,8 @@ pub enum BindMode {
 /// - every target is a JSON Pointer into the operator that resolves to an existing value,
 /// - all targets of one parameter hold the same value, and it has the declared type and satisfies the constraints,
 /// - no target lies inside another target or is the same as another target,
-/// - the constraints are consistent (`minimum`/`maximum` only for numbers, `enum` values of the declared type).
+/// - the constraints are consistent (`minimum`/`maximum` only for numbers, `enum` values of the declared type),
+/// - at most [`MAX_PARAMETERS`] parameters with at most [`MAX_TARGETS_PER_PARAMETER`] targets each.
 ///
 /// # Errors
 /// Returns [`ParameterError::InvalidParameterDeclaration`] for the first violation.
@@ -184,6 +194,8 @@ pub fn bind(
     bindings: &Bindings,
     mode: BindMode,
 ) -> Result<ProcessingGraph, ParameterError> {
+    check_limits(&graph.parameters)?;
+
     if let Some((name, _)) = bindings
         .iter()
         .find(|(name, _)| !graph.parameters.iter().any(|d| d.name == *name))
@@ -336,12 +348,36 @@ fn pointer_tokens(pointer: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// Checks [`MAX_PARAMETERS`] and [`MAX_TARGETS_PER_PARAMETER`] before any further work on the declarations.
+fn check_limits(declarations: &[ParameterDeclaration]) -> Result<(), ParameterError> {
+    if declarations.len() > MAX_PARAMETERS {
+        return Err(ParameterError::InvalidParameterDeclaration {
+            name: declarations
+                .get(MAX_PARAMETERS)
+                .map_or_else(String::new, |d| d.name.clone()),
+            reason: format!("a processing graph declares at most {MAX_PARAMETERS} parameters"),
+        });
+    }
+    if let Some(declaration) = declarations
+        .iter()
+        .find(|d| d.targets.len() > MAX_TARGETS_PER_PARAMETER)
+    {
+        return Err(ParameterError::InvalidParameterDeclaration {
+            name: declaration.name.clone(),
+            reason: format!("a parameter has at most {MAX_TARGETS_PER_PARAMETER} targets"),
+        });
+    }
+    Ok(())
+}
+
 fn validate_declarations(
     json: &serde_json::Value,
     declarations: &[ParameterDeclaration],
 ) -> Result<(), ParameterError> {
+    check_limits(declarations)?;
+
     let mut names = HashSet::new();
-    let mut all_targets: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut all_targets: Vec<(&str, &str, Vec<String>)> = Vec::new();
 
     for declaration in declarations {
         let invalid = |reason: String| ParameterError::InvalidParameterDeclaration {
@@ -395,7 +431,7 @@ fn validate_declarations(
                 }
             }
 
-            all_targets.push((target.as_str(), tokens));
+            all_targets.push((declaration.name.as_str(), target.as_str(), tokens));
         }
 
         if let Some(default) = &default {
@@ -404,21 +440,27 @@ fn validate_declarations(
         }
     }
 
-    for (i, (a, a_tokens)) in all_targets.iter().enumerate() {
-        for (b, b_tokens) in &all_targets[i + 1..] {
-            if a_tokens.starts_with(b_tokens) || b_tokens.starts_with(a_tokens) {
-                let name = declarations
-                    .iter()
-                    .find(|d| d.targets.iter().any(|t| t == b))
-                    .map_or_else(String::new, |d| d.name.clone());
-                return Err(ParameterError::InvalidParameterDeclaration {
-                    name,
-                    reason: format!("target `{b}` overlaps with target `{a}`"),
-                });
-            }
+    check_overlaps(all_targets)
+}
+
+/// Fails if a target lies inside another target or equals it.
+/// Each entry is (parameter name, target, unescaped tokens of the target).
+fn check_overlaps(mut targets: Vec<(&str, &str, Vec<String>)>) -> Result<(), ParameterError> {
+    // Sorted lexicographically by tokens, a pointer sorts directly before the pointers inside it
+    // (anything between a pointer and one of its extensions is an extension as well),
+    // so comparing neighbours finds every overlap in O(n log n).
+    targets.sort_unstable_by(|(_, _, a), (_, _, b)| a.cmp(b));
+    for pair in targets.windows(2) {
+        let [(_, a, a_tokens), (name, b, b_tokens)] = pair else {
+            continue;
+        };
+        if b_tokens.starts_with(a_tokens) {
+            return Err(ParameterError::InvalidParameterDeclaration {
+                name: (*name).to_string(),
+                reason: format!("target `{b}` overlaps with target `{a}`"),
+            });
         }
     }
-
     Ok(())
 }
 
@@ -843,9 +885,82 @@ mod tests {
         assert!(declaration_error(json!([twice])).contains("overlaps"));
 
         // a target inside another target: checked on the pointers, independent of the graph
-        let tokens = |p: &str| pointer_tokens(p).unwrap();
-        assert!(tokens("/operator/params/a").starts_with(&tokens("/operator/params")));
-        assert!(!tokens("/operator/params/ab").starts_with(&tokens("/operator/params/a")));
+        let overlap = |targets: &[(&'static str, &'static str)]| {
+            check_overlaps(
+                targets
+                    .iter()
+                    .map(|(name, t)| (*name, *t, pointer_tokens(t).unwrap()))
+                    .collect(),
+            )
+            .err()
+            .map(|e| e.to_string())
+        };
+        assert_eq!(
+            overlap(&[
+                ("a", "/operator/params/a/x"),
+                ("b", "/operator/params/b"),
+                ("c", "/operator/params/a"),
+            ]),
+            Some(
+                "Invalid declaration of parameter `a`: target `/operator/params/a/x` overlaps with target `/operator/params/a`"
+                    .to_string()
+            )
+        );
+        // a sibling that sorts between a pointer and its extension
+        assert!(
+            overlap(&[
+                ("a", "/operator/params/a/b/c"),
+                ("b", "/operator/params/a/a"),
+                ("c", "/operator/params/a"),
+            ])
+            .is_some()
+        );
+        assert_eq!(
+            overlap(&[
+                ("a", "/operator/params/ab"),
+                ("b", "/operator/params/a"),
+                ("c", "/operator/params/a~1b"),
+                ("d", "/operator/params/b/0"),
+                ("e", "/operator/params/b/1"),
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn it_limits_parameters_and_targets() {
+        let many: Vec<_> = (0..=MAX_PARAMETERS)
+            .map(|i| {
+                let mut d = no_data_declaration();
+                d["name"] = json!(format!("p{i}"));
+                d
+            })
+            .collect();
+        assert!(
+            declaration_error(json!(many)).contains("at most 64 parameters"),
+            "{}",
+            declaration_error(json!(many))
+        );
+
+        let mut declaration = shift_declaration();
+        declaration["targets"] = json!(vec![
+            "/operator/params/value";
+            MAX_TARGETS_PER_PARAMETER + 1
+        ]);
+        assert!(declaration_error(json!([declaration])).contains("at most 64 targets"));
+
+        // the limits are checked before the bindings
+        let graph = ProcessingGraph {
+            parameters: vec![
+                serde_json::from_value(no_data_declaration()).unwrap();
+                MAX_PARAMETERS + 1
+            ],
+            ..raster_graph(json!([]))
+        };
+        assert!(matches!(
+            bind(&graph, &bindings(json!({ "nope": 1 })), BindMode::Full),
+            Err(ParameterError::InvalidParameterDeclaration { .. })
+        ));
     }
 
     #[test]
