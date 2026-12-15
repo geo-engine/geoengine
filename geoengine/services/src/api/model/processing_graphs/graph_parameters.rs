@@ -72,6 +72,7 @@ pub enum ProcessingGraphParameterValue {
 /// Values for the parameters of a processing graph, by parameter name, e.g. `{"threshold": 5}`.
 ///
 /// A value is parsed by the declared type of its parameter; a string is converted, e.g. `"5"` for an integer.
+/// A string value is at most 4096 bytes long.
 /// A name that the graph does not declare is rejected. Unbound parameters keep their defaults.
 #[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, ToSchema)]
 #[serde(transparent)]

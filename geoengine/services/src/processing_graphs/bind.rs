@@ -31,6 +31,13 @@ pub const MAX_PARAMETERS: usize = 64;
 /// The largest number of targets of one parameter, e.g. the sources of one large stack that share a value.
 pub const MAX_TARGETS_PER_PARAMETER: usize = 64;
 
+/// The largest length of a bound string value in bytes, e.g. of `param.expression=...`.
+///
+/// Parameters are scalars such as a threshold, a band name or a short expression.
+/// The limit bounds the memory of a bound graph in the cache of [`resolve`] and the size of
+/// error messages, which repeat the value. A longer value is rejected with 400.
+pub const MAX_BINDING_LENGTH: usize = 4096;
+
 /// Errors of parameter declarations and bindings. All of them are client errors.
 #[derive(Debug, Snafu, IntoStaticStr)]
 #[snafu(visibility(pub(crate)), context(suffix(false)))]
@@ -234,6 +241,24 @@ pub fn bind(
     bindings: &Bindings,
     mode: BindMode,
 ) -> Result<ProcessingGraph, ParameterError> {
+    let values = parse_bindings(graph, bindings, mode)?;
+    bind_values(graph, &values, mode)
+}
+
+/// A bound value, parsed by the type of its declaration and checked against its constraints.
+type ParsedBinding<'d> = (&'d ParameterDeclaration, ParameterValue);
+
+/// Parses `bindings` by the declarations of `graph` and checks them, without touching the graph:
+/// every name is declared, every value has the declared type and satisfies the constraints, and in
+/// [`BindMode::Full`] every `required` parameter is bound.
+///
+/// The result is sorted like the declarations and holds normalized values, so spellings of the
+/// same value (e.g. `1`, `" 1"` and `"01"` for an integer) give the same result.
+fn parse_bindings<'d>(
+    graph: &'d ProcessingGraph,
+    bindings: &Bindings,
+    mode: BindMode,
+) -> Result<Vec<ParsedBinding<'d>>, ParameterError> {
     check_limits(&graph.parameters)?;
 
     if let Some((name, _)) = bindings
@@ -243,10 +268,6 @@ pub fn bind(
         return Err(ParameterError::UnknownParameter {
             name: name.to_string(),
         });
-    }
-
-    if graph.parameters.is_empty() {
-        return Ok(graph.clone());
     }
 
     let mut values = Vec::with_capacity(bindings.len());
@@ -270,11 +291,23 @@ pub fn bind(
             None => {}
         }
     }
+    Ok(values)
+}
+
+/// Writes the values of [`parse_bindings`] into `graph`, see [`bind`].
+fn bind_values(
+    graph: &ProcessingGraph,
+    values: &[ParsedBinding<'_>],
+    mode: BindMode,
+) -> Result<ProcessingGraph, ParameterError> {
+    if graph.parameters.is_empty() {
+        return Ok(graph.clone());
+    }
 
     let mut json = graph_to_api_json(graph)?;
     validate_declarations(&json, &graph.parameters)?;
 
-    for (declaration, value) in &values {
+    for (declaration, value) in values {
         for target in &declaration.targets {
             let slot = json.pointer_mut(target).ok_or_else(|| {
                 ParameterError::InvalidParameterDeclaration {
@@ -305,7 +338,7 @@ pub fn bind(
         BindMode::Partial => graph
             .parameters
             .iter()
-            .filter(|d| bindings.get(&d.name).is_none())
+            .filter(|d| !values.iter().any(|(bound, _)| bound.name == d.name))
             .cloned()
             .collect(),
     };
@@ -344,28 +377,60 @@ pub struct ResolvedGraph {
     pub stored_id: ProcessingGraphId,
 }
 
-/// The number of bound graphs that [`resolve`] and [`resolve_layer_graph`] keep in memory.
+/// The memory in bytes that [`resolve`] and [`resolve_layer_graph`] use to keep bound graphs.
 ///
 /// Tile requests repeat the same pair of graph and bindings many times.
 /// A cache hit saves the validation and the conversion of the graph to its API form and back,
 /// at the cost of a clone of the bound graph.
-const BOUND_GRAPH_CACHE_CAPACITY: u64 = 1024;
+///
+/// An entry weighs the length of its key plus the length of the JSON of its bound graph, so a few
+/// large graphs cannot use more memory than many small ones. A key is at most
+/// [`MAX_PARAMETERS`] values of at most [`MAX_BINDING_LENGTH`] bytes each.
+const BOUND_GRAPH_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The stored graph and its parsed bindings, see [`bindings_cache_key`].
 type BoundGraphCacheKey = (ProcessingGraphId, String);
 
+/// A bound graph, its effective id and its weight in [`BOUND_GRAPH_CACHE`].
+struct CachedBoundGraph {
+    graph: ProcessingGraph,
+    id: ProcessingGraphId,
+    weight: u32,
+}
+
 static BOUND_GRAPH_CACHE: std::sync::LazyLock<
-    moka::future::Cache<BoundGraphCacheKey, std::sync::Arc<(ProcessingGraph, ProcessingGraphId)>>,
+    moka::future::Cache<BoundGraphCacheKey, std::sync::Arc<CachedBoundGraph>>,
 > = std::sync::LazyLock::new(|| {
     moka::future::Cache::builder()
-        .max_capacity(BOUND_GRAPH_CACHE_CAPACITY)
+        .weigher(|(_, key): &BoundGraphCacheKey, value: &std::sync::Arc<CachedBoundGraph>| {
+            u32::try_from(key.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(value.weight)
+        })
+        .max_capacity(BOUND_GRAPH_CACHE_BYTES)
         .build()
 });
+
+/// The cache key of parsed bindings: the JSON of the names and normalized values, sorted by name.
+///
+/// Different spellings of the same value (e.g. `1`, `" 1"` and `"01"` for an integer) give the
+/// same key. Unbound parameters are not part of it.
+fn bindings_cache_key(values: &[ParsedBinding<'_>]) -> Result<String, ParameterError> {
+    let mut values: Vec<(&str, &ParameterValue)> = values
+        .iter()
+        .map(|(declaration, value)| (declaration.name.as_str(), value))
+        .collect();
+    values.sort_unstable_by_key(|(name, _)| *name);
+    serde_json::to_string(&values).map_err(|e| ParameterError::InvalidBoundProcessingGraph {
+        reason: e.to_string(),
+    })
+}
 
 /// Fully binds `graph`, whose (stored) id is `stored_id`.
 ///
 /// A graph without parameters and empty bindings is returned unchanged with its id.
-/// Successful binds are cached by `stored_id` and the bindings, so `stored_id` must identify
-/// the content of `graph`.
+/// Successful binds are cached by `stored_id` and the parsed bindings, so `stored_id` must
+/// identify the content of `graph`.
 async fn resolve_with_id(
     graph: ProcessingGraph,
     stored_id: ProcessingGraphId,
@@ -384,23 +449,32 @@ async fn resolve_with_id(
         });
     }
 
-    // the bindings are a sorted map, so their JSON is a canonical key
-    let key = (
-        stored_id,
-        serde_json::to_string(bindings).unwrap_or_default(),
-    );
+    let values = parse_bindings(&graph, bindings, BindMode::Full)?;
+    let key = (stored_id, bindings_cache_key(&values)?);
     if let Some(cached) = BOUND_GRAPH_CACHE.get(&key).await {
-        let (graph, id) = cached.as_ref().clone();
         return Ok(ResolvedGraph {
-            graph,
-            id,
+            graph: cached.graph.clone(),
+            id: cached.id,
             stored_id,
         });
     }
 
-    let (bound, id) = resolve_graph(&graph, bindings)?;
+    let bound = bind_values(&graph, &values, BindMode::Full)?;
+    let id = effective_id(&bound);
+    let weight = serde_json::to_vec(&bound)
+        .map_err(|e| ParameterError::InvalidBoundProcessingGraph {
+            reason: e.to_string(),
+        })?
+        .len();
     BOUND_GRAPH_CACHE
-        .insert(key, std::sync::Arc::new((bound.clone(), id)))
+        .insert(
+            key,
+            std::sync::Arc::new(CachedBoundGraph {
+                graph: bound.clone(),
+                id,
+                weight: u32::try_from(weight).unwrap_or(u32::MAX),
+            }),
+        )
         .await;
 
     Ok(ResolvedGraph {
@@ -414,7 +488,7 @@ async fn resolve_with_id(
 /// Its stored id is the hash of the graph, as `POST /layers/{provider}/{layer}/processingGraphId` registers it.
 ///
 /// A graph without parameters and empty bindings is returned unchanged with its id.
-/// Results are cached in memory, see [`BOUND_GRAPH_CACHE_CAPACITY`].
+/// Results are cached in memory, see [`BOUND_GRAPH_CACHE_BYTES`].
 ///
 /// # Errors
 /// See [`bind`].
@@ -429,7 +503,7 @@ pub async fn resolve_layer_graph(
 /// Loads the graph `id` and fully binds it.
 ///
 /// A graph without parameters and empty bindings keeps its id.
-/// Results are cached in memory, see [`BOUND_GRAPH_CACHE_CAPACITY`].
+/// Results are cached in memory, see [`BOUND_GRAPH_CACHE_BYTES`].
 ///
 /// # Errors
 /// Fails if the graph cannot be loaded or bound, see [`bind`].
@@ -680,6 +754,14 @@ fn parse_binding(
         reason,
     };
     let expected = || invalid(format!("expected a {}, got `{value}`", declaration.r#type));
+
+    if let serde_json::Value::String(s) = value
+        && s.len() > MAX_BINDING_LENGTH
+    {
+        return Err(invalid(format!(
+            "the value is longer than {MAX_BINDING_LENGTH} bytes"
+        )));
+    }
 
     match (declaration.r#type, value) {
         (ParameterType::Number, serde_json::Value::Number(n)) => n
@@ -1690,5 +1772,57 @@ mod tests {
             resolve_layer_graph(plain, &bindings(json!({"shift": 3}))).await,
             Err(ParameterError::UnknownParameter { name }) if name == "shift"
         ));
+    }
+
+    #[test]
+    fn it_limits_the_length_of_string_bindings() {
+        let graph = raster_graph(json!([shift_declaration(), expression_declaration()]));
+
+        let longest = "A".repeat(MAX_BINDING_LENGTH);
+        bind(&graph, &bindings(json!({"expression": longest})), BindMode::Full).unwrap();
+
+        // also for values of other types that arrive as strings, since errors repeat the value
+        for (name, value) in [
+            ("expression", "A".repeat(MAX_BINDING_LENGTH + 1)),
+            ("shift", "1".repeat(MAX_BINDING_LENGTH + 1)),
+        ] {
+            let error = bind(&graph, &bindings(json!({ name: value })), BindMode::Full)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                error,
+                format!(
+                    "Invalid value for parameter `{name}`: the value is longer than {MAX_BINDING_LENGTH} bytes"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn it_keys_the_cache_by_the_parsed_values() {
+        let graph = raster_graph(json!([
+            shift_declaration(),
+            expression_declaration(),
+            no_data_declaration()
+        ]));
+        let key = |object: serde_json::Value| {
+            bindings_cache_key(&parse_bindings(&graph, &bindings(object), BindMode::Full).unwrap())
+                .unwrap()
+        };
+
+        // spellings of the same value share a key
+        let one = key(json!({"shift": 1}));
+        for spelling in [json!(" 1"), json!("01"), json!("+1"), json!(1.0)] {
+            assert_eq!(key(json!({ "shift": spelling })), one, "{spelling}");
+        }
+        assert_eq!(
+            key(json!({"map_no_data": " true", "shift": "1"})),
+            key(json!({"shift": 1, "map_no_data": true}))
+        );
+
+        // different values and different parameters do not
+        assert_ne!(key(json!({"shift": 2})), one);
+        assert_ne!(key(json!({"expression": "1"})), one);
+        assert_ne!(key(json!({"expression": "A"})), key(json!({"expression": " A"})));
     }
 }
