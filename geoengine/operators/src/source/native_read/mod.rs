@@ -851,7 +851,7 @@ mod tests {
             // the workers' backoff, in milliseconds instead of seconds
             retry: Backoff {
                 initial_delay: Duration::from_millis(10),
-                backoff_factor: 2.,
+                factor: 2.,
                 max_delay: Some(Duration::from_millis(80)),
                 max_duration: Some(Duration::from_secs(2)),
             },

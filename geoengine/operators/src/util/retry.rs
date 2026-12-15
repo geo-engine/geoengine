@@ -259,7 +259,7 @@ where
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Backoff {
     pub initial_delay: Duration,
-    pub backoff_factor: f64,
+    pub factor: f64,
     pub max_delay: Option<Duration>,
     pub max_duration: Option<Duration>,
 }
@@ -269,7 +269,7 @@ impl Backoff {
         SyncRetryLimits {
             max_retries,
             initial_delay: self.initial_delay,
-            backoff_factor: self.backoff_factor,
+            backoff_factor: self.factor,
             max_delay: self.max_delay,
             max_duration: self.max_duration,
         }

@@ -202,7 +202,7 @@ impl WorkerRetryConfig {
     pub fn backoff(&self) -> Backoff {
         Backoff {
             initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
-            backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
+            factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
             max_delay: Some(self.max_backoff),
             max_duration: Some(self.max_duration),
         }
