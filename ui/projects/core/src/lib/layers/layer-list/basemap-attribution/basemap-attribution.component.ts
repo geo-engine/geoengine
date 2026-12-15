@@ -1,9 +1,11 @@
 import {Component, ChangeDetectionStrategy, inject} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogContent} from '@angular/material/dialog';
 import {DialogHeaderComponent} from '../../../dialogs/dialog-header/dialog-header.component';
+import {attributionHtml} from './attribution';
 
 export interface BasemapAttributionData {
     readonly name: string;
+    /** The `ATTRIBUTION` of the basemap, which may contain HTML */
     readonly attribution: string;
 }
 
@@ -18,4 +20,7 @@ export interface BasemapAttributionData {
 })
 export class BasemapAttributionComponent {
     readonly data = inject<BasemapAttributionData>(MAT_DIALOG_DATA);
+
+    /** The attribution with clickable links */
+    readonly attribution = attributionHtml(this.data.attribution);
 }
