@@ -1036,6 +1036,16 @@ impl NativeRasterReader {
                 "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
             ));
         }
+        // a host forgotten while its requests wait for their turns would meet the next reads
+        // unpaced, with a second connection limit
+        let longest_wait =
+            self.requests.rate_limit_retry_seconds + self.requests.retry_timeout_seconds;
+        if self.cache.idle_host_seconds < longest_wait {
+            return invalid(format!(
+                "cache.idle_host_seconds ({}) must be at least requests.rate_limit_retry_seconds + requests.retry_timeout_seconds ({longest_wait})",
+                self.cache.idle_host_seconds
+            ));
+        }
         let chunk_kb = self.cache.chunk_kb;
         for (name, mb) in [
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
@@ -1844,6 +1854,20 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    /// A host is kept at least as long as a request may wait for its turns: else it would be
+    /// forgotten while reads wait, and the next ones would meet a new host, unpaced.
+    #[test]
+    fn it_rejects_an_idle_time_of_hosts_shorter_than_a_paced_request_waits() {
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        settings.formats = vec![NativeFormat::Tif];
+        settings.requests.rate_limit_retry_seconds = 180;
+        settings.requests.retry_timeout_seconds = 30;
+        settings.cache.idle_host_seconds = 209;
+        assert!(settings.validate().is_err());
+        settings.cache.idle_host_seconds = 210;
+        assert!(settings.validate().is_ok());
     }
 
     #[test]
