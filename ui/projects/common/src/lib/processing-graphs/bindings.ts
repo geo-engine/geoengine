@@ -235,14 +235,17 @@ export function bindingsOfDeclarations(
 
 /**
  * A value for the parameter, parsed from a text like the backend parses a query string, e.g. from the URL of an app.
- * `undefined` if the value is not valid for the parameter.
+ * `undefined` if the value is not valid for the parameter. A number or boolean for a text parameter is its text, as it
+ * would be from the URL, e.g. a value that was set for another layer with a parameter of the same name.
  */
 export function coerceBinding(
     parameter: ProcessingGraphParameter,
     value: ProcessingGraphParameterValue,
 ): ProcessingGraphParameterValue | undefined {
     let parsed: ProcessingGraphParameterValue = value;
-    if (typeof value === 'string') {
+    if (parameter.type === 'string' && typeof value !== 'string') {
+        parsed = bindingValueToString(value);
+    } else if (typeof value === 'string') {
         switch (parameter.type) {
             case 'number':
             case 'integer':

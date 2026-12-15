@@ -185,6 +185,11 @@ describe('bindings from texts', () => {
         expect(coerceBinding({name: 'b', type: 'boolean', targets: []}, 'true')).toBe(true);
         expect(coerceBinding({name: 'b', type: 'boolean', targets: []}, 'yes')).toBeUndefined();
         expect(coerceBinding({name: 's', type: 'string', targets: []}, '7')).toBe('7');
+        // a value of another layer's parameter of the same name, as it would be from the URL
+        expect(coerceBinding({name: 's', type: 'string', targets: []}, 7)).toBe('7');
+        expect(coerceBinding({name: 's', type: 'string', targets: []}, false)).toBe('false');
+        expect(coerceBinding({name: 's', type: 'string', targets: [], _enum: ['1', '2']}, 2)).toBe('2');
+        expect(coerceBinding({name: 's', type: 'string', targets: [], _enum: ['1', '2']}, 3)).toBeUndefined();
     });
 
     it('keeps the valid values of declared parameters', () => {
