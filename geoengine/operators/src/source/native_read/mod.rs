@@ -46,11 +46,11 @@ use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridSize, Pixel, RasterDataType, RasterProperties,
 };
 use geoengine_raster_reader::{
-    Block, Cog, Error as ReaderError, Header, Jp2, Location, OpenJpeg, RasterFile, RasterStore,
-    RateLimited, ReadStats, to_usize,
+    Block, Cog, Error as ReaderError, Header, Jp2, Location, RasterFile, RasterStore, RateLimited,
+    ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
-    ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
+    ByteSourceConfig, Fetch, HeaderLimits, OpenJpeg, PacePer, RasterStoreConfig, Retries,
 };
 use num::FromPrimitive;
 use serde::Deserialize;
