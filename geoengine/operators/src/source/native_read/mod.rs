@@ -153,6 +153,19 @@ impl NativeRasterReader {
             .collect()
     }
 
+    /// The names of those `environment` variables of the workers that GDAL may read as config
+    /// options that change how the workers reach files: all but the harmless ones. This reader
+    /// reads no environment, so the server does not start with a native reader and any of them.
+    pub fn unknown_worker_environment<'a>(
+        environment: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> Vec<&'a str> {
+        environment
+            .into_iter()
+            .filter(|(key, value)| !harmless(key, value))
+            .map(|(key, _)| key.as_str())
+            .collect()
+    }
+
     /// `worker_options` are the GDAL config options of the workers, from which it takes the S3
     /// settings; none of them may be [unknown](Self::unknown_worker_options). It reads no JPEG
     /// 2000 if the system's `OpenJPEG` is of a version whose structs it does not know.

@@ -687,14 +687,19 @@ impl GdalProcessPool {
                     .to_string(),
             );
         }
-        let options = self.worker.native_reader_options();
-        let unknown = native_read::NativeRasterReader::unknown_worker_options(
-            options.iter().map(|(k, v)| (k, v)),
-        );
+        let reader = native_read::NativeRasterReader::unknown_worker_options;
+        let unknown = reader(self.worker.gdal_config_options.iter().flatten());
         if !native.formats.is_empty() && !unknown.is_empty() {
             // the names only: values may hold secrets
             return invalid(format!(
-                "the native raster reader does not know the GDAL config options or environment variables {unknown:?} of gdal_process_pool.worker, which may change how the workers reach files: remove them, add them to the options it knows (`harmless` in the native reader's routing), or empty raster.native_reader.formats"
+                "the native raster reader does not know the GDAL config options {unknown:?} of gdal_process_pool.worker, which may change how the workers reach files: remove them, add them to the options it knows (`harmless` in the native reader's routing), or empty raster.native_reader.formats"
+            ));
+        }
+        let environment = self.worker.environment.iter().flatten();
+        let unknown = native_read::NativeRasterReader::unknown_worker_environment(environment);
+        if !native.formats.is_empty() && !unknown.is_empty() {
+            return invalid(format!(
+                "the native raster reader reads no environment, and the workers' environment variables {unknown:?} of gdal_process_pool.worker.environment may change how they reach files: move them to gdal_process_pool.worker.gdal_config_options, add them to the harmless ones (`harmless` in the native reader's routing), or empty raster.native_reader.formats"
             ));
         }
         if self.number_of_processes == 0
@@ -706,19 +711,6 @@ impl GdalProcessPool {
             ));
         }
         Ok(())
-    }
-}
-
-impl GdalProcessPoolWorkerConfig {
-    /// The environment variables, in upper case as the workers get them, and then the GDAL config
-    /// options of the workers: GDAL takes a config option before a variable of the same name.
-    pub fn native_reader_options(&self) -> Vec<(String, String)> {
-        let environment = self.environment.iter().flatten();
-        let environment = environment.map(|(key, value)| (key.to_ascii_uppercase(), value.clone()));
-        let options = self.gdal_config_options.iter().flatten();
-        environment
-            .chain(options.map(|(key, value)| (key.clone(), value.clone())))
-            .collect()
     }
 }
 
@@ -1163,10 +1155,9 @@ impl NativeRasterReader {
             remembered_files: self.remembered_files,
             local_files: self.local_files,
         };
-        let options = worker.native_reader_options();
         Some(Arc::new(native_read::NativeRasterReader::new(
             &config,
-            options.iter().map(|(key, value)| (key, value)),
+            worker.gdal_config_options.iter().flatten(),
         )))
     }
 }
@@ -1558,15 +1549,15 @@ mod tests {
         assert!(with_proxy.validate(&Cache::test_default(), &native).is_ok());
     }
 
-    /// The workers' environment variables count as their GDAL config options, as GDAL reads
-    /// them: one the native reader does not know stops the start, named without its value, and
-    /// a config option of the same name goes first.
+    /// The native reader reads no environment, so a worker environment variable that may change
+    /// how the workers reach files stops the start, named without its value; harmless ones pass.
     #[test]
     fn it_does_not_start_with_a_worker_environment_the_native_reader_does_not_know() {
-        let mut with_proxy = pool(2, 2, 2);
-        with_proxy.worker.environment = Some(
+        let mut with_keys = pool(2, 2, 2);
+        with_keys.worker.environment = Some(
             [
-                ("gdal_http_proxy".to_string(), "secret:3128".to_string()),
+                ("aws_access_key_id".to_string(), "secret-key".to_string()),
+                ("GDAL_HTTP_PROXY".to_string(), "secret:3128".to_string()),
                 ("OPJ_TILE_SEARCH".to_string(), "YES".to_string()),
                 ("LD_LIBRARY_PATH".to_string(), "/opt/lib".to_string()),
             ]
@@ -1575,35 +1566,73 @@ mod tests {
         );
         let mut native = get_config_element::<NativeRasterReader>().unwrap();
         native.formats = vec![NativeFormat::Tif];
-        let error = with_proxy
+        let error = with_keys
             .validate(&Cache::test_default(), &native)
             .unwrap_err()
             .to_string();
+        assert!(error.contains("aws_access_key_id"), "{error}");
         assert!(error.contains("GDAL_HTTP_PROXY"), "{error}");
         assert!(!error.contains("secret"), "{error}");
         assert!(!error.contains("OPJ_") && !error.contains("LD_"), "{error}");
+        native.formats.clear();
+        assert!(with_keys.validate(&Cache::test_default(), &native).is_ok());
 
-        let mut worker = GdalProcessPoolWorkerConfig {
-            environment: Some([("aws_region".to_string(), "a".to_string())].into()),
-            gdal_config_options: Some([("AWS_REGION".to_string(), "b".to_string())].into()),
-            ..GdalProcessPoolWorkerConfig::default()
-        };
-        assert_eq!(
-            worker.native_reader_options(),
-            [
-                ("AWS_REGION".to_string(), "a".to_string()),
-                ("AWS_REGION".to_string(), "b".to_string())
-            ]
-        );
-        worker.gdal_config_options = None;
-        let default = get_config_element::<GdalProcessPool>().unwrap().worker;
+        let default = get_config_element::<GdalProcessPool>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
         assert!(
-            native_read::NativeRasterReader::unknown_worker_options(
-                default.native_reader_options().iter().map(|(k, v)| (k, v))
-            )
-            .is_empty(),
+            default.validate(&Cache::test_default(), &native).is_ok(),
             "the default worker settings"
         );
+    }
+
+    /// The reader takes the workers' GDAL config options, never their environment: a remote file
+    /// needs `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`, which counts only as a config option.
+    #[test]
+    fn it_builds_the_native_reader_without_the_worker_environment() {
+        use geoengine_operators::source::{
+            FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+        };
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
+        let readdir = || {
+            Some(
+                [(
+                    "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
+                    "EMPTY_DIR".to_string(),
+                )]
+                .into(),
+            )
+        };
+        let params = GdalDatasetParameters {
+            file_path: "https://example.com/a.tif".into(),
+            rasterband_channel: 1,
+            geo_transform: GdalDatasetGeoTransform {
+                origin_coordinate: (0., 0.).into(),
+                x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(1.),
+                y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(-1.),
+            },
+            width: 1,
+            height: 1,
+            file_not_found_handling: FileNotFoundHandling::Error,
+            no_data_value: None,
+            properties_mapping: None,
+            gdal_open_options: None,
+            gdal_config_options: None,
+            allow_alphaband_as_mask: false,
+            retry: None,
+        };
+        let in_environment = GdalProcessPoolWorkerConfig {
+            environment: readdir(),
+            ..GdalProcessPoolWorkerConfig::default()
+        };
+        let reader = native.reader(&in_environment).unwrap();
+        assert!(reader.target(&params).is_err(), "from the environment");
+        let as_option = GdalProcessPoolWorkerConfig {
+            gdal_config_options: readdir(),
+            ..GdalProcessPoolWorkerConfig::default()
+        };
+        let reader = native.reader(&as_option).unwrap();
+        assert!(reader.target(&params).is_ok(), "as a config option");
     }
 
     /// Without workers, JPEG 2000 needs an `OpenJPEG` the native reader decodes with.
