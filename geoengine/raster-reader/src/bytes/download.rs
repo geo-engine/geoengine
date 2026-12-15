@@ -127,12 +127,23 @@ impl DownloadJob {
         // it is held among the sent downloads: a retry after a rate limit is wanted while a read
         // holds it besides that
         let wanted = || {
-            self.in_flight.get(&self.file).is_some_and(|downloads| {
-                let waiting = downloads.waiting.get(&self.id);
-                let sent = downloads.sent.get(&self.id);
-                waiting.is_some_and(|waiting| waiting.download.upgrade().is_some())
-                    || sent.is_some_and(|sent| sent.strong_count().is_some_and(|n| n > 1))
-            })
+            self.in_flight
+                .get_mut(&self.file)
+                .is_some_and(|mut downloads| {
+                    if let Some(waiting) = downloads.waiting.get(&self.id) {
+                        return waiting.download.upgrade().is_some();
+                    }
+                    let Some(sent) = downloads.sent.get(&self.id) else {
+                        return false;
+                    };
+                    if sent.strong_count().is_some_and(|n| n > 1) {
+                        return true;
+                    }
+                    // unwanted for good: under the same lock, no read joins it any more and fails
+                    // with its rate limit
+                    downloads.chunks.retain(|_, chunk| chunk.id != self.id);
+                    false
+                })
         };
         let connection = self.host.connection(&wanted, None).await;
         // with the connection, the request is fixed: it leaves the waiting downloads
