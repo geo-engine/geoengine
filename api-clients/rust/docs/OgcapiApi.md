@@ -263,7 +263,7 @@ Name | Type | Description  | Required | Notes
 **datetime** | Option<**String**> | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). |  |
 **properties** | Option<**String**> | Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`. |  |
 **exclude_properties** | Option<**String**> | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`. |  |
-**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. |  |
+**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. |  |
 
 ### Return type
 
@@ -331,7 +331,7 @@ Name | Type | Description  | Required | Notes
 **tile_row** | **i64** | Tile row | [required] |
 **tile_col** | **i64** | Tile column | [required] |
 **datetime** | Option<**String**> | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). |  |
-**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. |  |
+**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. |  |
 
 ### Return type
 

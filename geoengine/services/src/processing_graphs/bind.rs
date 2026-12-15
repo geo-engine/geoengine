@@ -78,7 +78,8 @@ impl BindError {
 ///
 /// - [`MAX_CLOUD_COVER`] (a [`Percent`]) sets `params.itemFilter.maxCloudCover` of every
 ///   `MultiBandGdalSource` whose `data` is one of the binding's data and leaves all other sources
-///   alone. 100 filters nothing, so it gives the unbound graph.
+///   alone. It replaces a cloud cover filter that the graph already has. 100 means no cloud cover
+///   filter, so for a graph without one it gives the unbound graph.
 ///
 /// Without bindings, the graph is returned unchanged.
 ///

@@ -335,7 +335,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **provider** | **uuid::Uuid** | Data provider id | [required] |
 **layer** | **String** | Layer id | [required] |
-**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. |  |
+**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. |  |
 
 ### Return type
 

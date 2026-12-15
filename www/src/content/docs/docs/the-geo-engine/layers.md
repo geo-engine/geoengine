@@ -51,9 +51,9 @@ Only the sources of the named data are bound, other sources of the graph are lef
 A request with a parameter that the layer does not declare fails with status 400.
 A declaration that is not a non-empty JSON array of data names, or that names data that no source of the graph reads, fails with status 500.
 
-| Parameter       | Value                                    | Binds                                                                                                                                                                  |
-| --------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maxCloudCover` | a number from 0 to 100, decimals allowed | `itemFilter.maxCloudCover` of the [`MultiBandGdalSource`](/docs/operators/multibandgdalsource) operators. 100 reads all items, so it gives the same graph as no value. |
+| Parameter       | Value                                    | Binds                                                                                                                                                                                                                                                                    |
+| --------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxCloudCover` | a number from 0 to 100, decimals allowed | `itemFilter.maxCloudCover` of the [`MultiBandGdalSource`](/docs/operators/multibandgdalsource) operators. It replaces a cloud cover filter that is stored in the graph. 100 means no cloud cover filter, so for a graph without one it gives the same graph as no value. |
 
 ## Browsing
 
