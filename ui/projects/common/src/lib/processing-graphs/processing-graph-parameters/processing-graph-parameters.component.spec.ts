@@ -6,7 +6,7 @@ import {By} from '@angular/platform-browser';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ProcessingGraphParameter} from '@geoengine/api-client';
 import {Bindings} from '../bindings';
-import {ProcessingGraphParametersComponent, parameterControlKind, parameterStep} from './processing-graph-parameters.component';
+import {ProcessingGraphParametersComponent, parameterControlKind, parameterStep, roundToStep} from './processing-graph-parameters.component';
 
 const SLIDER: ProcessingGraphParameter = {
     name: 'cloud',
@@ -43,6 +43,14 @@ describe('parameter controls', () => {
         expect(parameterStep({...SLIDER, type: 'number', maximum: 100})).toBe(1);
         expect(parameterStep(NUMBER)).toBeUndefined();
         expect(parameterStep(TEXT)).toBeUndefined();
+    });
+
+    it('rounds to the decimals of a step', () => {
+        expect(roundToStep(1.0500000000000003, 0.01)).toBe(1.05);
+        expect(roundToStep(0.30000000000000004, 0.1)).toBe(0.3);
+        expect(roundToStep(12.6, 1)).toBe(13);
+        expect(roundToStep(1250, 100)).toBe(1250);
+        expect(roundToStep(1.23456, undefined)).toBe(1.23456);
     });
 });
 
@@ -113,6 +121,17 @@ describe('ProcessingGraphParametersComponent', () => {
 
         vi.advanceTimersByTime(1);
         expect(emitted).toEqual([{cloud: 20}]);
+    });
+
+    it('emits the value of a slider in steps of a number, without the error of floating point sums', () => {
+        fixture.componentRef.setInput('parameters', [{...SLIDER, type: 'number', maximum: 1}]);
+        fixture.detectChanges();
+        const thumb = fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb);
+        thumb.valueChange.emit(0.1 + 0.2);
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{cloud: 0.3}]);
+        expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('0.3');
     });
 
     it('emits typed numbers, selections, toggles and texts', () => {

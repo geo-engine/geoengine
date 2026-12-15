@@ -63,6 +63,13 @@ export function parameterStep(parameter: ProcessingGraphParameter): number | und
     return Math.pow(10, Math.floor(Math.log10((parameter.maximum - parameter.minimum) / 100)));
 }
 
+/** A number rounded to the decimals of a step, e.g. 1.05 instead of 1.0500000000000003 of a slider in steps of 0.01 */
+export function roundToStep(value: number, step: number | undefined): number {
+    if (!step || !Number.isFinite(step) || step <= 0) return value;
+    const decimals = Math.max(0, -Math.floor(Math.log10(step)));
+    return Number(value.toFixed(Math.min(decimals, 100)));
+}
+
 function isFiniteNumber(value: number | null | undefined): value is number {
     return typeof value === 'number' && Number.isFinite(value);
 }
@@ -147,6 +154,11 @@ export class ProcessingGraphParametersComponent {
 
     constructor() {
         inject(DestroyRef).onDestroy(() => clearTimeout(this.pendingEmit));
+    }
+
+    /** Sets a value of a slider, rounded to its step */
+    protected setSliderValue(parameter: ProcessingGraphParameter, value: number): void {
+        this.setValue(parameter, roundToStep(value, parameterStep(parameter)));
     }
 
     /** Sets a value of a slider, select or toggle */

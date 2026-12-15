@@ -10,7 +10,7 @@
                                 matSliderThumb
                                 [attr.aria-labelledby]="'parameter-label-' + control.parameter.name"
                                 [value]="control.numberValue"
-                                (valueChange)="setValue(control.parameter, $event)"
+                                (valueChange)="setSliderValue(control.parameter, $event)"
                             />
                         </mat-slider>
                         <span class="slider-value" aria-hidden="true">{{ control.text }}</span>
