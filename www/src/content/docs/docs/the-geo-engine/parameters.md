@@ -189,6 +189,11 @@ Encode values as usual for URLs.
 In particular, a `+` in a query string means a space, so write `A%20%2B%201` for the expression `A + 1`.
 Other query parameters are not affected, so `param.*` can be combined with the parameters of WMS, WFS, WCS and OGC API Tiles.
 
+Parameter names are case-sensitive.
+The prefix is case-sensitive on the REST endpoints and OGC API Tiles, so only `param.` binds there.
+WMS, WFS and WCS treat all keys of the query in any case, so there `PARAM.shift=1` or `Param.shift=1` binds `shift`, too.
+Binding the same name twice, also with prefixes in different cases, is an error.
+
 ### In a request body
 
 Endpoints that take a JSON body accept a `bindings` object that maps parameter names to values, without the `param.` prefix:
@@ -211,13 +216,16 @@ For an `integer` parameter, a JSON number must be a whole number, e.g., `-3` or 
 A parameter without a binding keeps its default.
 Binding the default gives the same result as binding nothing, including the same [cache entries and ETags](#identity-caching-permissions-and-quota).
 
-A `required` parameter must be bound on every request that computes data, e.g., a tile, a WMS map, a plot, a stream or a new dataset.
-Otherwise, the request fails with `400 Bad Request`.
-Requests for metadata, e.g., the result descriptor, the provenance, capabilities documents or OGC API collections, accept a missing binding and describe the graph with its default.
-So a client can always read a description of the graph before it knows a value.
+Whether a `required` parameter must be bound depends on what a request returns:
 
-`GET /processingGraphs/{id}` returns the stored graph with its declarations if the request binds nothing.
-With bindings, it returns the bound graph without declarations, and every `required` parameter must be bound.
+- Requests that only **describe** the graph use the default of an unbound `required` parameter like any other default.
+  These are the result descriptor (`/metadata`), the provenance, WMS, WFS and WCS `GetCapabilities`, WCS `DescribeCoverage`, and the OGC API landing page, conformance, collections, tile sets and tile matrix sets.
+  So a client can always read a description of the graph before it knows a value.
+- Requests that return **data**, or a graph that a client can query or keep, fail with `400 Bad Request` if a `required` parameter is not bound.
+  These are tiles, maps, features, coverages, plots, streams, footprints, and datasets from a processing graph or a layer.
+
+`GET /processingGraphs/{id}` and `GET /processingGraphs/{id}/allMetadata/zip` return the stored graph with its declarations if the request binds nothing.
+With bindings, they return the bound graph without declarations, so every `required` parameter must be bound.
 Such a bound graph can be embedded into another processing graph.
 
 ### Errors
@@ -252,11 +260,11 @@ If the declarations of a layer's graph are invalid, e.g., in a layer definition 
 
 | Endpoint                                                                                                       | Bindings          | `required` checked                    |
 | -------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------- |
-| `GET /processingGraphs/{id}`                                                                                   | `param.*`         | Only if anything is bound             |
-| `GET /processingGraphs/{id}/metadata`, `/provenance`, `/allMetadata/zip`                                       | `param.*`         | No                                    |
+| `GET /processingGraphs/{id}`, `/allMetadata/zip`                                                               | `param.*`         | Only if anything is bound             |
+| `GET /processingGraphs/{id}/metadata`, `/provenance`                                                           | `param.*`         | No                                    |
 | `GET /processingGraphs/{id}/footprints`                                                                        | `param.*`         | Yes                                   |
 | `GET /processingGraphs/{id}/rasterStream`, `/vectorStream` (WebSocket)                                         | `param.*`         | Yes                                   |
-| `POST /datasetFromProcessingGraph/{id}`                                                                        | `bindings` (body) | Only if anything is bound             |
+| `POST /datasetFromProcessingGraph/{id}`                                                                        | `bindings` (body) | Yes                                   |
 | `GET /plot/{id}`, `GET /plot/{provider}/{layer}`                                                               | `param.*`         | Yes                                   |
 | `GET /wms/{processingGraph}`, `/wfs/{processingGraph}`, `/wcs/{processingGraph}`                               | `param.*`         | `GetMap`, `GetFeature`, `GetCoverage` |
 | `GET /ogc/{dataConnectorId}/{layerId}/…` (landing page, conformance, collections, tile matrix sets, tile sets) | `param.*`         | No                                    |
@@ -266,8 +274,9 @@ If the declarations of a layer's graph are invalid, e.g., in a layer definition 
 The capabilities documents of WMS, WFS and WCS and the links of OGC API Tiles repeat the bindings of the request.
 A client that follows them, e.g., QGIS with the WMS URL `…/wms/{id}?param.expression=A%20*%203`, keeps the values.
 
-`POST /datasetFromProcessingGraph/{id}` and `POST /layers/{provider}/{layer}/dataset` register the bound graph, because the new dataset refers to it permanently.
-No other endpoint stores a bound graph.
+`POST /datasetFromProcessingGraph/{id}` and `POST /layers/{provider}/{layer}/dataset` register the bound graph of a graph with parameters, because the new dataset refers to it permanently.
+Binding nothing and binding the defaults register the same graph with the same id.
+A graph without parameters is used as it is, and no other endpoint stores a bound graph.
 
 ## Layers
 
@@ -344,16 +353,16 @@ curl -G "http://localhost:3030/api/wms/$ID" \
 
 ### Python
 
-The generated API client `geoengine_api_client`, which the `geoengine` library builds on, takes bindings as a `bindings` dictionary of query parameters, with the `param.` prefix:
+The [`geoengine` Python library](/docs/python/) declares parameters when it registers a processing graph:
 
 ```python
+from datetime import datetime
+
 import geoengine as ge
-import geoengine_api_client
 
 ge.initialize("http://localhost:3030/api")
-session = ge.get_session()
 
-graph = geoengine_api_client.ProcessingGraph.from_dict(
+graph = ge.register_processing_graph(
     {
         "type": "Raster",
         "operator": {
@@ -366,30 +375,52 @@ graph = geoengine_api_client.ProcessingGraph.from_dict(
             },
             "sources": {"raster": {"type": "GdalSource", "params": {"data": "ndvi"}}},
         },
-        "parameters": [
-            {
-                "name": "expression",
-                "type": "string",
-                "title": "Expression",
-                "targets": ["/operator/params/expression"],
-            }
-        ],
-    }
+    },
+    parameters=[
+        ge.ProcessingGraphParameter("expression", "string", ["/operator/params/expression"], title="Expression"),
+    ],
 )
-
-with geoengine_api_client.ApiClient(session.configuration) as api_client:
-    processing_graphs = geoengine_api_client.ProcessingGraphsApi(api_client)
-
-    graph_id = processing_graphs.register_processing_graph_handler(graph).id
-
-    # the result descriptor and the graph with the expression `A * 3`
-    descriptor = processing_graphs.get_processing_graph_metadata_handler(
-        graph_id, bindings={"param.expression": "A * 3"}
-    )
-    bound_graph = processing_graphs.load_processing_graph_handler(
-        graph_id, bindings={"param.expression": "A * 3"}
-    )
 ```
 
-The client encodes the values, so they are written as they are.
-The other endpoints of the [table above](#endpoints-that-accept-bindings) take `bindings` in the same way, and the body models `RasterDatasetFromProcessingGraph` and `LayerToDataset` have a `bindings` field without the prefix.
+A graph dict may also declare its parameters itself in a `parameters` field, like the JSON above; then leave out the `parameters` argument.
+`graph.parameters()` lists the declarations as `ProcessingGraphParameter` objects, each with its `default`, the value in the graph:
+
+```python
+for parameter in graph.parameters():
+    print(parameter.name, parameter.type, parameter.default)  # expression string A * 2
+```
+
+`graph.bind(...)` returns a new `ProcessingGraph` of the same registered graph that sends the bindings with every request, e.g., the result descriptor, `get_xarray`, `get_dataframe`, `wms_get_map_as_image`, `plot_json`, the streams, `definition()` and `save_as_dataset`.
+The original `ProcessingGraph` does not change.
+`bind` takes keyword arguments or a dict, and further calls add to the bindings:
+
+```python
+tripled = graph.bind(expression="A * 3")
+
+data = tripled.get_xarray(
+    ge.QueryRectangle(
+        ge.BoundingBox2D(-180.0, -90.0, 180.0, 90.0),
+        ge.TimeInterval(datetime(2014, 4, 1, 12, 0, 0)),
+    ),
+    spatial_resolution=ge.SpatialResolution(0.1, 0.1),
+)
+```
+
+`bind` requests the result descriptor of the bound graph right away, so an undeclared name or an invalid value raises a `BadRequestException` there and not only at the first query.
+`ge.processing_graph_by_id(id, bindings={...})` creates a bound `ProcessingGraph` from an id.
+
+Values may be `int`, `float`, `str` or `bool`, or NumPy scalars of these types.
+Bind `integer` parameters as `int`: a float is sent as a float, e.g., `5.0`, which an `integer` parameter rejects.
+
+For a layer, `layer.parameters()` lists the parameters of its processing graph without a request.
+`layer.as_processing_graph(bindings={...})` registers the layer's graph and returns it bound, and `layer.save_as_dataset(bindings={...})` creates a dataset from the bound graph:
+
+```python
+layer = ge.layer(layer_id, provider_id)
+
+print([parameter.name for parameter in layer.parameters()])
+
+task = layer.save_as_dataset(bindings={"expression": "A * 3"})
+```
+
+The generated API client `geoengine_api_client`, on which the library builds, takes the query bindings as a dict with the prefix, e.g., `bindings={"param.expression": "A * 3"}`, and the body models `RasterDatasetFromProcessingGraph` and `LayerToDataset` have a `bindings` field without the prefix.
