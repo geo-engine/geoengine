@@ -683,8 +683,11 @@ mod tests {
         // neither the subject nor credentials appear in the cache key
         for params in [&alice, &bob, &anonymous] {
             let key = file_id(params);
-            for secret in ["alice", "bob", "access", "secret", "token"] {
-                assert!(!key.contains(secret), "{secret} in {key}");
+            for forbidden in ["alice", "bob", "access", "secret", "token"] {
+                assert!(
+                    !key.contains(forbidden),
+                    "the cache key must not contain subjects or credentials"
+                );
             }
         }
     }
