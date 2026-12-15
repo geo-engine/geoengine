@@ -1877,7 +1877,7 @@ impl GdalPoolDispatcher {
         &self,
         request: IpcChannelMessage,
     ) -> Result<GdalIpcPayload<P>, GdalProcessPoolError> {
-        let shared_res = self.dispatch_dedup(request).await?;
+        let shared_res = self.dispatch_dedup(request, false).await?;
 
         let result_ref = shared_res.0.as_ref().map_err(Clone::clone)?;
 
@@ -1924,7 +1924,7 @@ impl GdalPoolDispatcher {
         &self,
         request: IpcChannelMessage,
     ) -> Result<RasterInfo, GdalProcessPoolError> {
-        let shared_res = self.dispatch_dedup(request).await?;
+        let shared_res = self.dispatch_dedup(request, false).await?;
         match shared_res.0.clone()? {
             IpcChannelResult::RasterInfo(info) => Ok(info),
             IpcChannelResult::Raster(_) => Err(GdalProcessPoolError::IpcProcessError {
@@ -1937,9 +1937,14 @@ impl GdalPoolDispatcher {
 
     /// Shared leader/follower dispatch: hashes the request, coalesces identical
     /// concurrent requests, submits to the broker and waits for the result.
+    ///
+    /// `retry` is set when a caller reads again with its own credentials after a shared read
+    /// failed. It then joins only a read in flight with exactly its credentials, so that it never
+    /// fails under someone else's again, and never retries a second time.
     async fn dispatch_dedup(
         &self,
-        mut request: IpcChannelMessage,
+        request: IpcChannelMessage,
+        retry: bool,
     ) -> Result<
         Arc<(
             Result<IpcChannelResult, GdalProcessPoolError>,
@@ -1958,16 +1963,17 @@ impl GdalPoolDispatcher {
                 Entry::Occupied(occupied) => Some(occupied.get()),
                 Entry::Vacant(_) => None,
             };
-            if let Some(in_flight) = in_flight.filter(|r| same_read(&r.request, &request)) {
+            if let Some(in_flight) = in_flight.filter(|r| {
+                same_read(&r.request, &request)
+                    && (!retry || same_credentials(&r.request, &request))
+            }) {
                 tracing::trace!("Follower attached to existing fetch: {tile_key}");
                 self.pool.counters.count(&request, true);
-                let different_credentials = in_flight.request.0.dataset_params.gdal_config_options
-                    != request.0.dataset_params.gdal_config_options;
                 (
                     in_flight.tx.subscribe(),
                     in_flight.status.subscribe(),
                     in_flight.id,
-                    different_credentials,
+                    !same_credentials(&in_flight.request, &request),
                 )
             } else {
                 self.pool.counters.count(&request, false);
@@ -1977,8 +1983,9 @@ impl GdalPoolDispatcher {
                 let (status, status_rx) = tokio::sync::watch::channel(None);
                 let status = Arc::new(status);
                 let read_id = ReadId::next();
-                // a different request with the same hash reads on its own, unregistered; either
-                // way the shard lock is released here, before the leader is spawned
+                // a different request with the same hash, or a retry whose credentials differ
+                // from those of the read in flight, reads on its own, unregistered; either way the
+                // shard lock is released here, before the leader is spawned
                 if let Entry::Vacant(vacant) = entry {
                     vacant.insert(InFlightRead {
                         request: request.clone(),
@@ -1994,7 +2001,7 @@ impl GdalPoolDispatcher {
 
                 // DETACHED LEADER: runs to completion as long as at least one caller waits for the result
                 tokio::spawn(async move {
-                    let _cleanup_guard = LeaderCleanupGuard {
+                    let cleanup_guard = LeaderCleanupGuard {
                         pool: pool_clone.clone(),
                         tile_key,
                         tx: tx.clone(),
@@ -2036,6 +2043,9 @@ impl GdalPoolDispatcher {
                         span.follows_from(parent_span.id());
                     }
 
+                    // Unregister the read before its callers see the result, so that a caller
+                    // that retries joins a new read, not this finished one.
+                    drop(cleanup_guard);
                     // Broadcast to all waiting tasks. (Arc preserves perfect memory alignment)
                     let _ = tx.send(Some(std::sync::Arc::new((leader_res, companion_span))));
                 });
@@ -2068,11 +2078,14 @@ impl GdalPoolDispatcher {
         // A shared S3 read is signed with the leader's credentials. Within one sharing scope, the
         // credentials of a follower only differ if they were renewed, e.g. while the leader's
         // expired during the read, so a failure under the leader's credentials does not decide
-        // this caller's read, which retries once with its own, unshared.
+        // this caller's read, which retries once with its own. The retry stays in the scope: it
+        // is shared with the callers of the same credentials and with later reads of the scope,
+        // and waits in the scope's queue.
+        // Every error triggers the retry, as GDAL does not reliably tell an expired grant apart
+        // from other failures. At worst, a failed read is repeated once per other set of
+        // credentials of the scope, e.g. a file that does not exist or a rate limit.
         if different_credentials && shared_res.0.is_err() {
-            let params = &mut request.0.dataset_params;
-            params.gdal_config_options = params.gdal_config_options_for_request();
-            return Box::pin(self.dispatch_dedup(request)).await;
+            return Box::pin(self.dispatch_dedup(request, true)).await;
         }
 
         Ok(shared_res)
@@ -2090,6 +2103,11 @@ fn tile_key(request: &IpcChannelMessage) -> u64 {
 fn same_read(a: &IpcChannelMessage, b: &IpcChannelMessage) -> bool {
     a.0.dataset_params.read_identity() == b.0.dataset_params.read_identity()
         && a.0.request == b.0.request
+}
+
+/// Whether two requests are signed with the same credentials, if any.
+fn same_credentials(a: &IpcChannelMessage, b: &IpcChannelMessage) -> bool {
+    a.0.dataset_params.gdal_config_options == b.0.dataset_params.gdal_config_options
 }
 
 impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
@@ -4748,6 +4766,76 @@ mod tests {
             .expect("the retry should be abandoned once its only caller is gone");
         assert!(pool.in_flight_tiles.is_empty());
         assert_eq!(pool.request_stats(), reads(2, 1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_retries_a_failed_shared_s3_read_once_per_credentials_within_the_scope() {
+        use crate::source::gdal_read::file_id;
+
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let mut expired = vec![spawn_scoped_read(&dispatcher, "expired")];
+        let read = next_read(&mut held).await;
+        expired.push(spawn_scoped_read(&dispatcher, "expired"));
+        let mut renewed: Vec<_> = (0..3)
+            .map(|_| spawn_scoped_read(&dispatcher, "renewed"))
+            .collect();
+        wait_until_joined(&pool, 4).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let retry = next_read(&mut held).await;
+        assert_eq!(credentials_of(&retry), Some(s3_read_options("renewed")));
+        assert!(
+            same_read(&retry.request, &read.request),
+            "the retry stays in the scope"
+        );
+        assert_eq!(tile_key(&retry.request), tile_key(&read.request));
+        assert_eq!(routing_hash(&retry.request), routing_hash(&read.request));
+        assert_eq!(
+            file_id(&retry.request.0.dataset_params),
+            file_id(&read.request.0.dataset_params)
+        );
+        // the other two renewed callers join the retry, and so does a later read of the scope
+        wait_until_joined(&pool, 6).await;
+        renewed.push(spawn_scoped_read(&dispatcher, "renewed"));
+        wait_until_joined(&pool, 7).await;
+        retry.respond_to.send(empty_read_result()).ok().unwrap();
+
+        for caller in expired {
+            assert!(
+                caller.await.unwrap().is_err(),
+                "the credentials of the failed read decide"
+            );
+        }
+        for caller in renewed {
+            assert!(caller.await.unwrap().is_ok());
+        }
+        assert_eq!(pool.request_stats(), reads(2, 7));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_retry_continues_for_its_followers_when_its_leader_cancels() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let expired = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let retry_leader = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 1).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let retry = next_read(&mut held).await;
+        let late = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 2).await;
+        retry_leader.abort();
+        assert!(retry_leader.await.unwrap_err().is_cancelled());
+        assert!(!retry.respond_to.is_closed(), "a caller still waits");
+        retry.respond_to.send(empty_read_result()).ok().unwrap();
+
+        assert!(late.await.unwrap().is_ok());
+        assert!(expired.await.unwrap().is_err());
+        assert_eq!(pool.request_stats(), reads(2, 2));
+        assert!(pool.in_flight_tiles.is_empty());
     }
 
     #[tokio::test]

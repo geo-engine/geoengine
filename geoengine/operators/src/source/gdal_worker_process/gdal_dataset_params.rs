@@ -180,8 +180,11 @@ impl GdalDatasetParameters {
     /// read identity, so concurrent reads, cached headers and cached blocks stay shared when the
     /// credentials of a scope are renewed. Parameters of different scopes never share them.
     ///
-    /// The credentials still go to the worker for signing any upstream request. `scope` is part
-    /// of cache keys that may be logged, so it must not carry personal data or secrets.
+    /// The credentials still go to the worker for signing any upstream request. Concurrent reads
+    /// share the request of the first caller, signed with its credentials. If it fails, each
+    /// caller with other credentials reads once more with its own, still within the scope, so
+    /// that a renewed grant resumes a read that failed under an expired one. `scope` is part of
+    /// cache keys that may be logged, so it must not carry personal data or secrets.
     pub fn share_s3_reads(&mut self, scope: uuid::Uuid) {
         let options = self.gdal_config_options.get_or_insert_with(Vec::new);
         options.retain(|(key, _)| key != SHARE_S3_READS);
