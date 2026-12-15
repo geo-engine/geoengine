@@ -3,6 +3,7 @@
 import {describe, expect, it} from 'vitest';
 import {ProcessingGraph, ProcessingGraphParameter} from '@geoengine/api-client';
 import {
+    MAX_BINDING_BYTES,
     NO_BINDINGS,
     NO_PARAMETER_DECLARATIONS,
     bindingError,
@@ -89,6 +90,17 @@ describe('bindings', () => {
         expect(valueAtJsonPointer(document, '/a/missing')).toBeUndefined();
         expect(valueAtJsonPointer(document, '/a/b~1c/01')).toBeUndefined();
         expect(valueAtJsonPointer(document, 'a')).toBeUndefined();
+    });
+
+    it('takes only safe integers and texts that the backend takes', () => {
+        const count: ProcessingGraphParameter = {name: 'count', type: 'integer', targets: ['/a']};
+        const text: ProcessingGraphParameter = {name: 'text', type: 'string', targets: ['/b']};
+        expect(bindingError(count, Number.MAX_SAFE_INTEGER)).toBeUndefined();
+        expect(bindingError(count, 2 ** 53)).toBe('Must be a whole number');
+        expect(bindingError(text, 'a'.repeat(MAX_BINDING_BYTES))).toBeUndefined();
+        expect(bindingError(text, 'a'.repeat(MAX_BINDING_BYTES + 1))).toBe('Must be at most 4096 bytes long');
+        // the length in bytes, not in characters
+        expect(bindingError(text, 'ä'.repeat(MAX_BINDING_BYTES / 2 + 1))).toBe('Must be at most 4096 bytes long');
     });
 
     it('reads the defaults at the first target of each parameter', () => {

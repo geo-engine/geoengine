@@ -11,6 +11,9 @@ export type Bindings = Readonly<Record<string, ProcessingGraphParameterValue>>;
 /** The prefix of the query parameters that bind values, e.g. `param.threshold=5`. */
 export const BINDING_QUERY_PREFIX = 'param.';
 
+/** The longest text the backend binds, in bytes of UTF-8, since its errors repeat the value. */
+export const MAX_BINDING_BYTES = 4096;
+
 /** No bindings, e.g. for a layer whose graph declares no parameters. */
 export const NO_BINDINGS: Bindings = Object.freeze({});
 
@@ -82,7 +85,8 @@ export function bindingError(parameter: ProcessingGraphParameter, value: Process
         case 'number':
         case 'integer':
             if (typeof value !== 'number' || !Number.isFinite(value)) return 'Must be a number';
-            if (parameter.type === 'integer' && !Number.isInteger(value)) return 'Must be a whole number';
+            // the backend takes 64 bit integers, of which a number in JavaScript holds only the safe ones exactly
+            if (parameter.type === 'integer' && !Number.isSafeInteger(value)) return 'Must be a whole number';
             if (parameter.minimum !== undefined && parameter.minimum !== null && value < parameter.minimum) {
                 return `Must be at least ${parameter.minimum}`;
             }
@@ -95,6 +99,7 @@ export function bindingError(parameter: ProcessingGraphParameter, value: Process
             break;
         case 'string':
             if (typeof value !== 'string') return 'Must be a text';
+            if (new TextEncoder().encode(value).length > MAX_BINDING_BYTES) return `Must be at most ${MAX_BINDING_BYTES} bytes long`;
             break;
     }
     if (parameter._enum && parameter._enum.length > 0 && !parameter._enum.includes(value)) {
