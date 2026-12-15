@@ -2254,11 +2254,11 @@ mod tests {
             ),
             (
                 "param.shift=abc",
-                "Invalid value for parameter `shift`: expected a integer, got `\"abc\"`",
+                "Invalid value for parameter `shift`: expected an integer, got `\"abc\"`",
             ),
             (
                 "param.shift=1.5",
-                "Invalid value for parameter `shift`: expected a integer, got `\"1.5\"`",
+                "Invalid value for parameter `shift`: expected an integer, got `\"1.5\"`",
             ),
             (
                 "param.shift=4",

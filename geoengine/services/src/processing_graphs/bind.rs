@@ -861,7 +861,12 @@ fn parse_binding(
         name: declaration.name.clone(),
         reason,
     };
-    let expected = || invalid(format!("expected a {}, got `{value}`", declaration.r#type));
+    let expected = || {
+        invalid(format!(
+            "expected {}, got `{value}`",
+            declaration.r#type.with_article()
+        ))
+    };
 
     if let serde_json::Value::String(s) = value
         && s.len() > MAX_BINDING_LENGTH
@@ -1999,6 +2004,46 @@ mod tests {
         }
         // two graphs with equal bindings and one graph with two bindings are all different
         assert_eq!(ids.len(), cases.len());
+    }
+
+    #[test]
+    fn it_names_the_expected_type_with_its_article() {
+        let raster = raster_graph(all_raster_declarations());
+        let points = points_graph(json!([x_declaration()]));
+        for (graph, name, value, expected) in [
+            (
+                &raster,
+                "shift",
+                json!("abc"),
+                "expected an integer, got `\"abc\"`",
+            ),
+            (
+                &raster,
+                "expression",
+                json!(5),
+                "expected a string, got `5`",
+            ),
+            (
+                &raster,
+                "map_no_data",
+                json!("yes"),
+                "expected a boolean, got `\"yes\"`",
+            ),
+            (
+                &points,
+                "x",
+                json!("abc"),
+                "expected a number, got `\"abc\"`",
+            ),
+        ] {
+            let b = bindings(json!({ name: value }));
+            match bind(graph, &b, BindMode::Full) {
+                Err(ParameterError::InvalidParameterValue { reason, .. }) => {
+                    assert_eq!(reason, expected);
+                }
+                other => panic!("{name}: expected an invalid value, got {other:?}"),
+            }
+        }
     }
 
     /// Names come from requests without a limit, so error messages repeat only their start.
