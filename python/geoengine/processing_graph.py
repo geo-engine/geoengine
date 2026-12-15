@@ -216,6 +216,11 @@ class ProcessingGraph:
     bindings, i.e. values for these parameters (see `bind`). All queries of a `ProcessingGraph` with
     bindings, including its result descriptor, use the graph with these values. Without bindings,
     the parameters keep their defaults.
+
+    A `required` parameter without a binding is not reported when the `ProcessingGraph` is created
+    or bound, because the result descriptor is computed with the defaults. It fails with a
+    `BadRequestException` at the first query that returns data (e.g. `get_xarray`, the streams,
+    the plots, `save_as_dataset`) or at `definition()` with bindings.
     """
 
     __processing_graph_id: ProcessingGraphId
@@ -264,6 +269,9 @@ class ProcessingGraph:
         again gets the new value. This `ProcessingGraph` does not change.
         The result descriptor of the bound graph is queried right away, so an undeclared name or an
         invalid value fails here with a `BadRequestException`.
+        A `required` parameter that stays unbound does not fail here, since the result descriptor
+        uses the defaults. It fails with a `BadRequestException` at the first query that returns
+        data (e.g. `get_xarray`, the streams, the plots, `save_as_dataset`) or at `definition()`.
 
         Parameters
         ----------
