@@ -430,6 +430,14 @@ class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling conformance().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -567,6 +575,14 @@ class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling landingPage().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -701,6 +717,14 @@ class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling tileMatrixSet().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -754,6 +778,14 @@ class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling tileMatrixSets().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;

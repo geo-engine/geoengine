@@ -34,7 +34,7 @@ Name | Type | Description  | Required | Notes
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
 **f** | Option<**String**> | Response format. If omitted, the `Accept` header is used. |  |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -67,7 +67,7 @@ Name | Type | Description  | Required | Notes
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -99,7 +99,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -132,7 +132,7 @@ Name | Type | Description  | Required | Notes
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -164,7 +164,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -200,7 +200,7 @@ Name | Type | Description  | Required | Notes
 **bbox** | Option<**String**> | Only features with geometries intersecting the bounding box are selected. Provide four or six comma-separated numbers in CRS84 order: minLon,minLat,maxLon,maxLat (optionally with vertical min/max). |  |
 **limit** | Option<**i32**> | Optional limit for the number of first-level collections returned (minimum: 1, maximum: 10000, default: 10). |  |
 **f** | Option<**String**> | Response format. If omitted, the `Accept` header is used. |  |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -220,7 +220,7 @@ Name | Type | Description  | Required | Notes
 
 ## conformance
 
-> models::Conformance conformance(data_connector_id, layer_id)
+> models::Conformance conformance(data_connector_id, layer_id, bindings)
 OGC API Conformance Classes
 
 Cf. [OGC API - Common - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
@@ -232,6 +232,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -270,7 +271,7 @@ Name | Type | Description  | Required | Notes
 **datetime** | Option<**String**> | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). |  |
 **properties** | Option<**String**> | Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`. |  |
 **exclude_properties** | Option<**String**> | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`. |  |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -290,7 +291,7 @@ Name | Type | Description  | Required | Notes
 
 ## landing_page
 
-> models::LandingPage landing_page(data_connector_id, layer_id)
+> models::LandingPage landing_page(data_connector_id, layer_id, bindings)
 OGC API Landing Page
 
 Cf. [OGC API - Common - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
@@ -302,6 +303,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -338,7 +340,7 @@ Name | Type | Description  | Required | Notes
 **tile_row** | **i64** | Tile row | [required] |
 **tile_col** | **i64** | Tile column | [required] |
 **datetime** | Option<**String**> | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). |  |
-**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -358,7 +360,7 @@ Name | Type | Description  | Required | Notes
 
 ## tile_matrix_set
 
-> models::TileMatrixSet tile_matrix_set(data_connector_id, layer_id, tile_matrix_set_id)
+> models::TileMatrixSet tile_matrix_set(data_connector_id, layer_id, tile_matrix_set_id, bindings)
 OGC API Tile Matrix Set Definition
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html). Cf. [OGC Two Dimensional Tile Matrix Set and Tile Set Metadata](https://docs.ogc.org/is/17-083r4/17-083r4.html).
@@ -371,6 +373,7 @@ Name | Type | Description  | Required | Notes
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -390,7 +393,7 @@ Name | Type | Description  | Required | Notes
 
 ## tile_matrix_sets
 
-> models::TileMatrixSets tile_matrix_sets(data_connector_id, layer_id)
+> models::TileMatrixSets tile_matrix_sets(data_connector_id, layer_id, bindings)
 OGC API Tile Matrix Set List
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html). Cf. [OGC Two Dimensional Tile Matrix Set and Tile Set Metadata](https://docs.ogc.org/is/17-083r4/17-083r4.html).
@@ -402,6 +405,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 

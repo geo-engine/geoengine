@@ -48,7 +48,7 @@ class PlotsApi:
         layer: Annotated[StrictStr, Field(description="Layer id")],
         crs: Optional[StrictStr] = None,
         spatial_resolution: Annotated[Optional[StrictStr], Field(description="Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution.")] = None,
-        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -77,7 +77,7 @@ class PlotsApi:
         :type crs: str
         :param spatial_resolution: Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution.
         :type spatial_resolution: str
-        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
         :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -138,7 +138,7 @@ class PlotsApi:
         layer: Annotated[StrictStr, Field(description="Layer id")],
         crs: Optional[StrictStr] = None,
         spatial_resolution: Annotated[Optional[StrictStr], Field(description="Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution.")] = None,
-        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -167,7 +167,7 @@ class PlotsApi:
         :type crs: str
         :param spatial_resolution: Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution.
         :type spatial_resolution: str
-        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
         :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -228,7 +228,7 @@ class PlotsApi:
         layer: Annotated[StrictStr, Field(description="Layer id")],
         crs: Optional[StrictStr] = None,
         spatial_resolution: Annotated[Optional[StrictStr], Field(description="Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution.")] = None,
-        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -257,7 +257,7 @@ class PlotsApi:
         :type crs: str
         :param spatial_resolution: Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution.
         :type spatial_resolution: str
-        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
         :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request

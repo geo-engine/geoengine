@@ -33,7 +33,7 @@ export interface CollectionRequest {
      */
     f?: CollectionsResponseFormat | null;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -53,7 +53,7 @@ export interface CollectionCoverageTilesetRequest {
      */
     tileMatrixSetId: TileMatrixSetId;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -69,7 +69,7 @@ export interface CollectionCoverageTilesetsRequest {
      */
     layerId: string;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -89,7 +89,7 @@ export interface CollectionTilesetRequest {
      */
     tileMatrixSetId: TileMatrixSetId;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -105,7 +105,7 @@ export interface CollectionTilesetsRequest {
      */
     layerId: string;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -137,7 +137,7 @@ export interface CollectionsRequest {
      */
     f?: CollectionsResponseFormat | null;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -152,6 +152,12 @@ export interface ConformanceRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface CoverageTileRequest {
     /**
@@ -191,7 +197,7 @@ export interface CoverageTileRequest {
      */
     excludeProperties?: string | null;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -206,6 +212,12 @@ export interface LandingPageRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface TileRequest {
     /**
@@ -237,7 +249,7 @@ export interface TileRequest {
      */
     datetime?: string;
     /**
-     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
      */
     bindings?: {
         [key: string]: string;
@@ -256,6 +268,12 @@ export interface TileMatrixSetRequest {
      * Tile matrix set identifier
      */
     tileMatrixSetId: TileMatrixSetId;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface TileMatrixSetsRequest {
     /**
@@ -266,6 +284,12 @@ export interface TileMatrixSetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 /**
  *

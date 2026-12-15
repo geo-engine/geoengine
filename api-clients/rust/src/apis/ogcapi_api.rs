@@ -401,14 +401,18 @@ pub async fn collections(configuration: &configuration::Configuration, data_conn
 }
 
 /// Cf. [OGC API - Common - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
-pub async fn conformance(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str) -> Result<models::Conformance, Error<ConformanceError>> {
+pub async fn conformance(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::Conformance, Error<ConformanceError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/conformance", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -492,14 +496,18 @@ pub async fn coverage_tile(configuration: &configuration::Configuration, data_co
 }
 
 /// Cf. [OGC API - Common - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
-pub async fn landing_page(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str) -> Result<models::LandingPage, Error<LandingPageError>> {
+pub async fn landing_page(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::LandingPage, Error<LandingPageError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -575,15 +583,19 @@ pub async fn tile(configuration: &configuration::Configuration, data_connector_i
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html). Cf. [OGC Two Dimensional Tile Matrix Set and Tile Set Metadata](https://docs.ogc.org/is/17-083r4/17-083r4.html).
-pub async fn tile_matrix_set(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str) -> Result<models::TileMatrixSet, Error<TileMatrixSetError>> {
+pub async fn tile_matrix_set(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::TileMatrixSet, Error<TileMatrixSetError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
     let p_path_tile_matrix_set_id = tile_matrix_set_id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string());
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -617,14 +629,18 @@ pub async fn tile_matrix_set(configuration: &configuration::Configuration, data_
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html). Cf. [OGC Two Dimensional Tile Matrix Set and Tile Set Metadata](https://docs.ogc.org/is/17-083r4/17-083r4.html).
-pub async fn tile_matrix_sets(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str) -> Result<models::TileMatrixSets, Error<TileMatrixSetsError>> {
+pub async fn tile_matrix_sets(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::TileMatrixSets, Error<TileMatrixSetsError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/tileMatrixSets", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
