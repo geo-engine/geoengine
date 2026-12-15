@@ -475,7 +475,18 @@ export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
  * as PROJJSON (`wkt`), whose `id` names the CRS. The standard also allows an ISO 19115 `referenceSystem`,
  * which Geo Engine does not write.
  */
-export type TilesCrs = string | {uri: string} | {wkt: {id?: {authority: string; code: string | number}}};
+export type TilesCrs = string | {uri: string} | {wkt: ProjJsonIds | null};
+
+/** The identifier of a PROJJSON definition: one `id`, or a list `ids` */
+interface ProjJsonIds {
+    id?: ProjJsonId;
+    ids?: ProjJsonId[];
+}
+
+interface ProjJsonId {
+    authority: string;
+    code: string | number;
+}
 
 /** The URI of the CRS of a tile matrix set, unless it is a definition */
 function uriOfTilesCrs(crs: TilesCrs | undefined): string | undefined {
@@ -495,7 +506,8 @@ export function srsStringOfTilesCrs(crs: TilesCrs | undefined): string | undefin
         const match = /\/def\/crs\/([^/]+)\/[^/]+\/([^/]+)$/.exec(uri);
         return match ? `${match[1]}:${match[2]}` : undefined;
     }
-    const id = crs && typeof crs === 'object' && 'wkt' in crs ? crs.wkt.id : undefined;
+    const wkt = crs && typeof crs === 'object' && 'wkt' in crs ? crs.wkt : undefined;
+    const id = wkt?.id ?? wkt?.ids?.[0];
     return id ? `${id.authority}:${id.code}` : undefined;
 }
 

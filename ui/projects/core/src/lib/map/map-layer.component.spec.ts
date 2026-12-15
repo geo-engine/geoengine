@@ -839,12 +839,23 @@ describe('srsStringOfTilesCrs', () => {
     it('reads the id of a PROJJSON definition', () => {
         expect(srsStringOfTilesCrs({wkt: {id: {authority: 'ESRI', code: 102033}}})).toBe('ESRI:102033');
         expect(srsStringOfTilesCrs({wkt: {id: {authority: 'SR-ORG', code: '81'}}})).toBe('SR-ORG:81');
+        expect(
+            srsStringOfTilesCrs({
+                wkt: {
+                    ids: [
+                        {authority: 'ESRI', code: 102033},
+                        {authority: 'EPSG', code: 0},
+                    ],
+                },
+            }),
+        ).toBe('ESRI:102033');
     });
 
     it('has no SRS string for a CRS it cannot name', () => {
         expect(srsStringOfTilesCrs(undefined)).toBeUndefined();
         expect(srsStringOfTilesCrs('EPSG:4326')).toBeUndefined();
         expect(srsStringOfTilesCrs({wkt: {}})).toBeUndefined();
+        expect(srsStringOfTilesCrs({wkt: null})).toBeUndefined();
     });
 });
 

@@ -170,7 +170,8 @@ fn projjson(
             serde_json::from_str(&projjson).map_err(|source| unknown_projjson(Box::new(source)))
         })?;
 
-    // a definition from a PROJ string has no `id`, and PROJ names IAU codes differently
+    // a definition from a PROJ string has no `id`; PROJJSON allows either `id` or a list `ids`
+    projjson.remove("ids");
     projjson.insert(
         "id".to_string(),
         serde_json::json!({
@@ -414,6 +415,10 @@ mod tests {
                 serde_json::json!({ "authority": authority.to_string(), "code": code }),
             );
             assert_eq!(serde_json::to_value(&crs).unwrap()["wkt"]["id"], wkt["id"]);
+            assert!(
+                wkt.get("ids").is_none(),
+                "{authority}:{code} has `id` and `ids`"
+            );
         }
 
         // PROJ knows IAU codes only as `IAU_2015`, not as `IAU2000`
