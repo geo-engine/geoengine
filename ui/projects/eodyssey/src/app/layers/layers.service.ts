@@ -14,7 +14,7 @@ import {
     UUID,
     bindingsKey,
     coerceBindings,
-    initialBindings,
+    bindingsOfDeclarations,
     parameterDeclarations,
     timeStepDictTotimeStepDuration,
 } from '@geoengine/common';
@@ -456,13 +456,8 @@ export class EOdysseyLayerService {
      */
     bindingsOf(dataConnectorId: string, layerId: string): Bindings | undefined {
         const declarations = this.declarations().get(layerKey(dataConnectorId, layerId));
-        if (!declarations) return undefined;
-        if (!declarations.parameters.length) return NO_BINDINGS;
-        return initialBindings(
-            declarations.parameters,
-            declarations.defaults,
-            coerceBindings(this.parameterValues(), declarations.parameters),
-        );
+        // a value for a parameter that the layer does not declare is not bound
+        return bindingsOfDeclarations(declarations, declarations && coerceBindings(this.parameterValues(), declarations.parameters));
     }
 
     /** The layer of the catalogue, loaded once and shared, e.g. by the parameters and the legend */

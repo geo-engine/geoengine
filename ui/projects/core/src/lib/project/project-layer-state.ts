@@ -38,6 +38,7 @@ import {
     bboxDictToExtent,
     errorMessage,
     extentToBboxDict,
+    bindingsOfDeclarations,
     initialBindings,
     ParameterDeclarations,
     parameterDeclarations,
@@ -169,17 +170,9 @@ export class ProjectLayerState implements LayerState {
         });
         this.parameters = computed(() => (this.parametersResource.hasValue() ? this.parametersResource.value() : undefined));
 
-        this.bindings = computed(
-            () => {
-                const declarations = this.parameters();
-                if (!declarations) return undefined;
-                const bindings = this.layer().bindings;
-                return declarations.parameters.length
-                    ? initialBindings(declarations.parameters, declarations.defaults, bindings)
-                    : bindings;
-            },
-            {equal: (a, b) => a === b || (a !== undefined && b !== undefined && bindingsEqual(a, b))},
-        );
+        this.bindings = computed(() => bindingsOfDeclarations(this.parameters(), this.layer().bindings), {
+            equal: (a, b) => a === b || (a !== undefined && b !== undefined && bindingsEqual(a, b)),
+        });
 
         // The metadata does not wait for the declarations, since the backend answers it without bindings for required
         // parameters. It depends on the bindings, but not on other changes of the layer, e.g. its name, nor on binding a

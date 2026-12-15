@@ -15,6 +15,7 @@ import {
     bindingsOfParameters,
     bindingsToQueryParameters,
     bindingsWithoutDefaults,
+    bindingsOfDeclarations,
     initialBindings,
     parameterDeclarations,
     parameterDefaults,
@@ -161,6 +162,16 @@ describe('required parameters', () => {
         expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0})).toEqual({r: 3});
         expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0}, {r: 4, shift: 2, other: 1})).toEqual({r: 4, shift: 2});
         expect(initialBindings([SHIFT], {shift: 0})).toBe(NO_BINDINGS);
+    });
+
+    it('has no bindings for data requests while the declarations are not known', () => {
+        expect(bindingsOfDeclarations(undefined, {r: 4})).toBeUndefined();
+        expect(bindingsOfDeclarations(NO_PARAMETER_DECLARATIONS, undefined)).toBe(NO_BINDINGS);
+        expect(bindingsOfDeclarations(NO_PARAMETER_DECLARATIONS, {other: 1})).toEqual({other: 1});
+        expect(bindingsOfDeclarations({parameters: [REQUIRED, SHIFT], defaults: {r: 3, shift: 0}}, {shift: 2, other: 1})).toEqual({
+            r: 3,
+            shift: 2,
+        });
     });
 });
 

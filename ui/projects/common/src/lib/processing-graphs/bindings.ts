@@ -221,6 +221,19 @@ export function initialBindings(
 }
 
 /**
+ * The bindings of the data requests of a graph, see `initialBindings`: `undefined` while its declarations are not known,
+ * so that no request leaves out a required parameter, and the given ones for a graph without parameters.
+ */
+export function bindingsOfDeclarations(
+    declarations: ParameterDeclarations | undefined,
+    bindings: Bindings | undefined,
+): Bindings | undefined {
+    if (!declarations) return undefined;
+    if (!declarations.parameters.length) return bindings ?? NO_BINDINGS;
+    return initialBindings(declarations.parameters, declarations.defaults, bindings);
+}
+
+/**
  * A value for the parameter, parsed from a text like the backend parses a query string, e.g. from the URL of an app.
  * `undefined` if the value is not valid for the parameter.
  */
