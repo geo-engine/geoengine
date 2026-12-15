@@ -539,8 +539,9 @@ async fn resolve_provenance<C: SessionContext>(
 /// Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.
 /// Returns the id of the created task
 ///
-/// With `bindings`, the dataset is computed from the bound graph, which is registered,
-/// because the dataset refers to it permanently.
+/// The dataset is computed from the bound graph: `bindings` give the values, unbound parameters
+/// keep their defaults and every `required` parameter must be bound. If the graph has parameters,
+/// the bound graph is registered, because the dataset refers to it permanently.
 #[utoipa::path(
     tag = "Processing Graphs",
     post,
@@ -570,12 +571,15 @@ async fn dataset_from_processing_graph_handler<C: ApplicationContext>(
     let mut info = info.into_inner();
     let bindings: Bindings = std::mem::take(&mut info.bindings).into();
 
-    // the dataset refers to the graph permanently, so a bound graph is registered
-    let processing_graph_id: ServicesProcessingGraphId = if bindings.is_empty() {
-        id.into()
+    // A dataset is data, so every `required` parameter must be bound, also without bindings.
+    // The dataset refers to the graph permanently, so a bound graph is registered. A graph
+    // without parameters binds to itself and nothing is registered. Binding nothing and binding
+    // the defaults give the same graph and id.
+    let db = ctx.db();
+    let resolved = resolve(&db, &id.into(), &bindings, ResolveFor::Query).await?;
+    let processing_graph_id: ServicesProcessingGraphId = if resolved.id == resolved.stored_id {
+        resolved.stored_id
     } else {
-        let db = ctx.db();
-        let resolved = resolve(&db, &id.into(), &bindings, ResolveFor::Query).await?;
         db.register_processing_graph(resolved.graph).await?
     };
 

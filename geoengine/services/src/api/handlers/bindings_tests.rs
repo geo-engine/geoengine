@@ -2,6 +2,7 @@
 //! test that every such endpoint declares them.
 
 use crate::{
+    api::handlers::ogc::test_util::number_of_processing_graphs,
     api::handlers::tasks::TaskResponse,
     api::{
         apidoc::ApiDoc,
@@ -12,7 +13,7 @@ use crate::{
         model::{processing_graphs::ProcessingGraphId, responses::IdResponse},
     },
     contexts::{ApplicationContext, PostgresContext, SessionContext, SessionId},
-    datasets::RasterDatasetFromProcessingGraphResult,
+    datasets::{RasterDatasetFromProcessingGraphResult, upload::UploadId},
     ge_context,
     processing_graphs::{
         bind::{Bindings, ResolveFor, resolve},
@@ -670,14 +671,144 @@ async fn it_creates_datasets_from_bound_graphs(app_ctx: PostgresContext<NoTls>) 
         uploads: vec![result.upload],
     };
 
-    // without bindings, nothing is registered
-    let before = crate::api::handlers::ogc::test_util::number_of_processing_graphs(&app_ctx).await;
+    // without bindings, the graph is bound with its defaults, which is the same graph as the
+    // one with the defaults bound explicitly: here, the graph without parameters
+    let defaults = resolve(
+        &ctx.db(),
+        &graphs.raster,
+        &Bindings::from_query_string("param.shift=0&param.data=NDVI").unwrap(),
+        ResolveFor::Query,
+    )
+    .await
+    .unwrap();
+    let unbound = resolve(
+        &ctx.db(),
+        &graphs.raster,
+        &Bindings::new(),
+        ResolveFor::Query,
+    )
+    .await
+    .unwrap();
+    assert_eq!(unbound.id, defaults.id);
+    assert_eq!(defaults.id, graphs.plain_raster);
+
+    let before = number_of_processing_graphs(&app_ctx).await;
     let res = post(None).await;
-    assert_eq!(res.status(), 200);
-    assert_eq!(
-        crate::api::handlers::ogc::test_util::number_of_processing_graphs(&app_ctx).await,
-        before
+    let body = read_body_string(res).await;
+    let mut uploads = vec![wait_for_dataset(&ctx, &body).await];
+    let res = post(Some(json!({ "shift": 0, "data": "NDVI" }))).await;
+    let body = read_body_string(res).await;
+    uploads.push(wait_for_dataset(&ctx, &body).await);
+    assert_eq!(number_of_processing_graphs(&app_ctx).await, before);
+
+    // a graph without parameters binds to itself
+    let req = test::TestRequest::post()
+        .uri(&format!(
+            "/datasetFromProcessingGraph/{}",
+            graphs.plain_raster
+        ))
+        .append_header((
+            header::AUTHORIZATION,
+            Bearer::new(graphs.session_id.to_string()),
+        ))
+        .set_json(json!({
+            "displayName": "plain",
+            "description": null,
+            "query": {
+                "spatialBounds": {
+                    "upperLeftCoordinate": { "x": 0.0, "y": 52.0 },
+                    "lowerRightCoordinate": { "x": 52.0, "y": 0.0 }
+                },
+                "timeInterval": { "start": 1_396_310_400_000_i64, "end": 1_396_310_401_000_i64 }
+            }
+        }));
+    let res = send_test_request(req, app_ctx.clone()).await;
+    let body = read_body_string(res).await;
+    uploads.push(wait_for_dataset(&ctx, &body).await);
+    assert_eq!(number_of_processing_graphs(&app_ctx).await, before);
+    let _uploads = TestDataUploads { uploads };
+}
+
+/// Waits for the task in the `TaskResponse` `body` to complete and returns the upload of its dataset.
+async fn wait_for_dataset<C: SessionContext>(ctx: &C, body: &str) -> UploadId {
+    let task_id = serde_json::from_str::<TaskResponse>(body)
+        .unwrap_or_else(|_| panic!("{body}"))
+        .task_id;
+    let tasks = Arc::new(ctx.tasks());
+    wait_for_task_to_finish(tasks.clone(), task_id).await;
+    let status = tasks.get_task_status(task_id).await.unwrap();
+    let TaskStatus::Completed { info, .. } = status else {
+        panic!("the task should be completed: {status:?}");
+    };
+    info.as_any_arc()
+        .downcast::<RasterDatasetFromProcessingGraphResult>()
+        .unwrap()
+        .upload
+}
+
+/// A graph with a `required` parameter: metadata use its default, data needs a binding.
+#[ge_context::test]
+async fn it_requires_required_parameters_for_data(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let mut parameters = raster_parameters(
+        "/operator/params/value",
+        "/operator/sources/source/params/data",
+        &graphs.land_cover,
     );
+    parameters[0]["required"] = json!(true);
+    let id = register(
+        &app_ctx,
+        graphs.session_id,
+        json!({ "type": "Raster", "operator": shifted_raster("NDVI"), "parameters": parameters }),
+    )
+    .await;
+    let id = id.as_str().unwrap();
+
+    let metadata = format!("/processingGraphs/{id}/metadata");
+    let (status, _, body) = get(&app_ctx, graphs.session_id, &metadata).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+
+    let get_map = format!(
+        "/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=100&height=100&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&time=2014-04-01T12%3A00%3A00.000%2B00%3A00&exceptions=application/json"
+    );
+    let footprints = format!(
+        "/processingGraphs/{id}/footprints?spatialBounds=-180,-90,180,90&timeInterval=2014-04-01T00:00:00.000Z/2014-05-01T00:00:00.000Z&attributes=0"
+    );
+    for uri in [get_map, footprints] {
+        let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 400, "{uri}: {body}");
+        assert!(body.contains("shift"), "{uri}: {body}");
+        let (status, _, body) =
+            get(&app_ctx, graphs.session_id, &format!("{uri}&param.shift=0")).await;
+        assert_eq!(status, 200, "{uri}: {}", String::from_utf8_lossy(&body));
+    }
+
+    // a dataset is data, also without any bindings
+    let before = number_of_processing_graphs(&app_ctx).await;
+    let req = test::TestRequest::post()
+        .uri(&format!("/datasetFromProcessingGraph/{id}"))
+        .append_header((
+            header::AUTHORIZATION,
+            Bearer::new(graphs.session_id.to_string()),
+        ))
+        .set_json(json!({
+            "displayName": "required",
+            "description": null,
+            "query": {
+                "spatialBounds": {
+                    "upperLeftCoordinate": { "x": 0.0, "y": 52.0 },
+                    "lowerRightCoordinate": { "x": 52.0, "y": 0.0 }
+                },
+                "timeInterval": { "start": 1_396_310_400_000_i64, "end": 1_396_310_401_000_i64 }
+            }
+        }));
+    let res = send_test_request(req, app_ctx.clone()).await;
+    let status = res.status();
+    let body = read_body_string(res).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("shift"), "{body}");
+    assert_eq!(number_of_processing_graphs(&app_ctx).await, before);
 }
 
 /// Every operation that takes a processing graph id or a layer, i.e. that loads a graph to query
