@@ -1,7 +1,7 @@
-use crate::api::model::responses::ErrorResponse;
+use crate::api::model::responses::{ErrorResponse, actix_status, json_response};
 use crate::error;
-use actix_web::http::StatusCode;
 use actix_web::{HttpResponse, ResponseError};
+use axum::http::StatusCode;
 use geoengine_datatypes::util::helpers::ge_report;
 use snafu::prelude::*;
 use std::fmt;
@@ -35,18 +35,31 @@ pub enum CreateDatasetError {
     UnknownVolume,
 }
 
-impl ResponseError for CreateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
+impl CreateDatasetError {
+    /// The HTTP status code of the error response.
+    pub fn status_code(&self) -> StatusCode {
         match self {
             Self::DatabaseAccessError { .. } | Self::CannotAccessConfig { .. } => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
             _ => StatusCode::BAD_REQUEST,
         }
+    }
+}
+
+impl axum::response::IntoResponse for CreateDatasetError {
+    fn into_response(self) -> axum::response::Response {
+        json_response(self.status_code(), &ErrorResponse::from(&self))
+    }
+}
+
+impl ResponseError for CreateDatasetError {
+    fn error_response(&self) -> HttpResponse {
+        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
+    }
+
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 }
 
@@ -63,13 +76,27 @@ pub enum GetDatasetError {
     CannotLoadDataset { source: error::Error },
 }
 
+impl GetDatasetError {
+    /// The HTTP status code of the error response.
+    #[allow(clippy::unused_self)] // every error type of the API has this method
+    pub fn status_code(&self) -> StatusCode {
+        StatusCode::BAD_REQUEST
+    }
+}
+
+impl axum::response::IntoResponse for GetDatasetError {
+    fn into_response(self) -> axum::response::Response {
+        json_response(self.status_code(), &ErrorResponse::from(&self))
+    }
+}
+
 impl ResponseError for GetDatasetError {
     fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
     }
 
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 }
 
@@ -89,13 +116,27 @@ pub enum UpdateDatasetError {
     CannotUpdateDataset { source: error::Error },
 }
 
+impl UpdateDatasetError {
+    /// The HTTP status code of the error response.
+    #[allow(clippy::unused_self)] // every error type of the API has this method
+    pub fn status_code(&self) -> StatusCode {
+        StatusCode::BAD_REQUEST
+    }
+}
+
+impl axum::response::IntoResponse for UpdateDatasetError {
+    fn into_response(self) -> axum::response::Response {
+        json_response(self.status_code(), &ErrorResponse::from(&self))
+    }
+}
+
 impl ResponseError for UpdateDatasetError {
     fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
     }
 
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 }
 
@@ -164,13 +205,27 @@ pub enum AddDatasetTilesError {
     },
 }
 
+impl AddDatasetTilesError {
+    /// The HTTP status code of the error response.
+    #[allow(clippy::unused_self)] // every error type of the API has this method
+    pub fn status_code(&self) -> StatusCode {
+        StatusCode::BAD_REQUEST
+    }
+}
+
+impl axum::response::IntoResponse for AddDatasetTilesError {
+    fn into_response(self) -> axum::response::Response {
+        json_response(self.status_code(), &ErrorResponse::from(&self))
+    }
+}
+
 impl ResponseError for AddDatasetTilesError {
     fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
     }
 
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 }
 

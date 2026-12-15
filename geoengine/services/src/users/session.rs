@@ -1,4 +1,4 @@
-use crate::api::handlers::get_token;
+use crate::api::handlers::{get_token, session_id_from_authorization};
 use crate::contexts::PostgresContext;
 use crate::contexts::{ApplicationContext, Session, SessionId};
 use crate::error;
@@ -6,6 +6,7 @@ use crate::permissions::{Role, RoleId};
 use crate::projects::{ProjectId, STRectangle};
 use crate::users::UserId;
 use crate::util::Identifier;
+use crate::util::server::AppState;
 use actix_http::Payload;
 use actix_web::{FromRequest, HttpRequest, web};
 use bb8_postgres::tokio_postgres::NoTls;
@@ -87,7 +88,11 @@ impl FromRequest for UserSession {
     type Future = LocalBoxFuture<'static, Result<Self, Self::Error>>;
 
     fn from_request(req: &HttpRequest, _payload: &mut Payload) -> Self::Future {
-        let token = match get_token(req) {
+        let authorization = req
+            .headers()
+            .get(actix_web::http::header::AUTHORIZATION)
+            .map(actix_web::http::header::HeaderValue::as_bytes);
+        let token = match session_id_from_authorization(authorization) {
             Ok(token) => token,
             Err(error) => return Box::pin(err(error)),
         };
@@ -97,6 +102,18 @@ impl FromRequest for UserSession {
         );
         let pg_ctx = pg_ctx.get_ref().clone();
         async move { pg_ctx.session_by_id(token).await }.boxed_local()
+    }
+}
+
+impl axum::extract::FromRequestParts<AppState<PostgresContext<NoTls>>> for UserSession {
+    type Rejection = error::Error;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState<PostgresContext<NoTls>>,
+    ) -> Result<Self, error::Error> {
+        let token = get_token(&parts.headers)?;
+        state.app_ctx.session_by_id(token).await
     }
 }
 

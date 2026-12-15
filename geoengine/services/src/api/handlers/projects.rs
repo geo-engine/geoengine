@@ -1,5 +1,5 @@
 use crate::api::model::projects::{Project, UpdateProject};
-use crate::api::model::responses::{ErrorResponse, IdResponse};
+use crate::api::model::responses::{ErrorResponse, IdResponse, actix_status, json_response};
 use crate::contexts::{ApplicationContext, SessionContext};
 use crate::error::Result;
 use crate::projects::error::ProjectDbError;
@@ -74,18 +74,31 @@ impl ProjectHandlerError {
     }
 }
 
-impl ResponseError for ProjectHandlerError {
-    fn status_code(&self) -> actix_http::StatusCode {
+impl ProjectHandlerError {
+    /// The HTTP status code of the error response.
+    pub fn status_code(&self) -> axum::http::StatusCode {
         match self.source() {
             ProjectDbError::Postgres { .. } | ProjectDbError::Bb8 { .. } => {
-                actix_http::StatusCode::INTERNAL_SERVER_ERROR
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR
             }
-            _ => actix_http::StatusCode::BAD_REQUEST,
+            _ => axum::http::StatusCode::BAD_REQUEST,
         }
+    }
+}
+
+impl axum::response::IntoResponse for ProjectHandlerError {
+    fn into_response(self) -> axum::response::Response {
+        json_response(self.status_code(), &ErrorResponse::from(&self))
+    }
+}
+
+impl ResponseError for ProjectHandlerError {
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 
     fn error_response(&self) -> HttpResponse<actix_http::body::BoxBody> {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
     }
 }
 

@@ -3,8 +3,6 @@
 //! They move to their final modules while the migration goes on; the router in
 //! `crate::server::app` serves them. Until the switch, the server itself still runs actix.
 
-pub mod error;
-pub mod extractors;
 pub mod general;
 pub mod tasks;
 pub mod ws;

@@ -1,13 +1,13 @@
 use crate::api::model::datatypes::{
     DatasetId, SpatialReference, SpatialReferenceOption, TimeInstance, TimeInterval,
 };
-use crate::api::model::responses::ErrorResponse;
+use crate::api::model::responses::{ErrorResponse, actix_status, json_response};
 use crate::datasets::external::netcdfcf::NetCdfCf4DProviderError;
 use crate::{
     layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
 };
 use actix_web::HttpResponse;
-use actix_web::http::StatusCode;
+use axum::http::StatusCode;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::RegularTimeDimension;
@@ -609,17 +609,34 @@ pub enum Error {
     },
 }
 
-impl actix_web::error::ResponseError for Error {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from_service_error(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
+impl Error {
+    /// The HTTP status code of the error response.
+    pub fn status_code(&self) -> StatusCode {
         match self {
             Error::Unauthorized { source: _ } => StatusCode::UNAUTHORIZED,
             Error::Duplicate { reason: _ } => StatusCode::CONFLICT,
             _ => StatusCode::BAD_REQUEST,
         }
+    }
+}
+
+impl axum::response::IntoResponse for Error {
+    fn into_response(self) -> axum::response::Response {
+        json_response(
+            self.status_code(),
+            &ErrorResponse::from_service_error(&self),
+        )
+    }
+}
+
+impl actix_web::error::ResponseError for Error {
+    fn error_response(&self) -> HttpResponse {
+        HttpResponse::build(actix_status(self.status_code()))
+            .json(ErrorResponse::from_service_error(self))
+    }
+
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 }
 

@@ -142,6 +142,27 @@ where
     }
 }
 
+/// The actix status code for `status`, while both frameworks are in use.
+pub(crate) fn actix_status(status: axum::http::StatusCode) -> StatusCode {
+    StatusCode::from_u16(status.as_u16()).expect("axum and actix use the same status codes")
+}
+
+/// A JSON response with `status` and `body`.
+pub(crate) fn json_response(
+    status: axum::http::StatusCode,
+    body: &impl Serialize,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    (status, axum::Json(body)).into_response()
+}
+
+impl axum::response::IntoResponse for ErrorResponse {
+    fn into_response(self) -> axum::response::Response {
+        json_response(axum::http::StatusCode::BAD_REQUEST, &self)
+    }
+}
+
 impl actix_web::ResponseError for ErrorResponse {
     fn error_response(&self) -> HttpResponse {
         HttpResponse::build(self.status_code()).json(self)

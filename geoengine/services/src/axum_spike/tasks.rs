@@ -1,10 +1,10 @@
 //! `crate::api::handlers::tasks` on axum. The `utoipa::path` attributes are unchanged.
 
-use super::extractors::{Path, Query, ValidatedQuery};
 use crate::api::handlers::tasks::TaskAbortOptions;
 use crate::contexts::{ApplicationContext, SessionContext};
 use crate::error::Result;
 use crate::tasks::{TaskId, TaskListOptions, TaskManager, TaskStatus, TaskStatusWithId};
+use crate::util::extractors::{Path, Query, ValidatedQuery};
 use crate::util::server::AppState;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;

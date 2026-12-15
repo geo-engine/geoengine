@@ -1,5 +1,4 @@
 use crate::api::model::datatypes::SpatialReference;
-use actix_web::guard::{Guard, GuardContext};
 use actix_web::{FromRequest, HttpRequest, dev::Payload};
 use futures_util::future::{Ready, ready};
 use geoengine_datatypes::primitives::Coordinate2D;
@@ -273,26 +272,6 @@ pub fn ogc_endpoint_url(
         .map_err(Into::into)
 }
 
-// TODO: remove when all OGC handlers are using only one handler
-pub struct OgcRequestGuard<'a> {
-    request: &'a str,
-}
-
-impl<'a> OgcRequestGuard<'a> {
-    pub fn new(request: &'a str) -> Self {
-        Self { request }
-    }
-}
-
-impl Guard for OgcRequestGuard<'_> {
-    fn check(&self, ctx: &GuardContext<'_>) -> bool {
-        ctx.head().uri.query().is_some_and(|q| {
-            q.contains(&format!("request={}", self.request))
-                || q.contains(&format!("REQUEST={}", self.request))
-        })
-    }
-}
-
 /// a special query extractor for actix-web because some OGC clients use varying casing for query parameter keys
 pub struct OgcQueryExtractor<T>(pub T);
 
@@ -316,6 +295,21 @@ impl<T> std::ops::DerefMut for OgcQueryExtractor<T> {
     }
 }
 
+/// Parses `query` with lowercase keys, since OGC clients use varying casing for them.
+fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T> {
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query).context(UnableToParseQueryString)?;
+
+    let normalized: Vec<(String, String)> = pairs
+        .into_iter()
+        .map(|(k, v)| (k.to_lowercase(), v))
+        .collect();
+
+    // re-serialize then deserialize into target type T
+    let new_qs = serde_urlencoded::to_string(&normalized).context(UnableToSerializeQueryString)?;
+    serde_urlencoded::from_str::<T>(&new_qs).context(UnableToParseQueryString)
+}
+
 impl<T> FromRequest for OgcQueryExtractor<T>
 where
     T: DeserializeOwned + 'static,
@@ -324,31 +318,19 @@ where
     type Future = Ready<Result<Self, Self::Error>>;
 
     fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        // get raw query string
-        let qs = req.query_string();
+        ready(parse_ogc_query(req.query_string()).map(OgcQueryExtractor))
+    }
+}
 
-        // parse into key-value pairs
-        let params: Result<Vec<(String, String)>> =
-            serde_urlencoded::from_str(qs).context(UnableToParseQueryString);
+impl<T: DeserializeOwned, S: Sync> axum::extract::FromRequestParts<S> for OgcQueryExtractor<T> {
+    type Rejection = crate::error::Error;
 
-        let res = params
-            .and_then(|pairs| {
-                // normalize keys to lowercase
-                let normalized: Vec<(String, String)> = pairs
-                    .into_iter()
-                    .map(|(k, v)| (k.to_lowercase(), v))
-                    .collect();
-
-                // re-serialize then deserialize into target type T
-                let new_qs = serde_urlencoded::to_string(&normalized)
-                    .context(UnableToSerializeQueryString)?;
-                let value =
-                    serde_urlencoded::from_str::<T>(&new_qs).context(UnableToParseQueryString)?;
-                Ok(value)
-            })
-            .map(OgcQueryExtractor);
-
-        ready(res)
+    #[allow(clippy::unused_async_trait_impl)] // the trait requires an async fn
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self> {
+        parse_ogc_query(parts.uri.query().unwrap_or_default()).map(OgcQueryExtractor)
     }
 }
 

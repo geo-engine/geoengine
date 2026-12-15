@@ -1,7 +1,8 @@
 use crate::api::model::datatypes::{
     DataProviderId, LayerId, SpatialReference, SpatialReferenceAuthority,
 };
-use actix_http::StatusCode;
+use crate::api::model::responses::{actix_status, json_response};
+use axum::http::StatusCode;
 use geoengine_datatypes::error::ErrorSource;
 use ogcapi_types::common::Exception;
 use snafu::Snafu;
@@ -165,21 +166,25 @@ impl From<&OgcApiError> for Exception {
     }
 }
 
+impl axum::response::IntoResponse for OgcApiError {
+    fn into_response(self) -> axum::response::Response {
+        json_response(self.status_code(), &Exception::from(&self))
+    }
+}
+
 impl actix_web::error::ResponseError for OgcApiError {
-    fn status_code(&self) -> StatusCode {
-        self.status_code()
+    fn status_code(&self) -> actix_http::StatusCode {
+        actix_status(self.status_code())
     }
 
     fn error_response(&self) -> actix_web::HttpResponse<actix_web::body::BoxBody> {
         let exception = Exception::from(self);
-        actix_web::HttpResponse::build(self.status_code()).json(&exception)
+        actix_web::HttpResponse::build(actix_status(self.status_code())).json(&exception)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use actix_web::ResponseError;
-
     use super::*;
 
     #[test]
@@ -239,12 +244,12 @@ mod tests {
             tile_matrix_set_id: "TestTMS".to_string(),
         };
 
-        let response = error.error_response();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
         // Verify Exception structure
         let exception = Exception::from(&error);
         let json = serde_json::to_value(&exception).expect("Failed to serialize exception");
+
+        let response = axum::response::IntoResponse::into_response(error);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         assert_eq!(json["status"], 404);
         assert_eq!(json["title"], "Tile matrix set not found");
