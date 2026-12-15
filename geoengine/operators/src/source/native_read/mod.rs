@@ -2531,7 +2531,6 @@ mod tests {
                     target_type: RasterPropertiesEntryType::String,
                     target_key: key,
                 }]),
-                gdal_config_options: None,
                 ..at(path, (1, 1))
             }
         };
@@ -2583,6 +2582,7 @@ mod tests {
         let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
             gdal_config_options: Some(
                 [
+                    ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
                     ("AWS_NO_SIGN_REQUEST", "YES"),
                     ("AWS_REGION", "eu-central-1"),
                 ]
@@ -2598,12 +2598,10 @@ mod tests {
             |r: &NativeRasterReader, p: &GdalDatasetParameters| r.target_or_reason(p).is_ok();
         let web = at("https://Data.Example:8443/a.jp2", (1, 1));
         let other = GdalDatasetParameters {
-            gdal_config_options: None,
             properties_mapping: None,
             ..at("https://evil.example/a.jp2", (1, 1))
         };
         let web = GdalDatasetParameters {
-            gdal_config_options: None,
             properties_mapping: None,
             ..web
         };
@@ -2660,7 +2658,6 @@ mod tests {
         assert!(!reads(&reader(&["local"]), &file), "without local_files");
         // other formats are decoded by Rust code and need no trust
         let tif = GdalDatasetParameters {
-            gdal_config_options: None,
             properties_mapping: None,
             ..at("https://evil.example/a.tif", (1, 1))
         };
@@ -2671,11 +2668,12 @@ mod tests {
     fn it_reads_only_files_with_options_it_understands() {
         let native = native();
         let server_url = "http://127.0.0.1:1";
+        // the dataset states what a remote file needs; a later value of an option goes first
         let params = |path: &str, options: Vec<(&str, &str)>| GdalDatasetParameters {
             file_path: path.into(),
             gdal_config_options: Some(
-                options
-                    .into_iter()
+                std::iter::once(("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"))
+                    .chain(options)
                     .map(|(k, v)| (k.to_string(), v.to_string()))
                     .collect(),
             ),
@@ -2788,11 +2786,14 @@ mod tests {
         );
         let keys = |path: &str, more: &[(&str, &str)]| GdalDatasetParameters {
             gdal_config_options: Some(
-                [("AWS_NO_SIGN_REQUEST", "YES")]
-                    .iter()
-                    .chain(more)
-                    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-                    .collect(),
+                [
+                    ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
+                    ("AWS_NO_SIGN_REQUEST", "YES"),
+                ]
+                .iter()
+                .chain(more)
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
             ),
             ..at(path, (1, 1))
         };
