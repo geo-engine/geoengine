@@ -36,6 +36,8 @@ impl DelegationPolicy {
         Self::resolve(&settings, definition, get_config_element::<Oidc>()?.issuer)
     }
 
+    /// The policy of `definition` under `settings`, which [`validate_configured_settings`] has
+    /// checked at startup, if the provider's catalog and S3 endpoint match a destination.
     fn resolve(
         settings: &DelegationSettings,
         definition: &StacDataProviderDefinition,
@@ -43,18 +45,6 @@ impl DelegationPolicy {
     ) -> Result<Option<Self>> {
         let ted = &settings.ted;
         let ted_credentials_url = ted.credentials_url.as_ref().ok_or_else(invalid_config)?;
-        if !is_trusted_https(&issuer)
-            || !is_trusted_https(ted_credentials_url)
-            || ted.requested_grant_duration_seconds == 0
-            || ted.grant_renewal_margin_seconds >= ted.requested_grant_duration_seconds
-            || settings.stac.destinations.iter().any(|destination| {
-                !is_https_origin(&destination.stac_origin)
-                    || !is_https_origin(&destination.s3_endpoint)
-                    || destination.s3_buckets.is_empty()
-            })
-        {
-            return Err(invalid_config());
-        }
 
         let (Ok(catalog), Some(config)) = (Url::parse(&definition.api_url), &definition.s3_config)
         else {
@@ -105,6 +95,74 @@ impl DelegationPolicy {
             && !key.chars().any(char::is_control)
             && !key.split('/').any(|part| matches!(part, "." | ".."))
     }
+}
+
+/// Checks the `[auth_delegation]` settings and the `[oidc].issuer` they use. The server calls it
+/// once at startup, so that an invalid configuration stops it instead of failing the requests to
+/// STAC providers. Nothing is checked while delegation is disabled.
+pub(crate) fn validate_configured_settings() -> Result<()> {
+    let settings = get_config_element::<DelegationSettings>()?;
+    if !settings.enabled() {
+        return Ok(());
+    }
+    validate_settings(&settings, &get_config_element::<Oidc>()?.issuer)
+}
+
+/// Checks enabled delegation `settings` with the OIDC `issuer`, naming the first invalid setting.
+fn validate_settings(settings: &DelegationSettings, issuer: &Url) -> Result<()> {
+    const TRUSTED_HTTPS: &str =
+        "must be an HTTPS URL with a host and without credentials, query or fragment";
+    const HTTPS_ORIGIN: &str =
+        "must be an HTTPS origin without path, credentials, query or fragment";
+
+    fn invalid(setting: impl Into<String>, reason: &'static str) -> Result<()> {
+        Err(Error::InvalidAuthDelegationSetting {
+            setting: setting.into(),
+            reason,
+        })
+    }
+
+    if !is_trusted_https(issuer) {
+        return invalid("oidc.issuer", TRUSTED_HTTPS);
+    }
+    let ted = &settings.ted;
+    match &ted.credentials_url {
+        None => {
+            return invalid(
+                "auth_delegation.ted.credentials_url",
+                "is required when STAC destinations are configured",
+            );
+        }
+        Some(url) if !is_trusted_https(url) => {
+            return invalid("auth_delegation.ted.credentials_url", TRUSTED_HTTPS);
+        }
+        Some(_) => {}
+    }
+    if ted.requested_grant_duration_seconds == 0 {
+        return invalid(
+            "auth_delegation.ted.requested_grant_duration_seconds",
+            "must be greater than 0",
+        );
+    }
+    if ted.grant_renewal_margin_seconds >= ted.requested_grant_duration_seconds {
+        return invalid(
+            "auth_delegation.ted.grant_renewal_margin_seconds",
+            "must be less than `auth_delegation.ted.requested_grant_duration_seconds`",
+        );
+    }
+    for (index, destination) in settings.stac.destinations.iter().enumerate() {
+        let setting = |name: &str| format!("auth_delegation.stac.destinations[{index}].{name}");
+        if !is_https_origin(&destination.stac_origin) {
+            return invalid(setting("stac_origin"), HTTPS_ORIGIN);
+        }
+        if !is_https_origin(&destination.s3_endpoint) {
+            return invalid(setting("s3_endpoint"), HTTPS_ORIGIN);
+        }
+        if destination.s3_buckets.is_empty() {
+            return invalid(setting("s3_buckets"), "must list at least one bucket");
+        }
+    }
+    Ok(())
 }
 
 // GDAL also supports endpoints configured as a host and optional port.
@@ -461,13 +519,108 @@ mod tests {
         let mut settings = settings();
         settings.ted.requested_grant_duration_seconds = 900;
         settings.ted.grant_renewal_margin_seconds = 60;
+        validate_settings(&settings, &issuer).unwrap();
         let policy = DelegationPolicy::resolve(&settings, &provider(), issuer.clone())
             .unwrap()
             .unwrap();
         assert_eq!(policy.renewal_margin_seconds, 60);
 
         settings.ted.grant_renewal_margin_seconds = 900;
-        assert!(DelegationPolicy::resolve(&settings, &provider(), issuer).is_err());
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.ted.grant_renewal_margin_seconds"
+        );
+    }
+
+    /// The setting that [`validate_settings`] names as invalid.
+    fn invalid_setting(settings: &DelegationSettings, issuer: &Url) -> String {
+        match validate_settings(settings, issuer) {
+            Err(Error::InvalidAuthDelegationSetting { setting, .. }) => setting,
+            other => panic!("the settings should be invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_names_the_invalid_setting() {
+        let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
+        validate_settings(&settings(), &issuer).unwrap();
+
+        assert_eq!(
+            invalid_setting(&settings(), &Url::parse("http://identity.example").unwrap()),
+            "oidc.issuer"
+        );
+
+        let mut settings = self::settings();
+        settings.ted.credentials_url = None;
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.ted.credentials_url"
+        );
+        settings.ted.credentials_url = Some(Url::parse("https://ted.example/?key=1").unwrap());
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.ted.credentials_url"
+        );
+
+        let mut settings = self::settings();
+        settings.ted.requested_grant_duration_seconds = 0;
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.ted.requested_grant_duration_seconds"
+        );
+
+        let mut settings = self::settings();
+        settings.stac.destinations[1].stac_origin =
+            Url::parse("https://other-catalog.example/stac").unwrap();
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.stac.destinations[1].stac_origin"
+        );
+
+        let mut settings = self::settings();
+        settings.stac.destinations[0].s3_endpoint = Url::parse("http://storage.example").unwrap();
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.stac.destinations[0].s3_endpoint"
+        );
+
+        let mut settings = self::settings();
+        settings.stac.destinations[1].s3_buckets.clear();
+        assert_eq!(
+            invalid_setting(&settings, &issuer),
+            "auth_delegation.stac.destinations[1].s3_buckets"
+        );
+    }
+
+    #[test]
+    fn it_reports_the_setting_in_the_error_message() {
+        let mut settings = settings();
+        settings.ted.requested_grant_duration_seconds = 0;
+        let error = validate_settings(
+            &settings,
+            &Url::parse("https://identity.example/realms/eodata").unwrap(),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "Invalid auth delegation setting `auth_delegation.ted.requested_grant_duration_seconds`: it must be greater than 0"
+        );
+    }
+
+    #[test]
+    fn it_validates_nothing_while_delegation_is_disabled() {
+        // the test settings configure no destinations and an `oidc.issuer` without HTTPS
+        assert!(
+            !get_config_element::<DelegationSettings>()
+                .unwrap()
+                .enabled()
+        );
+        assert!(!is_trusted_https(
+            &get_config_element::<Oidc>().unwrap().issuer
+        ));
+
+        validate_configured_settings().unwrap();
     }
 
     #[test]

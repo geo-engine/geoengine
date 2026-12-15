@@ -280,6 +280,11 @@ pub enum Error {
     StacDelegationUnavailable,
     #[snafu(display("Invalid auth delegation settings or matching STAC provider definition"))]
     InvalidStacDelegationConfig,
+    #[snafu(display("Invalid auth delegation setting `{setting}`: it {reason}"))]
+    InvalidAuthDelegationSetting {
+        setting: String,
+        reason: &'static str,
+    },
     StacInvalidGeoTransform,
     StacInvalidBbox,
     #[snafu(display("Irregular time dimensions are not supported by the STAC provider"))]

@@ -1,0 +1,10 @@
+# Enables auth delegation with a renewal margin that is not less than the grant lifetime.
+[[auth_delegation.stac.destinations]]
+stac_origin = "https://catalog.example"
+s3_endpoint = "https://storage.example"
+s3_buckets = ["eodata"]
+
+[auth_delegation.ted]
+credentials_url = "https://ted.example/api/v1/credentials"
+requested_grant_duration_seconds = 300
+grant_renewal_margin_seconds = 300

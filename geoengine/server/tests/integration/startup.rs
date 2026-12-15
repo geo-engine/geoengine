@@ -136,3 +136,28 @@ async fn it_starts_without_warnings_and_accepts_connections() {
         std::panic::resume_unwind(error);
     }
 }
+
+#[test]
+fn it_refuses_to_start_with_invalid_auth_delegation_settings() {
+    let output = Command::new(cargo_bin!("geoengine-server"))
+        .current_dir(test_data!(".."))
+        .env(
+            SETTINGS_FILE_ENV_VAR,
+            test_data!("settings/invalid_auth_delegation.toml"),
+        )
+        .env("GEOENGINE__LOGGING__LOG_SPEC", "info")
+        // if the server got past the check, it would neither reach a database nor take a used port
+        .env("GEOENGINE__POSTGRES__PORT", "1")
+        .env("GEOENGINE__WEB__BIND_ADDRESS", "127.0.0.1:0")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        stderr.contains(
+            "Server stopped with error: Invalid auth delegation setting \
+             `auth_delegation.ted.grant_renewal_margin_seconds`"
+        ),
+        "the server should stop and name the invalid setting: {stderr}"
+    );
+}
