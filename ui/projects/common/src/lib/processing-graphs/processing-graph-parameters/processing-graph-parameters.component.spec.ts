@@ -10,7 +10,7 @@ import {
     ProcessingGraphParametersComponent,
     parameterControlKind,
     parameterStep,
-    roundToStep,
+    sliderPosition,
 } from './processing-graph-parameters.component';
 
 const SLIDER: ProcessingGraphParameter = {
@@ -50,12 +50,33 @@ describe('parameter controls', () => {
         expect(parameterStep(TEXT)).toBeUndefined();
     });
 
-    it('rounds to the decimals of a step', () => {
-        expect(roundToStep(1.0500000000000003, 0.01)).toBe(1.05);
-        expect(roundToStep(0.30000000000000004, 0.1)).toBe(0.3);
-        expect(roundToStep(12.6, 1)).toBe(13);
-        expect(roundToStep(1250, 100)).toBe(1250);
-        expect(roundToStep(1.23456, undefined)).toBe(1.23456);
+    it('makes the minimum and the maximum of a number slider positions of its steps', () => {
+        expect(parameterStep({...SLIDER, type: 'number', minimum: 0.35, maximum: 10})).toBe(0.01);
+        expect(parameterStep({...SLIDER, type: 'number', minimum: 0.25, maximum: 100})).toBe(0.01);
+        // no power of ten fits, so it stays at about a hundredth of the range
+        expect(parameterStep({...SLIDER, type: 'number', minimum: 1 / 3, maximum: 100})).toBe(0.1);
+    });
+
+    it('snaps a value to the closest position of a slider, from its minimum', () => {
+        const fromPoint35 = {...SLIDER, type: 'number', minimum: 0.35, maximum: 100} as const;
+        expect(sliderPosition(0.35, fromPoint35)).toBe(0.35);
+        expect(sliderPosition(0.3, fromPoint35)).toBe(0.35);
+        expect(sliderPosition(1.0500000000000003, fromPoint35)).toBe(1.05);
+        expect(sliderPosition(100, fromPoint35)).toBe(100);
+        expect(sliderPosition(120, fromPoint35)).toBe(100);
+
+        // a minimum that is no multiple of the step: the positions are 1/3 + k/10, and the maximum
+        const fromThird = {...SLIDER, type: 'number', minimum: 1 / 3, maximum: 100} as const;
+        expect(sliderPosition(1 / 3, fromThird)).toBeCloseTo(1 / 3, 12);
+        expect(sliderPosition(2.4, fromThird)).toBeCloseTo(2.4 + 1 / 30, 12);
+        expect(sliderPosition(99.99, fromThird)).toBe(100);
+        expect(sliderPosition(100, fromThird)).toBe(100);
+
+        expect(sliderPosition(0.30000000000000004, {...SLIDER, type: 'number', maximum: 1})).toBe(0.3);
+        expect(sliderPosition(12.6, SLIDER)).toBe(13);
+        expect(sliderPosition(0.2, {...SLIDER, minimum: 0.5, maximum: 9.5})).toBe(1);
+        expect(sliderPosition(9.4, {...SLIDER, minimum: 0.5, maximum: 9.5})).toBe(9);
+        expect(sliderPosition(5, NUMBER)).toBe(5);
     });
 });
 
@@ -137,6 +158,18 @@ describe('ProcessingGraphParametersComponent', () => {
 
         expect(emitted).toEqual([{cloud: 0.3}]);
         expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('0.3');
+    });
+
+    it('emits the minimum of a slider whose minimum is no multiple of a power of ten above its step', () => {
+        fixture.componentRef.setInput('parameters', [{...SLIDER, type: 'number', minimum: 0.35}]);
+        fixture.componentRef.setInput('defaults', {cloud: 50});
+        fixture.detectChanges();
+        const thumb = fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb);
+        thumb.valueChange.emit(0.35);
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{cloud: 0.35}]);
+        expect(parameterElement('cloud').querySelector('.error')).toBeNull();
     });
 
     it('emits typed numbers, selections, toggles and texts', () => {

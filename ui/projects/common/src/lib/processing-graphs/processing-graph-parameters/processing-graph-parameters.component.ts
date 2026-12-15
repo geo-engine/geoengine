@@ -50,24 +50,64 @@ export function parameterControlKind(parameter: ProcessingGraphParameter): Param
     }
 }
 
+/** How many more powers of ten `parameterStep` tries to put both ends of a range on the positions of a slider */
+const MAX_STEP_REFINEMENTS = 4;
+
 /**
  * The step of a number control: 1 for integers, and for numbers a power of ten that divides the range into about a
- * hundred steps, e.g. 0.01 for a range from 0 to 1.
+ * hundred steps, e.g. 0.01 for a range from 0 to 1. The step gets finer until the minimum and the maximum are multiples
+ * of it, so both are positions of a slider, e.g. 0.01 instead of 0.1 for a range from 0.35 to 10.
  */
 export function parameterStep(parameter: ProcessingGraphParameter): number | undefined {
     if (parameter.type === 'integer') return 1;
     if (parameter.type !== 'number') return undefined;
-    if (!isFiniteNumber(parameter.minimum) || !isFiniteNumber(parameter.maximum) || parameter.maximum <= parameter.minimum) {
+    const {minimum, maximum} = parameter;
+    if (!isFiniteNumber(minimum) || !isFiniteNumber(maximum) || maximum <= minimum) {
         return undefined;
     }
-    return Math.pow(10, Math.floor(Math.log10((parameter.maximum - parameter.minimum) / 100)));
+    const exponent = Math.floor(Math.log10((maximum - minimum) / 100));
+    for (let refinement = 0; refinement <= MAX_STEP_REFINEMENTS; refinement++) {
+        const step = Math.pow(10, exponent - refinement);
+        if (isMultipleOf(minimum, step) && isMultipleOf(maximum, step)) return step;
+    }
+    return Math.pow(10, exponent);
 }
 
-/** A number rounded to the decimals of a step, e.g. 1.05 instead of 1.0500000000000003 of a slider in steps of 0.01 */
-export function roundToStep(value: number, step: number | undefined): number {
-    if (!step || !Number.isFinite(step) || step <= 0) return value;
-    const decimals = Math.max(0, -Math.floor(Math.log10(step)));
-    return Number(value.toFixed(Math.min(decimals, 100)));
+/**
+ * The position of a slider that is closest to a value: the positions are the minimum plus a multiple of the step, and
+ * the maximum, rounded to the decimals of the minimum and the step, e.g. 0.35 and not 0.3 for a slider from 0.35 in steps
+ * of 0.1, and 1.05 instead of 1.0500000000000003. An integer slider has the integers of its range as positions.
+ */
+export function sliderPosition(value: number, parameter: ProcessingGraphParameter): number {
+    const step = parameterStep(parameter);
+    let minimum = parameter.minimum;
+    let maximum = parameter.maximum;
+    if (!step || !isFiniteNumber(minimum) || !isFiniteNumber(maximum) || !Number.isFinite(value)) return value;
+    if (parameter.type === 'integer') {
+        minimum = Math.ceil(minimum);
+        maximum = Math.floor(maximum);
+    }
+    if (value >= maximum) return maximum;
+    if (value <= minimum) return minimum;
+
+    const decimals = Math.min(Math.max(decimalsOf(minimum), decimalsOf(step)), 100);
+    const position = Number((minimum + Math.round((value - minimum) / step) * step).toFixed(decimals));
+    // the maximum is a position even if it is no multiple of the step from the minimum
+    if (position > maximum || maximum - value < Math.abs(value - position)) return maximum;
+    return Math.max(position, minimum);
+}
+
+/** Whether a number is a multiple of a step, apart from the error of floating point numbers */
+function isMultipleOf(value: number, step: number): boolean {
+    const quotient = value / step;
+    return Math.abs(quotient - Math.round(quotient)) < 1e-9;
+}
+
+/** The decimals a number needs, e.g. 2 for 0.35 and 0 for 1250 */
+function decimalsOf(value: number): number {
+    let decimals = 0;
+    while (decimals < 20 && !isMultipleOf(value, Math.pow(10, -decimals))) decimals++;
+    return decimals;
 }
 
 function isFiniteNumber(value: number | null | undefined): value is number {
@@ -148,8 +188,15 @@ export class ProcessingGraphParametersComponent {
                 defaultValue,
                 isDefault: value === defaultValue && !invalid[parameter.name],
                 error: invalid[parameter.name]?.error,
-                min: parameter.minimum ?? undefined,
-                max: parameter.maximum ?? undefined,
+                // the integers of the range, also of one whose ends are no integers
+                min:
+                    isFiniteNumber(parameter.minimum) && parameter.type === 'integer'
+                        ? Math.ceil(parameter.minimum)
+                        : (parameter.minimum ?? undefined),
+                max:
+                    isFiniteNumber(parameter.maximum) && parameter.type === 'integer'
+                        ? Math.floor(parameter.maximum)
+                        : (parameter.maximum ?? undefined),
                 step: parameterStep(parameter),
                 options: (parameter._enum ?? []).map((option) => ({value: option, label: bindingValueToString(option)})),
             };
@@ -165,9 +212,9 @@ export class ProcessingGraphParametersComponent {
         inject(DestroyRef).onDestroy(() => clearTimeout(this.pendingEmit));
     }
 
-    /** Sets a value of a slider, rounded to its step */
+    /** Sets a value of a slider, at its closest position */
     protected setSliderValue(parameter: ProcessingGraphParameter, value: number): void {
-        this.setValue(parameter, roundToStep(value, parameterStep(parameter)));
+        this.setValue(parameter, sliderPosition(value, parameter));
     }
 
     /** Sets a value of a slider, select or toggle */
