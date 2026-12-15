@@ -1,7 +1,6 @@
 use crate::api::model::datatypes::{
     DataProviderId, LayerId, SpatialReference, SpatialReferenceAuthority,
 };
-use crate::processing_graphs::bind::ParameterError;
 use actix_http::StatusCode;
 use geoengine_datatypes::error::ErrorSource;
 use ogcapi_types::common::Exception;
@@ -120,13 +119,8 @@ impl OgcApiError {
             | Self::DuplicateField { .. }
             | Self::ConflictingFieldSelection
             | Self::EmptyFieldSelection => StatusCode::BAD_REQUEST,
-            Self::Parameter { source } => match source {
-                // the declarations of a stored or provider graph are a fault of the catalogue
-                ParameterError::InvalidParameterDeclaration { .. } => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
-                _ => StatusCode::BAD_REQUEST,
-            },
+            // the declarations of a stored or provider graph are a fault of the catalogue
+            Self::Parameter { source } => source.status_code(),
             Self::Internal { .. }
             | Self::InitializingProcessingGraph { .. }
             | Self::TileMatrixSetDefinitionNotAvailable { .. }
@@ -195,6 +189,7 @@ mod tests {
     use actix_web::ResponseError;
 
     use super::*;
+    use crate::processing_graphs::bind::ParameterError;
 
     #[test]
     fn it_returns_correct_status_codes_for_ogc_api_errors() {

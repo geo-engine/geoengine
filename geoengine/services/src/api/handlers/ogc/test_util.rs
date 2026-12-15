@@ -359,6 +359,26 @@ pub async fn session_and_ndvi_multi_band_layer_id(
 pub async fn session_and_parametrized_ndvi_layer_id(
     app_ctx: &PostgresContext<NoTls>,
 ) -> (SessionId, DataProviderId, LayerId) {
+    session_and_shifted_ndvi_layer_id(app_ctx, "/operator/params/value", true).await
+}
+
+/// Returns a session id, data connector id and layer id for a layer like the one of
+/// [`session_and_parametrized_ndvi_layer_id`], whose declaration of `shift` is invalid, because its
+/// target does not exist.
+///
+/// The layer database stores it as it is, because only the handlers validate declarations.
+/// It stands for a broken layer of a provider or a layer definition file.
+pub async fn session_and_layer_with_invalid_declaration(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    session_and_shifted_ndvi_layer_id(app_ctx, "/operator/params/nope", false).await
+}
+
+async fn session_and_shifted_ndvi_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+    target: &str,
+    valid: bool,
+) -> (SessionId, DataProviderId, LayerId) {
     use crate::layers::layer::AddLayer;
     use crate::processing_graphs::processing_graph::ProcessingGraph;
     use crate::util::tests::add_ndvi_to_datasets2;
@@ -398,15 +418,17 @@ pub async fn session_and_parametrized_ndvi_layer_id(
                 "type": "integer",
                 "title": "Shift",
                 "description": "Months to shift the data in time",
-                "targets": ["/operator/params/value"],
+                "targets": [target],
                 "minimum": -3,
                 "maximum": 3
             }))
             .expect("the declaration should be valid"),
         ],
     };
-    crate::processing_graphs::bind::validate_parameters(&processing_graph)
-        .expect("the declaration should be valid");
+    assert_eq!(
+        crate::processing_graphs::bind::validate_parameters(&processing_graph).is_ok(),
+        valid
+    );
 
     let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
     let layer_id = db

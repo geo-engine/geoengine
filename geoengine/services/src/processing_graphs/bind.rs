@@ -51,6 +51,29 @@ pub enum ParameterError {
     InvalidBoundProcessingGraph { reason: String },
 }
 
+impl ParameterError {
+    /// The HTTP status of the error when a request binds values to a stored graph or the graph
+    /// of a layer, i.e. at query time.
+    ///
+    /// The declarations of such a graph were validated when it was registered, or they come from
+    /// a layer provider or a layer definition file. An invalid declaration is therefore a fault of
+    /// the catalogue (500). Every other error is a fault of the bindings of the request (400).
+    ///
+    /// When a client registers a graph, an invalid declaration is its own fault (400), see
+    /// [`crate::error::Error::ProcessingGraphParameterDeclaration`].
+    pub fn status_code(&self) -> actix_http::StatusCode {
+        match self {
+            Self::InvalidParameterDeclaration { .. } => {
+                actix_http::StatusCode::INTERNAL_SERVER_ERROR
+            }
+            Self::UnknownParameter { .. }
+            | Self::InvalidParameterValue { .. }
+            | Self::MissingRequiredParameter { .. }
+            | Self::InvalidBoundProcessingGraph { .. } => actix_http::StatusCode::BAD_REQUEST,
+        }
+    }
+}
+
 /// Values bound to processing graph parameters, by parameter name.
 ///
 /// The order is deterministic (sorted by name).

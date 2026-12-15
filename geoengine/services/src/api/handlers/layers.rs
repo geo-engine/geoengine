@@ -3074,4 +3074,51 @@ mod tests {
             uploads: vec![result.upload],
         };
     }
+
+    #[ge_context::test]
+    async fn it_reports_invalid_declarations_of_layers_as_server_errors(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::api::handlers::ogc::test_util::session_and_layer_with_invalid_declaration;
+
+        let (session_id, provider_id, layer_id) =
+            session_and_layer_with_invalid_declaration(&app_ctx).await;
+
+        // the declarations of a stored layer are a fault of the catalogue, with and without bindings
+        for bindings in ["", "&param.shift=1"] {
+            let plot = TestRequest::get()
+                .uri(&format!(
+                    "/plot/{provider_id}/{layer_id}?bbox=-180,-90,180,90&time=2014-04-01T00:00:00.0Z{bindings}"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            let res = send_test_request(plot, app_ctx.clone()).await;
+            assert_eq!(res.status(), 500, "{bindings}");
+            let error: serde_json::Value = read_body_json(res).await;
+            assert_eq!(error["error"], "InvalidParameterDeclaration", "{error}");
+
+            let tile = TestRequest::get()
+                .uri(&format!(
+                    "/ogc/{provider_id}/{layer_id}/collections/{layer_id}/map/tiles/Custom/0/0/0?datetime=2014-04-01T00:00:00Z{bindings}"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            let res = send_test_request(tile, app_ctx.clone()).await;
+            assert_eq!(res.status(), 500, "{bindings}");
+        }
+
+        for body in [
+            None,
+            Some(serde_json::json!({ "bindings": { "shift": 1 } })),
+        ] {
+            let mut req = TestRequest::post()
+                .uri(&format!("/layers/{provider_id}/{layer_id}/dataset"))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            if let Some(body) = &body {
+                req = req.set_json(body);
+            }
+            let res = send_test_request(req, app_ctx.clone()).await;
+            assert_eq!(res.status(), 500, "{body:?}");
+            let error: serde_json::Value = read_body_json(res).await;
+            assert_eq!(error["error"], "InvalidParameterDeclaration", "{error}");
+        }
+    }
 }
