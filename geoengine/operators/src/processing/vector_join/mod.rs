@@ -49,6 +49,10 @@ impl OperatorData for VectorJoinSources {
         self.left.data_names_collect(data_names);
         self.right.data_names_collect(data_names);
     }
+
+    fn operator_inputs(&self) -> Vec<crate::engine::OperatorInput> {
+        crate::engine::OperatorInput::numbered([self.left.type_name(), self.right.type_name()], 0)
+    }
 }
 
 pub struct InitializedVectorJoinSources {

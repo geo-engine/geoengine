@@ -57,6 +57,13 @@ impl OperatorData for PointInPolygonFilterSource {
         self.points.data_names_collect(data_names);
         self.polygons.data_names_collect(data_names);
     }
+
+    fn operator_inputs(&self) -> Vec<crate::engine::OperatorInput> {
+        crate::engine::OperatorInput::numbered(
+            [self.points.type_name(), self.polygons.type_name()],
+            0,
+        )
+    }
 }
 
 struct InitializedPointInPolygonFilterSource {

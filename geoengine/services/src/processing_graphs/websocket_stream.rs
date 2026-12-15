@@ -240,9 +240,10 @@ fn close_reason_of_error(error: &crate::error::Error, request_id: Uuid) -> Close
 /// Renders `message` in at most [`MAX_CLOSE_REASON_BYTES`] bytes.
 ///
 /// If it is too long, its text (detail and causes) is cut and the request id at its start and the
-/// operator path at its end are kept.
-/// Only if they alone leave no room for the text, the text is left out and the operator path is
-/// cut.
+/// failed operator at its end are kept.
+/// Only if they alone leave no room for the text, the text is left out and the ancestors of the
+/// operator are left out from the left, e.g. `… → Expression → GdalSource`, so that the name of
+/// the failed operator is kept.
 fn cut_close_reason(message: &PublicMessage) -> String {
     let reason = message.to_string();
     if reason.len() <= MAX_CLOSE_REASON_BYTES {
@@ -251,15 +252,28 @@ fn cut_close_reason(message: &PublicMessage) -> String {
 
     let prefix = message.prefix();
     let suffix = message.suffix();
-    match MAX_CLOSE_REASON_BYTES.checked_sub(prefix.len() + suffix.len()) {
-        Some(text_bytes) if text_bytes > CUT_CLOSE_REASON_MARKER.len() => {
-            format!("{prefix}{}{suffix}", cut_at_end(&message.text, text_bytes))
-        }
-        _ => cut_at_end(
-            &format!("{prefix}{CUT_CLOSE_REASON_MARKER}{suffix}"),
-            MAX_CLOSE_REASON_BYTES,
-        ),
+    if let Some(text_bytes) = MAX_CLOSE_REASON_BYTES.checked_sub(prefix.len() + suffix.len())
+        && text_bytes > CUT_CLOSE_REASON_MARKER.len()
+    {
+        return format!("{prefix}{}{suffix}", cut_at_end(&message.text, text_bytes));
     }
+
+    let without_text = format!("{prefix}{CUT_CLOSE_REASON_MARKER}");
+    if let Some(operator) = &message.failed_operator {
+        let fitting = (0..=operator.ancestors.len())
+            .map(|skipped_ancestors| {
+                format!(
+                    "{without_text}{}",
+                    operator.message_suffix(skipped_ancestors)
+                )
+            })
+            .find(|reason| reason.len() <= MAX_CLOSE_REASON_BYTES);
+        if let Some(reason) = fitting {
+            return reason;
+        }
+    }
+
+    cut_at_end(&format!("{without_text}{suffix}"), MAX_CLOSE_REASON_BYTES)
 }
 
 /// Cuts `text` at a character boundary to at most `max_bytes` bytes, marking the cut with
@@ -299,7 +313,28 @@ pub async fn handle_websocket_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geoengine_operators::engine::{OperatorContext, OperatorPhase};
+    use crate::util::problem::ProblemOperator;
+    use geoengine_operators::engine::{
+        BreadcrumbLevel, OperatorContext, OperatorInput, OperatorPhase,
+    };
+
+    /// The path of `GdalSource` at `[0]` below `Expression`, as `initialize` builds it.
+    fn gdal_source_below_expression() -> ProcessingGraphOperatorPath {
+        ProcessingGraphOperatorPath::initialize_root()
+            .with_operator("Expression", vec![OperatorInput::new("GdalSource", 0)])
+            .clone_and_append(0)
+            .with_operator("GdalSource", vec![])
+    }
+
+    /// The path of `GdalSource` at `[0, …, 0]` below `depth` levels of `Expression`.
+    fn gdal_source_below_expressions(depth: usize) -> ProcessingGraphOperatorPath {
+        (0..depth)
+            .fold(ProcessingGraphOperatorPath::initialize_root(), |path, _| {
+                path.with_operator("Expression", vec![OperatorInput::new("Expression", 0)])
+                    .clone_and_append(0)
+            })
+            .with_operator("GdalSource", vec![])
+    }
 
     #[test]
     fn it_closes_with_the_public_message_of_the_error_and_its_operator() {
@@ -310,7 +345,7 @@ mod tests {
             }
             .in_operator(|| OperatorContext {
                 operator: "GdalSource",
-                path: ProcessingGraphOperatorPath::from([0].as_slice()),
+                path: gdal_source_below_expression(),
                 phase: OperatorPhase::Query,
             }),
         };
@@ -320,7 +355,7 @@ mod tests {
         assert_eq!(reason.code, CloseCode::Error);
         assert_eq!(
             reason.description.as_deref(),
-            Some("Invalid band count. Expected 1, found 2 (operator `[0]`)")
+            Some("Invalid band count. Expected 1, found 2 (operator Expression → GdalSource)")
         );
     }
 
@@ -330,7 +365,7 @@ mod tests {
             source: geoengine_operators::error::Error::NotYetImplemented.in_operator(|| {
                 OperatorContext {
                     operator: "GdalSource",
-                    path: ProcessingGraphOperatorPath::from([0].as_slice()),
+                    path: gdal_source_below_expression(),
                     phase: OperatorPhase::Query,
                 }
             }),
@@ -343,8 +378,8 @@ mod tests {
         assert_eq!(
             description,
             format!(
-                "Request id {request_id}: Internal error. Please report this id. \
-                 (operator `[0]`)"
+                "Request id {request_id}: Internal error. Report this id. \
+                 (operator Expression → GdalSource)"
             )
         );
         assert!(
@@ -360,7 +395,7 @@ mod tests {
             source: geoengine_operators::error::Error::NotYetImplemented.in_operator(|| {
                 OperatorContext {
                     operator: "GdalSource",
-                    path: ProcessingGraphOperatorPath::from([0, 1, 2, 3, 4, 5, 6, 7].as_slice()),
+                    path: gdal_source_below_expressions(8),
                     phase: OperatorPhase::Query,
                 }
             }),
@@ -381,18 +416,37 @@ mod tests {
             "{description}"
         );
         assert!(
-            description.ends_with(&format!(
-                "{CUT_CLOSE_REASON_MARKER} (operator `[0, 1, 2, 3, 4, 5, 6, 7]`)"
-            )),
+            description.ends_with(" → Expression → GdalSource)"),
             "{description}"
+        );
+        assert!(
+            description.contains(&format!(": {CUT_CLOSE_REASON_MARKER} (operator ")),
+            "the text is cut first: {description}"
         );
     }
 
-    fn message(request_id: Option<Uuid>, text: &str, operator_path: Option<&str>) -> PublicMessage {
+    fn level(name: &'static str, input_number: Option<usize>) -> BreadcrumbLevel {
+        BreadcrumbLevel { name, input_number }
+    }
+
+    /// `GdalSource` (input 2) below `ancestors`.
+    fn operator(ancestors: Vec<BreadcrumbLevel>) -> ProblemOperator {
+        ProblemOperator {
+            level: level("GdalSource", Some(2)),
+            path: vec![0; ancestors.len()],
+            ancestors,
+        }
+    }
+
+    fn message(
+        request_id: Option<Uuid>,
+        text: &str,
+        failed_operator: Option<ProblemOperator>,
+    ) -> PublicMessage {
         PublicMessage {
             request_id,
             text: text.to_string(),
-            operator_path: operator_path.map(ToString::to_string),
+            failed_operator,
         }
     }
 
@@ -416,13 +470,13 @@ mod tests {
     fn it_cuts_the_text_of_a_long_close_reason_but_keeps_the_request_id_and_the_operator() {
         let request_id = Uuid::new_v4();
         let prefix = format!("Request id {request_id}: ");
-        let suffix = " (operator `[0, 1]`)";
+        let suffix = " (operator RasterStacker → GdalSource (input 2))";
 
         for request_id in [None, Some(request_id)] {
             let cut = cut_close_reason(&message(
                 request_id,
                 &"ä".repeat(MAX_CLOSE_REASON_BYTES),
-                Some("[0, 1]"),
+                Some(operator(vec![level("RasterStacker", None)])),
             ));
 
             assert!(cut.len() <= MAX_CLOSE_REASON_BYTES, "{} bytes", cut.len());
@@ -435,20 +489,50 @@ mod tests {
     }
 
     #[test]
-    fn it_cuts_the_operator_path_only_if_it_leaves_no_room_for_the_text() {
+    fn it_leaves_out_ancestors_from_the_left_but_keeps_the_name_if_there_is_no_room_for_the_text() {
         let request_id = Uuid::new_v4();
-        let operator_path = format!("[{}]", vec!["1"; MAX_CLOSE_REASON_BYTES].join(", "));
+        let ancestors = vec![
+            level("RasterTypeConversion", None),
+            level("RasterVectorJoin", None),
+            level("Expression", Some(3)),
+            level("RasterStacker", None),
+        ];
 
         let cut = cut_close_reason(&message(
             Some(request_id),
-            "Internal error. Please report this id.",
-            Some(&operator_path),
+            "Internal error. Report this id.",
+            Some(operator(ancestors)),
+        ));
+
+        assert!(cut.len() <= MAX_CLOSE_REASON_BYTES, "{} bytes", cut.len());
+        assert_eq!(
+            cut,
+            format!(
+                "Request id {request_id}: {CUT_CLOSE_REASON_MARKER} \
+                 (operator … → RasterStacker → GdalSource (input 2))"
+            )
+        );
+    }
+
+    #[test]
+    fn it_cuts_the_name_only_if_it_alone_does_not_fit() {
+        let request_id = Uuid::new_v4();
+        let failed_operator = ProblemOperator {
+            level: level("N".repeat(MAX_CLOSE_REASON_BYTES).leak(), None),
+            path: vec![0],
+            ancestors: vec![level("Expression", None)],
+        };
+
+        let cut = cut_close_reason(&message(
+            Some(request_id),
+            "Internal error. Report this id.",
+            Some(failed_operator),
         ));
 
         assert!(cut.len() <= MAX_CLOSE_REASON_BYTES, "{} bytes", cut.len());
         assert!(
             cut.starts_with(&format!(
-                "Request id {request_id}: {CUT_CLOSE_REASON_MARKER} (operator `[1, 1"
+                "Request id {request_id}: {CUT_CLOSE_REASON_MARKER} (operator Expression → NNN"
             )),
             "{cut}"
         );

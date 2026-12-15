@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, TypeGuard
 
 import geoengine_api_client
@@ -14,6 +15,55 @@ from requests import HTTPError, Response
 
 PROBLEM_TYPE_BASE_URI = "https://geoengine.io/errors/"
 """The base URI of the problem types of Geo Engine, followed by the name of the problem in kebab case."""
+
+BREADCRUMB_SEPARATOR = " → "
+"""The separator of the operators from the root operator of a processing graph down to a failed operator."""
+
+
+@dataclass(frozen=True)
+class OperatorLevel:
+    """
+    An operator on the way from the root operator of a processing graph to the operator that failed.
+
+    Attributes
+    ----------
+    name : str
+        The name of the operator, its `type` in the processing graph, e.g. `GdalSource`.
+    input : int | None
+        The 1-based number of the input of its parent at which the operator is.
+        Only set if another input of the parent has an operator of the same name.
+    """
+
+    name: str
+    input: int | None = None
+
+    @classmethod
+    def from_json(cls, level: Any) -> OperatorLevel | None:
+        """
+        Read a level of the `operator` of a problem, or `None` if it has no name.
+
+        Parameters
+        ----------
+        level : Any
+            The JSON object of the level.
+
+        Returns
+        -------
+        OperatorLevel | None
+            The level.
+        """
+        if not isinstance(level, Mapping):
+            return None
+        name = _str_or_none(level.get("name"))
+        if name is None:
+            return None
+        input_number = level.get("input")
+        return cls(name=name, input=input_number if isinstance(input_number, int) else None)
+
+    def __str__(self) -> str:
+        if self.input is None:
+            return self.name
+        return f"{self.name} (input {self.input})"
 
 
 class GeoEngineException(Exception):
@@ -41,8 +91,16 @@ class GeoEngineException(Exception):
         Whether retrying the same request may succeed.
     request_id : str | None
         The id of the request. Report it to the administrator to find the request in the server log.
-    operator_path : str | None
-        The path of the operator in the processing graph that failed, if known.
+    operator_name : str | None
+        The name of the operator in the processing graph that failed, e.g. `GdalSource`, if the error occurred in one.
+    operator_input : int | None
+        The 1-based number of the input of its parent at which the failed operator is.
+        Only set if another input of the parent has an operator of the same name.
+    operator_path : list[int] | None
+        The position of the failed operator: the indices of the sources on the way from the root operator,
+        `[]` for the root operator.
+    operator_ancestors : list[OperatorLevel]
+        The operators from the root operator down to the parent of the failed operator.
     """
 
     # pylint: disable=too-many-instance-attributes
@@ -54,7 +112,10 @@ class GeoEngineException(Exception):
     causes: list[str]
     retryable: bool
     request_id: str | None
-    operator_path: str | None
+    operator_name: str | None
+    operator_input: int | None
+    operator_path: list[int] | None
+    operator_ancestors: list[OperatorLevel]
 
     def __init__(self, response: geoengine_api_client.ApiException | Mapping[str, Any]) -> None:
         super().__init__()
@@ -79,7 +140,20 @@ class GeoEngineException(Exception):
         self.causes = [str(cause) for cause in problem.get("causes") or []]
         self.retryable = problem.get("retryable") is True
         self.request_id = _str_or_none(problem.get("requestId")) or header_request_id
-        self.operator_path = _str_or_none(problem.get("operatorPath"))
+
+        operator = problem.get("operator")
+        level = OperatorLevel.from_json(operator)
+        if level is not None and isinstance(operator, Mapping):
+            self.operator_name = level.name
+            self.operator_input = level.input
+            self.operator_path = [index for index in operator.get("path") or [] if isinstance(index, int)]
+            ancestors = (OperatorLevel.from_json(ancestor) for ancestor in operator.get("ancestors") or [])
+            self.operator_ancestors = [ancestor for ancestor in ancestors if ancestor is not None]
+        else:
+            self.operator_name = None
+            self.operator_input = None
+            self.operator_path = None
+            self.operator_ancestors = []
 
     @classmethod
     def from_http_response(
@@ -125,11 +199,22 @@ class GeoEngineException(Exception):
             return None
         return self.type.removeprefix(PROBLEM_TYPE_BASE_URI) or None
 
+    @property
+    def operator_breadcrumb(self) -> str | None:
+        """
+        The operators from the root operator down to the failed operator, e.g.
+        `RasterTypeConversion → Expression → GdalSource`, or `None` if the error occurred in no operator.
+        """
+        if self.operator_name is None:
+            return None
+        levels = [*self.operator_ancestors, OperatorLevel(self.operator_name, self.operator_input)]
+        return BREADCRUMB_SEPARATOR.join(str(level) for level in levels)
+
     def __str__(self) -> str:
         lines = [f"{self.title}: {self.detail}"]
         lines.extend(f"Caused by: {cause}" for cause in self.causes)
-        if self.operator_path is not None:
-            lines.append(f"Operator: {self.operator_path}")
+        if self.operator_breadcrumb is not None:
+            lines.append(f"Operator: {self.operator_breadcrumb}")
         if self.request_id is not None:
             lines.append(f"Request id: {self.request_id}")
         return "\n".join(lines)
@@ -137,8 +222,9 @@ class GeoEngineException(Exception):
     def __repr__(self) -> str:
         return (
             f"GeoEngineException(type={self.type!r}, status={self.status!r}, title={self.title!r}, "
-            f"detail={self.detail!r}, causes={self.causes!r}, operator_path={self.operator_path!r}, "
-            f"request_id={self.request_id!r})"
+            f"detail={self.detail!r}, causes={self.causes!r}, operator_name={self.operator_name!r}, "
+            f"operator_input={self.operator_input!r}, operator_path={self.operator_path!r}, "
+            f"operator_ancestors={self.operator_ancestors!r}, request_id={self.request_id!r})"
         )
 
 

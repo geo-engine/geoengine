@@ -329,7 +329,17 @@ mod tests {
         )
         .await;
 
-        assert_eq!(problem.operator_path.as_deref(), Some("[0]"));
+        let operator = problem.operator.expect("the GdalSource should fail");
+        assert_eq!(operator.name, "GdalSource");
+        assert_eq!(operator.path, vec![0]);
+        assert_eq!(
+            operator
+                .ancestors
+                .iter()
+                .map(|ancestor| ancestor.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Statistics"]
+        );
         assert_eq!(problem.causes, Vec::<String>::new());
     }
 
@@ -347,7 +357,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(problem.operator_path, None);
+        assert_eq!(problem.operator, None);
     }
 
     /// Registers a statistics plot on the broken NDVI dataset, whose queries fail, queries it with

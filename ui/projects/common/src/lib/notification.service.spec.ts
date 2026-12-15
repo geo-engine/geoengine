@@ -84,6 +84,28 @@ describe('NotificationService', () => {
         );
     });
 
+    it('names a failed operator below the root of the processing graph, but not the root operator', async () => {
+        const nested = GeoEngineError.fromProblem({
+            ...problem(400, 'Unknown band nir'),
+            operator: {name: 'GdalSource', path: [0, 0], ancestors: [{name: 'RasterTypeConversion'}, {name: 'Expression'}]},
+        });
+        const root = GeoEngineError.fromProblem({
+            ...problem(400, 'Unknown band nir'),
+            operator: {name: 'Expression', path: [], ancestors: []},
+        });
+
+        await notificationService.errorOf(nested, 'Unknown error');
+        await notificationService.errorOf(root, 'Unknown error');
+
+        expect(snackBar.open).toHaveBeenNthCalledWith(
+            1,
+            'Unknown band nir (Failed operator: RasterTypeConversion → Expression → GdalSource)',
+            undefined,
+            {duration: 5000},
+        );
+        expect(snackBar.open).toHaveBeenNthCalledWith(2, 'Unknown band nir', undefined, {duration: 5000});
+    });
+
     it('shows any error with a context', async () => {
         await notificationService.errorOf(new Error('tainted canvas'), 'Unknown error', 'The map image could not be created');
 

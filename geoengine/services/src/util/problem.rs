@@ -15,23 +15,26 @@
 //!   chain ([`log_request_error`]).
 //!   It also turns error responses that no classified error produced (unknown routes, errors of
 //!   `actix-web` itself) into problems ([`Problem::unclassified`]).
-//! - The `operatorPath` of a problem is the path of the operator of the processing graph in which
-//!   the error occurred, if it occurred in one ([`failed_operator`]).
+//! - The `operator` of a problem is the operator of the processing graph in which the error
+//!   occurred, if it occurred in one ([`failed_operator`]): its name, e.g. `GdalSource`, its path,
+//!   and the operators above it ([`ProblemOperator`]).
 //!   It is set for all kinds, also for internal errors: the user sent the processing graph, so
-//!   its paths reveal nothing, and it tells which operator failed when the detail is neutral.
+//!   its operators reveal nothing, and it tells which operator failed when the detail is neutral.
 //!   It always refers to the submitted graph: an error in a graph that the server derived from it,
-//!   e.g. optimized or with an injected operator, has no `operatorPath`
+//!   e.g. optimized or with an injected operator, has none
 //!   ([`OperatorContext::submitted_path`](geoengine_operators::engine::OperatorContext::submitted_path)).
 //!   The text of the operator level (`Operator … failed …`) is a label, so that `detail` starts
 //!   with the error itself and the log keeps the operator level.
 //! - Where only a text fits, e.g. the status of a failed task or the close reason of a WebSocket,
 //!   the same public part of the problem is rendered in one line ([`Problem::public_message`]).
 
-use crate::api::model::responses::ProblemDetails;
+use crate::api::model::responses::{FailedOperator, OperatorAncestor, ProblemDetails};
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, http::StatusCode, http::header};
 use convert_case::{Case, Casing, Converter, Pattern};
 use geoengine_error::{Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorReport};
-use geoengine_operators::engine::{OperatorContext, failed_operator};
+use geoengine_operators::engine::{
+    BREADCRUMB_SEPARATOR, BreadcrumbLevel, OperatorContext, failed_operator,
+};
 use snafu::Snafu;
 use uuid::Uuid;
 
@@ -148,7 +151,7 @@ pub fn neutral_detail(kind: ErrorKind, reportable_id: ReportableId) -> &'static 
             ReportableId::RequestId => {
                 "An internal error occurred. Please report the request id to the administrator."
             }
-            ReportableId::RequestIdInMessage(_) => "Internal error. Please report this id.",
+            ReportableId::RequestIdInMessage(_) => "Internal error. Report this id.",
             ReportableId::TaskId => {
                 "An internal error occurred. Please report the task id to the administrator."
             }
@@ -165,8 +168,90 @@ enum Detail {
     Neutral,
 }
 
+/// The operator of the submitted processing graph in which the error of a problem occurred, the
+/// `operator` of the problem details ([`FailedOperator`]).
+///
+/// Users read it as a breadcrumb of the operators from the root operator down to it, e.g.
+/// `RasterTypeConversion → Expression → GdalSource`; its path is for machines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProblemOperator {
+    /// The operator itself, with the number of its input if a sibling has the same name.
+    pub level: BreadcrumbLevel,
+    /// The indices of the sources on the way from the root operator.
+    pub path: Vec<u8>,
+    /// The operators from the root operator down to the parent of the operator.
+    pub ancestors: Vec<BreadcrumbLevel>,
+}
+
+impl ProblemOperator {
+    /// The operator of `context` if its path refers to the submitted processing graph
+    /// ([`OperatorContext::submitted_path`]) and knows the operators above it, which every path
+    /// of `initialize` does.
+    pub fn of_submitted_graph(context: &OperatorContext) -> Option<Self> {
+        let path = context.submitted_path()?;
+        Some(Self {
+            level: context.level(),
+            path: path.indices(),
+            ancestors: path.ancestors()?,
+        })
+    }
+
+    /// The operators from the root operator down to this operator, e.g.
+    /// `RasterTypeConversion → Expression → GdalSource`, without the first `skipped_ancestors`
+    /// ancestors, which are replaced by `…`, e.g. `… → Expression → GdalSource`.
+    pub fn breadcrumb(&self, skipped_ancestors: usize) -> String {
+        let skipped = (skipped_ancestors > 0).then_some(SKIPPED_ANCESTORS.to_string());
+        skipped
+            .into_iter()
+            .chain(
+                self.ancestors
+                    .iter()
+                    .skip(skipped_ancestors)
+                    .chain(std::iter::once(&self.level))
+                    .map(ToString::to_string),
+            )
+            .collect::<Vec<_>>()
+            .join(BREADCRUMB_SEPARATOR)
+    }
+
+    /// The end of a one-line message that names the operator:
+    /// `` (operator {breadcrumb})``, without the first `skipped_ancestors` ancestors
+    /// ([`ProblemOperator::breadcrumb`]).
+    pub fn message_suffix(&self, skipped_ancestors: usize) -> String {
+        format!(" (operator {})", self.breadcrumb(skipped_ancestors))
+    }
+}
+
+/// The mark of the ancestors that a shortened breadcrumb leaves out.
+const SKIPPED_ANCESTORS: &str = "…";
+
+impl From<&ProblemOperator> for FailedOperator {
+    fn from(operator: &ProblemOperator) -> Self {
+        Self {
+            name: operator.level.name.to_string(),
+            input: input_of(&operator.level),
+            path: operator.path.clone(),
+            ancestors: operator
+                .ancestors
+                .iter()
+                .map(|ancestor| OperatorAncestor {
+                    name: ancestor.name.to_string(),
+                    input: input_of(ancestor),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The `input` of `level` in the problem details.
+fn input_of(level: &BreadcrumbLevel) -> Option<u32> {
+    level
+        .input_number
+        .map(|input_number| u32::try_from(input_number).unwrap_or(u32::MAX))
+}
+
 /// The public part of a problem in one line ([`Problem::public_message`]), in its parts, so that a
-/// place with little room can shorten the text and keep the request id and the operator path.
+/// place with little room can shorten the text and keep the request id and the failed operator.
 ///
 /// It renders as `{prefix}{text}{suffix}` ([`PublicMessage::prefix`], [`PublicMessage::suffix`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,8 +260,8 @@ pub struct PublicMessage {
     pub request_id: Option<Uuid>,
     /// `detail` and `causes`, separated by `": "`.
     pub text: String,
-    /// The `operatorPath`, which the message ends with.
-    pub operator_path: Option<String>,
+    /// The failed operator, which the message ends with.
+    pub failed_operator: Option<ProblemOperator>,
 }
 
 impl PublicMessage {
@@ -187,13 +272,12 @@ impl PublicMessage {
         })
     }
 
-    /// The end of the message after the text: `` (operator `{operator_path}`)``, or nothing.
+    /// The end of the message after the text: `` (operator {breadcrumb})``, e.g.
+    /// `` (operator RasterTypeConversion → Expression → GdalSource)``, or nothing.
     pub fn suffix(&self) -> String {
-        self.operator_path
+        self.failed_operator
             .as_ref()
-            .map_or_else(String::new, |operator_path| {
-                format!(" (operator `{operator_path}`)")
-            })
+            .map_or_else(String::new, |operator| operator.message_suffix(0))
     }
 }
 
@@ -226,7 +310,7 @@ pub struct Problem {
     detail: Detail,
     causes: Vec<String>,
     retryable: bool,
-    operator_path: Option<String>,
+    failed_operator: Option<ProblemOperator>,
     report: ErrorReport,
     format: ProblemFormat,
 }
@@ -240,21 +324,19 @@ impl Problem {
     /// - `detail` and `causes` from the levels whose messages may be shown to API users
     ///   ([`ErrorReport::public`]),
     /// - `retryable` from the transience of the error,
-    /// - `operatorPath` from the innermost operator of a processing graph in which the error
-    ///   occurred ([`failed_operator`]), if its path refers to the submitted graph.
+    /// - `operator` from the innermost operator of a processing graph in which the error occurred
+    ///   ([`failed_operator`]), if its path refers to the submitted graph ([`ProblemOperator`]).
     ///
     /// An [`ErrorKind::Internal`] error is neutral: a fixed type, title and detail, without
-    /// causes, so that nothing of the error leaks; it keeps its `operatorPath`, which the user
-    /// sent with the processing graph.
+    /// causes, so that nothing of the error leaks; it keeps its `operator`, which the user sent
+    /// with the processing graph.
     /// An error of another kind whose top-level message is internal gets the [`neutral_detail`]
     /// of its kind and no causes.
     pub fn from_error(error: &dyn ClassifiedError) -> Self {
         let kind = error.kind();
         let report = ErrorReport::new(error);
         let retryable = error.is_transient();
-        let operator_path = failed_operator(error)
-            .and_then(OperatorContext::submitted_path)
-            .map(ToString::to_string);
+        let failed_operator = failed_operator(error).and_then(ProblemOperator::of_submitted_graph);
 
         if kind == ErrorKind::Internal {
             return Self {
@@ -265,7 +347,7 @@ impl Problem {
                 detail: Detail::Neutral,
                 causes: Vec::new(),
                 retryable,
-                operator_path,
+                failed_operator,
                 report,
                 format: ProblemFormat::ProblemDetails,
             };
@@ -290,7 +372,7 @@ impl Problem {
             detail,
             causes,
             retryable,
-            operator_path,
+            failed_operator,
             report,
             format: ProblemFormat::ProblemDetails,
         }
@@ -322,7 +404,7 @@ impl Problem {
                     detail: Detail::Neutral,
                     causes: Vec::new(),
                     retryable: false,
-                    operator_path: None,
+                    failed_operator: None,
                     report: error.map_or_else(
                         || ErrorReport::new(&UnclassifiedResponse { status }),
                         |error| ErrorReport::new(error),
@@ -374,14 +456,15 @@ impl Problem {
 
     /// The public part of the problem in one line, for a place that has room only for a text,
     /// e.g. the status of a failed task or the close reason of a WebSocket: `detail` and `causes`,
-    /// separated by `": "`, followed by the `operatorPath`, e.g.
-    /// ``Invalid band count. Expected 1, found 2 (operator `[0, 1]`)``.
+    /// separated by `": "`, followed by the operators from the root operator down to the failed
+    /// operator, e.g.
+    /// `Invalid band count. Expected 1, found 2 (operator RasterTypeConversion → GdalSource)`.
     ///
     /// It shows what the problem details show, so an internal error has the neutral detail, which
     /// asks to report `reportable_id`.
     /// With [`ReportableId::RequestIdInMessage`], the message of an error whose request id the
     /// user is asked to report ([`asks_to_report_request_id`]) starts with the request id, e.g.
-    /// `Request id 3fa85f64-…: Internal error. Please report this id.`.
+    /// `Request id 3fa85f64-…: Internal error. Report this id.`.
     pub fn public_message(&self, reportable_id: ReportableId) -> String {
         self.public_message_parts(reportable_id).to_string()
     }
@@ -405,7 +488,7 @@ impl Problem {
         PublicMessage {
             request_id,
             text,
-            operator_path: self.operator_path.clone(),
+            failed_operator: self.failed_operator.clone(),
         }
     }
 
@@ -427,7 +510,7 @@ impl Problem {
             causes: self.causes.clone(),
             retryable: self.retryable,
             request_id,
-            operator_path: self.operator_path.clone(),
+            operator: self.failed_operator.as_ref().map(FailedOperator::from),
         }
     }
 
@@ -633,6 +716,7 @@ fn readable_message(message: &str) -> String {
 mod tests {
     use super::*;
     use geoengine_error::ClassifiedError;
+    use geoengine_operators::engine::{OperatorInput, OperatorPhase, ProcessingGraphOperatorPath};
     use snafu::Snafu;
 
     #[derive(Debug, Snafu, ClassifiedError)]
@@ -706,7 +790,7 @@ mod tests {
                 causes: vec!["Band 3 does not exist".to_string()],
                 retryable: false,
                 request_id: Uuid::nil(),
-                operator_path: None,
+                operator: None,
             }
         );
     }
@@ -785,40 +869,85 @@ mod tests {
         assert_eq!(details.causes, Vec::<String>::new());
     }
 
+    /// The path of `GdalSource` at `[0, 0]` below `Expression` below `RasterTypeConversion`, as
+    /// `initialize` builds it.
+    fn nested_path() -> ProcessingGraphOperatorPath {
+        ProcessingGraphOperatorPath::initialize_root()
+            .with_operator(
+                "RasterTypeConversion",
+                vec![OperatorInput::new("Expression", 0)],
+            )
+            .clone_and_append(0)
+            .with_operator("Expression", vec![OperatorInput::new("GdalSource", 0)])
+            .clone_and_append(0)
+            .with_operator("GdalSource", vec![])
+    }
+
+    /// `source` as an error of the operator `operator` at `path` during a query.
+    fn in_operator(
+        source: geoengine_operators::error::Error,
+        operator: &'static str,
+        path: ProcessingGraphOperatorPath,
+    ) -> crate::error::Error {
+        crate::error::Error::Operator {
+            source: source.in_operator(|| OperatorContext {
+                operator,
+                path,
+                phase: OperatorPhase::Query,
+            }),
+        }
+    }
+
+    fn invalid_band_count() -> geoengine_operators::error::Error {
+        geoengine_operators::error::Error::InvalidBandCount {
+            expected: 1,
+            found: 2,
+        }
+    }
+
     #[test]
     fn it_names_the_failed_operator_behind_transparent_levels_also_for_internal_errors() {
-        use geoengine_operators::engine::{OperatorPhase, ProcessingGraphOperatorPath};
-
-        let in_operator =
-            |source: geoengine_operators::error::Error| crate::error::Error::Operator {
-                source: source.in_operator(|| OperatorContext {
-                    operator: "GdalSource",
-                    path: ProcessingGraphOperatorPath::from([0, 1].as_slice()),
-                    phase: OperatorPhase::Query,
-                }),
-            };
+        let expected_operator = FailedOperator {
+            name: "GdalSource".to_string(),
+            input: None,
+            path: vec![0, 0],
+            ancestors: vec![
+                OperatorAncestor {
+                    name: "RasterTypeConversion".to_string(),
+                    input: None,
+                },
+                OperatorAncestor {
+                    name: "Expression".to_string(),
+                    input: None,
+                },
+            ],
+        };
 
         let internal = Problem::from_error(&in_operator(
             geoengine_operators::error::Error::NotYetImplemented,
+            "GdalSource",
+            nested_path(),
         ));
         let details = internal.details(Uuid::nil());
         assert_eq!(details.status, 500);
-        assert_eq!(details.operator_path.as_deref(), Some("[0, 1]"));
+        assert_eq!(details.operator.as_ref(), Some(&expected_operator));
         assert_eq!(
             details.detail,
             neutral_detail(ErrorKind::Internal, ReportableId::RequestId)
         );
         assert_eq!(
             internal.report().messages().first().map(String::as_str),
-            Some("Operator `GdalSource` at `[0, 1]` failed during a query"),
-            "the log keeps the operator level"
+            Some(
+                "Operator `GdalSource` at `[0, 0]` (RasterTypeConversion → Expression → GdalSource) \
+                 failed during a query"
+            ),
+            "the log keeps the operator level with the path and the breadcrumb"
         );
 
         let invalid = Problem::from_error(&in_operator(
-            geoengine_operators::error::Error::InvalidBandCount {
-                expected: 1,
-                found: 2,
-            },
+            invalid_band_count(),
+            "GdalSource",
+            nested_path(),
         ))
         .details(Uuid::nil());
         assert_eq!(invalid.status, 400);
@@ -828,29 +957,98 @@ mod tests {
         );
         assert_eq!(invalid.detail, "Invalid band count. Expected 1, found 2");
         assert_eq!(invalid.causes, Vec::<String>::new());
-        assert_eq!(invalid.operator_path.as_deref(), Some("[0, 1]"));
+        assert_eq!(invalid.operator, Some(expected_operator));
 
-        let outside = Problem::from_error(&InnerError::UnknownBand { band: 3 });
-        assert_eq!(outside.details(Uuid::nil()).operator_path, None);
+        let outside =
+            Problem::from_error(&InnerError::UnknownBand { band: 3 }).details(Uuid::nil());
+        assert_eq!(outside.operator, None);
     }
 
     #[test]
-    fn it_omits_the_path_of_an_operator_of_a_derived_graph_but_logs_the_operator() {
-        use geoengine_operators::engine::{OperatorPhase, ProcessingGraphOperatorPath};
+    fn it_serializes_the_failed_operator_with_the_input_of_an_ambiguous_name() {
+        let stacker = ProcessingGraphOperatorPath::initialize_root().with_operator(
+            "RasterStacker",
+            vec![
+                OperatorInput::new("GdalSource", 0),
+                OperatorInput::new("GdalSource", 1),
+            ],
+        );
 
-        let error = crate::error::Error::Operator {
-            source: geoengine_operators::error::Error::NotYetImplemented.in_operator(|| {
-                OperatorContext {
-                    operator: "GdalSource",
-                    path: ProcessingGraphOperatorPath::initialize_derived_root()
-                        .clone_and_append(0),
-                    phase: OperatorPhase::Query,
-                }
-            }),
-        };
+        let problem = Problem::from_error(&in_operator(
+            invalid_band_count(),
+            "GdalSource",
+            stacker
+                .clone_and_append(1)
+                .with_operator("GdalSource", vec![]),
+        ));
+
+        assert_eq!(
+            serde_json::to_value(problem.details(Uuid::nil()))
+                .unwrap_or_default()
+                .get("operator"),
+            Some(&serde_json::json!({
+                "name": "GdalSource",
+                "input": 2,
+                "path": [1],
+                "ancestors": [{ "name": "RasterStacker" }]
+            }))
+        );
+        assert_eq!(
+            problem.public_message(ReportableId::RequestId),
+            "Invalid band count. Expected 1, found 2 (operator RasterStacker → GdalSource (input 2))"
+        );
+        assert_eq!(
+            problem.report().messages().first().map(String::as_str),
+            Some(
+                "Operator `GdalSource` at `[1]` (RasterStacker → GdalSource (input 2)) failed \
+                 during a query"
+            ),
+        );
+    }
+
+    #[test]
+    fn it_names_the_root_operator_without_a_breadcrumb() {
+        let problem = Problem::from_error(&in_operator(
+            invalid_band_count(),
+            "Expression",
+            ProcessingGraphOperatorPath::initialize_root().with_operator("Expression", vec![]),
+        ));
+
+        assert_eq!(
+            problem.details(Uuid::nil()).operator,
+            Some(FailedOperator {
+                name: "Expression".to_string(),
+                input: None,
+                path: vec![],
+                ancestors: vec![],
+            })
+        );
+        assert_eq!(
+            problem.public_message(ReportableId::RequestId),
+            "Invalid band count. Expected 1, found 2 (operator Expression)"
+        );
+        assert_eq!(
+            problem.report().messages().first().map(String::as_str),
+            Some("Operator `Expression` at `[]` failed during a query"),
+        );
+    }
+
+    #[test]
+    fn it_omits_the_operator_of_a_derived_graph_but_logs_it() {
+        let error = in_operator(
+            geoengine_operators::error::Error::NotYetImplemented,
+            "GdalSource",
+            ProcessingGraphOperatorPath::initialize_derived_root()
+                .with_operator("Reprojection", vec![OperatorInput::new("GdalSource", 0)])
+                .clone_and_append(0),
+        );
 
         let problem = Problem::from_error(&error);
-        assert_eq!(problem.details(Uuid::nil()).operator_path, None);
+        assert_eq!(problem.details(Uuid::nil()).operator, None);
+        assert_eq!(
+            problem.public_message(ReportableId::RequestId),
+            neutral_detail(ErrorKind::Internal, ReportableId::RequestId)
+        );
         assert_eq!(
             problem.report().messages().first().map(String::as_str),
             Some(
@@ -861,34 +1059,25 @@ mod tests {
 
     #[test]
     fn it_renders_the_public_part_of_a_problem_in_one_line() {
-        use geoengine_operators::engine::{OperatorPhase, ProcessingGraphOperatorPath};
-
-        let in_operator =
-            |source: geoengine_operators::error::Error| crate::error::Error::Operator {
-                source: source.in_operator(|| OperatorContext {
-                    operator: "GdalSource",
-                    path: ProcessingGraphOperatorPath::from([0, 1].as_slice()),
-                    phase: OperatorPhase::Query,
-                }),
-            };
-
         assert_eq!(
             Problem::from_error(&in_operator(
-                geoengine_operators::error::Error::InvalidBandCount {
-                    expected: 1,
-                    found: 2,
-                },
+                invalid_band_count(),
+                "GdalSource",
+                nested_path()
             ))
             .public_message(ReportableId::RequestId),
-            "Invalid band count. Expected 1, found 2 (operator `[0, 1]`)"
+            "Invalid band count. Expected 1, found 2 \
+             (operator RasterTypeConversion → Expression → GdalSource)"
         );
         assert_eq!(
             Problem::from_error(&in_operator(
-                geoengine_operators::error::Error::NotYetImplemented
+                geoengine_operators::error::Error::NotYetImplemented,
+                "GdalSource",
+                nested_path(),
             ))
             .public_message(ReportableId::RequestId),
             format!(
-                "{} (operator `[0, 1]`)",
+                "{} (operator RasterTypeConversion → Expression → GdalSource)",
                 neutral_detail(ErrorKind::Internal, ReportableId::RequestId)
             ),
             "an internal error keeps its message out"
@@ -904,6 +1093,41 @@ mod tests {
             Problem::from_error(&InnerError::HiddenPermission)
                 .public_message(ReportableId::RequestId),
             neutral_detail(ErrorKind::PermissionDenied, ReportableId::RequestId)
+        );
+    }
+
+    #[test]
+    fn it_leaves_out_ancestors_of_a_breadcrumb_from_the_left() {
+        let operator = ProblemOperator {
+            level: BreadcrumbLevel {
+                name: "GdalSource",
+                input_number: Some(2),
+            },
+            path: vec![0, 1],
+            ancestors: vec![
+                BreadcrumbLevel {
+                    name: "RasterTypeConversion",
+                    input_number: None,
+                },
+                BreadcrumbLevel {
+                    name: "RasterStacker",
+                    input_number: None,
+                },
+            ],
+        };
+
+        assert_eq!(
+            operator.breadcrumb(0),
+            "RasterTypeConversion → RasterStacker → GdalSource (input 2)"
+        );
+        assert_eq!(
+            operator.breadcrumb(1),
+            "… → RasterStacker → GdalSource (input 2)"
+        );
+        assert_eq!(operator.breadcrumb(2), "… → GdalSource (input 2)");
+        assert_eq!(
+            operator.message_suffix(0),
+            " (operator RasterTypeConversion → RasterStacker → GdalSource (input 2))"
         );
     }
 
@@ -929,8 +1153,7 @@ mod tests {
         );
         assert_eq!(
             internal.public_message(ReportableId::RequestIdInMessage(request_id)),
-            "Request id 00000000-0000-0000-0000-000000000000: Internal error. \
-             Please report this id."
+            "Request id 00000000-0000-0000-0000-000000000000: Internal error. Report this id."
         );
         assert_eq!(
             external.public_message(ReportableId::RequestIdInMessage(request_id)),

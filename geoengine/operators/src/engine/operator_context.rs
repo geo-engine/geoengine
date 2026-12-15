@@ -22,12 +22,12 @@
 //! ([`ProcessingGraphOperatorPath::initialize_derived_root`]).
 
 use super::{
-    BoxRasterQueryProcessor, CanonicOperatorName, CreateSpan, ExecutionContext, Footprint,
-    FootprintDetail, InitializedPlotOperator, InitializedRasterOperator, InitializedVectorOperator,
-    OperatorGraph, PlotQueryProcessor, ProcessingGraphOperatorPath, QueryContext, QueryProcessor,
-    RasterQueryProcessor, RasterResultDescriptor, TypedPlotOperator, TypedPlotQueryProcessor,
-    TypedRasterOperator, TypedRasterQueryProcessor, TypedVectorOperator, TypedVectorQueryProcessor,
-    VectorQueryProcessor, VectorResultDescriptor,
+    BoxRasterQueryProcessor, BreadcrumbLevel, CanonicOperatorName, CreateSpan, ExecutionContext,
+    Footprint, FootprintDetail, InitializedPlotOperator, InitializedRasterOperator,
+    InitializedVectorOperator, OperatorGraph, PlotQueryProcessor, ProcessingGraphOperatorPath,
+    QueryContext, QueryProcessor, RasterQueryProcessor, RasterResultDescriptor, TypedPlotOperator,
+    TypedPlotQueryProcessor, TypedRasterOperator, TypedRasterQueryProcessor, TypedVectorOperator,
+    TypedVectorQueryProcessor, VectorQueryProcessor, VectorResultDescriptor,
 };
 use crate::engine::PlotResultDescriptor;
 use crate::error::Error;
@@ -97,7 +97,36 @@ impl OperatorContext {
             OperatorGraph::Derived => None,
         }
     }
+
+    /// The operator itself as the last level of its breadcrumb, with the number of its input if
+    /// a sibling has the same name.
+    pub fn level(&self) -> BreadcrumbLevel {
+        BreadcrumbLevel {
+            name: self.operator,
+            input_number: self.path.ambiguous_input_number(),
+        }
+    }
+
+    /// The operators from the root operator down to this operator, joined by
+    /// [`BREADCRUMB_SEPARATOR`], e.g. `RasterTypeConversion → Expression → GdalSource`, or
+    /// `RasterStacker → GdalSource (input 2)` if a sibling has the same name, or `None` if the
+    /// names of the ancestors are unknown ([`ProcessingGraphOperatorPath::ancestors`]).
+    pub fn breadcrumb(&self) -> Option<String> {
+        let mut levels = self.path.ancestors()?;
+        levels.push(self.level());
+        Some(
+            levels
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(BREADCRUMB_SEPARATOR),
+        )
+    }
 }
+
+/// The separator of the names of the operators on the way from the root operator to an operator,
+/// e.g. `RasterTypeConversion → Expression → GdalSource`.
+pub const BREADCRUMB_SEPARATOR: &str = " → ";
 
 impl fmt::Display for OperatorContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -107,9 +136,13 @@ impl fmt::Display for OperatorContext {
             phase,
         } = self;
         match path.graph() {
-            OperatorGraph::Submitted => {
-                write!(f, "Operator `{operator}` at `{path}` failed {phase}")
-            }
+            OperatorGraph::Submitted => match self.breadcrumb() {
+                Some(breadcrumb) if !path.is_root() => write!(
+                    f,
+                    "Operator `{operator}` at `{path}` ({breadcrumb}) failed {phase}"
+                ),
+                _ => write!(f, "Operator `{operator}` at `{path}` failed {phase}"),
+            },
             OperatorGraph::Derived => write!(
                 f,
                 "Operator `{operator}` at `{path}` of a derived processing graph failed {phase}"
@@ -643,13 +676,15 @@ mod tests {
     use crate::plot::{Statistics, StatisticsParams};
     use crate::processing::{
         BandFilter, BandFilterParams, BandsByNameOrIndex, LineSimplification,
-        LineSimplificationAlgorithm, LineSimplificationParams, RasterTypeConversion,
-        RasterTypeConversionParams,
+        LineSimplificationAlgorithm, LineSimplificationParams, RasterStacker, RasterStackerParams,
+        RasterTypeConversion, RasterTypeConversionParams,
     };
     use crate::util::input::RasterOrVectorOperator;
     use bb8_postgres::bb8;
     use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
-    use geoengine_datatypes::raster::{GeoTransform, Grid2D, RasterDataType, TileInformation};
+    use geoengine_datatypes::raster::{
+        GeoTransform, Grid2D, RasterDataType, RenameBands, TileInformation,
+    };
     use geoengine_datatypes::util::test::TestDefault;
     use geoengine_error::{ErrorKind, ErrorReport};
     use indoc::indoc;
@@ -693,6 +728,100 @@ mod tests {
                 .typed(),
             },
         }
+    }
+
+    /// A `RasterStacker` at the root over `rasters`.
+    fn stacker(rasters: Vec<TypedRasterOperator>) -> RasterStacker {
+        RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: crate::engine::MultipleRasterSources { rasters },
+        }
+    }
+
+    /// A `BandFilter` that selects a band that its source does not have.
+    fn band_filter_with_unknown_band() -> TypedRasterOperator {
+        BandFilter {
+            params: BandFilterParams {
+                bands: BandsByNameOrIndex::Name(vec!["nir".to_string()]),
+            },
+            sources: SingleRasterSource {
+                raster: mock_raster_source(),
+            },
+        }
+        .typed()
+    }
+
+    /// A `RasterTypeConversion` over `raster`.
+    fn type_conversion(raster: TypedRasterOperator) -> TypedRasterOperator {
+        RasterTypeConversion {
+            params: RasterTypeConversionParams {
+                output_data_type: RasterDataType::U8,
+            },
+            sources: SingleRasterSource { raster },
+        }
+        .typed()
+    }
+
+    /// The breadcrumb of the operator in which the initialization of `operator` failed.
+    async fn breadcrumb_of_failed_initialization(operator: RasterStacker) -> Option<String> {
+        let error = Box::new(operator)
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &MockExecutionContext::test_default(),
+            )
+            .await
+            .err()
+            .expect("an input should fail");
+        failed_operator(&error).and_then(OperatorContext::breadcrumb)
+    }
+
+    #[tokio::test]
+    async fn it_names_the_operators_from_the_root_to_the_failed_operator() {
+        let error = Box::new(graph_with_unknown_band())
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &MockExecutionContext::test_default(),
+            )
+            .await
+            .err()
+            .expect("the band filter should fail");
+
+        assert_eq!(
+            failed_operator(&error).and_then(OperatorContext::breadcrumb),
+            Some("RasterTypeConversion → BandFilter".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn it_numbers_the_input_of_an_operator_whose_sibling_has_the_same_name() {
+        assert_eq!(
+            breadcrumb_of_failed_initialization(stacker(vec![
+                mock_raster_source(),
+                band_filter_with_unknown_band(),
+            ]))
+            .await,
+            Some("RasterStacker → BandFilter".to_string()),
+            "a name that is unique among the inputs gets no number"
+        );
+        assert_eq!(
+            breadcrumb_of_failed_initialization(stacker(vec![
+                band_filter_with_unknown_band(),
+                band_filter_with_unknown_band(),
+            ]))
+            .await,
+            Some("RasterStacker → BandFilter (input 1)".to_string()),
+        );
+        assert_eq!(
+            breadcrumb_of_failed_initialization(stacker(vec![
+                type_conversion(mock_raster_source()),
+                type_conversion(band_filter_with_unknown_band()),
+            ]))
+            .await,
+            Some("RasterStacker → RasterTypeConversion (input 2) → BandFilter".to_string()),
+            "an intermediate level gets the number of its input"
+        );
     }
 
     fn operator_failures(error: &Error) -> Vec<&OperatorContext> {
@@ -750,7 +879,7 @@ mod tests {
         assert_eq!(
             ErrorReport::new(&error).to_string(),
             indoc! {"
-                Operator `BandFilter` at `[0]` failed during initialization
+                Operator `BandFilter` at `[0]` (RasterTypeConversion → BandFilter) failed during initialization
                   1: BandFilter error
                   2: Band with name 'nir' not found in input raster."},
         );

@@ -68,7 +68,16 @@ impl<'a, T> ToResponse<'a> for IdResponse<T> {
     "status": 404,
     "detail": "Dataset name 'ndvi' does not exist or is not accessible",
     "retryable": false,
-    "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+    "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    "operator": {
+        "name": "GdalSource",
+        "path": [0, 1],
+        "ancestors": [
+            { "name": "RasterTypeConversion" },
+            { "name": "RasterStacker" }
+        ],
+        "input": 2
+    }
 }))]
 pub struct ProblemDetails {
     /// A URI that identifies the type of the problem, e.g.
@@ -91,13 +100,59 @@ pub struct ProblemDetails {
     /// The id of the request, also sent in the `x-request-id` header.
     /// Report it to the administrator to find the request in the server log.
     pub request_id: Uuid,
-    /// The path of the operator in the processing graph that failed, if the error occurred in
-    /// one: the indices of the sources on the way from the root operator, e.g. `[0, 1]` for the
-    /// second source of the first source of the root operator, and `[]` for the root operator.
+    /// The operator of the processing graph that failed, if the error occurred in one.
     /// It always refers to the submitted processing graph, so it is missing if the error occurred
     /// in an operator that the server added to it or in a graph that the server optimized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operator_path: Option<String>,
+    pub operator: Option<FailedOperator>,
+}
+
+/// The operator of the submitted processing graph in which an error occurred.
+///
+/// A human-readable form names the operators from the root operator down to it, e.g.
+/// `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is
+/// not unique among the inputs of its parent is followed by the number of its input.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(example = json!({
+    "name": "GdalSource",
+    "path": [0, 1],
+    "ancestors": [
+        { "name": "RasterTypeConversion" },
+        { "name": "RasterStacker" }
+    ],
+    "input": 2
+}))]
+pub struct FailedOperator {
+    /// The name of the operator, its `type` in the processing graph, e.g. `GdalSource`.
+    pub name: String,
+    /// The 1-based number of the input of its parent at which the operator is, in the order in
+    /// which the inputs are written. Only present if another input of the parent has an operator
+    /// of the same name, so that the name alone does not tell which input failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1)]
+    pub input: Option<u32>,
+    /// The position of the operator: the indices of the sources on the way from the root
+    /// operator, e.g. `[0, 1]` for the second source of the first source of the root operator,
+    /// and `[]` for the root operator.
+    pub path: Vec<u8>,
+    /// The operators from the root operator down to the parent of the operator, empty for the
+    /// root operator.
+    pub ancestors: Vec<OperatorAncestor>,
+}
+
+/// An operator on the way from the root operator of a processing graph to the operator that
+/// failed.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OperatorAncestor {
+    /// The name of the operator, its `type` in the processing graph, e.g. `RasterStacker`.
+    pub name: String,
+    /// The 1-based number of the input of its parent at which the operator is. Only present if
+    /// another input of the parent has an operator of the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1)]
+    pub input: Option<u32>,
 }
 
 impl ProblemDetails {

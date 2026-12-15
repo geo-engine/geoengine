@@ -8,6 +8,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import type { FailedOperator } from './FailedOperator';
 /**
  * An error response of the API: a problem details object of
  * [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), sent with the content type
@@ -51,13 +52,11 @@ export interface ProblemDetails {
      */
     requestId: string;
     /**
-     * The path of the operator in the processing graph that failed, if the error occurred in
-     * one: the indices of the sources on the way from the root operator, e.g. `[0, 1]` for the
-     * second source of the first source of the root operator, and `[]` for the root operator.
+     * The operator of the processing graph that failed, if the error occurred in one.
      * It always refers to the submitted processing graph, so it is missing if the error occurred
      * in an operator that the server added to it or in a graph that the server optimized.
      */
-    operatorPath?: string | null;
+    operator?: FailedOperator | null;
 }
 /**
  * Check if a given object implements the ProblemDetails interface.

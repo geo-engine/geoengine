@@ -21,14 +21,17 @@ pub use operator::{
     TypedOperator, VectorOperator,
 };
 pub use operator_context::{
-    ErrorContextOperator, ErrorContextProcessor, OperatorContext, OperatorPhase, failed_operator,
+    BREADCRUMB_SEPARATOR, ErrorContextOperator, ErrorContextProcessor, OperatorContext,
+    OperatorPhase, failed_operator,
 };
 pub use operator_impl::{
     MultipleRasterOrSingleVectorSource, MultipleRasterSources, MultipleVectorSources, Operator,
     SingleRasterOrVectorSource, SingleRasterSource, SingleVectorMultipleRasterSources,
     SingleVectorSource, SourceOperator,
 };
-pub use processing_graph_path::{OperatorGraph, ProcessingGraphOperatorPath};
+pub use processing_graph_path::{
+    BreadcrumbLevel, OperatorGraph, OperatorInput, OperatorPathStep, ProcessingGraphOperatorPath,
+};
 pub use query::{
     ChunkByteSize, GdalReadAhead, MockQueryContext, QueryAbortRegistration, QueryAbortTrigger,
     QueryContext,

@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use geoengine_datatypes::{dataset::NamedData, primitives::SpatialResolution, util::ByteSize};
 
 use super::{
-    CreateSpan, ErrorContextOperator, ExecutionContext, OperatorContext, PlotResultDescriptor,
-    ProcessingGraphOperatorPath, RasterResultDescriptor, TypedPlotOperator,
+    CreateSpan, ErrorContextOperator, ExecutionContext, OperatorContext, OperatorInput,
+    PlotResultDescriptor, ProcessingGraphOperatorPath, RasterResultDescriptor, TypedPlotOperator,
     TypedPlotQueryProcessor, TypedRasterOperator, TypedVectorOperator, VectorResultDescriptor,
     query_processor::{TypedRasterQueryProcessor, TypedVectorQueryProcessor},
 };
@@ -22,6 +22,17 @@ pub trait OperatorData {
     }
 
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>);
+
+    /// The inputs of this operator, i.e. its direct sources, in the order in which a user writes
+    /// them, with the indices that they append to the path of the operator.
+    ///
+    /// The provided `initialize` records them in the path, so that an operator whose name is not
+    /// unique among the inputs of its parent is named with the number of its input
+    /// ([`ProcessingGraphOperatorPath::with_operator`]).
+    /// Parameters and operators without sources have none.
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        Vec::new()
+    }
 }
 
 /// Common methods for `RasterOperator`s
@@ -40,6 +51,8 @@ pub trait RasterOperator:
     ///
     /// This method should not be overriden because it handles wrapping the operator using the
     /// execution context. Instead, `_initialize` should be implemented.
+    /// It names the operator and its inputs in its `path`, so that the paths of its sources know
+    /// their ancestors ([`ProcessingGraphOperatorPath::with_operator`]).
     /// It adds the [`OperatorContext`] to the errors of the operator, also to those of its query
     /// processors, and marks the errors of the wrappers of the execution context as such
     /// ([`ErrorContextOperator::wrap_raster_operator`]).
@@ -48,6 +61,8 @@ pub trait RasterOperator:
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
+        let inputs = self.operator_inputs();
+        let path = path.with_operator(Self::TYPE_NAME, inputs);
         let span = self.span();
         #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
         let op = self
@@ -94,6 +109,8 @@ pub trait VectorOperator:
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedVectorOperator>> {
+        let inputs = self.operator_inputs();
+        let path = path.with_operator(Self::TYPE_NAME, inputs);
         let span = self.span();
         let op = self
             ._initialize(path.clone(), context)
@@ -138,6 +155,8 @@ pub trait PlotOperator:
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedPlotOperator>> {
+        let inputs = self.operator_inputs();
+        let path = path.with_operator(Self::TYPE_NAME, inputs);
         let span = self.span();
         #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
         let op = self
@@ -503,6 +522,14 @@ impl OperatorData for TypedOperator {
             TypedOperator::Vector(v) => v.data_names_collect(data_ids),
             TypedOperator::Raster(r) => r.data_names_collect(data_ids),
             TypedOperator::Plot(p) => p.data_names_collect(data_ids),
+        }
+    }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        match self {
+            TypedOperator::Vector(v) => v.operator_inputs(),
+            TypedOperator::Raster(r) => r.operator_inputs(),
+            TypedOperator::Plot(p) => p.operator_inputs(),
         }
     }
 }

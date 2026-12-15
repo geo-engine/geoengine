@@ -215,6 +215,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::{ApplicationContext, PostgresContext};
     use crate::ge_context;
     use crate::users::UserAuth;
@@ -228,11 +229,11 @@ mod tests {
     use tokio_postgres::NoTls;
     use uuid::Uuid;
 
-    /// The `operatorPath` of the problem of a query of the broken ports in `crs`.
-    async fn operator_path_of_failed_query(
+    /// The problem details of a query of the broken ports in `crs`.
+    async fn problem_of_failed_query(
         app_ctx: PostgresContext<NoTls>,
         crs: SpatialReference,
-    ) -> Option<String> {
+    ) -> ProblemDetails {
         let (_, dataset) = add_broken_ports_to_datasets(&app_ctx).await;
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session);
@@ -267,31 +268,40 @@ mod tests {
         .await
         .expect_err("the file of the dataset does not exist");
 
-        Problem::from_error(&error)
-            .details(Uuid::nil())
-            .operator_path
+        Problem::from_error(&error).details(Uuid::nil())
     }
 
     #[ge_context::test]
     async fn it_names_the_failed_operator_of_the_submitted_graph(app_ctx: PostgresContext<NoTls>) {
-        assert_eq!(
-            operator_path_of_failed_query(app_ctx, SpatialReference::epsg_4326()).await,
-            Some("[]".to_string())
-        );
+        let problem = problem_of_failed_query(app_ctx, SpatialReference::epsg_4326()).await;
+
+        let operator = problem.operator.expect("the OgrSource should fail");
+        assert_eq!(operator.name, "OgrSource");
+        assert_eq!(operator.path, Vec::<u8>::new());
+        assert_eq!(operator.ancestors, vec![]);
     }
 
     #[ge_context::test]
     async fn it_names_the_failed_operator_of_the_submitted_graph_below_an_injected_reprojection(
         app_ctx: PostgresContext<NoTls>,
     ) {
+        let problem = problem_of_failed_query(
+            app_ctx,
+            SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857),
+        )
+        .await;
+
+        let operator = problem.operator.expect("the OgrSource should fail");
+        assert_eq!(operator.name, "OgrSource");
         assert_eq!(
-            operator_path_of_failed_query(
-                app_ctx,
-                SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857)
-            )
-            .await,
-            Some("[]".to_string()),
+            operator.path,
+            Vec::<u8>::new(),
             "the injected reprojection does not shift the path"
+        );
+        assert_eq!(
+            operator.ancestors,
+            vec![],
+            "the injected reprojection is no ancestor"
         );
     }
 }

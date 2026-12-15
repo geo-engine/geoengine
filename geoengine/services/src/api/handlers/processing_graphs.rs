@@ -913,7 +913,7 @@ mod tests {
                 SingleRasterOrVectorSource, SpatialBoundsDerive, Statistics, StatisticsParameters,
                 TypedOperator, VectorOperator,
             },
-            responses::ProblemDetails,
+            responses::{FailedOperator, OperatorAncestor, ProblemDetails},
         },
         contexts::{PostgresContext, Session},
         datasets::{DatasetName, RasterDatasetFromProcessingGraphResult, storage::DatasetStore},
@@ -1814,7 +1814,18 @@ mod tests {
         let res = send_test_request(req, app_ctx).await;
 
         let problem = ProblemDetails::read(res, 400, "expression-parser-error").await;
-        assert_eq!(problem.operator_path.as_deref(), Some("[0]"));
+        assert_eq!(
+            problem.operator,
+            Some(FailedOperator {
+                name: "Expression".to_string(),
+                input: None,
+                path: vec![0],
+                ancestors: vec![OperatorAncestor {
+                    name: "RasterTypeConversion".to_string(),
+                    input: None,
+                }],
+            })
+        );
         assert_eq!(
             problem.detail,
             "The variable `B` was not defined. Available variables: `ndvi`"

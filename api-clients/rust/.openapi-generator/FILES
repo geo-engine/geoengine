@@ -100,6 +100,7 @@ docs/Expression.md
 docs/ExpressionParameters.md
 docs/Extent.md
 docs/ExternalDataId.md
+docs/FailedOperator.md
 docs/FeatureAggregationMethod.md
 docs/FeatureAttributeValuesOverTime.md
 docs/FeatureAttributeValuesOverTimeParameters.md
@@ -230,6 +231,7 @@ docs/OgrSourceTimeFormatCustom.md
 docs/OgrSourceTimeFormatUnixTimeStamp.md
 docs/Onnx.md
 docs/OnnxParameters.md
+docs/OperatorAncestor.md
 docs/OperatorQuota.md
 docs/OrderBy.md
 docs/OutputColumn.md
@@ -597,6 +599,7 @@ src/models/expression.rs
 src/models/expression_parameters.rs
 src/models/extent.rs
 src/models/external_data_id.rs
+src/models/failed_operator.rs
 src/models/feature_aggregation_method.rs
 src/models/feature_attribute_values_over_time.rs
 src/models/feature_attribute_values_over_time_parameters.rs
@@ -721,6 +724,7 @@ src/models/ogr_source_time_format_custom.rs
 src/models/ogr_source_time_format_unix_time_stamp.rs
 src/models/onnx.rs
 src/models/onnx_parameters.rs
+src/models/operator_ancestor.rs
 src/models/operator_quota.rs
 src/models/order_by.rs
 src/models/output_column.rs

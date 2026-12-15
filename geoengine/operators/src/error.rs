@@ -28,8 +28,8 @@ pub enum Error {
     /// it (see [`Error::in_operator`]).
     ///
     /// Its text says where the error occurred, not what happened, so it is a label: API
-    /// responses carry the path of the operator as a member of their own (`operatorPath`) and
-    /// start with the error itself, while the log keeps the text.
+    /// responses carry the operator as a member of their own (`operator`) and start with the
+    /// error itself, while the log keeps the text.
     #[snafu(display("{context}"))]
     #[classify(label)]
     OperatorFailed {
