@@ -112,6 +112,12 @@ describe('ProcessingGraphParametersComponent', () => {
         fixture.detectChanges();
     }
 
+    function commit(name: string, how: 'blur' | 'enter'): void {
+        const input = parameterElement(name).querySelector('input')!;
+        input.dispatchEvent(how === 'blur' ? new Event('blur') : new KeyboardEvent('keydown', {key: 'Enter'}));
+        fixture.detectChanges();
+    }
+
     function resetButton(name: string): HTMLButtonElement {
         return parameterElement(name).querySelector('button.reset')!;
     }
@@ -180,10 +186,39 @@ describe('ProcessingGraphParametersComponent', () => {
         (fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance as MatSlideToggle).change.emit({
             checked: true,
         } as MatSlideToggleChange);
-        typeInto('expression', 'A + 1');
         vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 2.5, band: 'green', mask: true}]);
 
-        expect(emitted).toEqual([{factor: 2.5, band: 'green', mask: true, expression: 'A + 1'}]);
+        typeInto('expression', 'A + 1');
+        commit('expression', 'enter');
+        expect(emitted).toEqual([
+            {factor: 2.5, band: 'green', mask: true},
+            {factor: 2.5, band: 'green', mask: true, expression: 'A + 1'},
+        ]);
+    });
+
+    it('commits a text on blur or Enter, not while it is typed', () => {
+        typeInto('expression', 'A +');
+        vi.advanceTimersByTime(1000);
+        expect(emitted).toEqual([]);
+        expect(resetButton('expression').disabled).toBe(false);
+
+        typeInto('expression', 'A + 2');
+        commit('expression', 'blur');
+        expect(emitted).toEqual([{expression: 'A + 2'}]);
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{expression: 'A + 2'}]);
+    });
+
+    it('commits a pending text together with the other changes, and shows the error of a text while it is typed', () => {
+        typeInto('factor', '2');
+        typeInto('expression', 'x'.repeat(4097));
+        expect(parameterElement('expression').textContent).toContain('Must be at most 4096 bytes long');
+        commit('expression', 'enter');
+        expect(emitted).toEqual([]);
+
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 2}]);
     });
 
     it('leaves out values that equal the defaults', () => {
@@ -214,12 +249,14 @@ describe('ProcessingGraphParametersComponent', () => {
     });
 
     it('still emits the change of another field after an invalid input', () => {
-        typeInto('expression', 'B');
+        (fixture.debugElement.query(By.directive(MatSelect)).componentInstance as MatSelect).selectionChange.emit({
+            value: 'green',
+        } as MatSelectChange);
         vi.advanceTimersByTime(100);
         typeInto('factor', '-1');
         vi.advanceTimersByTime(300);
 
-        expect(emitted).toEqual([{expression: 'B'}]);
+        expect(emitted).toEqual([{band: 'green'}]);
         expect(parameterElement('factor').textContent).toContain('Must be at least 0');
     });
 
@@ -290,7 +327,7 @@ describe('ProcessingGraphParametersComponent', () => {
     });
 
     it('does not emit after it is destroyed', () => {
-        typeInto('expression', 'B');
+        typeInto('factor', '2');
         fixture.destroy();
         vi.advanceTimersByTime(300);
         expect(emitted).toEqual([]);

@@ -69,6 +69,7 @@
                             [value]="control.text"
                             (input)="setTextOf(control.parameter, $event)"
                             (blur)="endTyping(control.parameter)"
+                            (keydown.enter)="endTyping(control.parameter)"
                         />
                         @if (control.error) {
                             <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>

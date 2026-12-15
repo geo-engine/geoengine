@@ -120,7 +120,9 @@ function isFiniteNumber(value: number | null | undefined): value is number {
  * for a string. Each one can be reset to its default.
  *
  * It emits the bindings after the input has rested for `debounceMs`, without the values that equal the defaults, and
- * only valid values: an invalid input shows its error and keeps the last valid value of its parameter.
+ * only valid values: an invalid input shows its error and keeps the last valid value of its parameter. A text field
+ * commits its text only when it loses the focus or on Enter, since every text that is typed on the way would be a new
+ * graph, e.g. an expression that is not complete yet.
  */
 @Component({
     selector: 'geoengine-processing-graph-parameters',
@@ -186,7 +188,10 @@ export class ProcessingGraphParametersComponent {
                 numberValue: typeof value === 'number' ? value : (parameter.minimum ?? 0),
                 text: typed[parameter.name] ?? invalid[parameter.name]?.text ?? (value === undefined ? '' : bindingValueToString(value)),
                 defaultValue,
-                isDefault: value === defaultValue && !invalid[parameter.name],
+                isDefault:
+                    value === defaultValue &&
+                    !invalid[parameter.name] &&
+                    (kind !== 'text' || typed[parameter.name] === undefined || typed[parameter.name] === value),
                 error: invalid[parameter.name]?.error,
                 // the integers of the range, also of one whose ends are no integers
                 min:
@@ -237,12 +242,27 @@ export class ProcessingGraphParametersComponent {
             return;
         }
         this.typedTexts.update((typed) => ({...typed, [parameter.name]: field.value}));
+        if (parameterControlKind(parameter) === 'text') {
+            // a text is committed on blur or Enter, but its error shows while it is typed
+            const error = bindingError(parameter, field.value);
+            if (error) this.setInvalid(parameter.name, field.value, error);
+            else this.clearInvalid(parameter.name);
+            return;
+        }
         this.setText(parameter, field.value);
     }
 
-    /** Shows the text of the value in a field again, once it is no longer typed in */
+    /**
+     * Shows the text of the value in a field again, once it is no longer typed in. A text field commits its text, and
+     * the bindings are emitted at once.
+     */
     protected endTyping(parameter: ProcessingGraphParameter): void {
+        const typed = this.typedTexts()[parameter.name];
         this.forgetTyped(parameter.name);
+        if (typed === undefined || parameterControlKind(parameter) !== 'text') return;
+        if (bindingError(parameter, typed)) return;
+        this.setValid(parameter.name, typed);
+        this.emitNow();
     }
 
     /** Sets the text of a number or text field, which is parsed by the type of the parameter */
