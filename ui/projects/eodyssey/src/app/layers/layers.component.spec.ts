@@ -1957,9 +1957,13 @@ describe('LayersComponent', () => {
 
             const number = control()!.querySelector<HTMLInputElement>('input[type="number"]')!;
             number.value = '20.5';
-            number.dispatchEvent(new Event('change'));
+            number.dispatchEvent(new Event('input'));
+            // typing, the arrow keys and the spinner change it step by step, so the layers wait like for the slider
+            expect(eodysseyLayerService.maxCloudCoverInput()).toBe(20.5);
+            expect(eodysseyLayerService.maxCloudCover()).toBe(100);
+            // Enter applies it at once
+            number.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
             await settle();
-            // typed values apply at once
             expect(eodysseyLayerService.maxCloudCover()).toBe(20.5);
             const filtered = {dataConnectorId: 'provider', layerId: 'vv', parameters: {maxCloudCover: 20.5}};
             expect(eodysseyLayerService.mapTileLayer()).toEqual(filtered);
@@ -1972,7 +1976,8 @@ describe('LayersComponent', () => {
 
             // a value outside of 0 to 100 % is not taken
             number.value = '150';
-            number.dispatchEvent(new Event('change'));
+            number.dispatchEvent(new Event('input'));
+            number.dispatchEvent(new Event('blur'));
             await settle();
             expect(eodysseyLayerService.maxCloudCover()).toBe(20.5);
             expect(number.value).toBe('20.5');

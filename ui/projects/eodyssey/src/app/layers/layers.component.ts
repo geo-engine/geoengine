@@ -141,7 +141,9 @@ const STRIP_DATES = 15;
                             step="any"
                             aria-label="Maximum cloud cover in percent"
                             [value]="eodysseyLayerService.maxCloudCoverInput()"
-                            (change)="enterCloudCover($event)"
+                            (input)="typeCloudCover($event)"
+                            (keydown.enter)="enterCloudCover($event)"
+                            (blur)="enterCloudCover($event)"
                         />
                         <span matTextSuffix>%</span>
                     </mat-form-field>
@@ -951,7 +953,16 @@ export class LayersComponent {
         if (Number.isFinite(value)) this.eodysseyLayerService.setMaxCloudCover(value);
     }
 
-    /** A typed cloud cover applies at once; one outside of 0 to 100 % is replaced by the current one. */
+    /**
+     * A typed cloud cover, also of the arrow keys and the spinner, which change it step by step: the layers follow once it
+     * rests, like the slider. A value outside of 0 to 100 % is left until it is entered.
+     */
+    typeCloudCover(event: Event): void {
+        const value = parseCloudCover((event.target as HTMLInputElement).value);
+        if (value !== undefined) this.eodysseyLayerService.setMaxCloudCover(value);
+    }
+
+    /** Enter or leaving the field applies the cloud cover at once; one outside of 0 to 100 % is replaced by the current one. */
     enterCloudCover(event: Event): void {
         const input = event.target as HTMLInputElement;
         const value = parseCloudCover(input.value);
