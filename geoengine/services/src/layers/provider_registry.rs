@@ -41,8 +41,8 @@ impl Default for DataConnectorRegistry {
 }
 
 impl DataConnectorRegistry {
-    /// Cache epoch captured when a service creates a session context for a request.
-    pub fn revision(&self) -> u64 {
+    /// Incremented on every invalidation, so a connector initialized before one is not stored.
+    fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 
