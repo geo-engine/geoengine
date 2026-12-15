@@ -73,13 +73,88 @@ class ProcessingGraph()
 
 Holds a processing graph id and allows querying data
 
+A processing graph can declare parameters (see `parameters`). A `ProcessingGraph` can carry
+bindings, i.e. values for these parameters (see `bind`). All queries of a `ProcessingGraph` with
+bindings, including its result descriptor, use the graph with these values. Without bindings,
+the parameters keep their defaults.
+
+#### \_\_init\_\_
+
+```python
+def __init__(processing_graph_id: ProcessingGraphId,
+             bindings: Bindings | None = None) -> None
+```
+
+Create a `ProcessingGraph` for a registered processing graph and query its result descriptor.
+
+Parameters
+----------
+
+processing_graph_id : ProcessingGraphId
+The id of the registered processing graph.
+bindings : Mapping[str, int | float | str | bool], optional
+Values for the parameters of the graph, keyed by parameter name (without the `param.` prefix).
+All queries use them. Without bindings, the parameters keep their defaults.
+
+#### processing\_graph\_id
+
+```python
+@property
+def processing_graph_id() -> ProcessingGraphId
+```
+
+The id of the registered processing graph, independent of the bindings
+
+#### bindings
+
+```python
+@property
+def bindings() -> dict[str, ParameterValue]
+```
+
+The values that this `ProcessingGraph` binds to the parameters of the graph (a copy)
+
+#### bind
+
+```python
+def bind(bindings: Bindings | None = None,
+         **values: ParameterValue) -> ProcessingGraph
+```
+
+Return a `ProcessingGraph` of the same graph that binds values to its parameters.
+
+The new bindings are added to the bindings of this `ProcessingGraph`; a name that is bound
+again gets the new value. This `ProcessingGraph` does not change.
+The result descriptor of the bound graph is queried right away, so an undeclared name or an
+invalid value fails here with a `BadRequestException`.
+
+Parameters
+----------
+
+bindings : Mapping[str, int | float | str | bool], optional
+Values keyed by parameter name (without the `param.` prefix).
+**values : int | float | str | bool
+Further values as keyword arguments, e.g. `graph.bind(threshold=5)`.
+
+Returns
+-------
+
+ProcessingGraph
+The bound processing graph.
+
+Examples
+--------
+
+&gt;&gt;&gt; bound = graph.bind(threshold=5) # doctest: +SKIP
+&gt;&gt;&gt; bound.get_xarray(query) # doctest: +SKIP
+
 #### get\_result\_descriptor
 
 ```python
 def get_result_descriptor() -> ResultDescriptor
 ```
 
-Return the metadata of the processing graph result
+Return the metadata of the processing graph result (with the bindings of this `ProcessingGraph`)
 
 #### definition
 
@@ -88,6 +163,34 @@ def definition(timeout: int = 60) -> geoc.ProcessingGraph
 ```
 
 Return the definition of this processing graph
+
+Without bindings, it is the registered graph with its parameter declarations.
+With bindings, it is the bound graph: the values are written into the graph and the
+declarations are removed, so it can be embedded into another graph. Then a `required`
+parameter without a binding makes the request fail with HTTP 400 (`BadRequestException`).
+
+#### parameters
+
+```python
+def parameters(timeout: int = 60) -> list[ProcessingGraphParameter]
+```
+
+Return the parameters that the registered processing graph declares
+
+Each declaration has its type, constraints and its `default`, the value in the graph.
+The bindings of this `ProcessingGraph` do not change the result.
+
+Parameters
+----------
+
+timeout : int
+HTTP request timeout in seconds
+
+Returns
+-------
+
+list[ProcessingGraphParameter]
+The declared parameters, empty if the graph declares none.
 
 #### workflow\_definition
 
@@ -232,6 +335,9 @@ def save_as_dataset(query_rectangle: QueryRectangle,
 
 Init task to store the processing graph result as a layer
 
+With bindings, the dataset is computed from the bound graph, which Geo Engine registers,
+because the dataset refers to it permanently.
+
 #### raster\_stream
 
 ```python
@@ -282,20 +388,50 @@ NOTE: You can run out of memory if the query rectangle is too large.
 #### register\_processing\_graph
 
 ```python
-def register_processing_graph(processing_graph: dict[str, Any]
-                              | ProcessingGraphBuilderOperator,
-                              timeout: int = 60) -> ProcessingGraph
+def register_processing_graph(
+    processing_graph: dict[str, Any] | ProcessingGraphBuilderOperator,
+    timeout: int = 60,
+    parameters: Sequence[ProcessingGraphParameter] | None = None
+) -> ProcessingGraph
 ```
 
 Register a processing graph in Geo Engine and receive a `ProcessingGraph`
 
+Parameters
+----------
+
+processing_graph : dict[str, Any] | Operator
+The processing graph as a dict in its API form, or the root operator of the graph builder.
+A dict may already declare parameters in its `parameters` field.
+timeout : int
+HTTP request timeout in seconds
+parameters : Sequence[ProcessingGraphParameter], optional
+Parameters to declare. Their targets are JSON Pointers into the graph in its API form,
+e.g. `/operator/params/expression`. Not allowed if the dict already declares parameters.
+
+Returns
+-------
+
+ProcessingGraph
+The registered processing graph, without bindings.
+
 #### processing\_graph\_by\_id
 
 ```python
-def processing_graph_by_id(processing_graph_id: UUID | str) -> ProcessingGraph
+def processing_graph_by_id(
+        processing_graph_id: UUID | str,
+        bindings: Bindings | None = None) -> ProcessingGraph
 ```
 
 Create a processing graph object from a processing graph id
+
+Parameters
+----------
+
+processing_graph_id : UUID | str
+The id of the registered processing graph.
+bindings : Mapping[str, int | float | str | bool], optional
+Values for the parameters of the graph, keyed by parameter name. See `ProcessingGraph.bind`.
 
 #### register\_workflow
 
