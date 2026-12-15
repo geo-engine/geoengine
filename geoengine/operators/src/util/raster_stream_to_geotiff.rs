@@ -11,6 +11,7 @@ use crate::{
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::future::BoxFuture;
+use gdal::errors::GdalError;
 use gdal::raster::{Buffer, GdalType, RasterBand, RasterCreationOptions};
 use gdal::{Dataset, DriverManager, Metadata};
 use geoengine_datatypes::primitives::{
@@ -20,11 +21,12 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, GeoTransform, GridBlit, GridBoundingBox2D, GridBounds, GridIntersection,
     GridOrEmpty, GridSize, MapElements, MaskedGrid2D, NoDataValueGrid, Pixel, RasterTile2D,
-    TilingSpecification, TilingStrategy,
+    TileIdx, TilingSpecification, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::ClassifiedError;
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{ResultExt, Snafu, ensure};
 use std::convert::TryInto;
 use std::fmt::Display;
 use std::path::Path;
@@ -32,6 +34,36 @@ use std::path::PathBuf;
 use tracing::{debug, warn};
 
 use super::{abortable_query_execution, spawn_blocking};
+
+/// Errors of GDAL while a raster stream is written into a `GeoTIFF`.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(context(suffix(false)), visibility(pub(crate)), module(geotiff_error))]
+#[classify(strict)]
+pub enum GeoTiffCreationError {
+    #[snafu(display("Cannot create the GeoTIFF '{}'", path.display()))]
+    #[classify(internal)]
+    CreateGeoTiff { path: PathBuf, source: GdalError },
+
+    #[snafu(display("Cannot write the description and time of the GeoTIFF band {band}"))]
+    #[classify(internal)]
+    WriteBandMetadata { band: usize, source: GdalError },
+
+    #[snafu(display("Cannot write the tile {tile_position:?} into the GeoTIFF band {band}"))]
+    #[classify(internal)]
+    WriteTile {
+        band: usize,
+        tile_position: TileIdx,
+        source: GdalError,
+    },
+
+    #[snafu(display("Cannot finish the GeoTIFF '{}'", path.display()))]
+    #[classify(internal)]
+    FinishGeoTiff { path: PathBuf, source: GdalError },
+
+    #[snafu(display("Cannot read the bytes of the in-memory GeoTIFF '{}'", path.display()))]
+    #[classify(internal)]
+    ReadGeoTiffBytes { path: PathBuf, source: GdalError },
+}
 
 /// consume a raster stream and write it to a geotiff file, one band for each time step and selected band.
 ///
@@ -160,7 +192,9 @@ where
         let mut cache_hint = CacheHint::max_duration();
 
         for band_position in 0..num_bands {
-            describe_band(&dataset, band_position + 1, &band_names, band_position)?;
+            let band = band_position + 1;
+            describe_band(&dataset, band, &band_names, band_position)
+                .context(geotiff_error::WriteBandMetadata { band })?;
         }
 
         for tile in tiles {
@@ -171,20 +205,10 @@ where
                 tile_idx_in_time_step = 0;
 
                 for band_position in 0..num_bands {
-                    let band_idx = time_step_idx * num_bands + band_position + 1;
-                    describe_band(&dataset, band_idx, &band_names, band_position)?;
-
-                    let mut band = dataset.rasterband(band_idx)?;
-                    band.set_metadata_item(
-                        "start",
-                        &time.start().as_datetime_string_with_millis(),
-                        "time",
-                    )?;
-                    band.set_metadata_item(
-                        "end",
-                        &time.end().as_datetime_string_with_millis(),
-                        "time",
-                    )?;
+                    let band = time_step_idx * num_bands + band_position + 1;
+                    describe_band(&dataset, band, &band_names, band_position)
+                        .and_then(|()| set_band_time(&dataset, band, time))
+                        .context(geotiff_error::WriteBandMetadata { band })?;
                 }
             }
 
@@ -203,7 +227,8 @@ where
 
             writer.write_tile_into_band(
                 tile,
-                dataset.rasterband(time_step_idx * num_bands + band_position + 1)?,
+                &dataset,
+                time_step_idx * num_bands + band_position + 1,
             )?;
         }
 
@@ -212,9 +237,14 @@ where
     .await??;
 
     Ok((
-        spawn_blocking(move || gdal::vsi::get_vsi_mem_file_bytes_owned(file_path)).await??,
+        spawn_blocking(move || take_mem_file_bytes(file_path)).await??,
         cache_hint,
     ))
+}
+
+/// The bytes of the in-memory file `path`, which is removed.
+fn take_mem_file_bytes(path: PathBuf) -> Result<Vec<u8>, GeoTiffCreationError> {
+    gdal::vsi::get_vsi_mem_file_bytes_owned(&path).context(geotiff_error::ReadGeoTiffBytes { path })
 }
 
 /// Sets the description of the `GeoTIFF` band `band_idx` (1-based) to the name of the raster band at `band_position`
@@ -223,7 +253,7 @@ fn describe_band(
     band_idx: usize,
     band_names: &[String],
     band_position: usize,
-) -> Result<()> {
+) -> Result<(), GdalError> {
     // a single raster band keeps the `GeoTIFF` band without description, as before multiple raster bands were supported
     if band_names.len() < 2 {
         return Ok(());
@@ -233,6 +263,17 @@ fn describe_band(
         dataset.rasterband(band_idx)?.set_description(band_name)?;
     }
     Ok(())
+}
+
+/// Sets the time metadata of the `GeoTIFF` band `band_idx` (1-based) to `time`
+fn set_band_time(dataset: &Dataset, band_idx: usize, time: TimeInterval) -> Result<(), GdalError> {
+    let mut band = dataset.rasterband(band_idx)?;
+    band.set_metadata_item(
+        "start",
+        &time.start().as_datetime_string_with_millis(),
+        "time",
+    )?;
+    band.set_metadata_item("end", &time.end().as_datetime_string_with_millis(), "time")
 }
 
 fn create_multiband_dataset_and_writer<T>(
@@ -281,14 +322,6 @@ where
 
     let gdal_compression_num_threads = gdal_tiff_options.compression_num_threads.to_string();
 
-    let options = create_gdal_tiff_options(
-        &gdal_compression_num_threads,
-        gdal_tiff_options.as_cog,
-        use_big_tiff,
-    )?;
-
-    let driver = DriverManager::get_driver_by_name("GTiff")?;
-
     let file_path = PathBuf::from(format!("/vsimem/{}/", uuid::Uuid::new_v4()));
 
     let gdal_config_options = if gdal_tiff_metadata.no_data_value.is_none() {
@@ -305,26 +338,37 @@ where
         .as_deref()
         .map(TemporaryGdalThreadLocalConfigOptions::new);
 
-    let mut dataset = driver.create_with_band_type_with_options::<T, _>(
-        &file_path,
-        query_rect.spatial_bounds().axis_size_x(),
-        query_rect.spatial_bounds().axis_size_y(),
-        num_timesteps * num_bands,
-        &options,
-    )?;
-    dataset.set_spatial_ref(&gdal_tiff_metadata.spatial_reference.try_into()?)?;
-    dataset.set_geo_transform(&output_geo_transform.into())?;
+    let spatial_ref = gdal_tiff_metadata.spatial_reference.try_into()?;
+    let create = || -> Result<Dataset, GdalError> {
+        let options = create_gdal_tiff_options(
+            &gdal_compression_num_threads,
+            gdal_tiff_options.as_cog,
+            use_big_tiff,
+        )?;
+        let driver = DriverManager::get_driver_by_name("GTiff")?;
+        let mut dataset = driver.create_with_band_type_with_options::<T, _>(
+            &file_path,
+            query_rect.spatial_bounds().axis_size_x(),
+            query_rect.spatial_bounds().axis_size_y(),
+            num_timesteps * num_bands,
+            &options,
+        )?;
+        dataset.set_spatial_ref(&spatial_ref)?;
+        dataset.set_geo_transform(&output_geo_transform.into())?;
 
-    for band_idx in 0..dataset.raster_count() {
-        let mut band = dataset.rasterband(band_idx + 1)?;
-        if let Some(no_data) = gdal_tiff_metadata.no_data_value {
-            band.set_no_data_value(Some(no_data))?;
-        } else {
-            // only allowed option for internal masks
-            band.create_mask_band(true)?;
-            break;
+        for band_idx in 0..dataset.raster_count() {
+            let mut band = dataset.rasterband(band_idx + 1)?;
+            if let Some(no_data) = gdal_tiff_metadata.no_data_value {
+                band.set_no_data_value(Some(no_data))?;
+            } else {
+                // only allowed option for internal masks
+                band.create_mask_band(true)?;
+                break;
+            }
         }
-    }
+        Ok(dataset)
+    };
+    let dataset = create().context(geotiff_error::CreateGeoTiff { path: &file_path })?;
 
     let writer = GdalDatasetWriter::<T> {
         gdal_tiff_options,
@@ -442,7 +486,7 @@ where
     .await?
     .into_iter()
     .map(|x| match x.params {
-        Some(p) => gdal::vsi::get_vsi_mem_file_bytes_owned(p.file_path),
+        Some(p) => take_mem_file_bytes(p.file_path),
         None => Ok(vec![]),
     })
     .collect::<Result<Vec<_>, _>>()?;
@@ -550,15 +594,16 @@ where
                     .await??;
 
                 dataset_holder = crate::util::spawn_blocking(move || -> Result<GdalDatasetHolder<P>> {
-                    let raster_band = dataset_holder
+                    let dataset = &dataset_holder
                         .intermediate_dataset
                         .as_ref()
                         .expect("dataset should exist after successfully creating/updating it based on the tile's time interval")
-                        .dataset
-                        .rasterband(dataset_holder.create_meta.raster_band_index)?;
-                    dataset_holder
-                        .dataset_writer
-                        .write_tile_into_band(tile, raster_band)?;
+                        .dataset;
+                    dataset_holder.dataset_writer.write_tile_into_band(
+                        tile,
+                        dataset,
+                        dataset_holder.create_meta.raster_band_index,
+                    )?;
                     Ok(dataset_holder)
                 })
                 .await??;
@@ -862,35 +907,41 @@ impl<P: Pixel + GdalType> GdalDatasetHolder<P> {
             .as_deref()
             .map(TemporaryGdalThreadLocalConfigOptions::new);
 
-        let driver = DriverManager::get_driver_by_name("GTiff")?;
-        let options = create_gdal_tiff_options(
-            &compression_num_threads,
-            gdal_tiff_options.as_cog,
-            intermediate_dataset_metadata.use_big_tiff,
-        )?;
+        let path = &intermediate_dataset_metadata
+            .intermediate_dataset_parameters
+            .file_path;
+        let spatial_ref = gdal_tiff_metadata.spatial_reference.try_into()?;
+        let create = || -> Result<Dataset, GdalError> {
+            let driver = DriverManager::get_driver_by_name("GTiff")?;
+            let options = create_gdal_tiff_options(
+                &compression_num_threads,
+                gdal_tiff_options.as_cog,
+                intermediate_dataset_metadata.use_big_tiff,
+            )?;
 
-        let mut dataset = driver.create_with_band_type_with_options::<P, _>(
-            &intermediate_dataset_metadata
-                .intermediate_dataset_parameters
-                .file_path,
-            intermediate_dataset_metadata.width as usize,
-            intermediate_dataset_metadata.height as usize,
-            1,
-            &options,
-        )?;
+            let mut dataset = driver.create_with_band_type_with_options::<P, _>(
+                path,
+                intermediate_dataset_metadata.width as usize,
+                intermediate_dataset_metadata.height as usize,
+                1,
+                &options,
+            )?;
 
-        dataset.set_spatial_ref(&gdal_tiff_metadata.spatial_reference.try_into()?)?;
-        dataset.set_geo_transform(&output_geo_transform.into())?;
-        let mut band = dataset.rasterband(intermediate_dataset_metadata.raster_band_index)?;
+            dataset.set_spatial_ref(&spatial_ref)?;
+            dataset.set_geo_transform(&output_geo_transform.into())?;
+            let mut band = dataset.rasterband(intermediate_dataset_metadata.raster_band_index)?;
 
-        // Check if the gdal_tiff_metadata no-data value is set.
-        // If it is set, set the no-data value for the output geotiff.
-        // Otherwise add a mask band to the output geotiff.
-        if let Some(no_data) = gdal_tiff_metadata.no_data_value {
-            band.set_no_data_value(Some(no_data))?;
-        } else {
-            band.create_mask_band(true)?;
-        }
+            // Check if the gdal_tiff_metadata no-data value is set.
+            // If it is set, set the no-data value for the output geotiff.
+            // Otherwise add a mask band to the output geotiff.
+            if let Some(no_data) = gdal_tiff_metadata.no_data_value {
+                band.set_no_data_value(Some(no_data))?;
+            } else {
+                band.create_mask_band(true)?;
+            }
+            Ok(dataset)
+        };
+        let dataset = create().context(geotiff_error::CreateGeoTiff { path })?;
 
         drop(thread_local_configs); // ensure that we drop here
 
@@ -991,7 +1042,24 @@ struct GdalDatasetWriter<P: Pixel + GdalType> {
 }
 
 impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
-    fn write_tile_into_band(&self, tile: RasterTile2D<P>, raster_band: RasterBand) -> Result<()> {
+    /// Writes `tile` into the band `band` (1-based) of `dataset`.
+    fn write_tile_into_band(
+        &self,
+        tile: RasterTile2D<P>,
+        dataset: &Dataset,
+        band: usize,
+    ) -> Result<(), GeoTiffCreationError> {
+        let tile_position = tile.tile_position;
+        dataset
+            .rasterband(band)
+            .and_then(|raster_band| self.write_tile(tile, raster_band))
+            .context(geotiff_error::WriteTile {
+                band,
+                tile_position,
+            })
+    }
+
+    fn write_tile(&self, tile: RasterTile2D<P>, raster_band: RasterBand) -> Result<(), GdalError> {
         let tile_info = tile.tile_information();
 
         let tile_grid_bounds = tile_info.global_pixel_bounds();
@@ -1045,14 +1113,13 @@ impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
         window: (isize, isize),
         window_size: (usize, usize),
         mut raster_band: RasterBand,
-    ) -> Result<()> {
+    ) -> Result<(), GdalError> {
         let out_no_data_value_p: P = P::from_(no_data_value);
         let no_data_value_grid = NoDataValueGrid::from_masked_grid(grid_array, out_no_data_value_p);
 
         let mut buffer = Buffer::new(window_size, no_data_value_grid.inner_grid.data); // TODO: also write mask!
 
-        raster_band.write(window, window_size, &mut buffer)?;
-        Ok(())
+        raster_band.write(window, window_size, &mut buffer)
     }
 
     fn write_masked_data_grid(
@@ -1060,7 +1127,7 @@ impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
         window: (isize, isize),
         window_size: (usize, usize),
         mut raster_band: RasterBand,
-    ) -> Result<()> {
+    ) -> Result<(), GdalError> {
         // Write the MaskedGrid data and mask if no no-data value is set.
         let mut data_buffer = Buffer::new(window_size, masked_grid.inner_grid.data);
 
@@ -1075,16 +1142,17 @@ impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
         let mut mask_buffer = Buffer::new(window_size, mask_grid_gdal_values.data);
 
         let mut mask_band = raster_band.open_mask_band()?;
-        mask_band.write(window, window_size, &mut mask_buffer)?;
-
-        Ok(())
+        mask_band.write(window, window_size, &mut mask_buffer)
     }
 
-    fn finish_dataset(&self, intermediate_dataset: IntermediateDataset) -> Result<()> {
+    fn finish_dataset(
+        &self,
+        intermediate_dataset: IntermediateDataset,
+    ) -> Result<(), GeoTiffCreationError> {
         let input_dataset = intermediate_dataset.dataset;
         let input_file_path = intermediate_dataset.intermediate_path;
         let output_file_path = intermediate_dataset.destination_path;
-        if self.gdal_tiff_options.as_cog {
+        let finish = if self.gdal_tiff_options.as_cog {
             geotiff_to_cog(
                 input_dataset,
                 &input_file_path,
@@ -1098,10 +1166,11 @@ impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
             // close file before renaming
             drop(input_dataset);
 
-            driver.rename(&output_file_path, &input_file_path)?;
-
-            Ok(())
-        }
+            driver.rename(&output_file_path, &input_file_path)
+        };
+        finish.context(geotiff_error::FinishGeoTiff {
+            path: output_file_path,
+        })
     }
 }
 
@@ -1109,7 +1178,7 @@ fn create_gdal_tiff_options(
     compression_num_threads: &str,
     as_cog: bool,
     as_big_tiff: bool,
-) -> Result<RasterCreationOptions> {
+) -> Result<RasterCreationOptions, GdalError> {
     let mut options = RasterCreationOptions::new();
     options.add_name_value("COMPRESS", COMPRESSION_FORMAT)?;
     options.add_name_value("ZLEVEL", COMPRESSION_LEVEL)?;
@@ -1193,7 +1262,7 @@ fn geotiff_to_cog(
     output_file_path: &Path,
     compression_num_threads: GdalCompressionNumThreads,
     as_big_tiff: bool,
-) -> Result<()> {
+) -> Result<(), GdalError> {
     let input_driver = input_dataset.driver();
     let output_driver = DriverManager::get_driver_by_name("COG")?;
     let num_threads = &compression_num_threads.to_string();
@@ -1211,9 +1280,7 @@ fn geotiff_to_cog(
 
     drop(input_dataset);
 
-    input_driver.delete(input_file_path)?;
-
-    Ok(())
+    input_driver.delete(input_file_path)
 }
 
 #[cfg(test)]

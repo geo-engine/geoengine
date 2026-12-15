@@ -15,7 +15,6 @@ use crate::{
     util::extractors::ValidatedJson,
 };
 use actix_web::{FromRequest, HttpResponse, Responder, web};
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::NonNegativeFiniteF64;
 use serde::{Deserialize, Serialize};
 use snafu::{ResultExt, ensure};
@@ -774,7 +773,7 @@ pub(crate) async fn add_role_handler<C: ApplicationContext>(
         .db()
         .add_role(&add_role.name)
         .await
-        .boxed_context(crate::error::RoleDb)?;
+        .context(crate::error::RoleDb)?;
 
     Ok(web::Json(IdResponse::from(id)))
 }
@@ -806,7 +805,7 @@ pub(crate) async fn get_role_by_name_handler<C: ApplicationContext>(
         .db()
         .load_role_by_name(&role_name)
         .await
-        .boxed_context(crate::error::RoleDb)?;
+        .context(crate::error::RoleDb)?;
 
     Ok(web::Json(IdResponse::from(role_id)))
 }
@@ -838,7 +837,7 @@ pub(crate) async fn remove_role_handler<C: ApplicationContext>(
         .db()
         .remove_role(&role)
         .await
-        .boxed_context(crate::error::RoleDb)?;
+        .context(crate::error::RoleDb)?;
 
     Ok(actix_web::HttpResponse::Ok().finish())
 }
@@ -871,7 +870,7 @@ pub(crate) async fn assign_role_handler<C: ApplicationContext>(
         .db()
         .assign_role(&role, &user)
         .await
-        .boxed_context(crate::error::RoleDb)?;
+        .context(crate::error::RoleDb)?;
 
     Ok(actix_web::HttpResponse::Ok().finish())
 }
@@ -904,7 +903,7 @@ pub(crate) async fn revoke_role_handler<C: ApplicationContext>(
         .db()
         .revoke_role(&role, &user)
         .await
-        .boxed_context(crate::error::RoleDb)?;
+        .context(crate::error::RoleDb)?;
 
     Ok(actix_web::HttpResponse::Ok().finish())
 }
@@ -950,7 +949,7 @@ pub(crate) async fn get_role_descriptions<C: ApplicationContext<Session = UserSe
         .db()
         .get_role_descriptions(&user)
         .await
-        .boxed_context(crate::error::RoleDb)?;
+        .context(crate::error::RoleDb)?;
 
     Ok(web::Json(res))
 }

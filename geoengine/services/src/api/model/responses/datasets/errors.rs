@@ -3,9 +3,6 @@ use crate::util::problem::problem_response_error;
 use geoengine_error::ErrorReport;
 use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
 use geoengine_operators::source::GdalProcessPoolError;
-use geoengine_operators::source::gdal_worker_process::process_common::{
-    IpcProcessError, IpcProcessGdalErrorKind,
-};
 use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
@@ -144,35 +141,14 @@ pub enum AddDatasetTilesError {
     },
 }
 
-/// A tile file that cannot be opened is invalid input if the file is to blame (see
-/// [`is_bad_tile_file`]), and a failure of the worker pool otherwise.
+/// A tile file that cannot be opened because it is missing, not accessible or not a valid
+/// dataset is invalid input, which the request is to blame for; other errors are a failure of the
+/// worker pool.
 fn tile_file_classification(source: &GdalProcessPoolError) -> ErrorLevel<'_> {
-    if is_bad_tile_file(source) {
+    if source.is_unopenable_file() {
         Classification::invalid_input().caused_by(source)
     } else {
         ErrorLevel::wrapping(source)
-    }
-}
-
-/// Whether the GDAL worker could not open a tile file because the file is missing, not
-/// accessible or not a valid dataset, which the request is to blame for, in contrast to a failure
-/// of the worker pool itself.
-fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
-    match error {
-        GdalProcessPoolError::IpcProcessError { source } => {
-            source.is_file_not_found()
-                || matches!(
-                    source,
-                    IpcProcessError::GdalError {
-                        kind: IpcProcessGdalErrorKind::AccessDenied
-                            | IpcProcessGdalErrorKind::InvalidDataset,
-                        ..
-                    }
-                )
-        }
-        GdalProcessPoolError::IpcError { .. }
-        | GdalProcessPoolError::WorkerPanic
-        | GdalProcessPoolError::CacheClearTimeout => false,
     }
 }
 

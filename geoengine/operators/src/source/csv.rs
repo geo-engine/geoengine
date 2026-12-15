@@ -23,13 +23,32 @@ use geoengine_datatypes::{
     },
     spatial_reference::SpatialReference,
 };
+use geoengine_error::ClassifiedError;
 use serde::{Deserialize, Serialize};
-use snafu::{OptionExt, ResultExt, ensure};
+use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::{fs::File, sync::atomic::AtomicBool};
+
+/// Errors of the CSV source while it reads its file.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(context(suffix(false)), visibility(pub(crate)), module(csv_error))]
+#[classify(strict)]
+pub enum CsvSourceError {
+    #[snafu(display("Cannot open the CSV file '{}'", path.display()))]
+    #[classify(internal)]
+    OpenCsvFile { path: PathBuf, source: csv::Error },
+
+    #[snafu(display("Cannot read the header of the CSV file"))]
+    #[classify(internal)]
+    ReadHeader { source: csv::Error },
+
+    #[snafu(display("Cannot read a record of the CSV file"))]
+    #[classify(internal)]
+    ReadRecord { source: csv::Error },
+}
 
 /// Parameters for the CSV Source Operator
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone)]
@@ -209,8 +228,10 @@ impl CsvSourceStream {
                 csv::ReaderBuilder::new()
                     .delimiter(parameters.field_separator as u8)
                     .has_headers(true)
-                    .from_path(parameters.file_path.as_path())
-                    .context(error::CsvSourceReader {})?,
+                    .from_path(&parameters.file_path)
+                    .context(csv_error::OpenCsvFile {
+                        path: &parameters.file_path,
+                    })?,
             ))),
             thread_is_computing: Arc::new(AtomicBool::new(false)),
             poll_result: Arc::new(Mutex::new(None)),
@@ -224,10 +245,6 @@ impl CsvSourceStream {
         geometry_specification: CsvGeometrySpecification,
         csv_reader: &mut Reader<File>,
     ) -> Result<ParsedHeader> {
-        csv_reader
-            .seek(Position::new())
-            .context(error::CsvSourceReader {})?; // start at beginning
-
         ensure!(
             csv_reader.has_headers(),
             error::CsvSource {
@@ -235,7 +252,10 @@ impl CsvSourceStream {
             }
         );
 
-        let header = csv_reader.headers().context(error::CsvSourceReader)?;
+        csv_reader
+            .seek(Position::new())
+            .context(csv_error::ReadHeader)?; // start at beginning
+        let header = csv_reader.headers().context(csv_error::ReadHeader)?;
 
         let CsvGeometrySpecification::XY { x, y } = geometry_specification;
         let x_index = header
@@ -333,7 +353,7 @@ impl Stream for CsvSourceStream {
                         break;
                     };
 
-                    let row = record.context(error::CsvSourceReader)?;
+                    let row = record.context(csv_error::ReadRecord)?;
                     let parsed_row = CsvSourceStream::parse_row(header, &row)?;
 
                     // TODO: filter time
@@ -688,5 +708,34 @@ x;y
         );
 
         let _operator: TypedVectorOperator = serde_json::from_value(operator_json).unwrap();
+    }
+
+    #[test]
+    fn it_names_the_csv_file_it_cannot_open() {
+        let parameters = CsvSourceParameters {
+            file_path: "/does/not/exist.csv".into(),
+            field_separator: ',',
+            geometry: CsvGeometrySpecification::XY {
+                x: "x".into(),
+                y: "y".into(),
+            },
+            time: CsvTimeSpecification::None,
+        };
+
+        let Err(error) = CsvSourceStream::new(
+            parameters,
+            BoundingBox2D::new_unchecked((0., 0.).into(), (1., 1.).into()),
+            10,
+        ) else {
+            panic!("a missing CSV file should not be readable");
+        };
+
+        // the message of the IO error depends on the OS, so only the levels of our own are compared
+        let report = geoengine_error::ErrorReport::new(&error);
+        assert_eq!(report.messages().len(), 2, "{report}");
+        assert_eq!(
+            report.messages()[0],
+            "Cannot open the CSV file '/does/not/exist.csv'"
+        );
     }
 }

@@ -1,7 +1,10 @@
 use crate::{
     config::get_config_element,
     error::Result,
-    util::problem::{InputRejection, Problem, RequestError},
+    util::{
+        join_server_url,
+        problem::{InputRejection, Problem, RequestError},
+    },
 };
 use actix_http::{
     Extensions, HttpMessage, StatusCode,
@@ -19,7 +22,6 @@ use geoengine_datatypes::primitives::CacheHint;
 use std::{any::Any, fmt::Write, num::NonZeroUsize, time::Duration};
 use tracing::{Span, info};
 use tracing_actix_web::{RequestId, RootSpanBuilder};
-use url::Url;
 use utoipa::{ToSchema, openapi::OpenApi};
 
 /// Custom root span for web requests that paste a request id to all logs.
@@ -240,11 +242,11 @@ pub(crate) fn log_server_info(version: &ServerInfo) -> Result<()> {
     let web_config: crate::config::Web = get_config_element()?;
 
     let external_address = web_config.api_url()?;
-    let local_address = Url::parse(&format!(
+    let local_address = format!(
         "http://{}{}",
         web_config.bind_address, web_config.api_prefix
-    ))?;
-    let swagger_url = external_address.join("swagger-ui/")?;
+    );
+    let swagger_url = join_server_url(&external_address, "swagger-ui/")?;
 
     let mut cache_enabled = enabled_disabled(cache_config.enabled).to_string();
     if cache_config.enabled {

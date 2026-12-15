@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use geoengine_datatypes::primitives::{BandSelection, TimeInterval};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
-use geoengine_error::ClassifiedErrorSource;
+use geoengine_error::{ClassifiedError, ClassifiedErrorSource};
 use geoengine_operators::call_on_generic_raster_processor_gdal_types;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
@@ -31,11 +31,35 @@ use geoengine_operators::util::raster_stream_to_geotiff::{
     ToGeoTiffProgressConsumer, raster_stream_to_geotiff,
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::{ResultExt, Snafu, ensure};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs;
 use utoipa::ToSchema;
+
+/// Errors while a dataset is created from the result of a processing graph.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(
+    context(suffix(false)),
+    visibility(pub(crate)),
+    module(create_dataset_error)
+)]
+#[classify(strict)]
+pub enum CreateDatasetFromProcessingGraphError {
+    #[snafu(display("Cannot create the output directory '{}' of the dataset", path.display()))]
+    #[classify(internal)]
+    CreateOutputDirectory {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    #[snafu(display("Cannot remove the output directory '{}' of the failed dataset", path.display()))]
+    #[classify(internal)]
+    RemoveOutputDirectory {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
 
 /// parameter for the dataset from processing graph task
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -233,7 +257,9 @@ impl<C: SessionContext> Task<C::TaskContext> for RasterDatasetFromProcessingGrap
     ) -> error::Result<(), Box<dyn ClassifiedErrorSource>> {
         fs::remove_dir_all(&self.file_path)
             .await
-            .context(crate::error::Io)
+            .context(create_dataset_error::RemoveOutputDirectory {
+                path: &self.file_path,
+            })
             .map_err(ClassifiedErrorSource::boxed_classified)?;
 
         //TODO: Dataset might already be in the database, if task was already close to finishing.
@@ -283,7 +309,7 @@ pub async fn schedule_raster_dataset_from_processing_graph_task<C: SessionContex
     let upload_path = upload.root_path()?;
     fs::create_dir_all(&upload_path)
         .await
-        .context(crate::error::Io)?;
+        .context(create_dataset_error::CreateOutputDirectory { path: &upload_path })?;
     let file_path = upload_path.clone();
 
     let task = RasterDatasetFromProcessingGraphTask {

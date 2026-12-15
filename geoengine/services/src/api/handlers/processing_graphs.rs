@@ -43,12 +43,10 @@ use crate::{
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, web};
 use futures::{StreamExt, future::join_all};
-use geoengine_datatypes::{
-    error::BoxedResultExt,
-    primitives::{BoundingBox2D, ColumnSelection, SpatialPartition2D, VectorQueryRectangle},
+use geoengine_datatypes::primitives::{
+    BoundingBox2D, ColumnSelection, SpatialPartition2D, VectorQueryRectangle,
 };
 use geoengine_error::ClassifiedError;
-use geoengine_error::ErrorSource;
 use geoengine_operators::{
     call_on_typed_operator,
     engine::{ExecutionContext, OperatorData, ProcessingGraphOperatorPath},
@@ -57,11 +55,11 @@ use serde::{Deserialize, Serialize};
 use snafu::{ResultExt, Snafu};
 use std::{
     collections::HashMap,
-    io::{Cursor, Write},
+    io::{Cursor, Seek, Write},
     sync::Arc,
 };
 use utoipa::{IntoParams, ToSchema};
-use zip::{ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, ZipWriter, result::ZipResult, write::SimpleFileOptions};
 
 pub(crate) fn init_processing_graph_routes<C>(cfg: &mut web::ServiceConfig)
 where
@@ -161,10 +159,7 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
 ) -> Result<web::Json<IdResponse<ProcessingGraphId>>> {
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph: ServicesProcessingGraph = processing_graph
-        .into_inner()
-        .try_into()
-        .context(crate::error::Api)?;
+    let processing_graph: ServicesProcessingGraph = processing_graph.into_inner().try_into()?;
 
     validate_processing_graph(&processing_graph, &ctx.execution_context()?).await?;
 
@@ -203,7 +198,7 @@ async fn load_processing_graph_handler<C: ApplicationContext>(
         .db()
         .load_processing_graph(&id.into_inner().into())
         .await?;
-    let processing_graph = ProcessingGraph::try_from(&wf).context(crate::error::Api)?;
+    let processing_graph = ProcessingGraph::try_from(&wf)?;
     Ok(web::Json(processing_graph))
 }
 
@@ -396,55 +391,16 @@ async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
         processing_graph_provenance(&processing_graph, &ctx),
     )?;
 
-    let processing_graph =
-        ProcessingGraph::try_from(&processing_graph).context(crate::error::Api)?;
+    let processing_graph = ProcessingGraph::try_from(&processing_graph)?;
 
     let output = crate::util::spawn_blocking(move || {
         let mut output = Vec::new();
-
-        let zip_options =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let mut zip_writer = ZipWriter::new(Cursor::new(&mut output));
 
-        let processing_graph_filename = "processing_graph.json";
-        zip_writer
-            .start_file(processing_graph_filename, zip_options)
-            .boxed_context(error::CannotAddDataToZipFile {
-                item: processing_graph_filename,
-            })?;
-        zip_writer
-            .write_all(serde_json::to_string_pretty(&processing_graph)?.as_bytes())
-            .boxed_context(error::CannotAddDataToZipFile {
-                item: processing_graph_filename,
-            })?;
-
-        let metadata_filename = "metadata.json";
-        zip_writer
-            .start_file(metadata_filename, zip_options)
-            .boxed_context(error::CannotAddDataToZipFile {
-                item: metadata_filename,
-            })?;
-        zip_writer
-            .write_all(serde_json::to_string_pretty(&metadata)?.as_bytes())
-            .boxed_context(error::CannotAddDataToZipFile {
-                item: metadata_filename,
-            })?;
-
-        let citation_filename = "citation.json";
-        zip_writer
-            .start_file(citation_filename, zip_options)
-            .boxed_context(error::CannotAddDataToZipFile {
-                item: citation_filename,
-            })?;
-        zip_writer
-            .write_all(serde_json::to_string_pretty(&provenance)?.as_bytes())
-            .boxed_context(error::CannotAddDataToZipFile {
-                item: citation_filename,
-            })?;
-
-        zip_writer
-            .finish()
-            .boxed_context(error::CannotFinishZipFile)?;
+        add_json_file(&mut zip_writer, "processing_graph.json", &processing_graph)?;
+        add_json_file(&mut zip_writer, "metadata.json", &metadata)?;
+        add_json_file(&mut zip_writer, "citation.json", &provenance)?;
+        zip_writer.finish().context(error::CannotFinishZipFile)?;
 
         Result::<Vec<u8>>::Ok(output)
     })
@@ -459,6 +415,21 @@ async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
         .body(web::Bytes::from(output));
 
     Ok(response)
+}
+
+/// Adds the file `name` with `value` as pretty-printed JSON to `zip_writer`.
+fn add_json_file<W: Write + Seek>(
+    zip_writer: &mut ZipWriter<W>,
+    name: &'static str,
+    value: &impl Serialize,
+) -> Result<(), ProcessingGraphApiError> {
+    let add = |zip_writer: &mut ZipWriter<W>| -> ZipResult<()> {
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip_writer.start_file(name, options)?;
+        serde_json::to_writer_pretty(zip_writer, value).map_err(std::io::Error::from)?;
+        Ok(())
+    };
+    add(zip_writer).context(error::CannotAddDataToZipFile { item: name })
 }
 
 async fn resolve_provenance<C: SessionContext>(
@@ -878,24 +849,25 @@ async fn vector_stream_websocket<C: ApplicationContext>(
 #[snafu(visibility(pub(crate)))]
 #[snafu(module(error), context(suffix(false)))] // disables default `Snafu` suffix
 pub enum ProcessingGraphApiError {
-    #[snafu(display("Adding data to output ZIP file failed"))]
+    #[snafu(display("Cannot add the file '{item}' to the output ZIP file"))]
     #[classify(internal)]
     CannotAddDataToZipFile {
         item: &'static str,
-        source: Box<dyn ErrorSource>,
+        source: zip::result::ZipError,
     },
-    #[snafu(display("Finishing to output ZIP file failed"))]
+    #[snafu(display("Cannot finish the output ZIP file"))]
     #[classify(internal)]
-    CannotFinishZipFile { source: Box<dyn ErrorSource> },
+    CannotFinishZipFile { source: zip::result::ZipError },
     #[snafu(display("You can only query a raster stream for a raster processing graph"))]
-    #[classify(invalid_input, caused_by, recover(geoengine_operators::error::Error))]
-    ProcessingGraphMustBeOfTypeRaster { source: Box<dyn ErrorSource> },
+    #[classify(invalid_input, caused_by)]
+    ProcessingGraphMustBeOfTypeRaster {
+        source: geoengine_operators::error::Error,
+    },
     #[snafu(display("You can only query a vector stream for a vector processing graph"))]
-    #[classify(invalid_input, caused_by, recover(geoengine_operators::error::Error))]
-    ProcessingGraphMustBeOfTypeVector { source: Box<dyn ErrorSource> },
-    #[snafu(display("Unsupported operator type in processing graph: {source}"))]
-    #[classify(invalid_input, internal_message)]
-    EngineTypeConversion { source: anyhow::Error },
+    #[classify(invalid_input, caused_by)]
+    ProcessingGraphMustBeOfTypeVector {
+        source: geoengine_operators::error::Error,
+    },
 }
 
 #[cfg(test)]
@@ -1766,6 +1738,44 @@ mod tests {
             400,
             "invalid-operator-type",
             "Invalid operator type: expected Vector found Raster",
+        )
+        .await;
+    }
+
+    #[ge_context::test]
+    async fn it_says_which_bounds_of_a_submitted_processing_graph_are_invalid(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let processing_graph = json!({
+          "type": "Vector",
+          "operator": {
+            "type": "MockPointSource",
+            "params": {
+              "points": [{ "x": 1.0, "y": 2.0 }],
+              "spatialBounds": {
+                "type": "bounds",
+                "lowerLeftCoordinate": { "x": 10.0, "y": 10.0 },
+                "upperRightCoordinate": { "x": 0.0, "y": 0.0 }
+              }
+            }
+          }
+        });
+
+        let req = test::TestRequest::post()
+            .uri("/processingGraphs")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, mime::APPLICATION_JSON))
+            .set_payload(processing_graph.to_string());
+        let res = send_test_request(req, app_ctx).await;
+
+        ProblemDetails::assert_with_causes(
+            res,
+            400,
+            "invalid-spatial-bounds",
+            "The spatial bounds of the processing graph are invalid",
+            &["The conditions ll.x <= ur.x && ll.y <= ur.y are not met by ll:(10, 10) ur:(0, 0)"],
         )
         .await;
     }

@@ -16,7 +16,9 @@ use rayon::iter::plumbing::Producer;
 use rayon::prelude::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use std::{slice, sync::Arc};
 
+use super::error;
 use super::geo_feature_collection::ReplaceRawArrayCoords;
+use snafu::ResultExt;
 
 /// This collection contains temporal `MultiLineString`s and miscellaneous data.
 pub type MultiLineStringCollection = FeatureCollection<MultiLineString>;
@@ -366,27 +368,31 @@ impl ReplaceRawArrayCoords for MultiLineStringCollection {
         let num_coords = new_coords.len() / std::mem::size_of::<Coordinate2D>();
         let num_floats = num_coords * 2;
 
-        Ok(ArrayData::builder(MultiLineString::arrow_data_type())
-            .len(num_features)
-            .add_buffer(feature_offsets.inner().inner().clone())
-            .add_child_data(
-                ArrayData::builder(Coordinate2D::arrow_list_data_type())
-                    .len(num_lines)
-                    .add_buffer(line_offsets.inner().inner().clone())
-                    .add_child_data(
-                        ArrayData::builder(Coordinate2D::arrow_data_type())
-                            .len(num_coords)
-                            .add_child_data(
-                                ArrayData::builder(DataType::Float64)
-                                    .len(num_floats)
-                                    .add_buffer(new_coords)
-                                    .build()?,
-                            )
-                            .build()?,
-                    )
-                    .build()?,
-            )
-            .build()?)
+        let column = Self::GEOMETRY_COLUMN_NAME;
+        let build = || {
+            ArrayData::builder(MultiLineString::arrow_data_type())
+                .len(num_features)
+                .add_buffer(feature_offsets.inner().inner().clone())
+                .add_child_data(
+                    ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                        .len(num_lines)
+                        .add_buffer(line_offsets.inner().inner().clone())
+                        .add_child_data(
+                            ArrayData::builder(Coordinate2D::arrow_data_type())
+                                .len(num_coords)
+                                .add_child_data(
+                                    ArrayData::builder(DataType::Float64)
+                                        .len(num_floats)
+                                        .add_buffer(new_coords)
+                                        .build()?,
+                                )
+                                .build()?,
+                        )
+                        .build()?,
+                )
+                .build()
+        };
+        Ok(build().context(error::CreateColumn { column })?)
     }
 }
 

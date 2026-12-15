@@ -37,10 +37,10 @@ use gdal::{
 };
 use geoengine_datatypes::{
     collections::VectorDataType,
-    error::BoxedResultExt,
     primitives::{FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle},
     spatial_reference::{SpatialReference, SpatialReferenceOption},
 };
+use geoengine_error::ClassifiedError;
 use geoengine_operators::source::gdal_worker_process::GdalPoolReader;
 use geoengine_operators::{
     engine::{
@@ -58,13 +58,40 @@ use geoengine_operators::{
     },
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::{ResultExt, Snafu, ensure};
 use std::{
     collections::HashMap,
     convert::{TryFrom, TryInto},
     path::{Path, PathBuf},
 };
 use utoipa::{ToResponse, ToSchema};
+
+/// Errors while the files of an upload are inspected, to create a dataset from them or to
+/// suggest their metadata.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(
+    context(suffix(false)),
+    visibility(pub(crate)),
+    module(upload_inspection_error)
+)]
+#[classify(strict)]
+pub enum UploadInspectionError {
+    #[snafu(display("Cannot create a dataset automatically from the upload {upload}"))]
+    #[classify(wrapping)]
+    AutoCreateDataset {
+        upload: UploadId,
+        #[snafu(source(from(Error, Box::new)))]
+        source: Box<Error>,
+    },
+
+    #[snafu(display("Cannot suggest metadata for the upload {upload}"))]
+    #[classify(wrapping)]
+    SuggestMetaData {
+        upload: UploadId,
+        #[snafu(source(from(Error, Box::new)))]
+        source: Box<Error>,
+    },
+}
 
 pub(crate) fn init_dataset_routes<C>(cfg: &mut web::ServiceConfig)
 where
@@ -847,7 +874,8 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
                 "type": "https://geoengine.io/errors/dataset-has-no-auto-importable-layer",
                 "title": "Dataset has no auto importable layer",
                 "status": 400,
-                "detail": "Dataset has no auto importable layer",
+                "detail": "Cannot create a dataset automatically from the upload 420b06de-0a7e-45cb-9c1c-ea901b46ab69",
+                "causes": ["Dataset has no auto importable layer"],
                 "retryable": false,
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
@@ -881,7 +909,8 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
     let create = create.into_inner();
 
     let main_file_path = upload.id.root_path()?.join(&create.main_file);
-    let meta_data = auto_detect_vector_meta_data_definition(&main_file_path, &create.layer_name)?;
+    let meta_data = auto_detect_vector_meta_data_definition(&main_file_path, &create.layer_name)
+        .context(upload_inspection_error::AutoCreateDataset { upload: upload.id })?;
     let meta_data = crate::datasets::storage::MetaDataDefinition::OgrMetaData(meta_data);
 
     let properties = AddDataset {
@@ -994,8 +1023,9 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
     suggest: web::Json<SuggestMetaData>,
 ) -> Result<impl Responder> {
     let suggest = suggest.into_inner();
+    let layer_name = suggest.layer_name;
 
-    let (root_path, main_file) = match suggest.data_path {
+    let suggestion = match suggest.data_path {
         DataPath::Upload(upload) => {
             let upload = app_ctx
                 .session_context(session)
@@ -1010,7 +1040,8 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
 
             let root_path = upload.id.root_path()?;
 
-            (Some(root_path), main_file)
+            suggest_meta_data(Some(&root_path), main_file, &layer_name)
+                .context(upload_inspection_error::SuggestMetaData { upload: upload.id })?
         }
         DataPath::Volume(volume) => {
             let main_file = suggest
@@ -1025,7 +1056,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
                 },
             )?;
 
-            (Some(root_path.path.clone()), main_file)
+            suggest_meta_data(Some(&root_path.path), main_file, &layer_name)?
         }
         DataPath::External => {
             let main_file = suggest
@@ -1038,13 +1069,21 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
                 .map_err(|_| error::Error::InvalidPath)?;
 
             // For external data, the file path is already absolute; no root path to resolve against
-            (None, main_file)
+            suggest_meta_data(None, main_file, &layer_name)?
         }
     };
 
-    let layer_name = suggest.layer_name;
+    Ok(web::Json(suggestion))
+}
 
-    let main_file_path = if let Some(ref root_path) = root_path {
+/// Suggests the metadata of `main_file`, which is relative to `root_path` if there is one.
+#[allow(clippy::ref_option)]
+fn suggest_meta_data(
+    root_path: Option<&Path>,
+    main_file: String,
+    layer_name: &Option<String>,
+) -> Result<MetaDataSuggestion> {
+    let main_file_path = if let Some(root_path) = root_path {
         path_with_base_path(root_path, Path::new(&main_file))?
     } else {
         // For external data, the file path is already absolute
@@ -1054,28 +1093,28 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
     let dataset = gdal_open_dataset(&main_file_path)?;
 
     if dataset.layer_count() > 0 {
-        let meta_data = auto_detect_vector_meta_data_definition(&main_file_path, &layer_name)?;
+        let meta_data = auto_detect_vector_meta_data_definition(&main_file_path, layer_name)?;
 
         let layer_name = meta_data.loading_info.layer_name.clone();
 
         let meta_data = crate::datasets::storage::MetaDataDefinition::OgrMetaData(meta_data);
 
-        Ok(web::Json(MetaDataSuggestion {
+        Ok(MetaDataSuggestion {
             main_file,
             layer_name,
             meta_data: meta_data.into(),
-        }))
+        })
     } else {
         let mut gdal_params =
             gdal_parameters_from_dataset(&dataset, 1, &main_file_path, None, None)?;
-        if let Some(ref root_path) = root_path
+        if let Some(root_path) = root_path
             && let Ok(relative_path) = gdal_params.file_path.strip_prefix(root_path)
         {
             gdal_params.file_path = relative_path.to_path_buf();
         }
         let result_descriptor = raster_descriptor_from_dataset(&dataset, 1)?;
 
-        Ok(web::Json(MetaDataSuggestion {
+        Ok(MetaDataSuggestion {
             main_file,
             layer_name: String::new(),
             meta_data: MetaDataDefinition::GdalMetaDataList(GdalMetaDataList {
@@ -1087,7 +1126,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
                     cache_ttl: None,
                 }],
             }),
-        }))
+        })
     }
 }
 
@@ -1375,13 +1414,11 @@ fn detect_vector_geometry(layer: &Layer) -> DetectedGeometry {
             return DetectedGeometry {
                 layer_name: Some(layer.name()),
                 data_type,
+                // a geometry field without a known spatial reference is unreferenced
                 spatial_reference: g
                     .spatial_ref()
-                    .context(error::Gdal)
-                    .and_then(|s| {
-                        let s: Result<SpatialReference> = s.try_into().map_err(Into::into);
-                        s
-                    })
+                    .ok()
+                    .and_then(|s| SpatialReference::try_from(s).ok())
                     .map_or(SpatialReferenceOption::Unreferenced, Into::into),
             };
         }
@@ -1679,12 +1716,12 @@ async fn create_system_dataset<C: ApplicationContext>(
         Permission::Read,
     )
     .await
-    .boxed_context(crate::error::PermissionDb)
+    .context(crate::error::PermissionDb)
     .context(DatabaseAccess)?;
 
     db.add_permission(Role::anonymous_role_id(), dataset.id, Permission::Read)
         .await
-        .boxed_context(crate::error::PermissionDb)
+        .context(crate::error::PermissionDb)
         .context(DatabaseAccess)?;
 
     Ok(web::Json(dataset.name.into()))
@@ -1712,12 +1749,12 @@ async fn create_external_dataset<C: ApplicationContext>(
         Permission::Read,
     )
     .await
-    .boxed_context(crate::error::PermissionDb)
+    .context(crate::error::PermissionDb)
     .context(DatabaseAccess)?;
 
     db.add_permission(Role::anonymous_role_id(), dataset.id, Permission::Read)
         .await
-        .boxed_context(crate::error::PermissionDb)
+        .context(crate::error::PermissionDb)
         .context(DatabaseAccess)?;
 
     Ok(web::Json(dataset.name.into()))
@@ -2196,7 +2233,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
 
@@ -2208,7 +2245,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
@@ -3057,6 +3094,126 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn it_keeps_the_classification_of_an_upload_that_cannot_be_inspected() {
+        let upload = UploadId::new();
+        let error = Error::from(UploadInspectionError::AutoCreateDataset {
+            upload,
+            source: Box::new(Error::DatasetHasNoAutoImportableLayer),
+        });
+
+        let problem = crate::util::problem::Problem::from_error(&error);
+        let details = problem.details(uuid::Uuid::nil());
+
+        assert_eq!(problem.status(), actix_web::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            details.r#type,
+            "https://geoengine.io/errors/dataset-has-no-auto-importable-layer"
+        );
+        assert_eq!(
+            details.detail,
+            format!("Cannot create a dataset automatically from the upload {upload}")
+        );
+        assert_eq!(details.causes, ["Dataset has no auto importable layer"]);
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_upload_whose_file_cannot_be_inspected(app_ctx: PostgresContext<NoTls>) {
+        let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let req = actix_web::test::TestRequest::post()
+            .uri("/upload")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_multipart(vec![("not_a_vector.txt", "no vector data")]);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
+        test_data.uploads.push(upload.id);
+
+        let Err(auto_create_error) = auto_create_dataset_handler(
+            session.clone(),
+            web::Data::new(app_ctx.clone()),
+            ValidatedJson(AutoCreateDataset {
+                upload: upload.id,
+                dataset_name: "broken".to_owned(),
+                dataset_description: String::new(),
+                main_file: "not_a_vector.txt".to_owned(),
+                layer_name: None,
+                tags: None,
+            }),
+        )
+        .await
+        else {
+            panic!("a text file should not become a dataset");
+        };
+        assert_eq!(
+            geoengine_error::ErrorReport::new(&auto_create_error).messages()[0],
+            format!(
+                "Cannot create a dataset automatically from the upload {}",
+                upload.id
+            )
+        );
+
+        let Err(suggest_error) = suggest_meta_data_handler(
+            session,
+            web::Data::new(app_ctx),
+            web::Json(SuggestMetaData {
+                data_path: DataPath::Upload(upload.id),
+                main_file: Some("not_a_vector.txt".to_owned()),
+                layer_name: None,
+            }),
+        )
+        .await
+        else {
+            panic!("a text file should have no metadata");
+        };
+        assert_eq!(
+            geoengine_error::ErrorReport::new(&suggest_error).messages()[0],
+            format!("Cannot suggest metadata for the upload {}", upload.id)
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_answers_an_unknown_upload_like_an_inaccessible_one(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let inaccessible = |request_id| {
+            crate::util::problem::Problem::from_error(&Error::UnknownUploadId).details(request_id)
+        };
+
+        let req = actix_web::test::TestRequest::post()
+            .uri("/dataset/auto")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(AutoCreateDataset {
+                upload: UploadId::new(),
+                dataset_name: "unknown".to_owned(),
+                dataset_description: String::new(),
+                main_file: "file.gpkg".to_owned(),
+                layer_name: None,
+                tags: None,
+            });
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 404);
+        let problem: ProblemDetails = actix_web::test::read_body_json(res).await;
+        assert_eq!(problem, inaccessible(problem.request_id));
+
+        let req = actix_web::test::TestRequest::post()
+            .uri("/dataset/suggest")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(SuggestMetaData {
+                data_path: DataPath::Upload(UploadId::new()),
+                main_file: Some("file.gpkg".to_owned()),
+                layer_name: None,
+            });
+        let res = send_test_request(req, app_ctx).await;
+        assert_eq!(res.status(), 404);
+        let problem: ProblemDetails = actix_web::test::read_body_json(res).await;
+        assert_eq!(problem, inaccessible(problem.request_id));
+    }
+
     #[ge_context::test]
     async fn it_deletes_system_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -3090,7 +3247,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -3742,7 +3899,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -3805,7 +3962,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -3825,7 +3982,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -4037,7 +4194,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -4056,7 +4213,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -4243,13 +4400,21 @@ mod tests {
     ) -> Result<(PostgresSessionContext<NoTls>, DatasetName)> {
         // add data
         let create: CreateDataset = if as_regular_dataset {
-            serde_json::from_str(&std::fs::read_to_string(test_data!(
-                "raster/multi_tile/metadata/dataset_regular.json"
-            ))?)?
+            serde_json::from_str(
+                &std::fs::read_to_string(test_data!(
+                    "raster/multi_tile/metadata/dataset_regular.json"
+                ))
+                .unwrap(),
+            )
+            .unwrap()
         } else {
-            serde_json::from_str(&std::fs::read_to_string(test_data!(
-                "raster/multi_tile/metadata/dataset_irregular.json"
-            ))?)?
+            serde_json::from_str(
+                &std::fs::read_to_string(test_data!(
+                    "raster/multi_tile/metadata/dataset_irregular.json"
+                ))
+                .unwrap(),
+            )
+            .unwrap()
         };
 
         let session = admin_login(app_ctx).await;
@@ -4262,7 +4427,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -4276,13 +4441,21 @@ mod tests {
 
         // add tiles
         let tiles: Vec<AddDatasetTile> = if reverse_z_order {
-            serde_json::from_str(&std::fs::read_to_string(test_data!(
-                "raster/multi_tile/metadata/loading_info_rev.json"
-            ))?)?
+            serde_json::from_str(
+                &std::fs::read_to_string(test_data!(
+                    "raster/multi_tile/metadata/loading_info_rev.json"
+                ))
+                .unwrap(),
+            )
+            .unwrap()
         } else {
-            serde_json::from_str(&std::fs::read_to_string(test_data!(
-                "raster/multi_tile/metadata/loading_info.json"
-            ))?)?
+            serde_json::from_str(
+                &std::fs::read_to_string(test_data!(
+                    "raster/multi_tile/metadata/loading_info.json"
+                ))
+                .unwrap(),
+            )
+            .unwrap()
         };
 
         let req = actix_web::test::TestRequest::post()
@@ -5299,7 +5472,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -5319,7 +5492,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -5338,7 +5511,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -5397,7 +5570,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -5417,7 +5590,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -5436,7 +5609,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -5495,7 +5668,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_payload(serde_json::to_string(&create).unwrap());
         let res = send_test_request(req, app_ctx.clone()).await;
 
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
@@ -5515,7 +5688,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -5529,7 +5702,7 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_payload(serde_json::to_string(&tiles).unwrap());
 
         let res = send_test_request(req, app_ctx.clone()).await;
 

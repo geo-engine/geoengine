@@ -2,17 +2,14 @@ use crate::{
     contexts::PostgresDb,
     machine_learning::{
         MlModel, MlModelDb, MlModelId, MlModelIdAndName, MlModelListOptions,
-        error::{
-            MachineLearningError,
-            error::{Bb8MachineLearningError, PostgresMachineLearningError},
-        },
+        error::{MachineLearningError, ml_error},
     },
     permissions::Permission,
     util::postgres::PostgresErrorExt,
 };
 use async_trait::async_trait;
 use geoengine_datatypes::{machine_learning::MlModelName, util::Identifier};
-use snafu::ResultExt;
+use geoengine_macros::db_action;
 use tokio_postgres::{
     Socket,
     tls::{MakeTlsConnect, TlsConnect},
@@ -26,15 +23,12 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(ml_error::ListModels { user: self.session.user.id })]
     async fn list_models(
         &self,
         options: &MlModelListOptions,
     ) -> Result<Vec<MlModel>, MachineLearningError> {
-        let conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let conn = self.conn_pool.get().await?;
 
         let rows = conn
             .query(
@@ -63,8 +57,7 @@ where
                     &i64::from(options.limit),
                 ],
             )
-            .await
-            .context(PostgresMachineLearningError)?;
+            .await?;
 
         let models = rows
             .into_iter()
@@ -81,12 +74,9 @@ where
         Ok(models)
     }
 
+    #[db_action(with = || ml_error::LoadModel { name: name.clone() })]
     async fn load_model(&self, name: &MlModelName) -> Result<MlModel, MachineLearningError> {
-        let conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let conn = self.conn_pool.get().await?;
 
         let Some(row) = conn
             .query_opt(
@@ -104,10 +94,9 @@ where
                     u.user_id = $1 AND m.name = $2::\"MlModelName\"",
                 &[&self.session.user.id, name],
             )
-            .await
-            .context(PostgresMachineLearningError)?
+            .await?
         else {
-            return Err(MachineLearningError::ModelNotFound { name: name.clone() });
+            return Err(MachineLearningError::ModelNotFound { name: name.clone() }.into());
         };
 
         Ok(MlModel {
@@ -120,20 +109,13 @@ where
         })
     }
 
+    #[db_action(ml_error::AddModel { name: model.name.clone() })]
     async fn add_model(&self, model: MlModel) -> Result<MlModelIdAndName, MachineLearningError> {
         self.check_ml_model_namespace(&model.name)?;
 
-        let mut conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let mut conn = self.conn_pool.get().await?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresMachineLearningError)?;
+        let tx = conn.build_transaction().start().await?;
 
         let id = MlModelId::new();
 
@@ -168,14 +150,12 @@ where
             .prepare(
                 "INSERT INTO permissions (role_id, permission, ml_model_id) VALUES ($1, $2, $3);",
             )
-            .await
-            .context(PostgresMachineLearningError)?;
+            .await?;
 
         tx.execute(&stmt, &[&self.session.user.id, &Permission::Owner, &id])
-            .await
-            .context(PostgresMachineLearningError)?;
+            .await?;
 
-        tx.commit().await.context(PostgresMachineLearningError)?;
+        tx.commit().await?;
 
         Ok(MlModelIdAndName {
             id,
@@ -183,15 +163,12 @@ where
         })
     }
 
+    #[db_action(with = || ml_error::ResolveModelName { name: model_name.clone() })]
     async fn resolve_model_name_to_id(
         &self,
         model_name: &MlModelName,
     ) -> Result<Option<MlModelId>, MachineLearningError> {
-        let conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let conn = self.conn_pool.get().await?;
 
         let stmt = conn
             .prepare(

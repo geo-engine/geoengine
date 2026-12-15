@@ -6,7 +6,7 @@ use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Deserializer, de::Error, de::value::MapDeserializer};
 use serde_with::with_prefix;
 
-use snafu::Snafu;
+use snafu::{ResultExt, Snafu};
 
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 pub struct FeatureCollection {
@@ -131,10 +131,8 @@ impl<'de> Deserialize<'de> for Feature {
     where
         D: Deserializer<'de>,
     {
-        geojson::Feature::deserialize(deserializer)
-            .map_err(|_| StacError::Deserialization)
-            .and_then(Feature::try_from)
-            .map_err(D::Error::custom)
+        let feature = geojson::Feature::deserialize(deserializer)?;
+        Feature::try_from(feature).map_err(D::Error::custom)
     }
 }
 
@@ -142,9 +140,9 @@ impl TryFrom<serde_json::Value> for Feature {
     type Error = StacError;
 
     fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
-        serde_json::from_value::<geojson::Feature>(value)
-            .map_err(StacError::from)
-            .and_then(Feature::try_from)
+        let feature: geojson::Feature =
+            serde_json::from_value(value).context(stac_error::ParseFeature)?;
+        Feature::try_from(feature)
     }
 }
 
@@ -179,13 +177,21 @@ impl TryFrom<geojson::Feature> for Feature {
             .ok_or(StacError::MissingRequiredField {
                 field_name: "geometry".to_owned(),
             })
-            .and_then(|g| geo::Geometry::try_from(g).map_err(Into::into))?;
+            .and_then(|g| {
+                geo::Geometry::try_from(g)
+                    .map_err(Box::new)
+                    .context(stac_error::InvalidGeometry)
+            })?;
 
         let props = value.properties.ok_or(StacError::MissingRequiredField {
             field_name: "properties".to_owned(),
         })?;
-        let properties: Properties =
-            Properties::deserialize(MapDeserializer::new(props.into_iter()))?;
+        let properties: Properties = Properties::deserialize(MapDeserializer::new(
+            props.into_iter(),
+        ))
+        .context(stac_error::InvalidField {
+            field_name: "properties",
+        })?;
 
         if let Some(foreign_members) = value.foreign_members {
             let ass =
@@ -195,7 +201,10 @@ impl TryFrom<geojson::Feature> for Feature {
                     .ok_or(StacError::MissingRequiredField {
                         field_name: "assets".to_owned(),
                     })?;
-            let assets: HashMap<String, StacAsset> = serde_json::from_value(ass)?;
+            let assets: HashMap<String, StacAsset> =
+                serde_json::from_value(ass).context(stac_error::InvalidField {
+                    field_name: "assets",
+                })?;
 
             let stac_version = foreign_members.get("stac_version").cloned().ok_or(
                 StacError::MissingRequiredField {
@@ -203,7 +212,10 @@ impl TryFrom<geojson::Feature> for Feature {
                 },
             )?;
 
-            let stac_version: String = serde_json::from_value(stac_version)?;
+            let stac_version: String =
+                serde_json::from_value(stac_version).context(stac_error::InvalidField {
+                    field_name: "stac_version",
+                })?;
 
             let stac_extensions = foreign_members.get("stac_extensions").cloned().ok_or(
                 StacError::MissingRequiredField {
@@ -211,7 +223,10 @@ impl TryFrom<geojson::Feature> for Feature {
                 },
             )?;
 
-            let stac_extensions: Vec<String> = serde_json::from_value(stac_extensions)?;
+            let stac_extensions: Vec<String> =
+                serde_json::from_value(stac_extensions).context(stac_error::InvalidField {
+                    field_name: "stac_extensions",
+                })?;
 
             return Ok(Feature {
                 stac_version,
@@ -230,30 +245,27 @@ impl TryFrom<geojson::Feature> for Feature {
     }
 }
 
+/// Errors of a STAC feature that does not have the expected structure.
 #[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(context(suffix(false)), visibility(pub(crate)), module(stac_error))]
+#[classify(strict)]
 pub enum StacError {
+    #[snafu(display("The STAC feature lacks the field '{field_name}'"))]
     #[classify(external)]
     MissingRequiredField { field_name: String },
+    #[snafu(display("The bounding box of the STAC feature does not have four values"))]
     #[classify(external)]
     InvalidBoundingBox,
+    #[snafu(display("The geometry of the STAC feature is invalid"))]
     #[classify(external)]
-    GeoJsonError { source: Box<geojson::Error> },
+    InvalidGeometry { source: Box<geojson::Error> },
+    #[snafu(display("The field '{field_name}' of the STAC feature is invalid"))]
     #[classify(external)]
-    SerdeJsonError { source: serde_json::Error },
+    InvalidField {
+        field_name: &'static str,
+        source: serde_json::Error,
+    },
+    #[snafu(display("The STAC feature is not a GeoJSON feature"))]
     #[classify(external)]
-    Deserialization,
-}
-
-impl From<geojson::Error> for StacError {
-    fn from(e: geojson::Error) -> Self {
-        StacError::GeoJsonError {
-            source: Box::new(e),
-        }
-    }
-}
-
-impl From<serde_json::Error> for StacError {
-    fn from(e: serde_json::Error) -> Self {
-        StacError::SerdeJsonError { source: e }
-    }
+    ParseFeature { source: serde_json::Error },
 }

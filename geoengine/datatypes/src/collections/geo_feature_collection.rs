@@ -1,7 +1,6 @@
 use crate::primitives::{BoundingBox2D, Coordinate2D, Geometry, GeometryRef, TimeInterval};
 use crate::util::Result;
 use crate::util::arrow::ArrowTyped;
-use arrow::array::StructArray;
 use arrow::{
     array::{Array, ArrayData},
     buffer::Buffer,
@@ -10,6 +9,9 @@ use rayon::prelude::IntoParallelIterator;
 use std::sync::Arc;
 
 use super::FeatureCollection;
+use super::error;
+use super::feature_collection::new_table;
+use snafu::ResultExt;
 
 /// This trait allows iterating over the geometries of a feature collection
 pub trait IntoGeometryIterator<'a> {
@@ -71,7 +73,8 @@ where
     GOut: Geometry + ArrowTyped,
 {
     fn replace_geometries(&self, geometries: Vec<GOut>) -> Result<FeatureCollection<GOut>> {
-        let geometries = GOut::from_vec(geometries)?;
+        let column = Self::GEOMETRY_COLUMN_NAME;
+        let geometries = GOut::from_vec(geometries).context(error::CreateColumn { column })?;
 
         let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(self.table.num_columns());
         let mut column_values =
@@ -114,7 +117,7 @@ where
         }
 
         Ok(FeatureCollection::<GOut>::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            new_table(columns, column_values)?,
             self.types.clone(),
             self.cache_hint,
         ))

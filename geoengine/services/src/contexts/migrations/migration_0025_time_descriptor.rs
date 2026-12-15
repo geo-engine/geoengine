@@ -1,5 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
-use crate::{contexts::migrations::Migration0024RasterResultDesc, error::Result};
+use crate::{
+    contexts::migrations::Migration0024RasterResultDesc, error::Error, util::postgres::DbResult,
+};
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
@@ -15,7 +17,7 @@ impl Migration for Migration0025TimeDescriptor {
         "0025_time_descriptor".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0025_time_descriptor.sql"))
             .await?;
 

@@ -14,7 +14,7 @@ use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
 use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::{OptionExt, Snafu, ensure};
+use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use std::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
@@ -31,9 +31,10 @@ mod listing;
 mod loading_info;
 mod storage;
 mod throttles;
+pub use auth::StacAuthError;
 use cache::StacQueryCache;
 pub(crate) use coordinator::StacClient;
-pub use coordinator::StacRequestRegistry;
+pub use coordinator::{StacClientError, StacRequestRegistry};
 pub use grid::{ProjectedStacGrid, StacGrid, StacGridCell, StacGridCells};
 pub use loading_info::{StacMultiBandMetaData, StacTileFile};
 
@@ -600,7 +601,8 @@ impl StacDataProvider {
             .timeout(std::time::Duration::from_secs(
                 definition.query_timeout_secs as u64,
             ))
-            .build()?;
+            .build()
+            .context(coordinator::BuildHttpClientSnafu)?;
         let query_cache = Arc::new(request_registry.new_query_cache());
         let client = StacClient::new(client, &definition.api_url, request_registry)?;
 
@@ -656,7 +658,7 @@ impl DataProvider for StacDataProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::coordinator::StacClientError;
+
     use super::*;
     use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
     use httptest::{Expectation, Server, matchers::request, responders};
@@ -1524,7 +1526,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(error, StacClientError::Http { source } if source.is_timeout()));
+        assert!(matches!(error, StacClientError::Http { source, .. } if source.is_timeout()));
         let result = slow
             .execute_json::<serde_json::Value>(
                 slow.get(server.url_str("/items")),

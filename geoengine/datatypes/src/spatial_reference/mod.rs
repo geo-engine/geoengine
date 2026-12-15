@@ -18,6 +18,12 @@ use std::str::FromStr;
 use std::{convert::TryFrom, fmt::Formatter};
 
 mod crs_metadata_provider;
+mod spatial_reference_error;
+pub use spatial_reference_error::SpatialReferenceError;
+use spatial_reference_error::{
+    CreateGdalSpatialReferenceSnafu, ReadGdalSpatialReferenceAuthoritySnafu,
+};
+
 pub use crs_metadata_provider::CrsMetadataProvider;
 
 mod proj_projector;
@@ -251,10 +257,14 @@ impl TryFrom<SpatialRef> for SpatialReference {
     type Error = error::Error;
 
     fn try_from(value: SpatialRef) -> Result<Self, Self::Error> {
-        let auth_name = value.auth_name().map_or_else(|| value.authority(), Ok)?;
+        let auth_name = value.auth_name().map_or_else(|| value.authority(), Ok);
+        let auth_name = auth_name.context(ReadGdalSpatialReferenceAuthoritySnafu)?;
+        let auth_code = value
+            .auth_code()
+            .context(ReadGdalSpatialReferenceAuthoritySnafu)?;
         Ok(SpatialReference::new(
             SpatialReferenceAuthority::from_str(&auth_name)?,
-            value.auth_code()? as u32,
+            auth_code as u32,
         ))
     }
 }
@@ -262,14 +272,14 @@ impl TryFrom<SpatialRef> for SpatialReference {
 impl TryFrom<SpatialReference> for SpatialRef {
     type Error = error::Error;
 
-    fn try_from(value: SpatialReference) -> Result<Self, Self::Error> {
-        if value.authority == SpatialReferenceAuthority::Epsg {
-            return SpatialRef::from_epsg(value.code).context(error::Gdal);
-        }
-
-        // TODO: support other projections reliably
-
-        SpatialRef::from_proj4(&value.proj_string()?).context(error::Gdal)
+    fn try_from(spatial_reference: SpatialReference) -> Result<Self, Self::Error> {
+        let spatial_ref = if spatial_reference.authority == SpatialReferenceAuthority::Epsg {
+            SpatialRef::from_epsg(spatial_reference.code)
+        } else {
+            // TODO: support other projections reliably
+            SpatialRef::from_proj4(&spatial_reference.proj_string()?)
+        };
+        Ok(spatial_ref.context(CreateGdalSpatialReferenceSnafu { spatial_reference })?)
     }
 }
 

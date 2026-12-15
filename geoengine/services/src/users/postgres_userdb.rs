@@ -9,22 +9,24 @@ use crate::{
         SessionTokenStore, StoredOidcTokens, User, UserCredentials, UserDb, UserId, UserInfo,
         UserRegistration, UserSession,
         oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
-        userdb::{
-            Bb8RoleDbError, CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
-            PostgresRoleDbError, RoleDb, RoleDbError, RoleIdDoesNotExistRoleDbError, UserAuth,
-        },
+        userdb::{RoleDb, RoleDbError, UserAuth, role_error, user_error},
     },
-    util::{Identifier, encryption::MaybeEncryptedBytes, postgres::PostgresErrorExt},
+    util::{
+        Identifier,
+        encryption::MaybeEncryptedBytes,
+        postgres::{DbActionError, DbResult, DbResultExt, PostgresErrorExt},
+    },
 };
 use async_trait::async_trait;
 use bb8_postgres::{
     PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
     tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
 };
+use geoengine_macros::db_action;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use pwhash::bcrypt;
-use snafu::{ResultExt, ensure};
+use snafu::ensure;
 use tokio_postgres::Transaction;
 use uuid::Uuid;
 
@@ -38,6 +40,7 @@ where
 {
     // TODO: clean up expired sessions?
 
+    #[db_action(user_error::RegisterUser)]
     async fn register_user(&self, user: UserRegistration) -> Result<UserId> {
         let mut conn = self.pool.get().await?;
 
@@ -92,6 +95,7 @@ where
         Ok(user.id)
     }
 
+    #[db_action(user_error::CreateAnonymousSession)]
     async fn create_anonymous_session(&self) -> Result<UserSession> {
         let mut conn = self.pool.get().await?;
 
@@ -165,6 +169,7 @@ where
         })
     }
 
+    #[db_action(user_error::Login)]
     async fn login(&self, user_credentials: UserCredentials) -> Result<UserSession> {
         let mut conn = self.pool.get().await?;
 
@@ -175,9 +180,9 @@ where
             .await?;
 
         let row = tx
-            .query_one(&stmt, &[&user_credentials.email])
-            .await
-            .map_err(|_error| error::Error::LoginFailed)?;
+            .query_opt(&stmt, &[&user_credentials.email])
+            .await?
+            .ok_or(error::Error::LoginFailed)?;
 
         let user_id = UserId(row.get(0));
         let password_hash = row.get(1);
@@ -212,10 +217,7 @@ where
                 .prepare("SELECT role_id FROM user_roles WHERE user_id = $1;")
                 .await?;
 
-            let rows = tx
-                .query(&stmt, &[&user_id])
-                .await
-                .map_err(|_error| error::Error::LoginFailed)?;
+            let rows = tx.query(&stmt, &[&user_id]).await?;
 
             tx.commit().await?;
 
@@ -235,11 +237,12 @@ where
                 roles,
             })
         } else {
-            Err(error::Error::LoginFailed)
+            Err(error::Error::LoginFailed.into())
         }
     }
 
     #[allow(clippy::too_many_lines)]
+    #[db_action(user_error::LoginExternal)]
     async fn login_external(
         &self,
         user: UserClaims,
@@ -254,8 +257,7 @@ where
 
         let row = tx
             .query_opt(&stmt, &[&user.external_id.to_string()])
-            .await
-            .map_err(|_error| error::Error::LoginFailed)?;
+            .await?;
 
         let user_id = match row {
             Some(row) => UserId(row.get(0)),
@@ -338,10 +340,7 @@ where
             .prepare("SELECT role_id FROM user_roles WHERE user_id = $1;")
             .await?;
 
-        let rows = tx
-            .query(&stmt, &[&user_id])
-            .await
-            .map_err(|_error| error::Error::LoginFailed)?;
+        let rows = tx.query(&stmt, &[&user_id]).await?;
 
         let roles = rows.into_iter().map(|row| row.get(0)).collect();
 
@@ -362,6 +361,7 @@ where
         })
     }
 
+    #[db_action(user_error::LoadSession)]
     async fn user_session_by_id(&self, session: SessionId) -> Result<UserSession> {
         let mut conn = self.pool.get().await?;
 
@@ -389,9 +389,9 @@ where
             .await?;
 
         let row = tx
-            .query_one(&stmt, &[&session])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&session])
+            .await?
+            .ok_or(error::Error::InvalidSession)?;
 
         let valid_session: bool = row.get(7);
 
@@ -399,16 +399,16 @@ where
             row.get(4)
         } else {
             tracing::debug!("Session expired, trying to extend");
-            let refresh_result = self.refresh_oidc_session_tokens(session, &tx).await;
-
-            if let Err(refresh_error) = refresh_result {
-                tracing::debug!("Session extension failed {refresh_error}");
-                return Err(Error::InvalidSession);
-            }
+            let refreshed = match self.refresh_oidc_session_tokens(session, &tx).await {
+                Ok(refreshed) => refreshed,
+                Err(DbActionError::Domain(refresh_error)) => {
+                    tracing::debug!("Session extension failed {refresh_error}");
+                    return Err(Error::InvalidSession.into());
+                }
+                Err(database_error) => return Err(database_error),
+            };
             tracing::debug!("Session extended");
-            refresh_result
-                .expect("Refresh result should exist")
-                .db_valid_until
+            refreshed.db_valid_until
         };
 
         let mut session = UserSession {
@@ -456,7 +456,7 @@ where
         session: SessionId,
         oidc_tokens: OidcTokens,
         tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens> {
+    ) -> DbResult<StoredOidcTokens, Error> {
         let flat_tokens: FlatMaybeEncryptedOidcTokens = self
             .oidc_manager()
             .maybe_encrypt_tokens(&oidc_tokens)?
@@ -500,7 +500,7 @@ where
         &self,
         session: SessionId,
         tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens> {
+    ) -> DbResult<StoredOidcTokens, Error> {
         refresh_oidc_session_tokens(self.oidc_manager(), session, tx).await
     }
 
@@ -516,7 +516,7 @@ pub(crate) async fn refresh_oidc_session_tokens(
     oidc_manager: &OidcManager,
     session: SessionId,
     tx: &Transaction<'_>,
-) -> Result<StoredOidcTokens> {
+) -> DbResult<StoredOidcTokens, Error> {
     let stmt = tx
         .prepare(
             "
@@ -594,12 +594,13 @@ pub(crate) async fn refresh_oidc_session_tokens(
         });
     }
 
-    Err(Error::InvalidSession)
+    Err(Error::InvalidSession.into())
 }
 
 /// Returns the identity provider's access token of the session, refreshing it if it expired.
 ///
 /// Returns `None` if the session was not created by an OIDC login, e.g. anonymous sessions.
+#[db_action(user_error::LoadAccessToken)]
 pub(crate) async fn oidc_access_token_of_session<Tls>(
     pool: &Pool<PostgresConnectionManager<Tls>>,
     oidc_manager: &OidcManager,
@@ -681,18 +682,18 @@ where
 {
     // TODO: clean up expired sessions?
 
+    #[db_action(user_error::Logout { user: self.session.user.id })]
     async fn logout(&self) -> Result<()> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
             .prepare("DELETE FROM sessions WHERE id = $1;") // TODO: only invalidate session?
             .await?;
 
-        conn.execute(&stmt, &[&self.session.id])
-            .await
-            .map_err(|_error| error::Error::LogoutFailed)?;
+        conn.execute(&stmt, &[&self.session.id]).await?;
         Ok(())
     }
 
+    #[db_action(user_error::SetSessionProject { project })]
     async fn set_session_project(&self, project: ProjectId) -> Result<()> {
         // TODO: check permission
 
@@ -706,6 +707,7 @@ where
         Ok(())
     }
 
+    #[db_action(user_error::SetSessionView { user: self.session.user.id })]
     async fn set_session_view(&self, view: STRectangle) -> Result<()> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
@@ -717,6 +719,7 @@ where
         Ok(())
     }
 
+    #[db_action(user_error::IncrementQuotaUsed { user: *user })]
     async fn increment_quota_used(&self, user: &UserId, quota_used: u64) -> Result<()> {
         ensure!(self.session.is_admin(), error::PermissionDenied);
 
@@ -736,6 +739,7 @@ where
         Ok(())
     }
 
+    #[db_action(user_error::IncrementQuotasUsed)]
     async fn bulk_increment_quota_used<I: IntoIterator<Item = (UserId, u64)> + Send>(
         &self,
         quota_used_updates: I,
@@ -764,6 +768,7 @@ where
         Ok(())
     }
 
+    #[db_action(user_error::LoadQuotaUsed { user: self.session.user.id })]
     async fn quota_used(&self) -> Result<u64> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
@@ -771,13 +776,14 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&self.session.user.id])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&self.session.user.id])
+            .await?
+            .ok_or(error::Error::InvalidSession)?;
 
         Ok(row.get::<usize, i64>(0) as u64)
     }
 
+    #[db_action(user_error::LoadQuotaUsed { user: *user })]
     async fn quota_used_by_user(&self, user: &UserId) -> Result<u64> {
         ensure!(
             self.session.user.id == *user || self.session.is_admin(),
@@ -790,13 +796,14 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::InvalidSession)?;
 
         Ok(row.get::<usize, i64>(0) as u64)
     }
 
+    #[db_action(user_error::LoadQuotaAvailable { user: self.session.user.id })]
     async fn quota_available(&self) -> Result<i64> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
@@ -804,13 +811,14 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&self.session.user.id])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&self.session.user.id])
+            .await?
+            .ok_or(error::Error::InvalidSession)?;
 
         Ok(row.get::<usize, i64>(0))
     }
 
+    #[db_action(user_error::LoadQuotaAvailable { user: *user })]
     async fn quota_available_by_user(&self, user: &UserId) -> Result<i64> {
         ensure!(
             self.session.user.id == *user || self.session.is_admin(),
@@ -823,13 +831,14 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::InvalidSession)?;
 
         Ok(row.get::<usize, i64>(0))
     }
 
+    #[db_action(user_error::LogQuotaUsed)]
     async fn log_quota_used<I: IntoIterator<Item = ComputationUnit> + Send>(
         &self,
         log: I,
@@ -877,6 +886,7 @@ where
     }
 
     #[allow(clippy::too_many_lines)]
+    #[db_action(user_error::ListComputationQuotas { user: self.session.user.id })]
     async fn quota_used_by_computations(
         &self,
         offset: usize,
@@ -920,6 +930,7 @@ where
             .collect())
     }
 
+    #[db_action(user_error::LoadComputationQuota { computation: computation_id })]
     async fn quota_used_by_computation(
         &self,
         computation_id: ComputationId,
@@ -956,6 +967,7 @@ where
             .collect())
     }
 
+    #[db_action(user_error::ListDataUsage)]
     async fn quota_used_on_data(&self, offset: u64, limit: u64) -> Result<Vec<DataUsage>> {
         ensure!(self.session.is_admin(), error::PermissionDenied);
 
@@ -1001,6 +1013,7 @@ where
             .collect())
     }
 
+    #[db_action(user_error::SummarizeDataUsage)]
     async fn quota_used_on_data_summary(
         &self,
         dataset: Option<String>,
@@ -1082,6 +1095,7 @@ where
             .collect())
     }
 
+    #[db_action(user_error::UpdateQuotaAvailable { user: *user })]
     async fn update_quota_available_by_user(
         &self,
         user: &UserId,
@@ -1114,48 +1128,39 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(with = || role_error::AddRole { role_name: role_name.to_string() })]
     async fn add_role(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await?;
 
         self.ensure_admin_in_tx(&tx)
             .await
-            .context(PermissionDbRoleDbError)?;
+            .domain_context(role_error::PermissionDb)?;
 
         let id = RoleId::new();
 
-        let res = tx
-            .execute(
-                "INSERT INTO roles (id, name) VALUES ($1, $2);",
-                &[&id, &role_name],
-            )
-            .await;
+        tx.execute(
+            "INSERT INTO roles (id, name) VALUES ($1, $2);",
+            &[&id, &role_name],
+        )
+        .await
+        .map_unique_violation("roles", "name", || RoleDbError::RoleAlreadyExists {
+            role_name: role_name.to_string(),
+        })?;
 
-        if let Err(err) = res
-            && err.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)
-        {
-            return Err(RoleDbError::RoleAlreadyExists {
-                role_name: role_name.to_string(),
-            });
-        }
-
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await?;
 
         Ok(id)
     }
 
+    #[db_action(with = || role_error::LoadRole { role_name: role_name.to_string() })]
     async fn load_role_by_name(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let conn = self.conn_pool.get().await?;
 
         let row = conn
             .query_opt("SELECT id FROM roles WHERE name = $1;", &[&role_name])
-            .await
-            .context(PostgresRoleDbError)?
+            .await?
             .ok_or(RoleDbError::RoleNameDoesNotExist {
                 role_name: role_name.to_string(),
             })?;
@@ -1163,95 +1168,84 @@ where
         Ok(RoleId(row.get(0)))
     }
 
+    #[db_action(role_error::RemoveRole { role: *role_id })]
     async fn remove_role(&self, role_id: &RoleId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await?;
 
         self.ensure_admin_in_tx(&tx)
             .await
-            .context(PermissionDbRoleDbError)?;
+            .domain_context(role_error::PermissionDb)?;
 
         let deleted = tx
             .execute("DELETE FROM roles WHERE id = $1;", &[&role_id])
-            .await
-            .context(PostgresRoleDbError)?;
+            .await?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await?;
 
         ensure!(
             deleted > 0,
-            RoleIdDoesNotExistRoleDbError { role_id: *role_id }
+            role_error::RoleIdDoesNotExist { role_id: *role_id }
         );
 
         Ok(())
     }
 
+    #[db_action(role_error::AssignRole { role: *role_id, user: *user_id })]
     async fn assign_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await?;
 
         self.ensure_admin_in_tx(&tx)
             .await
-            .context(PermissionDbRoleDbError)?;
+            .domain_context(role_error::PermissionDb)?;
 
         tx.execute(
             "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;",
             &[&user_id, &role_id],
         )
-        .await
-        .context(PostgresRoleDbError)?;
+        .await?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await?;
 
         Ok(())
     }
 
+    #[db_action(role_error::RevokeRole { role: *role_id, user: *user_id })]
     async fn revoke_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await?;
 
         self.ensure_admin_in_tx(&tx)
             .await
-            .context(PermissionDbRoleDbError)?;
+            .domain_context(role_error::PermissionDb)?;
 
         let deleted = tx
             .execute(
                 "DELETE FROM user_roles WHERE user_id= $1 AND role_id = $2;",
                 &[&user_id, &role_id],
             )
-            .await
-            .context(PostgresRoleDbError)?;
+            .await?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await?;
 
         ensure!(
             deleted > 0,
-            CannotRevokeRoleThatIsNotAssignedRoleDbError { role_id: *role_id }
+            role_error::CannotRevokeRoleThatIsNotAssigned { role_id: *role_id }
         );
 
         Ok(())
     }
 
+    #[db_action(role_error::ListRoles { user: *user_id })]
     async fn get_role_descriptions(
         &self,
         user_id: &UserId,
     ) -> Result<Vec<RoleDescription>, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let conn = self.conn_pool.get().await?;
 
         let stmt = conn
             .prepare(
@@ -1260,13 +1254,9 @@ where
                 WHERE user_roles.user_id=$1 \
                 ORDER BY roles.name;",
             )
-            .await
-            .context(PostgresRoleDbError)?;
+            .await?;
 
-        let results = conn
-            .query(&stmt, &[&user_id])
-            .await
-            .context(PostgresRoleDbError)?;
+        let results = conn.query(&stmt, &[&user_id]).await?;
 
         let mut result_vec = Vec::new();
 

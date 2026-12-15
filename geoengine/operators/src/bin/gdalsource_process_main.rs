@@ -428,7 +428,7 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
         map_done(outcome, |payload| {
             GdalIpcBytePayload::try_from(payload)
                 .map(IpcChannelResult::Raster)
-                .map_err(Into::into)
+                .map_err(IpcProcessError::from_pod_cast)
         }),
         sender,
     )
@@ -472,7 +472,5 @@ fn send_outcome(
         },
     };
     // Propagate channel send errors directly up out of the handler
-    sender.send(response)?;
-
-    Ok(())
+    sender.send(response).map_err(IpcProcessError::from_ipc)
 }

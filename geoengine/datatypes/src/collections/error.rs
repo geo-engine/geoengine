@@ -9,9 +9,44 @@ use geoengine_error::ClassifiedError;
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum FeatureCollectionError {
-    #[snafu(display("Arrow internal error: {:?}", source))]
+    #[snafu(display("Cannot assemble a feature collection from the columns {columns:?}"))]
     #[classify(internal)]
-    ArrowInternal { source: ArrowError },
+    CreateTable {
+        columns: Vec<String>,
+        source: ArrowError,
+    },
+
+    #[snafu(display("Cannot create the array of the column '{column}'"))]
+    #[classify(internal)]
+    CreateColumn { column: String, source: ArrowError },
+
+    #[snafu(display("Cannot filter the column '{column}'"))]
+    #[classify(internal)]
+    FilterColumn { column: String, source: ArrowError },
+
+    #[snafu(display("Cannot evaluate the range filter on the column '{column}'"))]
+    #[classify(internal)]
+    EvaluateRangeFilter { column: String, source: ArrowError },
+
+    #[snafu(display("Cannot concatenate the column '{column}' of two feature collections"))]
+    #[classify(internal)]
+    ConcatenateColumn { column: String, source: ArrowError },
+
+    #[snafu(display("Cannot sort the features by time"))]
+    #[classify(internal)]
+    SortByTime { source: ArrowError },
+
+    #[snafu(display("Cannot read the table of a serialized feature collection"))]
+    #[classify(internal)]
+    DeserializeTable { source: ArrowError },
+
+    #[snafu(display("Cannot create an Arrow record batch of the feature collection"))]
+    #[classify(internal)]
+    CreateRecordBatch { source: ArrowError },
+
+    #[snafu(display("Cannot write the feature collection as an Arrow IPC file"))]
+    #[classify(internal)]
+    WriteIpcFile { source: ArrowError },
 
     #[classify(invalid_input)]
     CannotAccessReservedColumn { name: String },
@@ -52,12 +87,6 @@ pub enum FeatureCollectionError {
 impl From<FeatureCollectionError> for Error {
     fn from(error: FeatureCollectionError) -> Self {
         Error::FeatureCollection { source: error }
-    }
-}
-
-impl From<ArrowError> for FeatureCollectionError {
-    fn from(source: ArrowError) -> Self {
-        FeatureCollectionError::ArrowInternal { source }
     }
 }
 

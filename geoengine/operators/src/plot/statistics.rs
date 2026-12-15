@@ -26,10 +26,11 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::ConvertDataTypeParallel;
 use geoengine_datatypes::raster::GridOrEmpty;
+use geoengine_error::ClassifiedError;
 use itertools::Itertools;
 use num_traits::AsPrimitive;
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{ResultExt, Snafu, ensure};
 use std::collections::HashMap;
 use typed_floats::tf64::NonNaN;
 
@@ -39,6 +40,20 @@ pub const STATISTICS_OPERATOR_NAME: &str = "Statistics";
 ///
 /// Does currently not use a weighted computations, so it assumes equally weighted
 /// time steps in the sources.
+/// Errors of the statistics plot while it builds its table.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(
+    context(suffix(false)),
+    visibility(pub(crate)),
+    module(statistics_plot_error)
+)]
+#[classify(strict)]
+pub enum StatisticsPlotError {
+    #[snafu(display("Cannot serialize the statistics of a band or column to JSON"))]
+    #[classify(internal)]
+    SerializeStatistics { source: serde_json::Error },
+}
+
 pub type Statistics = Operator<StatisticsParams, SingleRasterOrVectorSource>;
 
 impl OperatorName for Statistics {
@@ -538,9 +553,11 @@ impl<T: AsPrimitive<f64>> PercentileEstimator<T> {
 fn statistics_table(statistics: Vec<StatisticsOutput>, percentiles: &[f64]) -> Result<PlotData> {
     let rows = statistics
         .into_iter()
-        .map(|row| match serde_json::to_value(row)? {
-            serde_json::Value::Object(row) => Ok(row),
-            _ => unreachable!("statistics output should serialize to a JSON object"),
+        .map(|row| {
+            match serde_json::to_value(row).context(statistics_plot_error::SerializeStatistics)? {
+                serde_json::Value::Object(row) => Ok(row),
+                _ => unreachable!("statistics output should serialize to a JSON object"),
+            }
         })
         .collect::<Result<Vec<_>>>()?;
 

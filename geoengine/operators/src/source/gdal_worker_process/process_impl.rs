@@ -284,7 +284,7 @@ pub fn spawn_ipc_server_process<S, R>(
     worker_config: &WorkerConfig,
 ) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
     let (server, token) = ipc::IpcOneShotServer::<(IpcSender<S>, IpcReceiver<R>)>::new()
-        .map_err(IpcProcessError::from)?;
+        .map_err(IpcProcessError::from_io)?;
 
     tracing::debug!("spawn_ipc_server token: {}", token);
 
@@ -308,9 +308,9 @@ pub fn spawn_ipc_server_process<S, R>(
             .env_remove("LLVM_PROFILE_FILE_NAME");
     }
 
-    let child = cmd.spawn().map_err(IpcProcessError::from)?;
+    let child = cmd.spawn().map_err(IpcProcessError::from_io)?;
 
-    let (_rx, channels) = server.accept().map_err(IpcProcessError::from)?;
+    let (_rx, channels) = server.accept().map_err(IpcProcessError::from_ipc)?;
     Ok((ChildProcessGuard { child }, channels.0, channels.1))
 }
 
@@ -325,13 +325,16 @@ where
     S: for<'de> serde::Deserialize<'de> + serde::Serialize,
     C: for<'de> serde::Deserialize<'de> + serde::Serialize,
 {
-    let (server_sender, client_reciever) = ipc::channel::<S>()?;
-    let (client_sender, server_reciever) = ipc::channel::<C>()?;
+    let connect = || -> Result<_, ipc_channel::IpcError> {
+        let (server_sender, client_reciever) = ipc::channel::<S>()?;
+        let (client_sender, server_reciever) = ipc::channel::<C>()?;
 
-    let sender = ipc::IpcSender::<(IpcSender<S>, IpcReceiver<C>)>::connect(token)?;
+        let sender = ipc::IpcSender::<(IpcSender<S>, IpcReceiver<C>)>::connect(token)?;
 
-    sender.send((server_sender, server_reciever))?;
-    Ok((client_sender, client_reciever))
+        sender.send((server_sender, server_reciever))?;
+        Ok((client_sender, client_reciever))
+    };
+    connect().map_err(IpcProcessError::from_ipc)
 }
 
 /// A simple, single-entry cache for an open GDAL dataset tile, together with the limits for
@@ -577,7 +580,7 @@ impl GdalHandling {
                 let mut opened = false;
                 let result = cache
                     .get_or_open(dp)
-                    .map_err(IpcProcessError::from)
+                    .map_err(IpcProcessError::from_gdal)
                     .and_then(|ds| {
                         opened = true;
                         read(ds, dataset_params)
@@ -721,7 +724,9 @@ impl GdalHandling {
         progress: Option<RetryProgress>,
     ) -> RetryOutcome<RasterInfo, IpcProcessError> {
         Self::open_with_retry(cache, dataset_params, progress, |ds, params| {
-            let band = ds.rasterband(params.rasterband_channel)?;
+            let band = ds
+                .rasterband(params.rasterband_channel)
+                .map_err(IpcProcessError::from_gdal)?;
             let band_type = band.band_type();
             let data_type = RasterDataType::from_gdal_data_type(band_type).map_err(|_| {
                 IpcProcessError::IpcOther {
@@ -746,7 +751,7 @@ impl GdalHandling {
                 spatial_reference,
                 geo_transform,
                 no_data_value: band.no_data_value(),
-                levels: band_levels(&band)?,
+                levels: band_levels(&band).map_err(IpcProcessError::from_gdal)?,
             })
         })
     }
@@ -771,7 +776,9 @@ impl GdalHandling {
         .entered();
         let gdal_out_shape = (out_shape.axis_size_x(), out_shape.axis_size_y());
 
-        let dataset_mask_flags = rasterband.mask_flags()?;
+        let dataset_mask_flags = rasterband
+            .mask_flags()
+            .map_err(IpcProcessError::from_gdal)?;
 
         if dataset_mask_flags.is_alpha() && !dataset_params.allow_alphaband_as_mask {
             return Err(IpcProcessError::AlphaBandAsMaskNotAllowed);
@@ -788,12 +795,14 @@ impl GdalHandling {
         }
 
         let read_start = Instant::now();
-        let buffer = rasterband.read_as::<T>(
-            read_window.gdal_window_start(), // pixelspace origin
-            read_window.gdal_window_size(),  // pixelspace size
-            gdal_out_shape,                  // requested raster size
-            None,                            // sampling mode
-        )?;
+        let buffer = rasterband
+            .read_as::<T>(
+                read_window.gdal_window_start(), // pixelspace origin
+                read_window.gdal_window_size(),  // pixelspace size
+                gdal_out_shape,                  // requested raster size
+                None,                            // sampling mode
+            )
+            .map_err(IpcProcessError::from_gdal)?;
         let read_duration = read_start.elapsed();
         tracing::debug!(
             "GDAL rasterband read took {read_duration:?} for window size ({}, {})",
@@ -837,13 +846,17 @@ impl GdalHandling {
 
         debug!("use mask based no-data handling.");
 
-        let mask_band = rasterband.open_mask_band()?;
-        let mask_buffer = mask_band.read_as::<u8>(
-            read_window.gdal_window_start(), // pixelspace origin
-            read_window.gdal_window_size(),  // pixelspace size
-            gdal_out_shape,                  // requested raster size
-            None,                            // sampling mode
-        )?;
+        let mask_buffer = rasterband
+            .open_mask_band()
+            .and_then(|mask_band| {
+                mask_band.read_as::<u8>(
+                    read_window.gdal_window_start(), // pixelspace origin
+                    read_window.gdal_window_size(),  // pixelspace size
+                    gdal_out_shape,                  // requested raster size
+                    None,                            // sampling mode
+                )
+            })
+            .map_err(IpcProcessError::from_gdal)?;
         let (_, mask_buffer_data) = mask_buffer.into_shape_and_vec();
         Ok(GdalDataGridVariant::WithExplicitMask {
             data: buffer_data,
@@ -872,7 +885,9 @@ impl GdalHandling {
         }
 
         // the mask must be missing as well, otherwise it can mark the filled pixels as valid
-        let mask_band = rasterband.open_mask_band()?;
+        let mask_band = rasterband
+            .open_mask_band()
+            .map_err(IpcProcessError::from_gdal)?;
         Ok(Self::is_missing_in_band(&mask_band, read_window))
     }
 
@@ -1000,7 +1015,9 @@ impl GdalHandling {
         );
 
         // [origin_x, x_pixel_size, rotation, origin_y, rotation, y_pixel_size]
-        let gdal_geo_transform = dataset.geo_transform()?;
+        let gdal_geo_transform = dataset
+            .geo_transform()
+            .map_err(IpcProcessError::from_gdal)?;
         let gdal_origin_coordinate =
             Coordinate2D::new(gdal_geo_transform[0], gdal_geo_transform[3]);
         // check that the dataset geo transform is the same as the one we get from GDAL
@@ -1042,7 +1059,9 @@ impl GdalHandling {
         debug_assert_eq!(gdal_dataset_pixels_x, dataset_params.width);
         debug_assert_eq!(gdal_dataset_pixels_y, dataset_params.height);
 
-        let rasterband = dataset.rasterband(dataset_params.rasterband_channel)?;
+        let rasterband = dataset
+            .rasterband(dataset_params.rasterband_channel)
+            .map_err(IpcProcessError::from_gdal)?;
 
         // properties, scale and offset always come from the full-resolution band
         let result_gdal_raster = match level_factor.filter(|factor| factor.get() > 1) {
@@ -1063,9 +1082,11 @@ impl GdalHandling {
                         msg: "a level read must not resample".to_string(),
                     });
                 }
-                let overview = level_of_factor(&band_levels(&rasterband)?, factor)
+                let levels = band_levels(&rasterband).map_err(IpcProcessError::from_gdal)?;
+                let overview = level_of_factor(&levels, factor)
                     .map(|level| rasterband.overview(level - 1))
-                    .transpose()?;
+                    .transpose()
+                    .map_err(IpcProcessError::from_gdal)?;
                 let Some(overview) = overview else {
                     return Err(IpcProcessError::MissingOverviewLevel {
                         file: dataset_params.file_path.display().to_string(),
@@ -2166,7 +2187,7 @@ mod tests {
         // it failed, but not with file not found
         assert!(result.is_err());
         if let Err(error) = result {
-            assert!(!IpcProcessError::from(error).is_file_not_found());
+            assert!(!IpcProcessError::from_gdal(error).is_file_not_found());
         }
 
         // second fail doesn't even try, so still not "file not found", even though it should be now
@@ -2180,7 +2201,7 @@ mod tests {
 
         assert!(result.is_err());
         if let Err(error) = result {
-            assert!(!IpcProcessError::from(error).is_file_not_found());
+            assert!(!IpcProcessError::from_gdal(error).is_file_not_found());
         }
 
         GdalHandling::clear_gdal_vsi_cache_for_path(file_path.as_path());
@@ -2197,7 +2218,7 @@ mod tests {
         // now we get the file not found error
         assert!(result.is_err());
         if let Err(error) = result {
-            assert!(IpcProcessError::from(error).is_file_not_found());
+            assert!(IpcProcessError::from_gdal(error).is_file_not_found());
         }
     }
 

@@ -19,9 +19,27 @@ pub mod onnx_util;
 #[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]
 pub enum MachineLearningError {
-    #[snafu(display("Error in Onnx model: {}", source))]
+    #[snafu(display("Cannot create the ONNX Runtime environment"))]
     #[classify(internal)]
-    Ort { source: ort::Error },
+    CreateOrtEnvironment { source: ort::Error },
+    #[snafu(display("Cannot load the ONNX model '{}'", path.display()))]
+    #[classify(internal)]
+    LoadModel {
+        path: std::path::PathBuf,
+        source: ort::Error,
+    },
+    #[snafu(display("Cannot run the ONNX model on the tile {tile_position:?}"))]
+    #[classify(internal)]
+    RunModel {
+        tile_position: geoengine_datatypes::raster::TileIdx,
+        source: ort::Error,
+    },
+    #[snafu(display("Cannot extract the predictions of the ONNX model as {data_type:?}"))]
+    #[classify(internal)]
+    ExtractPredictions {
+        data_type: RasterDataType,
+        source: ort::Error,
+    },
     #[snafu(display("Onnx model may only have one input. Found {}.", num_inputs))]
     #[classify(invalid_input)]
     MultipleInputsNotSupported { num_inputs: usize },

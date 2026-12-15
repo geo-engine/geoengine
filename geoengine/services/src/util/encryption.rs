@@ -12,7 +12,7 @@ use geoengine_error::ClassifiedError;
 use pbkdf2::pbkdf2_hmac_array;
 use postgres_types::{FromSql, IsNull, ToSql, Type, accepts};
 use sha2::Sha256;
-use snafu::Snafu;
+use snafu::{ResultExt, Snafu};
 use std::error::Error;
 use std::fmt::Debug;
 use std::string::FromUtf8Error;
@@ -24,26 +24,18 @@ const ROUNDS: u32 = 1_000_000;
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))]
 pub enum EncryptionError {
-    #[snafu(display("AesGcm Error {:?}", error))]
+    #[snafu(display("Cannot encrypt the value with AES-GCM"))]
     #[classify(internal)]
-    AesGcm { error: aes_gcm::Error },
+    Encrypt { source: aes_gcm::Error },
+    #[snafu(display("Cannot decrypt the value with AES-GCM"))]
+    #[classify(internal)]
+    Decrypt { source: aes_gcm::Error },
+    #[snafu(display("The stored value is not valid UTF-8"))]
     #[classify(internal)]
     StringConversion { source: FromUtf8Error },
     #[snafu(display("Option Mismatch: Is Some {}, Is None: {}", some, none))]
     #[classify(internal)]
     FailedOptionalDecryption { some: String, none: String },
-}
-
-impl From<aes_gcm::Error> for EncryptionError {
-    fn from(source: aes_gcm::Error) -> Self {
-        EncryptionError::AesGcm { error: source }
-    }
-}
-
-impl From<FromUtf8Error> for EncryptionError {
-    fn from(source: FromUtf8Error) -> Self {
-        EncryptionError::StringConversion { source }
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,7 +97,7 @@ impl AesGcmStringPasswordEncryption {
         let cipher = Aes256Gcm::new(key);
 
         let nonce = Nonce::<U12>::generate();
-        let ciphertext = cipher.encrypt(&nonce, value.as_bytes())?;
+        let ciphertext = cipher.encrypt(&nonce, value.as_bytes()).context(Encrypt)?;
 
         let result = EncryptedString {
             ciphertext,
@@ -118,9 +110,11 @@ impl AesGcmStringPasswordEncryption {
     pub fn decrypt(&self, value: &EncryptedString) -> Result<String, EncryptionError> {
         let key = Key::<Aes256Gcm>::from_slice(&self.encryption_key);
         let cipher = Aes256Gcm::new(key);
-        let plaintext = cipher.decrypt(&value.nonce.0, value.ciphertext.as_ref())?;
+        let plaintext = cipher
+            .decrypt(&value.nonce.0, value.ciphertext.as_ref())
+            .context(Decrypt)?;
 
-        Ok(String::from_utf8(plaintext)?)
+        String::from_utf8(plaintext).context(StringConversion)
     }
 }
 
@@ -172,8 +166,7 @@ impl OptionalStringEncryption {
                 nonce: field.nonce.unwrap(),
             })?)
         } else {
-            let utf_conversion = String::from_utf8(field.value)?;
-            Ok(utf_conversion)
+            String::from_utf8(field.value).context(StringConversion)
         }
     }
 }

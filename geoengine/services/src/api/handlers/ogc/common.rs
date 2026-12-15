@@ -23,7 +23,6 @@ use actix_web::{HttpResponse, web};
 use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
-    error::BoxedResultExt,
     primitives::{TimeInstance, TimeInterval},
     util::Identifier,
 };
@@ -38,6 +37,7 @@ use ogcapi_types::common::{
     link_rel::{CONFORMANCE, DATA, SELF, TILING_SCHEMES},
     media_type::JSON,
 };
+use snafu::ResultExt;
 use std::collections::HashSet;
 use tracing::warn;
 use utoipa::{IntoParams, ToSchema};
@@ -411,7 +411,7 @@ async fn raster_query_processor<C: SessionContext>(
 
     initialized_operator
         .query_processor()
-        .boxed_context(error::InitializingProcessingGraph)
+        .context(error::InitializingProcessingGraph)
 }
 
 async fn time_stream<'a, C: SessionContext>(

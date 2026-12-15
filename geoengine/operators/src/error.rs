@@ -64,10 +64,6 @@ pub enum Error {
     #[classify(invalid_input)]
     InvalidMeasurement { expected: String, found: String },
 
-    #[snafu(display("CsvSource Error: {}", source))]
-    #[classify(internal)]
-    CsvSourceReader { source: csv::Error },
-
     #[snafu(display("CsvSource Error: {}", details))]
     #[classify(internal)]
     CsvSource { details: String },
@@ -124,17 +120,9 @@ pub enum Error {
     #[classify(invalid_input)]
     ColumnDoesNotExist { column: String },
 
-    #[snafu(display("GdalError: {}", source))]
+    #[snafu(display("Cannot serialize the operator to JSON for its canonic name"))]
     #[classify(internal)]
-    Gdal { source: gdal::errors::GdalError },
-
-    #[snafu(display("IOError: {}", source))]
-    #[classify(internal)]
-    Io { source: std::io::Error },
-
-    #[snafu(display("SerdeJsonError: {}", source))]
-    #[classify(internal)]
-    SerdeJson { source: serde_json::Error },
+    SerializeCanonicOperatorName { source: serde_json::Error },
 
     #[classify(invalid_input)]
     InvalidExpression,
@@ -161,10 +149,6 @@ pub enum Error {
     #[snafu(display("Invalid vector type: expected {} found {}", expected, found))]
     #[classify(invalid_input)]
     InvalidVectorType { expected: String, found: String },
-
-    #[snafu(display("Invalid number: {}", source))]
-    #[classify(invalid_input, internal_message)]
-    InvalidNumber { source: typed_floats::InvalidNumber },
 
     #[snafu(display("Column types do not match: {:?} - {:?}", left, right))]
     #[classify(invalid_input)]
@@ -237,9 +221,6 @@ pub enum Error {
     DatasetMetaData {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-
-    #[classify(internal)]
-    Arrow { source: arrow::error::ArrowError },
 
     #[snafu(display(
         "Dataset '{data}' has no overview level {overview_level}, but it declares the levels 2 to {max_overview_level}"
@@ -535,6 +516,48 @@ pub enum Error {
         source: crate::processing::LineSimplificationError,
     },
 
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    CsvSourceReader {
+        source: crate::source::CsvSourceError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    PointInPolygonFilter {
+        source: crate::processing::PointInPolygonFilterError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    VisualPointClustering {
+        source: crate::processing::VisualPointClusteringError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    StatisticsPlot {
+        source: crate::plot::StatisticsPlotError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    OgrSource {
+        source: crate::source::OgrSourceError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    GdalDataset {
+        source: crate::util::gdal::GdalDatasetError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    GeoTiffCreation {
+        source: crate::util::raster_stream_to_geotiff::GeoTiffCreationError,
+    },
+
     #[snafu(context(false), display("PngCreation error: {source}"))]
     #[classify(label)]
     PngCreation {
@@ -637,10 +660,6 @@ pub enum Error {
     #[classify(internal)]
     ReprojectionFailed,
 
-    #[snafu(display("PostgresError: {}", source))]
-    #[classify(internal)]
-    Postgres { source: tokio_postgres::Error },
-
     #[snafu(display("Bb8PostgresError: {}", source))]
     #[classify(with = bb8_classification)]
     Bb8Postgres {
@@ -734,41 +753,9 @@ mod requirements {
     impl RequiresSend for Error {}
 }
 
-impl From<gdal::errors::GdalError> for Error {
-    fn from(gdal_error: gdal::errors::GdalError) -> Self {
-        Self::Gdal { source: gdal_error }
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(io_error: std::io::Error) -> Self {
-        Self::Io { source: io_error }
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(serde_json_error: serde_json::Error) -> Self {
-        Self::SerdeJson {
-            source: serde_json_error,
-        }
-    }
-}
-
-impl From<arrow::error::ArrowError> for Error {
-    fn from(source: arrow::error::ArrowError) -> Self {
-        Error::Arrow { source }
-    }
-}
-
 impl From<crate::util::statistics::StatisticsError> for Error {
     fn from(source: StatisticsError) -> Self {
         Error::Statistics { source }
-    }
-}
-
-impl From<typed_floats::InvalidNumber> for Error {
-    fn from(source: typed_floats::InvalidNumber) -> Self {
-        Error::InvalidNumber { source }
     }
 }
 

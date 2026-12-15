@@ -3,6 +3,7 @@ use bytes::BytesMut;
 use geoengine_datatypes::primitives::AxisAlignedRectangle;
 use postgres_types::{FromSql, ToSql, to_sql_checked};
 use serde::{Deserialize, Serialize, Serializer};
+use snafu::ResultExt;
 use std::fmt;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ pub use geoengine_operators::util::{spawn, spawn_blocking, spawn_blocking_with_t
 pub mod apidoc;
 pub mod encryption;
 pub mod extractors;
+pub mod http;
 pub mod identifiers;
 pub mod middleware;
 pub mod oidc;
@@ -130,6 +132,17 @@ pub fn path_with_base_path(base: &Path, sub_path: &Path) -> Result<PathBuf> {
     }
 
     Ok(path)
+}
+
+/// Joins `path` to `base`, a URL of this server, e.g. for a link in a response.
+///
+/// # Errors
+/// Returns an error if the joined URL is invalid.
+pub fn join_server_url(base: &Url, path: &str) -> Result<Url> {
+    base.join(path).context(crate::error::JoinServerUrl {
+        base: base.clone(),
+        path,
+    })
 }
 
 pub fn join_base_url_and_path(base_url: &Url, path: &str) -> Result<Url, url::ParseError> {

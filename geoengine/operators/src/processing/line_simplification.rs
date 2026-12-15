@@ -14,13 +14,13 @@ use geoengine_datatypes::{
     collections::{
         FeatureCollection, GeoFeatureCollectionModifications, IntoGeometryIterator, VectorDataType,
     },
-    error::BoxedResultExt,
     primitives::{
         BoundingBox2D, ColumnSelection, Geometry, MultiLineString, MultiLineStringRef,
         MultiPolygon, MultiPolygonRef, SpatialResolution, VectorQueryRectangle,
     },
     util::arrow::ArrowTyped,
 };
+use geoengine_error::BoxedResultExt;
 use geoengine_error::ClassifiedError;
 use geoengine_error::ErrorSource;
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
@@ -660,5 +660,39 @@ mod tests {
         assert_eq!(result.polygon_offsets().len(), 23);
         assert_eq!(result.ring_offsets().len(), 23);
         assert_eq!(result.coordinates().len(), 96 /* was 3027 */);
+    }
+
+    #[test]
+    fn it_keeps_the_datatypes_cause_of_a_failed_simplification() {
+        let collection = MultiLineStringCollection::from_data(
+            vec![
+                MultiLineString::new(vec![vec![(0.0, 0.0).into(), (5.0, 4.0).into()]]).unwrap(),
+                MultiLineString::new(vec![vec![(1.0, 1.0).into(), (2.0, 2.0).into()]]).unwrap(),
+            ],
+            vec![TimeInterval::new(0, 1).unwrap(); 2],
+            Default::default(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+        let too_few_geometries =
+            vec![MultiLineString::new(vec![vec![(0.0, 0.0).into(), (5.0, 4.0).into()]]).unwrap()];
+        let cause = GeoFeatureCollectionModifications::<MultiLineString>::replace_geometries(
+            &collection,
+            too_few_geometries.clone(),
+        )
+        .expect_err("replacing two geometries by one should fail");
+
+        let error = GeoFeatureCollectionModifications::<MultiLineString>::replace_geometries(
+            &collection,
+            too_few_geometries,
+        )
+        .boxed_context(error::ErrorDuringSimplification)
+        .expect_err("replacing two geometries by one should fail");
+
+        assert_eq!(error.kind(), geoengine_error::ErrorKind::Internal);
+        assert_eq!(
+            error.classified_source().map(ClassifiedError::error_name),
+            Some(cause.error_name())
+        );
     }
 }

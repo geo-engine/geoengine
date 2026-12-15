@@ -18,11 +18,14 @@ use crate::error::Error::{
 };
 use crate::layers::external::DataProviderDefinition;
 use crate::permissions::{Permission, RoleId, TxPermissionDb};
+use crate::processing_graphs::processing_graph::ProcessingGraph;
 use crate::processing_graphs::registry::TxProcessingGraphRegistry;
+use crate::util::postgres::{DbResult, DbResultExt};
 use crate::{
-    error::Result,
+    error::{Error, Result},
     layers::{
         LayerDbError,
+        error::layer_error,
         layer::{AddLayer, AddLayerCollection},
         listing::LayerCollectionId,
         storage::INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
@@ -36,9 +39,8 @@ use bb8_postgres::tokio_postgres::{
     tls::{MakeTlsConnect, TlsConnect},
 };
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::HashMapTextTextDbType;
-use snafu::ResultExt;
+use geoengine_macros::db_action;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio_postgres::Transaction;
@@ -61,6 +63,7 @@ where
         Ok(layer_id)
     }
 
+    #[db_action(with = || layer_error::UpdateLayer { layer: id.clone() })]
     async fn update_layer(&self, id: &LayerId, layer: UpdateLayer) -> Result<()> {
         let layer_id =
             Uuid::from_str(&id.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
@@ -72,7 +75,7 @@ where
 
         self.ensure_permission_in_tx(id.clone().into(), Permission::Owner, &transaction)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let processing_graph_id = self
             .register_processing_graph_in_tx(layer.processing_graph, &transaction)
@@ -98,6 +101,7 @@ where
         transaction.commit().await.map_err(Into::into)
     }
 
+    #[db_action(with = || layer_error::RemoveLayer { layer: id.clone() })]
     async fn remove_layer(&self, id: &LayerId) -> Result<()> {
         let layer_id =
             Uuid::from_str(&id.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
@@ -109,7 +113,7 @@ where
 
         self.ensure_permission_in_tx(id.clone().into(), Permission::Owner, &transaction)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         transaction
             .execute(
@@ -123,6 +127,9 @@ where
         transaction.commit().await.map_err(Into::into)
     }
 
+    #[db_action(
+        with = || layer_error::AddLayer { layer: id.clone(), collection: collection.clone() }
+    )]
     async fn add_layer_with_id(
         &self,
         id: &LayerId,
@@ -134,7 +141,7 @@ where
 
         self.ensure_permission_in_tx(collection.clone().into(), Permission::Owner, &trans)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let layer_id = insert_layer(self, &trans, id, layer, collection).await?;
 
@@ -165,6 +172,12 @@ where
         Ok(())
     }
 
+    #[db_action(
+        with = || layer_error::AddLayerToCollection {
+            layer: layer.clone(),
+            collection: collection.clone(),
+        }
+    )]
     async fn add_layer_to_collection(
         &self,
         layer: &LayerId,
@@ -175,7 +188,7 @@ where
 
         self.ensure_permission_in_tx(collection.clone().into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let layer_id =
             Uuid::from_str(&layer.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
@@ -216,6 +229,9 @@ where
         Ok(collection_id)
     }
 
+    #[db_action(
+        with = || layer_error::AddCollection { collection: id.clone(), parent: parent.clone() }
+    )]
     async fn add_layer_collection_with_id(
         &self,
         id: &LayerCollectionId,
@@ -227,7 +243,7 @@ where
 
         self.ensure_permission_in_tx(parent.clone().into(), Permission::Owner, &trans)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let collection_id = insert_layer_collection_with_id(&trans, id, collection, parent).await?;
 
@@ -255,6 +271,12 @@ where
         Ok(())
     }
 
+    #[db_action(
+        with = || layer_error::AddCollectionToParent {
+            collection: collection.clone(),
+            parent: parent.clone(),
+        }
+    )]
     async fn add_collection_to_parent(
         &self,
         collection: &LayerCollectionId,
@@ -264,19 +286,26 @@ where
         insert_collection_parent(&conn, collection, parent).await
     }
 
+    #[db_action(with = || layer_error::RemoveCollection { collection: collection.clone() })]
     async fn remove_layer_collection(&self, collection: &LayerCollectionId) -> Result<()> {
         let mut conn = self.conn_pool.get().await?;
         let transaction = conn.build_transaction().start().await?;
 
         self.ensure_permission_in_tx(collection.clone().into(), Permission::Owner, &transaction)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         delete_layer_collection(&transaction, collection).await?;
 
         transaction.commit().await.map_err(Into::into)
     }
 
+    #[db_action(
+        with = || layer_error::RemoveLayerFromCollection {
+            layer: layer.clone(),
+            collection: collection.clone(),
+        }
+    )]
     async fn remove_layer_from_collection(
         &self,
         layer: &LayerId,
@@ -287,13 +316,19 @@ where
 
         self.ensure_permission_in_tx(collection.clone().into(), Permission::Owner, &transaction)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         delete_layer_from_collection(&transaction, layer, collection).await?;
 
         transaction.commit().await.map_err(Into::into)
     }
 
+    #[db_action(
+        with = || layer_error::RemoveCollectionFromParent {
+            collection: collection.clone(),
+            parent: parent.clone(),
+        }
+    )]
     async fn remove_layer_collection_from_parent(
         &self,
         collection: &LayerCollectionId,
@@ -304,13 +339,14 @@ where
 
         self.ensure_permission_in_tx(collection.clone().into(), Permission::Owner, &transaction)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         delete_layer_collection_from_parent(&transaction, collection, parent).await?;
 
         transaction.commit().await.map_err(Into::into)
     }
 
+    #[db_action(with = || layer_error::UpdateCollection { collection: collection.clone() })]
     async fn update_layer_collection(
         &self,
         collection: &LayerCollectionId,
@@ -326,7 +362,7 @@ where
 
         self.ensure_permission_in_tx(collection.clone().into(), Permission::Owner, &transaction)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         transaction
             .execute(
@@ -419,6 +455,7 @@ where
     }
 
     #[allow(clippy::too_many_lines)]
+    #[db_action(with = || layer_error::LoadCollection { collection: collection_id.clone() })]
     async fn load_layer_collection(
         &self,
         collection_id: &LayerCollectionId,
@@ -429,7 +466,7 @@ where
 
         self.ensure_permission_in_tx(collection_id.clone().into(), Permission::Read, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let collection = Uuid::from_str(&collection_id.0).map_err(|_| {
             crate::error::Error::IdStringMustBeUuid {
@@ -548,6 +585,7 @@ where
     }
 
     #[allow(clippy::too_many_lines)]
+    #[db_action(with = || layer_error::SearchCollection { collection: collection_id.clone() })]
     async fn search(
         &self,
         collection_id: &LayerCollectionId,
@@ -558,7 +596,7 @@ where
 
         self.ensure_permission_in_tx(collection_id.clone().into(), Permission::Read, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let collection = Uuid::from_str(&collection_id.0).map_err(|_| {
             crate::error::Error::IdStringMustBeUuid {
@@ -655,6 +693,7 @@ where
     }
 
     #[allow(clippy::too_many_lines)]
+    #[db_action(with = || layer_error::AutocompleteSearch { collection: collection_id.clone() })]
     async fn autocomplete_search(
         &self,
         collection_id: &LayerCollectionId,
@@ -665,7 +704,7 @@ where
 
         self.ensure_permission_in_tx(collection_id.clone().into(), Permission::Read, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let collection = Uuid::from_str(&collection_id.0).map_err(|_| {
             crate::error::Error::IdStringMustBeUuid {
@@ -713,13 +752,14 @@ where
         ))
     }
 
+    #[db_action(with = || layer_error::LoadLayer { layer: id.clone() })]
     async fn load_layer(&self, id: &LayerId) -> Result<Layer> {
         let mut conn = self.conn_pool.get().await?;
         let tx = conn.build_transaction().start().await?;
 
         self.ensure_permission_in_tx(id.clone().into(), Permission::Read, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let layer_id =
             Uuid::from_str(&id.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
@@ -735,7 +775,8 @@ where
                 w.processing_graph,
                 l.symbology,
                 l.properties,
-                l.metadata
+                l.metadata,
+                w.id
             FROM 
                 layers l JOIN processing_graphs w ON (l.processing_graph_id = w.id)
             WHERE 
@@ -744,9 +785,9 @@ where
             .await?;
 
         let row = tx
-            .query_one(&stmt, &[&layer_id])
-            .await
-            .map_err(|_error| LayerDbError::NoLayerForGivenId { id: id.clone() })?;
+            .query_opt(&stmt, &[&layer_id])
+            .await?
+            .ok_or_else(|| LayerDbError::NoLayerForGivenId { id: id.clone() })?;
 
         tx.commit().await?;
 
@@ -757,8 +798,7 @@ where
             },
             name: row.get(0),
             description: row.get(1),
-            processing_graph: serde_json::from_value(row.get(2))
-                .context(crate::error::SerdeJson)?,
+            processing_graph: ProcessingGraph::from_db_json(row.get(6), row.get(2))?,
             symbology: row.get(3),
             properties: row.get(4),
             metadata: row.get::<_, HashMapTextTextDbType>(5).into(),
@@ -791,6 +831,7 @@ where
     ///
     /// Fails with [`crate::error::Error::UnknownProviderId`] both if it does not exist and if the
     /// user has no permission on it, so that the answer does not reveal whether it exists.
+    #[db_action(layer_error::CheckDataConnectorPermission { provider: id })]
     async fn check_provider_permission(&self, id: DataProviderId) -> Result<()> {
         let conn = self.conn_pool.get().await?;
 
@@ -814,10 +855,13 @@ where
         conn.query_opt(&stmt, &[&id, &self.session.user.id])
             .await?
             .map(|_| ())
-            .ok_or(crate::error::Error::UnknownProviderId)
+            .ok_or(crate::error::Error::UnknownProviderId.into())
     }
 
-    async fn id_exists(tx: &Transaction<'_>, id: &DataProviderId) -> Result<bool> {
+    async fn id_exists(
+        tx: &Transaction<'_>,
+        id: &DataProviderId,
+    ) -> Result<bool, tokio_postgres::Error> {
         Ok(tx
             .query_one(
                 "SELECT EXISTS(SELECT 1 FROM layer_providers WHERE id = $1)",
@@ -846,6 +890,9 @@ where
         &self.gdal_process_pool
     }
 
+    #[db_action(
+        layer_error::AddDataConnector { provider: DataProviderDefinition::<Self>::id(&provider) }
+    )]
     async fn add_layer_provider(
         &self,
         provider: TypedDataProviderDefinition,
@@ -856,7 +903,7 @@ where
         let id = DataProviderDefinition::<Self>::id(&provider);
 
         if Self::id_exists(&tx, &id).await? {
-            return Err(ProviderIdAlreadyExists { provider_id: id });
+            return Err(ProviderIdAlreadyExists { provider_id: id }.into());
         }
 
         let prio = DataProviderDefinition::<Self>::priority(&provider);
@@ -911,6 +958,7 @@ where
         Ok(id)
     }
 
+    #[db_action(layer_error::ListDataConnectors { user: self.session.user.id })]
     async fn list_layer_providers(
         &self,
         options: LayerProviderListingOptions,
@@ -990,6 +1038,7 @@ where
             .unwrap_or_else(|| Box::new(SharedDataConnector(provider))))
     }
 
+    #[db_action(layer_error::LoadDataConnectorDefinition { provider: id })]
     async fn get_layer_provider_definition(
         &self,
         id: DataProviderId,
@@ -1018,13 +1067,14 @@ where
         Ok(row.try_get(0)?)
     }
 
+    #[db_action(layer_error::UpdateDataConnector { provider: id })]
     async fn update_layer_provider_definition(
         &self,
         id: DataProviderId,
         provider: TypedDataProviderDefinition,
     ) -> Result<()> {
         if id.0 != DataProviderDefinition::<Self>::id(&provider).0 {
-            return Err(ProviderIdUnmodifiable);
+            return Err(ProviderIdUnmodifiable.into());
         }
 
         let mut conn = self.conn_pool.get().await?;
@@ -1032,7 +1082,7 @@ where
 
         self.ensure_permission_in_tx(id.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let type_name_matches: bool = tx
             .query_one(
@@ -1043,7 +1093,7 @@ where
             .get(0);
 
         if !type_name_matches {
-            return Err(ProviderTypeUnmodifiable);
+            return Err(ProviderTypeUnmodifiable.into());
         }
 
         let old_definition = self.get_layer_provider_definition(id).await?;
@@ -1084,13 +1134,14 @@ where
         Ok(())
     }
 
+    #[db_action(layer_error::DeleteDataConnector { provider: id })]
     async fn delete_layer_provider(&self, id: DataProviderId) -> Result<()> {
         let mut conn = self.conn_pool.get().await?;
         let tx = conn.build_transaction().start().await?;
 
         self.ensure_permission_in_tx(id.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let stmt = tx
             .prepare(
@@ -1114,7 +1165,7 @@ where
 /// delete all collections without parent collection
 async fn _remove_collections_without_parent_collection(
     transaction: &tokio_postgres::Transaction<'_>,
-) -> Result<()> {
+) -> Result<(), tokio_postgres::Error> {
     // HINT: a recursive delete statement seems reasonable, but hard to implement in postgres
     //       because you have a graph with potential loops
 
@@ -1145,7 +1196,7 @@ async fn _remove_collections_without_parent_collection(
 #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
 async fn _remove_layers_without_parent_collection(
     transaction: &tokio_postgres::Transaction<'_>,
-) -> Result<()> {
+) -> Result<(), tokio_postgres::Error> {
     let remove_layers_without_parents_stmt = transaction
         .prepare(
             "DELETE FROM layers
@@ -1167,7 +1218,7 @@ pub async fn insert_layer<W: TxProcessingGraphRegistry>(
     id: &LayerId,
     layer: AddLayer,
     collection: &LayerCollectionId,
-) -> Result<Uuid> {
+) -> DbResult<Uuid, Error> {
     let layer_id = Uuid::from_str(&id.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
         found: collection.0.clone(),
     })?;
@@ -1222,7 +1273,7 @@ pub async fn insert_layer_collection_with_id(
     id: &LayerCollectionId,
     collection: AddLayerCollection,
     parent: &LayerCollectionId,
-) -> Result<Uuid> {
+) -> DbResult<Uuid, Error> {
     let collection_id =
         Uuid::from_str(&id.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: id.0.clone(),
@@ -1270,7 +1321,7 @@ pub async fn insert_collection_parent<Tls>(
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
     collection: &LayerCollectionId,
     parent: &LayerCollectionId,
-) -> Result<()>
+) -> DbResult<(), Error>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -1303,7 +1354,7 @@ where
 pub async fn delete_layer_collection(
     transaction: &Transaction<'_>,
     collection: &LayerCollectionId,
-) -> Result<()> {
+) -> DbResult<(), Error> {
     let collection =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),
@@ -1339,7 +1390,7 @@ pub async fn delete_layer_from_collection(
     transaction: &Transaction<'_>,
     layer: &LayerId,
     collection: &LayerCollectionId,
-) -> Result<()> {
+) -> DbResult<(), Error> {
     let collection_uuid =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),
@@ -1382,7 +1433,7 @@ pub async fn delete_layer_collection_from_parent(
     transaction: &Transaction<'_>,
     collection: &LayerCollectionId,
     parent: &LayerCollectionId,
-) -> Result<()> {
+) -> DbResult<(), Error> {
     let collection_uuid =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),

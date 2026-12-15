@@ -32,7 +32,7 @@ pub use band_neighborhood_aggregate::{
 pub use bandwise_expression::{BandwiseExpression, BandwiseExpressionParams};
 pub use circle_merging_quadtree::{
     AttributeAggregateDef, AttributeAggregateType, InitializedVisualPointClustering,
-    VisualPointClustering, VisualPointClusteringParams,
+    VisualPointClustering, VisualPointClusteringError, VisualPointClusteringParams,
 };
 pub use column_range_filter::{ColumnRangeFilter, ColumnRangeFilterParams};
 pub use downsample::{
@@ -60,8 +60,8 @@ pub use neighborhood_aggregate::{
     NeighborhoodAggregateParams, NeighborhoodParams,
 };
 pub use point_in_polygon::{
-    PointInPolygonFilter, PointInPolygonFilterParams, PointInPolygonFilterSource,
-    PointInPolygonTester,
+    PointInPolygonFilter, PointInPolygonFilterError, PointInPolygonFilterParams,
+    PointInPolygonFilterSource, PointInPolygonTester,
 };
 pub use polygon_rasterization::{
     BurnValue, OverlapAggregation, PolygonRasterization, PolygonRasterizationParams,

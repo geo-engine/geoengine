@@ -59,6 +59,8 @@
 //!   name, has the type `Box<dyn ClassifiedErrorSource>` instead.
 //!   If the field must also hold foreign errors, the higher crate boxes its classified errors
 //!   with [`ClassifiedBox::boxed`], and the lower crate recovers the [`ClassifiedBox`].
+//!   [`recover_classified`] looks through a [`ClassifiedBox`], so `recover(T)` also recovers an
+//!   error of type `T` that was boxed into one, e.g. by [`BoxedResultExt::boxed_context`].
 //!
 //! # Forms of `#[classify(...)]`
 //!
@@ -134,8 +136,8 @@ mod source;
 
 pub use geoengine_error_macros::ClassifiedError;
 pub use kind::{
-    AsClassifiedError, Classification, ClassifiedBox, ClassifiedError, ClassifiedErrorSource,
-    ErrorKind, ErrorLevel, Transience, Visibility, recover_classified,
+    AsClassifiedError, BoxedResultExt, Classification, ClassifiedBox, ClassifiedError,
+    ClassifiedErrorSource, ErrorKind, ErrorLevel, Transience, Visibility, recover_classified,
 };
 pub use report::{ErrorReport, SingleLineErrorReport};
 pub use source::ErrorSource;

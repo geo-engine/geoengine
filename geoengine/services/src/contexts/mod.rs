@@ -56,9 +56,10 @@ use rayon::ThreadPool;
 use std::{str::FromStr, sync::Arc};
 use tokio::sync::RwLock;
 
+pub use db_types::DbTypeError;
 pub use migrations::{
-    CurrentSchemaMigration, DatabaseVersion, Migration, MigrationResult, initialize_database,
-    migrate_database,
+    CurrentSchemaMigration, DatabaseSetupError, DatabaseVersion, Migration, MigrationResult,
+    initialize_database, migrate_database,
 };
 pub use postgres::{ContextSpec, PostgresContext, PostgresDb, PostgresSessionContext};
 pub use session::{Session, SessionId};

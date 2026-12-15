@@ -10,6 +10,7 @@ use crate::layers::listing::{
     LayerCollectionId, LayerCollectionProvider, ProviderCapabilities, SearchCapabilities,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
+use crate::util::http::{RemoteRequestError, fetch_json, join_url};
 use crate::util::parsing::deserialize_base_url;
 use async_trait::async_trait;
 use gdal::Dataset;
@@ -38,9 +39,9 @@ use geoengine_operators::source::{
     OgrSourceErrorSpec, OgrSourceParameters, OgrSourceTimeFormat,
 };
 use geoengine_operators::util::TemporaryGdalThreadLocalConfigOptions;
-use geoengine_operators::util::gdal::gdal_open_dataset;
+use geoengine_operators::util::gdal::{dataset_geo_transform, gdal_error, gdal_open_dataset};
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use snafu::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr;
@@ -141,17 +142,19 @@ impl EdrDataProvider {
     async fn load_collection_by_name(
         &self,
         collection_name: &str,
-    ) -> Result<EdrCollectionMetaData> {
-        self.client
-            .get(
-                self.base_url
-                    .join(&format!("collections/{collection_name}?f=json"))?,
-            )
-            .send()
-            .await?
-            .json()
+    ) -> Result<EdrCollectionMetaData, EdrProviderError> {
+        self.fetch_json(&format!("collections/{collection_name}?f=json"))
             .await
-            .map_err(|_| Error::EdrInvalidMetadataFormat)
+            .context(LoadCollection {
+                collection: collection_name,
+            })
+    }
+
+    /// Requests `path` relative to the base URL of the EDR server and deserializes the JSON
+    /// response.
+    async fn fetch_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, RemoteRequestError> {
+        let url = join_url(&self.base_url, path)?;
+        fetch_json(self.client.get(url)).await
     }
 
     async fn load_collection_by_dataid(
@@ -190,13 +193,9 @@ impl EdrDataProvider {
         options: &LayerCollectionListOptions,
     ) -> Result<LayerCollection> {
         let collections: EdrCollectionsMetaData = self
-            .client
-            .get(self.base_url.join("collections?f=json")?)
-            .send()
-            .await?
-            .json()
+            .fetch_json("collections?f=json")
             .await
-            .map_err(|_| Error::EdrInvalidMetadataFormat)?;
+            .context(ListCollections)?;
 
         let items = collections
             .collections
@@ -736,7 +735,9 @@ impl EdrCollectionMetaData {
         current_time: &str,
         dataset: &Dataset,
     ) -> Result<GdalLoadingInfoTemporalSlice, geoengine_operators::error::Error> {
-        let rasterband = &dataset.rasterband(1)?;
+        let rasterband = &dataset
+            .rasterband(1)
+            .context(gdal_error::ReadBand { band: 1_usize })?;
 
         Ok(GdalLoadingInfoTemporalSlice {
             time: data_time,
@@ -751,13 +752,7 @@ impl EdrCollectionMetaData {
                     )?
                     .into(),
                 rasterband_channel: 1,
-                geo_transform: dataset
-                    .geo_transform()
-                    .context(crate::error::Gdal)
-                    .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                        source: geoengine_error::ClassifiedBox::boxed(e),
-                    })?
-                    .try_into()?,
+                geo_transform: dataset_geo_transform(dataset)?,
                 width: rasterband.x_size(),
                 height: rasterband.y_size(),
                 file_not_found_handling: FileNotFoundHandling::NoData,
@@ -1257,6 +1252,15 @@ fn time_interval_from_strings(
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum EdrProviderError {
+    #[snafu(display("Cannot load the collection '{collection}' of the EDR server"))]
+    #[classify(wrapping)]
+    LoadCollection {
+        collection: String,
+        source: RemoteRequestError,
+    },
+    #[snafu(display("Cannot list the collections of the EDR server"))]
+    #[classify(wrapping)]
+    ListCollections { source: RemoteRequestError },
     #[classify(external)]
     MissingSpatialExtent,
     #[classify(external)]

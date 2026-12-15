@@ -18,8 +18,7 @@ use gdal::{
     raster::{Group, RasterCreationOptions},
 };
 use geoengine_datatypes::{
-    dataset::DataProviderId, error::BoxedResultExt, primitives::TimeInstance,
-    util::gdal::ResamplingMethod,
+    dataset::DataProviderId, primitives::TimeInstance, util::gdal::ResamplingMethod,
 };
 use geoengine_datatypes::{
     primitives::CacheTtlSeconds, spatial_reference::SpatialReference, util::canonicalize_subpath,
@@ -261,14 +260,14 @@ pub async fn create_overviews<
     db: Arc<D>,
     options: OverviewCreationOptions<'_>,
 ) -> Result<NetCdfOverview> {
-    let file_path = canonicalize_subpath(options.provider_path, options.dataset_path)
-        .boxed_context(error::DatasetIsNotInProviderPath)?;
-    let out_folder_path = path_with_base_path(options.overview_path, options.dataset_path)
-        .boxed_context(error::DatasetIsNotInProviderPath)?;
+    let file_path = canonicalize_subpath(options.provider_path, options.dataset_path).context(
+        error::DatasetIsNotInProviderPath {
+            dataset: options.dataset_path,
+        },
+    )?;
+    let out_folder_path = overview_directory(options.overview_path, options.dataset_path)?;
 
-    fs::create_dir_all(&out_folder_path)
-        .await
-        .boxed_context(error::InvalidDirectory)?;
+    create_overview_directory(&out_folder_path).await?;
 
     // must have this flag before any write operations
     let in_progress_flag = InProgressFlag::create(
@@ -297,8 +296,11 @@ pub async fn create_overviews<
             conversion.dataset_out_base.display()
         );
 
-        let mut subdataset = gdal_netcdf_open(None, Path::new(&conversion.dataset_in))
-            .boxed_context(error::CannotOpenNetCdfSubdataset)?;
+        let mut subdataset = gdal_netcdf_open(None, Path::new(&conversion.dataset_in)).context(
+            error::CannotOpenNetCdfSubdataset {
+                subdataset: &conversion.dataset_in,
+            },
+        )?;
 
         debug!(
             "Overview creation GDAL options: {:?}",
@@ -359,9 +361,12 @@ async fn create_time_coverage_and_conversion_metadata(
     out_folder_path: PathBuf,
     dataset_path: PathBuf,
 ) -> Result<(Arc<TimeCoverage>, Vec<Arc<ConversionMetadata>>)> {
+    let read_dataset = dataset_path.clone();
     crate::util::spawn_blocking(move || {
         let dataset =
-            gdal_netcdf_open(None, &file_path).boxed_context(error::CannotOpenNetCdfDataset)?;
+            gdal_netcdf_open(None, &file_path).context(error::CannotOpenNetCdfDataset {
+                dataset: &dataset_path,
+            })?;
 
         let root_group = dataset.root_group().context(error::GdalMd)?;
         let group_tree = root_group.group_tree()?;
@@ -372,7 +377,22 @@ async fn create_time_coverage_and_conversion_metadata(
         Ok((time_coverage, conversion_metadata))
     })
     .await
-    .boxed_context(error::UnexpectedExecution)?
+    .context(error::ReadStructureTask {
+        dataset: read_dataset,
+    })?
+}
+
+/// The directory of the overviews of `dataset_path` below `overview_path`.
+fn overview_directory(overview_path: &Path, dataset_path: &Path) -> Result<PathBuf> {
+    path_with_base_path(overview_path, dataset_path).context(error::OverviewDirectoryOfDataset {
+        dataset: dataset_path,
+    })
+}
+
+async fn create_overview_directory(path: &Path) -> Result<()> {
+    fs::create_dir_all(path)
+        .await
+        .context(error::CreateOverviewDirectory { path })
 }
 
 async fn emit_status<C: TaskContext>(task_context: &C, pct: f64, status: String) {
@@ -408,9 +428,7 @@ async fn index_subdataset_entity(
         .base
         .dataset_out_base
         .join(conversion.entity.to_string());
-    fs::create_dir_all(entity_directory)
-        .await
-        .boxed_context(error::CannotCreateOverviews)?;
+    create_overview_directory(&entity_directory).await?;
 
     let mut first_overview_dataset = None;
     let mut data_range = DataRange::uninitialized();
@@ -461,6 +479,7 @@ async fn index_subdataset_entity(
 
     let loading_info = {
         let time_coverage = conversion.time_coverage.clone();
+        let overview = overview_destination.clone();
 
         crate::util::spawn_blocking(move || {
             generate_loading_info(
@@ -471,7 +490,7 @@ async fn index_subdataset_entity(
             )
         })
         .await
-        .boxed_context(error::UnexpectedExecution)??
+        .context(error::GenerateLoadingInfoTask { overview })??
     };
 
     let loading_info_metadata = LoadingInfoMetadata {
@@ -505,12 +524,13 @@ async fn open_subdataset_tiff(
     conversion_entity_part: ConversionMetadataEntityPart,
 ) -> Result<CreateSubdatasetTiffResult> {
     let overview_destination = conversion_entity_part.destination();
+    let overview = overview_destination.clone();
 
     let (dataset_result, overview_destination) = crate::util::spawn_blocking(move || {
         (Dataset::open(&overview_destination), overview_destination)
     })
     .await
-    .boxed_context(error::UnexpectedExecution)?;
+    .context(error::OpenOverviewTask { overview })?;
 
     if let Ok(dataset) = dataset_result {
         Ok(CreateSubdatasetTiffResult {
@@ -537,7 +557,7 @@ async fn subdataset_min_max(dataset: Dataset) -> Result<(Dataset, Option<(f64, f
         (Some((stats.min, stats.max)), dataset)
     })
     .await
-    .boxed_context(error::UnexpectedExecution)?;
+    .context(error::ComputeMinMaxTask)?;
 
     Ok((dataset, min_max))
 }
@@ -546,12 +566,13 @@ async fn create_subdataset_tiff(
     subdataset: Dataset,
     conversion: ConversionMetadataEntityPart,
 ) -> Result<(CreateSubdatasetTiffResult, Dataset)> {
+    let overview = conversion.destination();
     crate::util::spawn_blocking(move || {
         #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
         _create_subdataset_tiff(&subdataset, &conversion).map(|result| (result, subdataset))
     })
     .await
-    .boxed_context(error::UnexpectedExecution)?
+    .context(error::CreateOverviewTask { overview })?
 }
 
 fn _create_subdataset_tiff(
@@ -609,7 +630,9 @@ fn subdataset_sref(
         "{}:{}",
         conversion.entity.base.dataset_in, conversion.entity.base.array_path
     )))
-    .boxed_context(error::CannotOpenNetCdfSubdataset)?;
+    .context(error::CannotOpenNetCdfArray {
+        array: &conversion.entity.base.array_path,
+    })?;
 
     temp_ds
         .spatial_ref()
@@ -632,8 +655,8 @@ impl CogRasterCreationOptionss {
         const DEFAULT_COMPRESSION_LEVEL: u8 = 6; // this is the GDAL default
         const DEFAULT_RESAMPLING_METHOD: ResamplingMethod = ResamplingMethod::Nearest;
 
-        let gdal_options = get_config_element::<crate::config::Gdal>()
-            .boxed_context(error::CannotCreateOverviews)?;
+        let gdal_options =
+            get_config_element::<crate::config::Gdal>().context(error::GdalConfiguration)?;
         let num_threads = gdal_options.compression_num_threads.to_string();
         let compression_format = gdal_options
             .compression_algorithm
@@ -685,8 +708,11 @@ fn generate_loading_info(
 ) -> Result<GdalMetaDataList> {
     const TIFF_BAND_INDEX: usize = 1;
 
-    let result_descriptor = raster_descriptor_from_dataset_and_sref(dataset, 1, sref)
-        .boxed_context(error::CannotGenerateLoadingInfo)?;
+    let result_descriptor = raster_descriptor_from_dataset_and_sref(dataset, 1, sref).context(
+        error::GeneratingResultDescriptorFromDataset {
+            overview: overview_dataset_path,
+        },
+    )?;
 
     let params = gdal_parameters_from_dataset(
         dataset,
@@ -695,7 +721,9 @@ fn generate_loading_info(
         Some(TIFF_BAND_INDEX),
         None,
     )
-    .boxed_context(error::CannotGenerateLoadingInfo)?;
+    .context(error::GeneratingParametersFromDataset {
+        overview: overview_dataset_path,
+    })?;
 
     // we change the cache ttl when returning the overview metadata in the provider
     let cache_ttl = CacheTtlSeconds::new(0);
@@ -721,8 +749,7 @@ pub async fn remove_overviews<D: NetCdfCfProviderDb + 'static + std::fmt::Debug>
     db: Arc<D>,
     force: bool,
 ) -> Result<()> {
-    let out_folder_path = path_with_base_path(overview_path, dataset_path)
-        .boxed_context(error::DatasetIsNotInProviderPath)?;
+    let out_folder_path = overview_directory(overview_path, dataset_path)?;
 
     let in_progress_flag = InProgressFlag::create(
         db.clone(),
@@ -743,9 +770,11 @@ pub async fn remove_overviews<D: NetCdfCfProviderDb + 'static + std::fmt::Debug>
         .await
         .unwrap_or(false)
     {
-        tokio::fs::remove_dir_all(&out_folder_path)
-            .await
-            .boxed_context(error::CannotRemoveOverviews)?;
+        tokio::fs::remove_dir_all(&out_folder_path).await.context(
+            error::RemoveOverviewDirectory {
+                path: &out_folder_path,
+            },
+        )?;
     }
 
     if let Ok(in_progress_flag) = in_progress_flag {

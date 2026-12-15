@@ -8,7 +8,7 @@ use crate::{
     error,
     machine_learning::{
         MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo,
-        error::{InputTypeMismatch, Ort},
+        error::{ExtractPredictions, InputTypeMismatch, RunModel},
         onnx_util::{
             OrtEnvironment, check_model_input_features, check_model_shape,
             load_onnx_model_from_loading_info,
@@ -366,28 +366,28 @@ where
                     let samples = Array2::from_shape_vec((width*height, num_bands), pixels).expect(
                         "Array2 should be valid because it is created from a Vec with the correct size",
                     );
-                    session
-                        .run(ort::inputs![&input_name => TensorRef::from_array_view(&samples).context(Ort)?])
-                        .context(Ort)
+                    TensorRef::from_array_view(&samples)
+                        .and_then(|input| session.run(ort::inputs![&input_name => input]))
                 } else if self.model_loading_info.metadata.input_shape.yx_matches_tile_shape(&tile_shape){
                     let samples = Array4::from_shape_vec((1, height, width, num_bands), pixels).expect( // y,x, attributes
                         "Array4 should be valid because it is created from a Vec with the correct size",
                     );
-                    session
-                        .run(ort::inputs![&input_name => TensorRef::from_array_view(&samples).context(Ort)?])
-                        .context(Ort)
+                    TensorRef::from_array_view(&samples)
+                        .and_then(|input| session.run(ort::inputs![&input_name => input]))
                 } else {
-                    Err(
+                    return Err(
                         MachineLearningError::InvalidInputPixelShape {
                             tensor_shape: self.model_loading_info.metadata.input_shape,
                             tiling_shape: tile_shape
-                        }
-                    )
-                }.map_err(error::Error::from)?;
+                        }.into()
+                    );
+                }.context(RunModel { tile_position })?;
 
                 // assume the first output is the prediction and ignore the other outputs (e.g. probabilities for classification)
                 // we don't access the output by name because it can vary, e.g. "output_label" vs "variable"
-                let predictions = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
+                let predictions = outputs[0]
+                    .try_extract_tensor::<TOut>()
+                    .context(ExtractPredictions { data_type: TOut::TYPE })?;
 
                 // extract the values as a raw vector because we expect one prediction per pixel.
                 // this works for 1d tensors as well as 2d tensors with a single column

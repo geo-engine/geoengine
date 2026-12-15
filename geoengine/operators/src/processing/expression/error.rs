@@ -114,7 +114,7 @@ pub enum LinkExpressionError {
         source: crate::util::SpawnedTaskError,
     },
 
-    #[snafu(display("Could not wait for a free compilation slot"), context(false))]
+    #[snafu(display("Could not wait for a free compilation slot"))]
     #[classify(internal)]
     CompilationSlot { source: tokio::sync::AcquireError },
 }

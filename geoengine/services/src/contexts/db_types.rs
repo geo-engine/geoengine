@@ -33,6 +33,7 @@ use geoengine_datatypes::{
     primitives::{CacheTtlSeconds, VectorQueryRectangle},
     util::StringPair,
 };
+use geoengine_error::ClassifiedError;
 use geoengine_operators::{
     engine::{StaticMetaData, VectorResultDescriptor},
     mock::MockDatasetDataSourceLoadingInfo,
@@ -42,6 +43,26 @@ use geoengine_operators::{
     },
 };
 use postgres_types::{FromSql, ToSql};
+use snafu::{ResultExt, Snafu};
+
+/// Errors while values that the database stores are converted to their types.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(context(suffix(false)), visibility(pub(crate)), module(db_type_error))]
+#[classify(strict)]
+pub enum DbTypeError {
+    /// The URL is not named, since it may hold credentials.
+    #[snafu(display("The URL '{field}' that the database stores is invalid"))]
+    #[classify(internal)]
+    InvalidStoredUrl {
+        field: &'static str,
+        source: url::ParseError,
+    },
+}
+
+/// Parses `url`, the URL `field` that the database stores as text.
+fn parse_stored_url(field: &'static str, url: &str) -> Result<url::Url, DbTypeError> {
+    url::Url::parse(url).context(db_type_error::InvalidStoredUrl { field })
+}
 
 #[derive(Debug, ToSql, FromSql)]
 #[postgres(name = "ColorParam")]
@@ -604,10 +625,10 @@ impl TryFrom<GfbioCollectionsDataProviderDefinitionDbType>
             name: other.name,
             description: other.description,
             priority: other.priority,
-            collection_api_url: other.collection_api_url.as_str().try_into()?,
+            collection_api_url: parse_stored_url("collection_api_url", &other.collection_api_url)?,
             collection_api_auth_token: other.collection_api_auth_token,
             abcd_db_config: other.abcd_db_config,
-            pangaea_url: other.pangaea_url.as_str().try_into()?,
+            pangaea_url: parse_stored_url("pangaea_url", &other.pangaea_url)?,
             cache_ttl: other.cache_ttl,
         })
     }
@@ -648,7 +669,7 @@ impl TryFrom<EbvPortalDataProviderDefinitionDbType> for EbvPortalDataProviderDef
             description: other.description,
             priority: other.priority,
             data: other.data.into(),
-            base_url: other.base_url.as_str().try_into()?,
+            base_url: parse_stored_url("base_url", &other.base_url)?,
             overviews: other.overviews.into(),
             cache_ttl: other.cache_ttl,
         })
@@ -724,7 +745,7 @@ impl TryFrom<PangaeaDataProviderDefinitionDbType> for PangaeaDataProviderDefinit
             name: other.name,
             description: other.description,
             priority: other.priority,
-            base_url: other.base_url.as_str().try_into()?,
+            base_url: parse_stored_url("base_url", &other.base_url)?,
             cache_ttl: other.cache_ttl,
         })
     }
@@ -800,7 +821,7 @@ impl TryFrom<EdrDataProviderDefinitionDbType> for EdrDataProviderDefinition {
             description: other.description,
             priority: other.priority,
             id: other.id,
-            base_url: other.base_url.as_str().try_into()?,
+            base_url: parse_stored_url("base_url", &other.base_url)?,
             vector_spec: other.vector_spec,
             cache_ttl: other.cache_ttl,
             discrete_vrs: other.discrete_vrs,
@@ -1606,7 +1627,7 @@ mod tests {
     #[ge_context::test]
     async fn it_rejects_invalid_pixel_sizes_when_loading(
         app_ctx: PostgresContext<NoTls>,
-    ) -> crate::error::Result<()> {
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let conn = app_ctx.pool.get().await?;
 
         let row = conn
@@ -1644,7 +1665,7 @@ mod tests {
     #[ge_context::test]
     async fn it_checks_spatial_partition_overlaps(
         app_ctx: PostgresContext<NoTls>,
-    ) -> crate::error::Result<()> {
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let conn = app_ctx.pool.get().await?;
 
         assert!(
@@ -1687,7 +1708,7 @@ mod tests {
     #[ge_context::test]
     async fn it_checks_time_interval_overlaps(
         app_ctx: PostgresContext<NoTls>,
-    ) -> crate::error::Result<()> {
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let conn = app_ctx.pool.get().await?;
 
         assert!(

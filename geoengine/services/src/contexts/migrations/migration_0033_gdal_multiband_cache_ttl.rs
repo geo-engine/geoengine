@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0032_stac_provider_cache_ttl::Migration0032StacProviderCacheTtl,
-    error::Result,
+    error::Error, util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -19,7 +19,7 @@ impl Migration for Migration0033GdalMultibandCacheTtl {
         "0033_gdal_multiband_cache_ttl".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0033_gdal_multiband_cache_ttl.sql"))
             .await?;
         Ok(())

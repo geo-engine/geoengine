@@ -4,9 +4,11 @@
 
 use crate::datasets::external::netcdfcf::error;
 use crate::error::Result;
+use crate::util::http::fetch_json;
 use error::NetCdfCf4DProviderError;
 #[allow(unused_imports)]
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use tracing::debug;
 use url::Url;
 
@@ -97,15 +99,17 @@ impl EbvPortalApi {
         Self { base_url }
     }
 
-    pub async fn get_classes(&self) -> Result<Vec<EbvClass>> {
-        let url = format!("{}/ebv-map", self.base_url);
-
+    /// A `GET` request of `path` relative to the base URL of the portal.
+    fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        let url = format!("{}/{path}", self.base_url);
         debug!("Calling {url}");
+        reqwest::Client::new().get(url)
+    }
 
-        let response = reqwest::get(url)
-            .await?
-            .json::<portal_responses::EbvClassesResponse>()
-            .await?;
+    pub async fn get_classes(&self) -> Result<Vec<EbvClass>> {
+        let request = self.get("ebv-map");
+        let response: portal_responses::EbvClassesResponse =
+            fetch_json(request).await.context(error::LoadEbvClasses)?;
 
         Ok(response
             .data
@@ -118,17 +122,10 @@ impl EbvPortalApi {
     }
 
     pub async fn get_ebv_datasets(&self, ebv_name: &str) -> Result<Vec<EbvDataset>> {
-        let url = format!("{}/datasets/filter", self.base_url);
-
-        debug!("Calling {url}");
-
-        let response = reqwest::Client::new()
-            .get(url)
-            .query(&[("ebvName", ebv_name)])
-            .send()
-            .await?
-            .json::<portal_responses::EbvDatasetsResponse>()
-            .await?;
+        let request = self.get("datasets/filter").query(&[("ebvName", ebv_name)]);
+        let response: portal_responses::EbvDatasetsResponse = fetch_json(request)
+            .await
+            .context(error::LoadEbvDatasets { ebv_name })?;
 
         Ok(response
             .data
@@ -152,14 +149,10 @@ impl EbvPortalApi {
     }
 
     pub async fn get_dataset_metadata(&self, id: &str) -> Result<EbvDataset> {
-        let url = format!("{}/datasets/{id}", self.base_url);
-
-        debug!("Calling {url}");
-
-        let response = reqwest::get(url)
-            .await?
-            .json::<portal_responses::EbvDatasetsResponse>()
-            .await?;
+        let request = self.get(&format!("datasets/{id}"));
+        let response: portal_responses::EbvDatasetsResponse = fetch_json(request)
+            .await
+            .context(error::LoadEbvDatasetMetadata { id })?;
 
         let dataset: Option<EbvDataset> = response
             .data

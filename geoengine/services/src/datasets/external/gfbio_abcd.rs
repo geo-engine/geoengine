@@ -13,7 +13,7 @@ use crate::layers::listing::{
     SearchParameters, SearchType, SearchTypes,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
-use crate::util::postgres::DatabaseConnectionConfig;
+use crate::util::postgres::{DatabaseConnectionConfig, DbError, DbResult};
 use async_trait::async_trait;
 use bb8_postgres::PostgresConnectionManager;
 use bb8_postgres::bb8::{Pool, PooledConnection};
@@ -25,6 +25,8 @@ use geoengine_datatypes::primitives::{
     FeatureDataType, Measurement, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::ClassifiedError;
+use geoengine_macros::db_action;
 use geoengine_operators::engine::{
     StaticMetaData, TypedOperator, VectorColumnInfo, VectorOperator,
 };
@@ -39,12 +41,53 @@ use geoengine_operators::{
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{Snafu, ensure};
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
 pub const GFBIO_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0x907f_9f5b_0304_4a0e_a5ef_28de_62d1_c0f9);
+
+/// Database actions of the `GFBio` ABCD data connector.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(
+    visibility(pub(crate)),
+    context(suffix(false)),
+    module(gfbio_abcd_error)
+)]
+#[classify(strict)]
+pub enum GfbioAbcdError {
+    #[snafu(display("Cannot connect to the GFBio ABCD database"))]
+    #[classify(wrapping)]
+    Connect { source: DbError },
+    #[snafu(display("Cannot load the GFBio ABCD collection '{collection}'"))]
+    #[classify(wrapping)]
+    LoadCollection {
+        collection: LayerCollectionId,
+        source: DbError,
+    },
+    #[snafu(display("Cannot search the GFBio ABCD collection '{collection}'"))]
+    #[classify(wrapping)]
+    SearchCollection {
+        collection: LayerCollectionId,
+        source: DbError,
+    },
+    #[snafu(display("Cannot autocomplete the search in the GFBio ABCD collection '{collection}'"))]
+    #[classify(wrapping)]
+    AutocompleteSearch {
+        collection: LayerCollectionId,
+        source: DbError,
+    },
+    #[snafu(display("Cannot load the GFBio ABCD layer '{layer}'"))]
+    #[classify(wrapping)]
+    LoadLayer { layer: LayerId, source: DbError },
+    #[snafu(display("Cannot resolve the surrogate key of the GFBio ABCD dataset '{dataset}'"))]
+    #[classify(wrapping)]
+    ResolveSurrogateKey { dataset: String, source: DbError },
+    #[snafu(display("Cannot load the provenance of the GFBio ABCD data {data:?}"))]
+    #[classify(wrapping)]
+    LoadProvenance { data: DataId, source: DbError },
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, FromSql, ToSql)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +157,7 @@ impl GfbioAbcdDataProvider {
     const COLUMN_NAME_LONGITUDE: &'static str = "e9eefbe81d4343c6a114b7d522017bf493b89cef";
     const COLUMN_NAME_LATITUDE: &'static str = "506e190d0ad979d1c7a816223d1ded3604907d91";
 
+    #[db_action(gfbio_abcd_error::Connect)]
     async fn new(
         name: String,
         description: String,
@@ -140,7 +184,7 @@ impl GfbioAbcdDataProvider {
     pub async fn resolve_columns(
         conn: &PooledConnection<'_, PostgresConnectionManager<NoTls>>,
         schema: &str,
-    ) -> Result<(HashMap<String, String>, HashMap<String, String>)> {
+    ) -> Result<(HashMap<String, String>, HashMap<String, String>), tokio_postgres::Error> {
         let stmt = conn
             .prepare(&format!(
                 "
@@ -167,6 +211,9 @@ impl GfbioAbcdDataProvider {
         format!("surrogate_key = {surrogate_key}")
     }
 
+    #[db_action(
+        with = || gfbio_abcd_error::ResolveSurrogateKey { dataset: dataset_id.to_string() }
+    )]
     pub async fn resolve_surrogate_key(&self, dataset_id: &str) -> Result<Option<i32>> {
         let conn = self.pool.get().await?;
 
@@ -174,12 +221,13 @@ impl GfbioAbcdDataProvider {
             .prepare(&format!(
                 r"
             SELECT surrogate_key
-            FROM {schema}.abcd_datasets WHERE dataset_id = $1;",
+            FROM {schema}.abcd_datasets WHERE dataset_id = $1
+            LIMIT 1;",
                 schema = self.db_config.schema,
             ))
             .await?;
 
-        let row = conn.query_one(&stmt, &[&dataset_id]).await.ok();
+        let row = conn.query_opt(&stmt, &[&dataset_id]).await?;
 
         Ok(row.map(|r| r.get::<usize, i32>(0)))
     }
@@ -190,7 +238,7 @@ impl GfbioAbcdDataProvider {
         column_name_to_hash: &HashMap<String, String>,
         conn: &PooledConnection<'_, PostgresConnectionManager<NoTls>>,
         schema: &str,
-    ) -> Result<ProvenanceOutput> {
+    ) -> DbResult<ProvenanceOutput, Error> {
         let stmt = conn
             .prepare(&format!(
                 r#"
@@ -246,6 +294,7 @@ impl LayerCollectionProvider for GfbioAbcdDataProvider {
         &self.description
     }
 
+    #[db_action(with = || gfbio_abcd_error::LoadCollection { collection: collection.clone() })]
     async fn load_layer_collection(
         &self,
         collection: &LayerCollectionId,
@@ -320,6 +369,7 @@ impl LayerCollectionProvider for GfbioAbcdDataProvider {
         Ok(LayerCollectionId("abcd".to_owned()))
     }
 
+    #[db_action(with = || gfbio_abcd_error::LoadLayer { layer: id.clone() })]
     async fn load_layer(&self, id: &LayerId) -> Result<Layer> {
         let surrogate_key: i32 = id.0.parse().map_err(|_| Error::InvalidDataId)?;
 
@@ -373,6 +423,7 @@ impl LayerCollectionProvider for GfbioAbcdDataProvider {
         })
     }
 
+    #[db_action(with = || gfbio_abcd_error::SearchCollection { collection: collection_id.clone() })]
     async fn search(
         &self,
         collection_id: &LayerCollectionId,
@@ -453,6 +504,9 @@ impl LayerCollectionProvider for GfbioAbcdDataProvider {
         })
     }
 
+    #[db_action(
+        with = || gfbio_abcd_error::AutocompleteSearch { collection: collection_id.clone() }
+    )]
     async fn autocomplete_search(
         &self,
         collection_id: &LayerCollectionId,
@@ -511,6 +565,7 @@ impl LayerCollectionProvider for GfbioAbcdDataProvider {
 
 #[async_trait]
 impl DataProvider for GfbioAbcdDataProvider {
+    #[db_action(with = || gfbio_abcd_error::LoadProvenance { data: id.clone() })]
     async fn provenance(&self, id: &DataId) -> Result<ProvenanceOutput> {
         let surrogate_key: i32 = id
             .external()

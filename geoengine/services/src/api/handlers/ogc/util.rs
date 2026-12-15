@@ -10,9 +10,9 @@ use crate::{
     contexts::{ApplicationContext, SessionContext},
     layers::layer::Layer,
     processing_graphs::processing_graph::ProcessingGraph,
+    util::join_server_url,
 };
 use geoengine_datatypes::{
-    error::BoxedResultExt,
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
     spatial_reference::{SpatialReferenceAuthority, SpatialReferenceOption},
 };
@@ -38,7 +38,7 @@ pub fn link_creator(
     move |path: &str, rel: &'static str, mediatype: &'static str| -> OgcApiResult<Link> {
         let base_url = ogc_base_url(data_connector_id, &layer_id)?;
 
-        let href = base_url.join(path).map_err(crate::error::Error::from)?;
+        let href = join_server_url(&base_url, path)?;
 
         Ok(Link::new(href.to_string(), rel).mediatype(mediatype))
     }
@@ -48,9 +48,8 @@ fn ogc_base_url(data_connector_id: DataProviderId, layer_id: &LayerId) -> OgcApi
     let web_config = crate::config::get_config_element::<crate::config::Web>()?;
     let base = web_config.api_url()?;
 
-    Ok(base
-        .join(&format!("ogc/{data_connector_id}/{layer_id}/"))
-        .map_err(crate::error::Error::from)?)
+    let path = format!("ogc/{data_connector_id}/{layer_id}/");
+    Ok(join_server_url(&base, &path)?)
 }
 
 pub fn parse_datetime_option<'de, D>(deserializer: D) -> Result<Option<OgcDatetime>, D::Error>
@@ -187,7 +186,7 @@ pub async fn initialize_raster_graph(
             execution_context,
         )
         .await
-        .boxed_context(error::InitializingProcessingGraph)
+        .context(error::InitializingProcessingGraph)
 }
 
 pub fn to_non_zero_u16(value: usize) -> NonZeroU16 {

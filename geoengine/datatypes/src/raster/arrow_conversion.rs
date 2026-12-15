@@ -1,14 +1,19 @@
 use super::{Grid2D, GridOrEmpty, GridOrEmpty2D, GridSize, Pixel, RasterTile2D, TypedGrid2D};
-use crate::{raster::RasterDataType, spatial_reference::SpatialReferenceOption, util::Result};
+use crate::{
+    raster::RasterDataType,
+    spatial_reference::SpatialReferenceOption,
+    util::{Result, arrow::record_batch_to_arrow_ipc_file},
+};
 use arrow::{
     array::{Array, ArrayRef, PrimitiveBuilder},
     datatypes::{
         Field, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type, Schema,
         UInt8Type, UInt16Type, UInt32Type, UInt64Type,
     },
-    ipc::writer::{FileWriter, IpcWriteOptions},
     record_batch::RecordBatch,
 };
+use geoengine_error::ClassifiedError;
+use snafu::{ResultExt, Snafu};
 use std::{collections::HashMap, sync::Arc};
 
 pub const RASTER_DATA_FIELD_NAME: &str = "data";
@@ -19,21 +24,32 @@ pub const TIME_KEY: &str = "time";
 pub const SPATIAL_REF_KEY: &str = "spatialReference";
 pub const BAND_KEY: &str = "band";
 
+/// Errors of converting raster tiles into Arrow record batches and IPC files.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(visibility(pub(crate)))]
+#[classify(strict)]
+pub enum ArrowConversionError {
+    #[snafu(display("Cannot create an Arrow record batch of a raster tile of type {data_type:?}"))]
+    #[classify(internal)]
+    CreateRasterRecordBatch {
+        data_type: RasterDataType,
+        source: arrow::error::ArrowError,
+    },
+
+    #[snafu(display("Cannot write the raster tile as an Arrow IPC file"))]
+    #[classify(internal)]
+    WriteRasterIpcFile { source: arrow::error::ArrowError },
+}
+
 pub fn raster_tile_2d_to_arrow_ipc_file<P: Pixel>(
     tile: RasterTile2D<P>,
     spatial_ref: SpatialReferenceOption,
 ) -> Result<Vec<u8>> {
     let record_batch = raster_tile_2d_to_arrow_record_batch(tile, spatial_ref)?;
 
-    let mut file_writer = FileWriter::try_new_with_options(
-        Vec::new(),
-        &record_batch.schema(),
-        IpcWriteOptions::default(), //.try_with_compression(Some(CompressionType::LZ4_FRAME))?, // TODO: enable compression when pyarrow >= 12. Also: make this configurable.
-    )?;
-    file_writer.write(&record_batch)?;
-    file_writer.finish()?;
-
-    Ok(file_writer.into_inner()?)
+    let bytes = record_batch_to_arrow_ipc_file(&record_batch.schema(), &record_batch)
+        .context(WriteRasterIpcFileSnafu)?;
+    Ok(bytes)
 }
 
 fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
@@ -73,7 +89,8 @@ fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
         metadata,
     ));
 
-    let record_batch = RecordBatch::try_new(schema, vec![array])?;
+    let record_batch = RecordBatch::try_new(schema, vec![array])
+        .context(CreateRasterRecordBatchSnafu { data_type: P::TYPE })?;
 
     Ok(record_batch)
 }

@@ -1,4 +1,4 @@
-use arrow::datatypes::{DataType, Date64Type, Field, Float64Type, Int64Type};
+use arrow::datatypes::{DataType, Date64Type, Field, Fields, Float64Type, Int64Type};
 use arrow::error::ArrowError;
 use arrow::{
     array::{
@@ -11,7 +11,7 @@ use arrow_array::{Date64Array, Float64Array, Int64Array, Scalar, StringArray};
 use rayon::iter::plumbing::Producer;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
-use snafu::ensure;
+use snafu::{ResultExt, ensure};
 
 use std::collections::hash_map;
 use std::collections::{HashMap, HashSet};
@@ -84,6 +84,22 @@ impl<CollectionType> FeatureCollection<CollectionType> {
             cache_hint,
         }
     }
+}
+
+/// Assembles the table of a feature collection from its `fields` and their `arrays`.
+pub(super) fn new_table(
+    fields: impl Into<Fields>,
+    arrays: Vec<ArrayRef>,
+) -> Result<StructArray, error::FeatureCollectionError> {
+    let fields = fields.into();
+    StructArray::try_new(fields.clone(), arrays, None).with_context(|_| error::CreateTable {
+        columns: column_names(&fields),
+    })
+}
+
+/// The names of `fields`, for error messages.
+pub(super) fn column_names(fields: &Fields) -> Vec<String> {
+    fields.iter().map(|field| field.name().clone()).collect()
 }
 
 impl<CollectionType> AsRef<FeatureCollection<CollectionType>>
@@ -240,20 +256,24 @@ where
         let mut filtered_data = Vec::<ArrayRef>::with_capacity(columns.len());
 
         for (column, array) in columns.iter().zip(self.table.columns()) {
-            filtered_data.push(match column.name().as_str() {
-                Self::GEOMETRY_COLUMN_NAME => Arc::new(CollectionType::filter(
-                    downcast_array(array),
-                    &filter_array,
-                )?),
-                Self::TIME_COLUMN_NAME => {
-                    Arc::new(TimeInterval::filter(downcast_array(array), &filter_array)?)
-                }
-                _ => arrow::compute::filter(array.as_ref(), &filter_array)?,
-            });
+            let filter = || -> Result<ArrayRef, ArrowError> {
+                Ok(match column.name().as_str() {
+                    Self::GEOMETRY_COLUMN_NAME => Arc::new(CollectionType::filter(
+                        downcast_array(array),
+                        &filter_array,
+                    )?),
+                    Self::TIME_COLUMN_NAME => {
+                        Arc::new(TimeInterval::filter(downcast_array(array), &filter_array)?)
+                    }
+                    _ => arrow::compute::filter(array.as_ref(), &filter_array)?,
+                })
+            };
+            let column = column.name();
+            filtered_data.push(filter().context(error::FilterColumn { column })?);
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.clone(), filtered_data, None)?,
+            new_table(columns.clone(), filtered_data)?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -350,7 +370,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            new_table(columns, column_values)?,
             types,
             self.cache_hint,
         ))
@@ -436,7 +456,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            new_table(columns, column_values)?,
             types,
             self.cache_hint,
         ))
@@ -459,7 +479,7 @@ where
             }
         );
 
-        let column = self
+        let array = self
             .table
             .column_by_name(column)
             .expect("checked by ensure");
@@ -470,37 +490,42 @@ where
         match column_type {
             FeatureDataType::Float => {
                 apply_filters::<Scalar<Float64Array>, _, _>(
-                    as_primitive_array::<Float64Type>(column),
+                    as_primitive_array::<Float64Type>(array),
                     &mut filter_array,
                     ranges,
+                    column,
                 )?;
             }
             FeatureDataType::Int => {
                 apply_filters::<Scalar<Int64Array>, _, _>(
-                    as_primitive_array::<Int64Type>(column),
+                    as_primitive_array::<Int64Type>(array),
                     &mut filter_array,
                     ranges,
+                    column,
                 )?;
             }
             FeatureDataType::Text => {
                 apply_filters::<Scalar<StringArray>, _, _>(
-                    as_string_array(column),
+                    as_string_array(array),
                     &mut filter_array,
                     ranges,
+                    column,
                 )?;
             }
             FeatureDataType::Bool => {
                 apply_filters::<Scalar<BooleanArray>, _, _>(
-                    as_boolean_array(column),
+                    as_boolean_array(array),
                     &mut filter_array,
                     ranges,
+                    column,
                 )?;
             }
             FeatureDataType::DateTime => {
                 apply_filters::<Scalar<Date64Array>, _, _>(
-                    as_primitive_array::<Date64Type>(column),
+                    as_primitive_array::<Date64Type>(array),
                     &mut filter_array,
                     ranges,
+                    column,
                 )?;
             }
             FeatureDataType::Category => {
@@ -511,9 +536,9 @@ where
         ensure!(filter_array.is_some(), error::EmptyPredicate);
         let mut filter_array = filter_array.expect("checked by ensure");
 
-        if keep_nulls && column.null_count() > 0 {
-            let null_flags = arrow::compute::is_null(column.as_ref())?;
-            filter_array = arrow::compute::or_kleene(&filter_array, &null_flags)?;
+        if keep_nulls && array.null_count() > 0 {
+            filter_array = or_null(&filter_array, array.as_ref())
+                .context(error::EvaluateRangeFilter { column })?;
         }
 
         self.filter(filter_array)
@@ -541,21 +566,25 @@ where
                 .column_by_name(column.name())
                 .expect("column must occur in both collections");
 
-            new_data.push(match column.name().as_str() {
-                Self::GEOMETRY_COLUMN_NAME => Arc::new(CollectionType::concat(
-                    downcast_array(array_a),
-                    downcast_array(array_b),
-                )?),
-                Self::TIME_COLUMN_NAME => Arc::new(TimeInterval::concat(
-                    downcast_array(array_a),
-                    downcast_array(array_b),
-                )?),
-                _ => arrow::compute::concat(&[array_a.as_ref(), array_b.as_ref()])?,
-            });
+            let concat = || -> Result<ArrayRef, ArrowError> {
+                Ok(match column.name().as_str() {
+                    Self::GEOMETRY_COLUMN_NAME => Arc::new(CollectionType::concat(
+                        downcast_array(array_a),
+                        downcast_array(array_b),
+                    )?),
+                    Self::TIME_COLUMN_NAME => Arc::new(TimeInterval::concat(
+                        downcast_array(array_a),
+                        downcast_array(array_b),
+                    )?),
+                    _ => arrow::compute::concat(&[array_a.as_ref(), array_b.as_ref()])?,
+                })
+            };
+            let column = column.name();
+            new_data.push(concat().context(error::ConcatenateColumn { column })?);
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.clone(), new_data, None)?,
+            new_table(columns.clone(), new_data)?,
             self.types.clone(),
             self.cache_hint.merged(&other.cache_hint),
         ))
@@ -662,7 +691,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            new_table(columns, column_values)?,
             types,
             self.cache_hint,
         ))
@@ -680,9 +709,11 @@ where
             nulls_first: false,
         });
 
-        let sort_indices = arrow::compute::sort_to_indices(time_column, sort_options, None)?;
-
-        let table_ref = arrow::compute::take(&self.table, &sort_indices, None)?;
+        let sort = || {
+            let sort_indices = arrow::compute::sort_to_indices(time_column, sort_options, None)?;
+            arrow::compute::take(&self.table, &sort_indices, None)
+        };
+        let table_ref = sort().context(error::SortByTime)?;
 
         let table = StructArray::from(table_ref.into_data());
 
@@ -748,7 +779,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            new_table(columns, column_values)?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -1209,7 +1240,10 @@ where
                 false,
             ));
 
-            arrays.push(Arc::new(CollectionType::from_vec(features)?));
+            let column = Self::GEOMETRY_COLUMN_NAME;
+            let geometries =
+                CollectionType::from_vec(features).context(error::CreateColumn { column })?;
+            arrays.push(Arc::new(geometries));
         }
 
         columns.push(Field::new(
@@ -1217,7 +1251,10 @@ where
             TimeInterval::arrow_data_type(),
             false,
         ));
-        arrays.push(Arc::new(TimeInterval::from_vec(time_intervals)?));
+        let column = Self::TIME_COLUMN_NAME;
+        let time =
+            TimeInterval::from_vec(time_intervals).context(error::CreateColumn { column })?;
+        arrays.push(Arc::new(time));
 
         let mut types = HashMap::with_capacity(data.len());
 
@@ -1247,7 +1284,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), arrays, None)?,
+            new_table(columns, arrays)?,
             types,
             cache_hint,
         ))
@@ -1377,7 +1414,7 @@ fn update_filter_array(
     filter_array: &mut Option<BooleanArray>,
     partial_filter_a: Option<BooleanArray>,
     partial_filter_b: Option<BooleanArray>,
-) -> Result<()> {
+) -> Result<(), ArrowError> {
     let partial_filter = match (partial_filter_a, partial_filter_b) {
         (Some(f1), Some(f2)) => Some(arrow::compute::and(&f1, &f2)?),
         (Some(f1), None) => Some(f1),
@@ -1395,6 +1432,15 @@ fn update_filter_array(
     Ok(())
 }
 
+/// Extends `filter` so that it also keeps the null values of `column`.
+fn or_null(
+    filter: &BooleanArray,
+    column: &dyn arrow::array::Array,
+) -> Result<BooleanArray, ArrowError> {
+    let null_flags = arrow::compute::is_null(column)?;
+    arrow::compute::or_kleene(filter, &null_flags)
+}
+
 fn apply_filter_on_bound<'b, T, A>(
     bound: Bound<&'b FeatureDataValue>,
     array: &'b A,
@@ -1406,22 +1452,27 @@ fn apply_filter_on_bound<'b, T, A>(
         &dyn arrow_array::Datum,
         &dyn arrow_array::Datum,
     ) -> Result<BooleanArray, ArrowError>,
+    column: &str,
 ) -> Result<Option<BooleanArray>>
 where
     T: TryFrom<&'b FeatureDataValue, Error = error::FeatureCollectionError> + arrow_array::Datum,
     A: arrow_array::Array,
 {
-    Ok(match bound {
-        Bound::Included(v) => Some(included_fn(array, &T::try_from(v)?)?),
-        Bound::Excluded(v) => Some(excluded_fn(array, &T::try_from(v)?)?),
-        Bound::Unbounded => None,
-    })
+    let (compare, value) = match bound {
+        Bound::Included(value) => (included_fn, value),
+        Bound::Excluded(value) => (excluded_fn, value),
+        Bound::Unbounded => return Ok(None),
+    };
+    let filter =
+        compare(array, &T::try_from(value)?).context(error::EvaluateRangeFilter { column })?;
+    Ok(Some(filter))
 }
 
 fn apply_filters<'b, T, A, R>(
-    column: &'b A,
+    array: &'b A,
     filter_array: &mut Option<BooleanArray>,
     ranges: &'b [R],
+    column: &str,
 ) -> Result<()>
 where
     T: TryFrom<&'b FeatureDataValue, Error = error::FeatureCollectionError> + arrow_array::Datum,
@@ -1433,17 +1484,20 @@ where
             filter_array,
             apply_filter_on_bound::<T, _>(
                 range.start_bound(),
-                column,
+                array,
                 arrow_ord::cmp::gt_eq,
                 arrow_ord::cmp::gt,
+                column,
             )?,
             apply_filter_on_bound::<T, _>(
                 range.end_bound(),
-                column,
+                array,
                 arrow_ord::cmp::lt_eq,
                 arrow_ord::cmp::lt,
+                column,
             )?,
-        )?;
+        )
+        .context(error::EvaluateRangeFilter { column })?;
     }
 
     Ok(())
@@ -1668,15 +1722,18 @@ mod table_serde {
                 json_lines.push(b'\n');
             }
 
-            let mut reader = ReaderBuilder::new(schema.clone())
-                .with_batch_size(table.len().max(1))
-                .with_strict_mode(true)
-                .build(json_lines.as_slice())?;
+            let read_batch = || {
+                let mut reader = ReaderBuilder::new(schema.clone())
+                    .with_batch_size(table.len().max(1))
+                    .with_strict_mode(true)
+                    .build(json_lines.as_slice())?;
 
-            let batch = match reader.next() {
-                Some(batch) => batch?,
-                None => RecordBatch::new_empty(schema),
+                match reader.next() {
+                    Some(batch) => batch,
+                    None => Ok(RecordBatch::new_empty(schema)),
+                }
             };
+            let batch = read_batch().context(error::DeserializeTable)?;
 
             Ok(Self::new_from_internals(batch.into(), types, cache_hint))
         }
@@ -1757,7 +1814,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            new_table(columns, column_values)?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -1770,6 +1827,28 @@ mod tests {
 
     use crate::collections::DataCollection;
     use crate::primitives::{MultiLineString, MultiPoint, MultiPolygon, NoGeometry};
+
+    #[test]
+    fn it_names_the_columns_of_a_table_that_cannot_be_assembled() {
+        let fields = vec![
+            Field::new("a", DataType::Int64, false),
+            Field::new("b", DataType::Int64, false),
+        ];
+        let arrays: Vec<ArrayRef> = vec![
+            Arc::new(Int64Array::from(vec![1])),
+            Arc::new(Int64Array::from(vec![1, 2])),
+        ];
+
+        let error = crate::error::Error::from(new_table(fields, arrays).unwrap_err());
+
+        assert_eq!(
+            geoengine_error::ErrorReport::new(&error).to_string(),
+            indoc::indoc! {r#"
+                Feature collection error
+                  1: Cannot assemble a feature collection from the columns ["a", "b"]
+                  2: Invalid argument error: Incorrect array length for StructArray field "b", expected 1 got 2"#}
+        );
+    }
 
     #[test]
     fn is_reserved_name() {

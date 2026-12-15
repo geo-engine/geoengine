@@ -32,8 +32,10 @@ pub use crate::contexts::migrations::{
     migration_0045_stac_time_bounds::Migration0045StacTimeBounds,
     migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
 };
+pub(crate) use database_migration::setup_error;
 pub use database_migration::{
-    DatabaseVersion, Migration, MigrationResult, initialize_database, migrate_database,
+    DatabaseAddress, DatabaseSetupError, DatabaseVersion, Migration, MigrationResult,
+    initialize_database, migrate_database,
 };
 
 mod current_schema;

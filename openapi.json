@@ -191,7 +191,10 @@
                       "type": "https://geoengine.io/errors/dataset-has-no-auto-importable-layer",
                       "title": "Dataset has no auto importable layer",
                       "status": 400,
-                      "detail": "Dataset has no auto importable layer",
+                      "detail": "Cannot create a dataset automatically from the upload 420b06de-0a7e-45cb-9c1c-ea901b46ab69",
+                      "causes": [
+                        "Dataset has no auto importable layer"
+                      ],
                       "retryable": false,
                       "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }

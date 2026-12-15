@@ -4,55 +4,21 @@ use crate::{
     raster::RasterDataType,
     spatial_reference::{self, SpatialReference},
 };
-use geoengine_error::{ClassifiedError, ErrorSource};
-use snafu::{ErrorCompat, IntoError, prelude::*};
+use geoengine_error::ClassifiedError;
+use snafu::prelude::*;
 use std::{convert::Infallible, path::PathBuf};
 use strum::IntoStaticStr;
-
-use crate::util::Result;
-
-pub trait BoxedResultExt<T, E>: Sized {
-    fn boxed_context<C, E2>(self, context: C) -> Result<T, E2>
-    where
-        C: IntoError<E2, Source = Box<dyn ErrorSource>>,
-        E2: std::error::Error + ErrorCompat;
-}
-
-impl<T, E> BoxedResultExt<T, E> for Result<T, E>
-where
-    E: ErrorSource,
-{
-    fn boxed_context<C, E2>(self, context: C) -> Result<T, E2>
-    where
-        C: IntoError<E2, Source = Box<dyn ErrorSource>>,
-        E2: std::error::Error + ErrorCompat,
-    {
-        self.map_err(|e| Box::new(e) as Box<dyn ErrorSource>)
-            .context(context)
-    }
-}
 
 #[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum Error {
-    #[snafu(display("Arrow internal error: {:?}", source))]
-    #[classify(internal)]
-    ArrowInternal { source: arrow::error::ArrowError },
-
-    #[snafu(display("ProjInternal error: {:?}", source))]
-    #[classify(internal)]
-    ProjInternal { source: proj::ProjError },
-
-    #[snafu(display("ProjInternal error: {source}"))]
-    #[classify(internal)]
-    ProjInternal2 { source: Box<dyn ErrorSource> },
-
     #[snafu(display("No CoordinateProjector available for: {:?} --> {:?}", from, to))]
     #[classify(invalid_input)]
     NoCoordinateProjector {
         from: SpatialReference,
         to: SpatialReference,
+        source: proj::ProjCreateError,
     },
     #[snafu(display(
         "Could not resolve a Proj string for this SpatialReference: {}",
@@ -245,10 +211,6 @@ pub enum Error {
         upper_right_coordinate: Coordinate2D,
     },
 
-    #[snafu(display("GdalError: {}", source))]
-    #[classify(internal)]
-    Gdal { source: gdal::errors::GdalError },
-
     #[classify(internal)]
     GdalRasterDataTypeNotSupported,
 
@@ -313,9 +275,12 @@ pub enum Error {
         b: SpatialReference,
     },
 
-    #[snafu(display("IO error"))]
+    #[snafu(display("Cannot canonicalize the path '{}'", path.display()))]
     #[classify(internal)]
-    Io { source: std::io::Error },
+    CannotCanonicalizePath {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 
     #[snafu(display("The sub path '{}' escapes the base path '{}'", sub_path.display(), base.display()))]
     #[classify(invalid_input, internal_message)]
@@ -357,39 +322,35 @@ pub enum Error {
         srs_out: SpatialReference,
         bounds: BoundingBox2D,
     },
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    SpatialReference {
+        source: spatial_reference::SpatialReferenceError,
+    },
+
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    RasterArrowConversion {
+        source: crate::raster::arrow_conversion::ArrowConversionError,
+    },
+
+    #[snafu(display("Cannot open the GDAL dataset '{}'", path.display()))]
+    #[classify(internal)]
+    CannotOpenGdalDataset {
+        path: PathBuf,
+        source: gdal::errors::GdalError,
+    },
+
     #[classify(label)]
     GeodesyProjector {
         source: spatial_reference::GeodesyProjectorError,
     },
 }
 
-impl From<arrow::error::ArrowError> for Error {
-    fn from(source: arrow::error::ArrowError) -> Self {
-        Error::ArrowInternal { source }
-    }
-}
-
-impl From<proj::ProjError> for Error {
-    fn from(source: proj::ProjError) -> Self {
-        Error::ProjInternal { source }
-    }
-}
-
+/// Needed for generic `TryFrom`/`TryInto` bounds whose conversions cannot fail.
 impl From<Infallible> for Error {
     fn from(_: Infallible) -> Self {
         unreachable!("This function cannot be called on a non-failing type")
-    }
-}
-
-impl From<gdal::errors::GdalError> for Error {
-    fn from(gdal_error: gdal::errors::GdalError) -> Self {
-        Self::Gdal { source: gdal_error }
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io { source: e }
     }
 }
 
@@ -419,7 +380,8 @@ mod classification_tests {
 
     #[test]
     fn it_classifies_io_errors_as_internal() {
-        let error = Error::Io {
+        let error = Error::CannotCanonicalizePath {
+            path: PathBuf::from("/data"),
             source: std::io::Error::other("disk full"),
         };
 

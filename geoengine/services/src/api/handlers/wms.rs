@@ -24,7 +24,9 @@ use crate::{
     quota::ComputationId,
     util::{
         middleware::REQUEST_ID_HEADER,
-        problem::{PROBLEM_JSON, Problem, ReportableId, log_request_error, request_id},
+        problem::{
+            InputRejection, PROBLEM_JSON, Problem, ReportableId, log_request_error, request_id,
+        },
         server::{CacheControlHeader, connection_closed, not_implemented_handler},
     },
 };
@@ -32,16 +34,28 @@ use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
 };
+use geoengine_error::ClassifiedError;
 use geoengine_operators::engine::ProcessingGraphOperatorPath;
 use reqwest::Url;
 use serde::Deserialize;
-use snafu::ensure;
+use snafu::{ResultExt, Snafu, ensure};
 use std::{str::FromStr, time::Duration};
 use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
 use uuid::Uuid;
+
+/// Errors of the WMS handler that arise from the parameters of a request.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(context(suffix(false)), visibility(pub(crate)), module(wms_error))]
+#[classify(strict)]
+pub enum WmsError {
+    /// The style `custom:<json>` of a `GetMap` request does not hold a raster colorizer.
+    #[snafu(display("The custom style is not a valid raster colorizer"))]
+    #[classify(invalid_input, caused_by)]
+    InvalidCustomStyle { source: InputRejection },
+}
 
 pub(crate) fn init_wms_routes<C>(cfg: &mut web::ServiceConfig)
 where
@@ -472,11 +486,13 @@ fn escape_xml(text: &str) -> String {
     escaped
 }
 
-fn raster_colorizer_from_style(styles: &str) -> Result<Option<RasterColorizer>> {
-    match styles.strip_prefix("custom:") {
-        None => Ok(None),
-        Some(suffix) => serde_json::from_str(suffix).map_err(error::Error::from),
-    }
+fn raster_colorizer_from_style(styles: &str) -> Result<Option<RasterColorizer>, WmsError> {
+    let Some(colorizer) = styles.strip_prefix("custom:") else {
+        return Ok(None);
+    };
+    serde_json::from_str(colorizer)
+        .map_err(InputRejection::new)
+        .context(wms_error::InvalidCustomStyle)
 }
 
 #[cfg(test)]

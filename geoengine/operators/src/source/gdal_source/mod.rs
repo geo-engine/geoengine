@@ -1416,4 +1416,52 @@ mod tests {
             "{result:?}"
         );
     }
+
+    #[tokio::test]
+    async fn it_names_the_file_it_cannot_open() {
+        hide_gdal_errors();
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.params.file_path = "/does/not/exist/ndvi_%_START_TIME_%.tif".into();
+        meta_data.params.file_not_found_handling = FileNotFoundHandling::Error;
+        let name = NamedData::with_system_name("missing_ndvi");
+        exe_ctx.add_meta_data(
+            geoengine_datatypes::dataset::DataId::from(
+                <geoengine_datatypes::dataset::DatasetId as geoengine_datatypes::util::Identifier>::new(),
+            ),
+            name.clone(),
+            Box::new(meta_data),
+        );
+
+        let tiles = query_gdal_source(
+            &exe_ctx,
+            &query_ctx,
+            name,
+            GridBoundingBox2D::new([0, 0], [255, 255]).unwrap(),
+            TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001), // 2014-01-01
+        )
+        .await;
+        let error = tiles
+            .into_iter()
+            .find_map(Result::err)
+            .expect("the missing file should fail the query");
+
+        // the message of GDAL depends on its version, so only the levels of our own are compared
+        let report = geoengine_error::ErrorReport::new(&error);
+        assert_eq!(
+            report.messages()[..4],
+            [
+                "Operator `GdalSource` at `[]` failed during a query",
+                "GdalSource error",
+                "GdalProcessPoolError",
+                "Cannot open '/does/not/exist/ndvi_2014-01-01.tif'",
+            ],
+            "{report}"
+        );
+        assert!(
+            report.messages()[4].starts_with("GDAL operational error (file not found)"),
+            "{report}"
+        );
+    }
 }

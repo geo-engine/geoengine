@@ -4,10 +4,11 @@ use super::{
 };
 use crate::permissions::Role;
 use crate::{
-    error::Result,
+    error::Error,
     layers::{
         add_from_directory::UNSORTED_COLLECTION_ID, storage::INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
     },
+    util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use pwhash::bcrypt;
@@ -23,7 +24,7 @@ impl CurrentSchemaMigration {
         &self,
         tx: &Transaction<'_>,
         config: &crate::config::Postgres,
-    ) -> Result<()> {
+    ) -> DbResult<(), Error> {
         let schema_name = &config.schema;
 
         if schema_name != "pg_temp" {
@@ -48,7 +49,7 @@ impl CurrentSchemaMigration {
         tx: &Transaction<'_>,
         config: &crate::config::Postgres,
         user_config: crate::config::User,
-    ) -> Result<()> {
+    ) -> DbResult<(), Error> {
         tx.execute(
             "
             INSERT INTO geoengine (
@@ -216,7 +217,7 @@ impl Migration for CurrentSchemaMigration {
             .version()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         let config = crate::config::get_config_element::<crate::config::Postgres>()?;
         let user_config = crate::config::get_config_element::<crate::config::User>()?;
 

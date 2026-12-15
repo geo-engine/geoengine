@@ -7,7 +7,7 @@ use float_cmp::ApproxEq;
 
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{ResultExt, ensure};
 use wkt::{ToWkt, Wkt};
 
 #[derive(Copy, Clone, Serialize, Deserialize, PartialEq, Debug, ToSql, FromSql)]
@@ -595,7 +595,8 @@ impl TryFrom<BoundingBox2D> for gdal::vector::Geometry {
             value.upper_right_coordinate.x,
             value.upper_right_coordinate.y,
         )
-        .map_err(crate::error::Error::from)
+        .context(super::error::CannotCreateGdalBboxGeometry { bbox: value })
+        .map_err(Into::into)
     }
 }
 

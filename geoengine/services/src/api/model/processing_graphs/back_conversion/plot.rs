@@ -1,3 +1,6 @@
+use crate::api::model::processing_graphs::error::{
+    HistogramBound, ProcessingGraphConversionError, conversion_error,
+};
 use crate::api::model::processing_graphs::{
     BoxPlot, BoxPlotParameters, ClassHistogram, ClassHistogramParameters,
     FeatureAttributeValuesOverTime, FeatureAttributeValuesOverTimeParameters, Histogram,
@@ -5,7 +8,7 @@ use crate::api::model::processing_graphs::{
     HistogramBucketsSquareRootChoiceRule, HistogramParameters, MeanRasterPixelValuesOverTime,
     MeanRasterPixelValuesOverTimeParameters, MeanRasterPixelValuesOverTimePosition, PieChart,
     PieChartParameters, PlotOperator, ScatterPlot, ScatterPlotParameters, Statistics,
-    StatisticsParameters, plots::PieChartCountType,
+    StatisticsParameters, parameters::AttributeSelection, plots::PieChartCountType,
 };
 use geoengine_operators::{
     engine::{OperatorName, TypedPlotOperator as OperatorsTypedPlotOperator},
@@ -18,18 +21,19 @@ use geoengine_operators::{
         Statistics as OperatorsStatistics,
     },
 };
+use snafu::ResultExt;
 use typed_floats::tf64::NonNaN;
 
 /// Converts a plot operator from `operators` into an API plot operator.
 pub fn plot_operator_from_runtime(
     operator: &OperatorsTypedPlotOperator,
-) -> anyhow::Result<PlotOperator> {
+) -> Result<PlotOperator, ProcessingGraphConversionError> {
     PlotOperator::try_from(operator)
 }
 
 fn raster_operator_from_runtime(
     operator: &geoengine_operators::engine::TypedRasterOperator,
-) -> anyhow::Result<crate::api::model::processing_graphs::RasterOperator> {
+) -> Result<crate::api::model::processing_graphs::RasterOperator, ProcessingGraphConversionError> {
     crate::api::model::processing_graphs::back_conversion::raster::raster_operator_from_runtime(
         operator,
     )
@@ -37,20 +41,20 @@ fn raster_operator_from_runtime(
 
 fn vector_operator_from_runtime(
     operator: &geoengine_operators::engine::TypedVectorOperator,
-) -> anyhow::Result<crate::api::model::processing_graphs::VectorOperator> {
+) -> Result<crate::api::model::processing_graphs::VectorOperator, ProcessingGraphConversionError> {
     crate::api::model::processing_graphs::back_conversion::vector::vector_operator_from_runtime(
         operator,
     )
 }
 
 impl TryFrom<&OperatorsBoxPlot> for BoxPlot {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsBoxPlot) -> Result<Self, Self::Error> {
         Ok(Self {
             r#type: Default::default(),
             params: BoxPlotParameters {
-                attributes: value.params.column_names.clone().try_into()?,
+                attributes: attribute_selection::<OperatorsBoxPlot>(&value.params.column_names)?,
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterOrVectorSource {
                 source: match &value.sources.source {
@@ -71,7 +75,7 @@ impl TryFrom<&OperatorsBoxPlot> for BoxPlot {
 }
 
 impl TryFrom<&OperatorsClassHistogram> for ClassHistogram {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsClassHistogram) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -98,7 +102,7 @@ impl TryFrom<&OperatorsClassHistogram> for ClassHistogram {
 }
 
 impl TryFrom<&OperatorsFeatureAttributeValuesOverTime> for FeatureAttributeValuesOverTime {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsFeatureAttributeValuesOverTime) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -114,8 +118,27 @@ impl TryFrom<&OperatorsFeatureAttributeValuesOverTime> for FeatureAttributeValue
     }
 }
 
+/// The attributes `names` that the operator `O` selects, which the API requires to be unique.
+fn attribute_selection<O: OperatorName>(
+    names: &[String],
+) -> Result<AttributeSelection, ProcessingGraphConversionError> {
+    AttributeSelection::try_from(names.to_vec()).context(
+        conversion_error::InvalidAttributeSelection {
+            operator: O::TYPE_NAME,
+        },
+    )
+}
+
+/// A bound of the value range of a histogram, which the API requires to be a number.
+fn histogram_bound(
+    bound: HistogramBound,
+    value: f64,
+) -> Result<NonNaN, ProcessingGraphConversionError> {
+    NonNaN::new(value).context(conversion_error::HistogramBoundIsNaN { bound, value })
+}
+
 impl TryFrom<&OperatorsHistogram> for Histogram {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsHistogram) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -128,12 +151,8 @@ impl TryFrom<&OperatorsHistogram> for Histogram {
                     }
                     geoengine_operators::plot::HistogramBounds::Values { min, max } => {
                         HistogramBounds::Values(HistogramBoundsValues {
-                            min: NonNaN::new(*min).map_err(|_| {
-                                anyhow::anyhow!("histogram min bound for {} must be finite", OperatorsHistogram::TYPE_NAME)
-                            })?,
-                            max: NonNaN::new(*max).map_err(|_| {
-                                anyhow::anyhow!("histogram max bound for {} must be finite", OperatorsHistogram::TYPE_NAME)
-                            })?,
+                            min: histogram_bound(HistogramBound::Min, *min)?,
+                            max: histogram_bound(HistogramBound::Max, *max)?,
                         })
                     }
                 },
@@ -172,7 +191,7 @@ impl TryFrom<&OperatorsHistogram> for Histogram {
 }
 
 impl TryFrom<&OperatorsMeanRasterPixelValuesOverTime> for MeanRasterPixelValuesOverTime {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsMeanRasterPixelValuesOverTime) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -190,7 +209,9 @@ impl TryFrom<&OperatorsMeanRasterPixelValuesOverTime> for MeanRasterPixelValuesO
                     }
                 },
                 area: value.params.area,
-                attributes: value.params.band_names.clone().try_into()?,
+                attributes: attribute_selection::<OperatorsMeanRasterPixelValuesOverTime>(
+                    &value.params.band_names,
+                )?,
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
                 raster: raster_operator_from_runtime(&value.sources.raster)?,
@@ -200,7 +221,7 @@ impl TryFrom<&OperatorsMeanRasterPixelValuesOverTime> for MeanRasterPixelValuesO
 }
 
 impl TryFrom<&OperatorsPieChart> for PieChart {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsPieChart) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -222,7 +243,7 @@ impl TryFrom<&OperatorsPieChart> for PieChart {
 }
 
 impl TryFrom<&OperatorsScatterPlot> for ScatterPlot {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsScatterPlot) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -239,13 +260,13 @@ impl TryFrom<&OperatorsScatterPlot> for ScatterPlot {
 }
 
 impl TryFrom<&OperatorsStatistics> for Statistics {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsStatistics) -> Result<Self, Self::Error> {
         Ok(Self {
             r#type: Default::default(),
             params: StatisticsParameters {
-                attributes: value.params.column_names.clone().try_into()?,
+                attributes: attribute_selection::<OperatorsStatistics>(&value.params.column_names)?,
                 percentiles: value.params.percentiles.clone(),
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterOrVectorSource {

@@ -18,6 +18,8 @@ use oauth2::AccessToken;
 use snafu::Snafu;
 use tokio_postgres::Transaction;
 
+use crate::util::postgres::{DbDomainError, DbError, DbResult};
+
 #[async_trait]
 pub trait UserAuth {
     /// Registers a user by providing `UserRegistration` parameters
@@ -197,10 +199,12 @@ pub trait UserDb: Send + Sync {
     ) -> Result<()>;
 }
 
+/// Errors of the role database.
 #[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(RoleDbError)))]
+#[snafu(visibility(pub(crate)), context(suffix(false)), module(role_error))]
+#[classify(strict)]
 pub enum RoleDbError {
-    #[snafu(display("Permission error: {source}"))]
+    #[snafu(display("Permission error"))]
     #[classify(label)]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
@@ -217,14 +221,104 @@ pub enum RoleDbError {
     #[snafu(display("Cannot revoke role {role_id} because it is not assigned."))]
     #[classify(conflict)]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
-    #[snafu(display("An unexpected database error occurred."))]
-    #[classify(internal)]
-    Postgres { source: tokio_postgres::Error },
-    #[snafu(display("An unexpected database error occurred."))]
-    #[classify(with = crate::error::bb8_classification)]
-    Bb8 {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+
+    #[snafu(display("Cannot add the role '{role_name}'"))]
+    #[classify(wrapping)]
+    AddRole { role_name: String, source: DbError },
+    #[snafu(display("Cannot load the role '{role_name}'"))]
+    #[classify(wrapping)]
+    LoadRole { role_name: String, source: DbError },
+    #[snafu(display("Cannot remove the role {role}"))]
+    #[classify(wrapping)]
+    RemoveRole { role: RoleId, source: DbError },
+    #[snafu(display("Cannot assign the role {role} to user {user}"))]
+    #[classify(wrapping)]
+    AssignRole {
+        role: RoleId,
+        user: UserId,
+        source: DbError,
     },
+    #[snafu(display("Cannot revoke the role {role} from user {user}"))]
+    #[classify(wrapping)]
+    RevokeRole {
+        role: RoleId,
+        user: UserId,
+        source: DbError,
+    },
+    #[snafu(display("Cannot list the roles of user {user}"))]
+    #[classify(wrapping)]
+    ListRoles { user: UserId, source: DbError },
+}
+
+impl DbDomainError for RoleDbError {}
+
+/// Database actions of users, sessions and quotas.
+///
+/// The domain errors of these actions (e.g. a failed login) are variants of the root error type.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(visibility(pub(crate)), context(suffix(false)), module(user_error))]
+#[classify(strict)]
+pub enum UserDbError {
+    #[snafu(display("Cannot register the user"))]
+    #[classify(wrapping)]
+    RegisterUser { source: DbError },
+    #[snafu(display("Cannot create an anonymous session"))]
+    #[classify(wrapping)]
+    CreateAnonymousSession { source: DbError },
+    #[snafu(display("Cannot log in the user"))]
+    #[classify(wrapping)]
+    Login { source: DbError },
+    #[snafu(display("Cannot log in the external user"))]
+    #[classify(wrapping)]
+    LoginExternal { source: DbError },
+    #[snafu(display("Cannot load the session"))]
+    #[classify(wrapping)]
+    LoadSession { source: DbError },
+    #[snafu(display("Cannot load the access token of the session"))]
+    #[classify(wrapping)]
+    LoadAccessToken { source: DbError },
+    #[snafu(display("Cannot log out user {user}"))]
+    #[classify(wrapping)]
+    Logout { user: UserId, source: DbError },
+    #[snafu(display("Cannot set the project {project} of the session"))]
+    #[classify(wrapping)]
+    SetSessionProject { project: ProjectId, source: DbError },
+    #[snafu(display("Cannot set the view of the session of user {user}"))]
+    #[classify(wrapping)]
+    SetSessionView { user: UserId, source: DbError },
+    #[snafu(display("Cannot increment the used quota of user {user}"))]
+    #[classify(wrapping)]
+    IncrementQuotaUsed { user: UserId, source: DbError },
+    #[snafu(display("Cannot increment the used quotas of users"))]
+    #[classify(wrapping)]
+    IncrementQuotasUsed { source: DbError },
+    #[snafu(display("Cannot load the used quota of user {user}"))]
+    #[classify(wrapping)]
+    LoadQuotaUsed { user: UserId, source: DbError },
+    #[snafu(display("Cannot load the available quota of user {user}"))]
+    #[classify(wrapping)]
+    LoadQuotaAvailable { user: UserId, source: DbError },
+    #[snafu(display("Cannot update the available quota of user {user}"))]
+    #[classify(wrapping)]
+    UpdateQuotaAvailable { user: UserId, source: DbError },
+    #[snafu(display("Cannot log the used quota"))]
+    #[classify(wrapping)]
+    LogQuotaUsed { source: DbError },
+    #[snafu(display("Cannot list the quota used by the computations of user {user}"))]
+    #[classify(wrapping)]
+    ListComputationQuotas { user: UserId, source: DbError },
+    #[snafu(display("Cannot load the quota used by computation {computation}"))]
+    #[classify(wrapping)]
+    LoadComputationQuota {
+        computation: ComputationId,
+        source: DbError,
+    },
+    #[snafu(display("Cannot list the quota used on data"))]
+    #[classify(wrapping)]
+    ListDataUsage { source: DbError },
+    #[snafu(display("Cannot summarize the quota used on data"))]
+    #[classify(wrapping)]
+    SummarizeDataUsage { source: DbError },
 }
 
 #[async_trait]
@@ -263,13 +357,13 @@ pub trait SessionTokenStore {
         session: SessionId,
         oidc_tokens: OidcTokens,
         tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens>;
+    ) -> DbResult<StoredOidcTokens, crate::error::Error>;
 
     async fn refresh_oidc_session_tokens(
         &self,
         session: SessionId,
         tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens>;
+    ) -> DbResult<StoredOidcTokens, crate::error::Error>;
 
     async fn get_access_token(&self, session: SessionId) -> Result<AccessToken>;
 }

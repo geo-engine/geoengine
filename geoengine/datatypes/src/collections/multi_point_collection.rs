@@ -21,7 +21,9 @@ use crate::{
 };
 use std::{slice, sync::Arc};
 
+use super::error;
 use super::geo_feature_collection::ReplaceRawArrayCoords;
+use snafu::ResultExt;
 
 /// This collection contains temporal multi points and miscellaneous data.
 pub type MultiPointCollection = FeatureCollection<MultiPoint>;
@@ -314,21 +316,25 @@ impl ReplaceRawArrayCoords for MultiPointCollection {
         let num_coords = new_coords.len() / std::mem::size_of::<Coordinate2D>();
         let num_floats = num_coords * 2;
 
-        Ok(ArrayData::builder(MultiPoint::arrow_data_type())
-            .len(num_features)
-            .add_buffer(offsets_buffer.inner().inner().clone())
-            .add_child_data(
-                ArrayData::builder(Coordinate2D::arrow_data_type())
-                    .len(num_coords)
-                    .add_child_data(
-                        ArrayData::builder(DataType::Float64)
-                            .len(num_floats)
-                            .add_buffer(new_coords)
-                            .build()?,
-                    )
-                    .build()?,
-            )
-            .build()?)
+        let column = Self::GEOMETRY_COLUMN_NAME;
+        let build = || {
+            ArrayData::builder(MultiPoint::arrow_data_type())
+                .len(num_features)
+                .add_buffer(offsets_buffer.inner().inner().clone())
+                .add_child_data(
+                    ArrayData::builder(Coordinate2D::arrow_data_type())
+                        .len(num_coords)
+                        .add_child_data(
+                            ArrayData::builder(DataType::Float64)
+                                .len(num_floats)
+                                .add_buffer(new_coords)
+                                .build()?,
+                        )
+                        .build()?,
+                )
+                .build()
+        };
+        Ok(build().context(error::CreateColumn { column })?)
     }
 }
 

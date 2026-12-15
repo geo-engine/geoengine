@@ -13,6 +13,7 @@ use crate::processing_graphs::processing_graph::ProcessingGraph;
 use crate::projects::{RasterSymbology, Symbology};
 use crate::stac::{Feature as StacFeature, FeatureCollection as StacCollection, StacAsset};
 use crate::util::format_stac_wgs84_bbox;
+use crate::util::http::{RemoteRequestError, fetch_json};
 use crate::util::operators::source_operator_from_dataset;
 use crate::util::sentinel_2_utm_zones::UtmZone;
 use async_trait::async_trait;
@@ -25,6 +26,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{GeoTransform, SpatialGridDefinition};
 use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
+use geoengine_error::ClassifiedError;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, OperatorName, RasterBandDescriptors, RasterOperator,
     RasterResultDescriptor, SpatialGridDescriptor, TypedOperator, VectorResultDescriptor,
@@ -40,7 +42,7 @@ use postgres_types::{FromSql, ToSql};
 use reqwest::Client;
 use sentinel_2_l2a_bands::{ImageProduct, ImageProductpec};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::{ResultExt, Snafu, ensure};
 use std::collections::HashMap;
 use std::convert::TryInto;
 use std::fmt::Debug;
@@ -69,6 +71,27 @@ static ELEMENT_84_STAC_SENTINEL2_L2A_PRODUCTS: &[ImageProduct] = &[
     ImageProduct::Wvp,
     ImageProduct::Scl,
 ];
+
+/// Errors of the Sentinel-2 L2A COGs data connector.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(
+    context(suffix(false)),
+    visibility(pub(crate)),
+    module(sentinel_s2_error)
+)]
+#[classify(strict)]
+pub enum SentinelS2L2aCogsError {
+    #[snafu(display("Cannot create the HTTP client for the STAC API"))]
+    #[classify(internal)]
+    BuildHttpClient { source: reqwest::Error },
+
+    #[snafu(display("Cannot load the page {page} of the STAC search"))]
+    #[classify(wrapping)]
+    LoadStacPage {
+        page: u32,
+        source: RemoteRequestError,
+    },
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, FromSql, ToSql)]
 #[serde(rename_all = "camelCase")]
@@ -712,35 +735,26 @@ impl SentinelS2L2aCogsMetaData {
         params: &T,
         page: u32,
     ) -> Result<StacCollection> {
-        let client = Client::builder().build()?;
+        let client = Client::builder()
+            .build()
+            .context(sentinel_s2_error::BuildHttpClient)?;
 
-        retry(
+        let collection = retry(
             self.stac_api_retries.number_of_retries,
             self.stac_api_retries.initial_delay_ms,
             self.stac_api_retries.exponential_backoff_factor,
             Some(STAC_RETRY_MAX_BACKOFF_MS),
-            || async {
-                let text = client
+            || {
+                let request = client
                     .get(&self.api_url)
                     .query(&params)
-                    .query(&[("page", &page.to_string())])
-                    .send()
-                    .await
-                    .context(error::Reqwest)?
-                    .text()
-                    .await
-                    .context(error::Reqwest)?;
-
-                serde_json::from_str::<StacCollection>(&text).map_err(|error| {
-                    error::Error::StacJsonResponse {
-                        url: self.api_url.clone(),
-                        response: text,
-                        error,
-                    }
-                })
+                    .query(&[("page", &page.to_string())]);
+                fetch_json(request)
             },
         )
         .await
+        .context(sentinel_s2_error::LoadStacPage { page })?;
+        Ok(collection)
     }
 
     fn time_range_request(time: &TimeInterval) -> Result<(DateTime, DateTime)> {
@@ -928,8 +942,9 @@ mod tests {
         // TODO: mock STAC endpoint
 
         let def: SentinelS2L2ACogsProviderDefinition = serde_json::from_reader(BufReader::new(
-            File::open(test_data!("provider_defs/sentinel_s2_l2a_cogs.json"))?,
-        ))?;
+            File::open(test_data!("provider_defs/sentinel_s2_l2a_cogs.json")).unwrap(),
+        ))
+        .unwrap();
 
         let session_context = app_ctx.session_context(app_ctx.create_anonymous_session().await?);
         let exe_ctx = session_context.execution_context().unwrap();
@@ -1021,8 +1036,9 @@ mod tests {
         let mut exe = MockExecutionContext::test_default();
 
         let def: SentinelS2L2ACogsProviderDefinition = serde_json::from_reader(BufReader::new(
-            File::open(test_data!("provider_defs/sentinel_s2_l2a_cogs.json"))?,
-        ))?;
+            File::open(test_data!("provider_defs/sentinel_s2_l2a_cogs.json")).unwrap(),
+        ))
+        .unwrap();
 
         let provider = Box::new(def)
             .initialize(

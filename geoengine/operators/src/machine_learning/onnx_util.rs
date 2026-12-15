@@ -1,10 +1,10 @@
 use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata,
     error::{
-        InvalidInputPixelShape, InvalidInputTensorShape, InvalidOutputPixelShape,
-        InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
-        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort, UnsupportedInOutMapping,
-        UnsupportedNumberOfOutputAttributes,
+        CreateOrtEnvironment, InvalidInputPixelShape, InvalidInputTensorShape,
+        InvalidOutputPixelShape, InvalidOutputType, LoadModel, MetadataModelInputShapeMismatch,
+        MetadataModelInputTypeMismatch, MetadataModelOutputShapeMismatch,
+        MultipleInputsNotSupported, UnsupportedInOutMapping, UnsupportedNumberOfOutputAttributes,
     },
 };
 use geoengine_datatypes::{
@@ -42,17 +42,17 @@ impl From<Environment> for OrtEnvironment {
 /// Creates an ONNX Runtime environment.
 /// Prefer [`OrtEnvironment`], since ONNX Runtime allows only one environment per process.
 pub fn create_ort_environment() -> Result<Environment, MachineLearningError> {
-    ort::init().build().context(Ort)
+    ort::init().build().context(CreateOrtEnvironment)
 }
 
 pub fn load_onnx_model_from_loading_info(
     ort_environment: &Environment,
     ml_model_loading_info: &MlModelLoadingInfo,
 ) -> Result<Session, MachineLearningError> {
+    let path = &ml_model_loading_info.storage_path;
     Session::builder(ort_environment)
-        .context(Ort)?
-        .commit_from_file(&ml_model_loading_info.storage_path)
-        .context(Ort)
+        .and_then(|mut builder| builder.commit_from_file(path))
+        .context(LoadModel { path })
         .inspect_err(|e| {
             tracing::debug!(
                 "Could not create ONNX session for {:?}. Error: {}",

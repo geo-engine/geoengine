@@ -1,7 +1,10 @@
-use crate::error::{Result, UnexpectedDatabaseVersionDuringMigration};
+use crate::error::{Error, Result, UnexpectedDatabaseVersionDuringMigration};
+use crate::util::postgres::{DbError, DbResult};
 use async_trait::async_trait;
 use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
-use snafu::ensure;
+use geoengine_error::ClassifiedError;
+use geoengine_macros::db_action;
+use snafu::{Snafu, ensure};
 use tokio_postgres::{
     Socket, Transaction,
     error::SqlState,
@@ -10,6 +13,81 @@ use tokio_postgres::{
 use tracing::info;
 
 pub type DatabaseVersion = String;
+
+/// Errors of setting up and migrating the database.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[snafu(visibility(pub(crate)), context(suffix(false)), module(setup_error))]
+#[classify(strict)]
+pub enum DatabaseSetupError {
+    #[snafu(display("Cannot connect to the database"))]
+    #[classify(wrapping)]
+    ConnectToDatabase { source: DbError },
+    #[snafu(display("Cannot set up the database {address}"))]
+    #[classify(wrapping)]
+    SetUpDatabase {
+        address: DatabaseAddress,
+        source: DbError,
+    },
+    #[snafu(display("Cannot determine the version of the database"))]
+    #[classify(wrapping)]
+    DetermineDatabaseVersion { source: DbError },
+    #[snafu(display("Cannot create the database schema of version '{version}'"))]
+    #[classify(wrapping)]
+    CreateSchema {
+        version: DatabaseVersion,
+        source: DbError,
+    },
+    #[snafu(display("Cannot apply the migration '{version}'"))]
+    #[classify(wrapping)]
+    ApplyMigration {
+        version: DatabaseVersion,
+        source: DbError,
+    },
+}
+
+/// Where the database of the server is: host, port, database and schema, without credentials,
+/// so that errors and logs can name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseAddress {
+    host: String,
+    port: u16,
+    database: String,
+    schema: String,
+}
+
+impl From<&tokio_postgres::Config> for DatabaseAddress {
+    fn from(config: &tokio_postgres::Config) -> Self {
+        let host = match config.get_hosts().first() {
+            Some(tokio_postgres::config::Host::Tcp(host)) => host.clone(),
+            Some(tokio_postgres::config::Host::Unix(path)) => path.display().to_string(),
+            None => "localhost".to_owned(),
+        };
+        // the schema is set as the search path in the options, see `DatabaseConnectionConfig`
+        let schema = config
+            .get_options()
+            .and_then(|options| options.split_once("search_path="))
+            .and_then(|(_, search_path)| search_path.split_whitespace().next())
+            .unwrap_or("public");
+        Self {
+            host,
+            port: config.get_ports().first().copied().unwrap_or(5432),
+            database: config.get_dbname().unwrap_or_default().to_owned(),
+            schema: schema.to_owned(),
+        }
+    }
+}
+
+impl std::fmt::Display for DatabaseAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            host,
+            port,
+            database,
+            schema,
+        } = self;
+        write!(f, "'{database}' (schema '{schema}') at {host}:{port}")
+    }
+}
 
 /// The logic for migrating the database from one version to another.
 #[async_trait]
@@ -24,10 +102,11 @@ pub trait Migration: Send + Sync {
     /// Apply the migration to the database.
     ///
     /// Note: The migration shall not update the version and not commit the transaction. This is done by the migration framework.
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()>;
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error>;
 }
 
 /// The current version of the database. `None` if the database is empty.
+#[db_action(setup_error::DetermineDatabaseVersion)]
 async fn determine_current_database_version<Tls>(
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
 ) -> Result<Option<DatabaseVersion>>
@@ -48,7 +127,7 @@ where
             {
                 return Ok(None);
             }
-            return Err(crate::error::Error::TokioPostgres { source: e });
+            return Err(e.into());
         }
     };
 
@@ -91,6 +170,7 @@ where
 }
 
 /// Create the database schema.
+#[db_action(setup_error::CreateSchema { version: create_schema.version() })]
 async fn create_database_schema<Tls>(
     connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
     create_schema: Box<dyn Migration>,
@@ -149,17 +229,7 @@ where
 
         info!("Applying migration: {}", migration.version());
 
-        let tx = connection.build_transaction().start().await?;
-
-        migration.migrate(&tx).await?;
-
-        tx.execute(
-            "UPDATE geoengine SET database_version = $1",
-            &[&migration.version()],
-        )
-        .await?;
-
-        tx.commit().await?;
+        apply_migration(connection, migration.as_ref()).await?;
 
         current_version = Some(migration.version());
     }
@@ -188,6 +258,33 @@ where
     })
 }
 
+/// Applies the migration and sets the database to its version in one transaction.
+#[db_action(setup_error::ApplyMigration { version: migration.version() })]
+async fn apply_migration<Tls>(
+    connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
+    migration: &dyn Migration,
+) -> Result<()>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    let tx = connection.build_transaction().start().await?;
+
+    migration.migrate(&tx).await?;
+
+    tx.execute(
+        "UPDATE geoengine SET database_version = $1",
+        &[&migration.version()],
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -211,9 +308,30 @@ pub mod tests {
     use std::sync::Arc;
     use tokio_postgres::NoTls;
 
+    #[test]
+    fn it_names_the_database_without_credentials() {
+        let config = DatabaseConnectionConfig {
+            host: "db.example.com".to_owned(),
+            port: 5433,
+            database: "geoengine".to_owned(),
+            schema: "tenant".to_owned(),
+            user: "secret-user".to_owned(),
+            password: "secret-password".to_owned(),
+        }
+        .pg_config();
+
+        let address = DatabaseAddress::from(&config).to_string();
+
+        assert_eq!(
+            address,
+            "'geoengine' (schema 'tenant') at db.example.com:5433"
+        );
+        assert!(!address.contains("secret"));
+    }
+
     pub async fn create_migration_0015_snapshot<Tls>(
         connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<()>
+    ) -> Result<(), tokio_postgres::Error>
     where
         Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
         <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -229,7 +347,7 @@ pub mod tests {
 
     #[tokio::test]
     #[serial_test::parallel]
-    async fn it_migrates() -> Result<()> {
+    async fn it_migrates() -> Result<(), Box<dyn std::error::Error>> {
         struct TestMigration;
 
         #[async_trait]
@@ -242,7 +360,7 @@ pub mod tests {
                 "0016_mock".to_string()
             }
 
-            async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+            async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
                 tx.batch_execute(
                     "
                 CREATE TABLE mock (id INT);
@@ -267,7 +385,7 @@ pub mod tests {
                 "0017_follow_up".to_string()
             }
 
-            async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+            async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
                 tx.batch_execute("ALTER TABLE mock ADD COLUMN foo text DEFAULT 'placeholder';")
                     .await?;
 
@@ -305,7 +423,7 @@ pub mod tests {
 
     #[tokio::test]
     #[serial_test::parallel]
-    async fn it_performs_all_migrations() -> Result<()> {
+    async fn it_performs_all_migrations() -> Result<(), Box<dyn std::error::Error>> {
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let db_config = DatabaseConnectionConfig::from(postgres_config);
         let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
@@ -323,7 +441,8 @@ pub mod tests {
 
     #[tokio::test]
     #[serial_test::parallel]
-    async fn it_uses_the_current_schema_if_the_database_is_empty() -> Result<()> {
+    async fn it_uses_the_current_schema_if_the_database_is_empty()
+    -> Result<(), Box<dyn std::error::Error>> {
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let db_config = DatabaseConnectionConfig::from(postgres_config);
         let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
@@ -344,7 +463,7 @@ pub mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     #[serial_test::parallel]
-    async fn it_migrates_data() -> Result<()> {
+    async fn it_migrates_data() -> Result<(), Box<dyn std::error::Error>> {
         // This test creates the initial schema and fills it with test data.
         // Then, it migrates the database to the newest version.
         // Finally, it tries to load the test data again via the Db implementations.
@@ -361,7 +480,8 @@ pub mod tests {
         create_migration_0015_snapshot(&mut conn).await?;
 
         // insert test data on initial schema
-        let test_data_sql = std::fs::read_to_string(test_data!("migrations/test_data.sql"))?;
+        let test_data_sql =
+            std::fs::read_to_string(test_data!("migrations/test_data.sql")).unwrap();
         conn.batch_execute(&test_data_sql).await?;
 
         // migrate to latest schema

@@ -18,6 +18,7 @@ use crate::api::handlers::spatial_references::{AxisOrder, SpatialReferenceCache}
 use crate::api::model::datatypes::TimeInterval;
 use crate::error::{self, Result, UnableToSerializeQueryString};
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
+use crate::util::join_server_url;
 use crate::util::problem::{InputRejection, RequestError};
 
 #[derive(PartialEq, Debug, Deserialize, Serialize, Clone, Copy)]
@@ -269,9 +270,8 @@ pub fn ogc_endpoint_url(
 ) -> Result<Url> {
     ensure!(base.path().ends_with('/'), error::BaseUrlMustEndWithSlash);
 
-    base.join(protocol.url_path())?
-        .join(&processing_graph.to_string())
-        .map_err(Into::into)
+    let path = format!("{}{processing_graph}", protocol.url_path());
+    join_server_url(base, &path)
 }
 
 // TODO: remove when all OGC handlers are using only one handler
