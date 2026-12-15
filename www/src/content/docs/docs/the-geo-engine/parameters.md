@@ -200,7 +200,7 @@ Other query parameters are not affected, so `param.*` can be combined with the p
 
 Parameter names are case-sensitive.
 The prefix is case-sensitive on the REST endpoints and OGC API Tiles, so only `param.` binds there.
-WMS, WFS and WCS treat all keys of the query in any case, so there `PARAM.shift=1` or `Param.shift=1` binds `shift`, too.
+WMS, WFS and WCS ignore the case of query keys, so there `PARAM.shift=1` or `Param.shift=1` binds `shift`, too.
 Binding the same name twice, also with prefixes in different cases, is an error.
 
 ### In a request body
@@ -256,12 +256,12 @@ The REST endpoints, WFS, WCS and WMS `GetCapabilities` answer with the usual [er
 }
 ```
 
-| `error`                       | Cause                                                                                                                                                                                          |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UnknownParameter`            | The graph does not declare the name. This also applies to graphs without any parameters.                                                                                                       |
-| `InvalidParameterValue`       | The value cannot be parsed as the declared type, is a number that is not finite, violates `minimum`, `maximum` or `enum`, is a string longer than 4096 bytes, or the same name is bound twice. |
-| `MissingRequiredParameter`    | A `required` parameter is not bound on a request that computes data.                                                                                                                           |
-| `InvalidBoundProcessingGraph` | The value passes the declaration, but the graph with this value is no valid processing graph, e.g., an unknown `outputType`.                                                                   |
+| `error`                       | Cause                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UnknownParameter`            | The graph does not declare the name. This also applies to graphs without any parameters.                                                                                                                           |
+| `InvalidParameterValue`       | The value cannot be parsed as the declared type, is a number that is not finite, violates `minimum`, `maximum` or `enum`, is a string longer than 4096 bytes, or the same name is bound twice in the query string. |
+| `MissingRequiredParameter`    | A `required` parameter is not bound on a request that returns data or a bound graph.                                                                                                                               |
+| `InvalidBoundProcessingGraph` | The value passes the declaration, but the graph with this value is no valid processing graph, e.g., an unknown `outputType`.                                                                                       |
 
 OGC API Tiles answers with an OGC API exception, whose `title` is `Invalid processing graph parameter` and whose `detail` is the message above.
 WMS `GetMap` answers with its usual exception report (XML, or JSON with `exceptions=application/json`), but with the status `400` instead of `200`.
@@ -293,7 +293,8 @@ A client that follows them, e.g., QGIS with the WMS URL `…/wms/{id}?param.expr
 
 `POST /datasetFromProcessingGraph/{id}` and `POST /layers/{provider}/{layer}/dataset` register the bound graph of a graph with parameters, because the new dataset refers to it permanently.
 Binding nothing and binding the defaults register the same graph with the same id.
-A graph without parameters is used as it is, and no other endpoint stores a bound graph.
+For a graph without parameters, `POST /datasetFromProcessingGraph/{id}` uses the stored graph as it is.
+No other endpoint stores a bound graph.
 
 ## Layers
 
@@ -304,7 +305,8 @@ Whether a data connector declares parameters in the graphs it builds is up to th
 
 OGC API Tiles serves a layer, so it binds the layer's parameters:
 
-- The collections (`/collections` and `/collections/{layerId}`) and a single tile set (`/map/tiles/{tileMatrixSetId}`, `/coverage/tiles/{tileMatrixSetId}`) list the declarations in a `parameters` field, if there are any. The list of tile sets does not.
+- The collections (`/collections` and `/collections/{layerId}`) and a single tile set (`/map/tiles/{tileMatrixSetId}`, `/coverage/tiles/{tileMatrixSetId}`) list the declarations in a `parameters` field, if there are any.
+  The list of tile sets does not.
 - All metadata, e.g., the extent of a collection, describes the graph with the bound values.
 - The links to other resources of the layer repeat the bindings, including the templated tile link of a tile set.
 
@@ -339,6 +341,7 @@ A map client can therefore use the tile link of `GET …/map/tiles/WebMercatorQu
 - **Quota.**
   Computations with bindings are counted under the id of the stored graph (for a layer: the id of its registered graph), not under the bound graph.
   The quota log records this id, but not the bound values.
+  A dataset created from a bound graph is the exception: its computation is counted under the id of the registered bound graph, because the dataset refers to that graph permanently.
 
 ## Examples
 
@@ -426,6 +429,7 @@ data = tripled.get_xarray(
 ```
 
 `bind` requests the result descriptor of the bound graph right away, so an undeclared name or an invalid value raises a `BadRequestException` there and not only at the first query.
+A missing `required` parameter is not reported by `bind`; it fails at the first query that returns data.
 `ge.processing_graph_by_id(id, bindings={...})` creates a bound `ProcessingGraph` from an id.
 
 Values may be `int`, `float`, `str` or `bool`, or NumPy scalars of these types.
