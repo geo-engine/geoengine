@@ -178,7 +178,9 @@ export class ProjectLayerState implements LayerState {
                 const declarations = this.parameters();
                 if (!declarations) return undefined;
                 const bindings = this.layer().bindings;
-                return declarations.parameters.length ? initialBindings(declarations.parameters, declarations.defaults, bindings) : bindings;
+                return declarations.parameters.length
+                    ? initialBindings(declarations.parameters, declarations.defaults, bindings)
+                    : bindings;
             },
             {equal: (a, b) => a === b || (a !== undefined && b !== undefined && bindingsEqual(a, b))},
         );

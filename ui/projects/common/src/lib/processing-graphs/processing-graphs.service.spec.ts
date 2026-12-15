@@ -1,6 +1,6 @@
 import {TestBed} from '@angular/core/testing';
-import {ProcessingGraph, ProcessingGraphsApi} from '@geoengine/api-client';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {ProcessingGraph, ProcessingGraphsApi} from '@geoengine/api-client';
 import {UserService} from '../user/user.service';
 import {ProcessingGraphsService} from './processing-graphs.service';
 

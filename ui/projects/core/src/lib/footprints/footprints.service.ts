@@ -176,9 +176,7 @@ export class FootprintsService {
     });
 
     /** The graphs and metadata of the latest layers, by layer and bindings, see `graphOf` */
-    private readonly graphs = new PromiseCache<string, {processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}>(
-        GRAPHS_CACHED,
-    );
+    private readonly graphs = new PromiseCache<string, {processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}>(GRAPHS_CACHED);
 
     readonly calendarOpen = signal(false);
     /** The app shows the dates of the layer outside of the calendar, e.g. next to the date with arrows. Set by the app. */
