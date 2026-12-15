@@ -19,12 +19,14 @@ use std::ptr::NonNull;
 /// share no state and may run on any number of threads at once.
 #[derive(Clone, Copy, Debug)]
 pub struct OpenJpeg {
-    threads: u16,
+    threads: NonZeroU16,
 }
 
 impl Default for OpenJpeg {
     fn default() -> Self {
-        Self { threads: 1 }
+        Self {
+            threads: NonZeroU16::MIN,
+        }
     }
 }
 
@@ -32,9 +34,7 @@ impl OpenJpeg {
     /// A decoder that decodes each tile with `threads` threads of its own; a full Sentinel-2
     /// tile takes about 100 ms with one and 30 ms with four.
     pub fn with_threads(threads: NonZeroU16) -> Self {
-        Self {
-            threads: threads.get(),
-        }
+        Self { threads }
     }
 }
 
@@ -47,7 +47,7 @@ impl TileDecoder for OpenJpeg {
         reduce: u32,
     ) -> Result<DecodedTile> {
         let mut errors = String::new();
-        let decoded = decode(codestream, tile, reduce, self.threads, &mut errors);
+        let decoded = decode(codestream, tile, reduce, self.threads.get(), &mut errors);
         let invalid = |what: &str| {
             InvalidSnafu {
                 location: location.to_string(),
@@ -68,7 +68,7 @@ impl TileDecoder for OpenJpeg {
     }
 
     fn threads(&self) -> u32 {
-        u32::from(self.threads)
+        u32::from(self.threads.get())
     }
 }
 
