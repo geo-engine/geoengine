@@ -276,21 +276,22 @@ pub fn ogc_endpoint_url(
 /// The `xlink:href` of a link to `url` in a capabilities document, XML-escaped.
 ///
 /// With bindings, the link repeats them as `param.*` query parameters, so that a client that
-/// follows it keeps them. Without bindings, it is `url` as it is.
+/// follows it keeps them, and it ends with `&`, so that a client can append its request
+/// parameters. Without bindings, it is `url` as it is.
 pub fn capabilities_href(url: &Url, bindings: &Bindings) -> String {
     if bindings.is_empty() {
         return url.to_string();
     }
-    xml_escape_query(&format!("{url}?{}", bindings.to_query_string()))
+    xml_escape_query(&format!("{url}?{}&", bindings.to_query_string()))
 }
 
-/// Like [`capabilities_href`], but ready for a client to append request parameters:
+/// Like [`capabilities_href`], but always ready for a client to append request parameters:
 /// it ends with `?`, or with `&` after the bindings.
 pub fn capabilities_href_prefix(url: &Url, bindings: &Bindings) -> String {
     if bindings.is_empty() {
         return format!("{url}?");
     }
-    format!("{}&amp;", capabilities_href(url, bindings))
+    capabilities_href(url, bindings)
 }
 
 /// Escapes `text` for XML content or a (quoted) XML attribute value.

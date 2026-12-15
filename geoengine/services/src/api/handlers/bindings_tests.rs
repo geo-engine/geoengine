@@ -419,7 +419,9 @@ async fn it_binds_wms(app_ctx: PostgresContext<NoTls>) {
     );
     assert!(unbound.contains(&format!("/wms/{id}\"")), "{unbound}");
     assert!(
-        bound.contains(&format!("/wms/{id}?param.data=NDVI&amp;param.shift=1\"")),
+        bound.contains(&format!(
+            "/wms/{id}?param.data=NDVI&amp;param.shift=1&amp;\""
+        )),
         "{bound}"
     );
 }
@@ -469,11 +471,18 @@ async fn it_binds_wfs(app_ctx: PostgresContext<NoTls>) {
     assert_eq!(first_point(&bound), json!([5.0, 0.1]));
 
     let capabilities = format!("/wfs/{id}?service=WFS&version=2.0.0&request=GetCapabilities&");
-    let (_, bound) =
+    let (unbound, bound) =
         assert_binding_changes_result(&app_ctx, graphs.session_id, &capabilities, "param.x=5")
             .await;
-    let bound = String::from_utf8(bound).unwrap();
-    assert!(bound.contains(&format!("/wfs/{id}?param.x=5\"")), "{bound}");
+    let (unbound, bound) = (
+        String::from_utf8(unbound).unwrap(),
+        String::from_utf8(bound).unwrap(),
+    );
+    assert!(unbound.contains(&format!("/wfs/{id}\"")), "{unbound}");
+    assert!(
+        bound.contains(&format!("/wfs/{id}?param.x=5&amp;\"")),
+        "{bound}"
+    );
 }
 
 #[ge_context::test]
