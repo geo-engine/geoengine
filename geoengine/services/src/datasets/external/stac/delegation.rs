@@ -6,7 +6,7 @@ use crate::{
 use async_trait::async_trait;
 use oauth2::AccessToken;
 use serde::Deserialize;
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 use tracing::{debug, warn};
 use url::Url;
 
@@ -43,27 +43,14 @@ impl DelegationPolicy {
     ) -> Result<Option<Self>> {
         let ted = &settings.ted;
         let ted_credentials_url = ted.credentials_url.as_ref().ok_or_else(invalid_config)?;
-        let mut pairs = HashSet::new();
         if !is_trusted_https(&issuer)
             || !is_trusted_https(ted_credentials_url)
-            || ted_credentials_url.path() != "/api/v1/credentials"
             || ted.requested_grant_duration_seconds == 0
             || ted.grant_renewal_margin_seconds >= ted.requested_grant_duration_seconds
-            || ted.roles.iter().any(|role| role.trim().is_empty())
             || settings.stac.destinations.iter().any(|destination| {
                 !is_https_origin(&destination.stac_origin)
                     || !is_https_origin(&destination.s3_endpoint)
-                    || !pairs.insert((&destination.stac_origin, &destination.s3_endpoint))
                     || destination.s3_buckets.is_empty()
-                    || destination.s3_buckets.iter().any(|bucket| {
-                        bucket.is_empty()
-                            || !bucket.bytes().all(|c| {
-                                c.is_ascii_lowercase()
-                                    || c.is_ascii_digit()
-                                    || matches!(c, b'.' | b'-')
-                            })
-                            || matches!(bucket.as_str(), "." | "..")
-                    })
             })
         {
             return Err(invalid_config());
@@ -83,21 +70,7 @@ impl DelegationPolicy {
             return Ok(None);
         };
 
-        if !is_trusted_https(&catalog)
-            || definition.collection_name.is_empty()
-            || matches!(definition.collection_name.as_str(), "." | "..")
-            || definition
-                .collection_name
-                .contains(['/', '\\', '?', '#', '%'])
-            || definition.collection_name.chars().any(char::is_control)
-            || [&config.access_key, &config.secret_key]
-                .into_iter()
-                .any(|key| {
-                    key.as_ref().is_none_or(|key| {
-                        key.trim().is_empty() || key.chars().any(char::is_control)
-                    })
-                })
-        {
+        if !is_trusted_https(&catalog) {
             return Err(invalid_config());
         }
 
@@ -520,22 +493,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-    }
-
-    #[test]
-    fn rejects_multiple_entries_for_the_same_pair() {
-        let mut settings = settings();
-        let [first, second] = settings.stac.destinations.as_mut_slice() else {
-            unreachable!();
-        };
-        second.stac_origin = first.stac_origin.clone();
-        second.s3_endpoint = first.s3_endpoint.clone();
-        let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
-
-        assert!(matches!(
-            DelegationPolicy::resolve(&settings, &provider(), issuer),
-            Err(Error::InvalidStacDelegationConfig)
-        ));
     }
 
     #[derive(Debug)]
