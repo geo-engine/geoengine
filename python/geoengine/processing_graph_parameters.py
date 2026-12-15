@@ -114,6 +114,7 @@ class ProcessingGraphParameter:
         The value at the first target in the graph. It is filled in when a declaration is read from a
         graph (e.g. by `ProcessingGraph.parameters()` or `Layer.parameters()`) and is never sent to
         Geo Engine, because the default is the value in the graph itself.
+        It is excluded from equality: two declarations are equal if all other fields are equal.
     """
 
     # pylint: disable=too-many-instance-attributes
@@ -157,10 +158,10 @@ class ProcessingGraphParameter:
 
         if isinstance(targets, str):
             targets = [targets]
-        if len(targets) == 0:
+        if not isinstance(targets, Sequence) or len(targets) == 0:
             raise InputException(f"Parameter `{name}` needs at least one target")
         for target in targets:
-            if not target.startswith("/"):
+            if not isinstance(target, str) or not target.startswith("/"):
                 raise InputException(f"Target {target!r} of parameter `{name}` is no JSON Pointer")
 
         object.__setattr__(self, "name", name)
@@ -260,7 +261,9 @@ class ProcessingGraphParameter:
             type=geoc.ProcessingGraphParameterType(self.type.value),
             targets=list(self.targets),
             required=self.required,
-            # only set the optional fields that have a value, so that they are left out of the JSON
+            # only set the optional fields that have a value, so that `to_dict` leaves them out.
+            # Note: the registration request round-trips the graph through `geoc.ProcessingGraph.from_dict`,
+            # which sends unset optional fields as `null`; the backend accepts that (`Option` + serde default).
             **{key: value for key, value in optional.items() if value is not None},
         )
 
@@ -294,8 +297,10 @@ def with_parameters(
     processing_graph: dict[str, Any], parameters: Sequence[ProcessingGraphParameter] | None
 ) -> dict[str, Any]:
     """
-    Return a copy of a processing graph dict with the given parameter declarations.
+    Add parameter declarations to a processing graph dict.
 
+    Without parameters, it returns the same dict. Otherwise, it returns a shallow copy with a
+    `parameters` field; the given dict does not change.
     Raises an `InputException` if the graph already declares parameters.
     """
     if not parameters:
