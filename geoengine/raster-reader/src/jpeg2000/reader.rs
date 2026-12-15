@@ -149,6 +149,10 @@ impl Jp2 {
                     continue;
                 }
             };
+            // GDAL reads the boxes after it too, which may hold a georeference
+            if codestream.end < size {
+                return unsupported(&location, "boxes after its codestream");
+            }
             match index::main_header(&location, &have, 0, codestream.start, limits)? {
                 // the codestream ends with its end marker
                 Parse::Done(main) => {
@@ -182,7 +186,10 @@ impl Jp2 {
             None => None,
         };
         // the boxes before the codestream are in what was read to find it
-        let georeference = gml::georeference(&have);
+        let georeference = match gml::georeference(&have) {
+            Ok(georeference) => georeference,
+            Err(not_read) => return unsupported(&location, not_read),
+        };
         let alpha = alpha_component(&have, main.components);
         if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");

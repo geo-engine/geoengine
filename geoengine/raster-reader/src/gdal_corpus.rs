@@ -221,24 +221,13 @@ async fn compare<F: RasterFile>(
             gdal.raster_count()
         ));
     }
-    // a georeference it reports must be GDAL's; JPEG 2000 does not report every one
+    // GDAL's georeference, also where it has none
     let gdal_epsg = gdal
         .spatial_ref()
         .ok()
         .and_then(|srs| srs.auth_code().ok())
         .and_then(|code| u32::try_from(code).ok());
-    let georeference_differs = match format {
-        Format::Cog => {
-            header.geo_transform != gdal.geo_transform().ok() || header.epsg != gdal_epsg
-        }
-        Format::Jp2 => {
-            header
-                .geo_transform
-                .is_some_and(|t| Some(t) != gdal.geo_transform().ok())
-                || header.epsg.is_some_and(|e| Some(e) != gdal_epsg)
-        }
-    };
-    if georeference_differs {
+    if header.geo_transform != gdal.geo_transform().ok() || header.epsg != gdal_epsg {
         return Outcome::Differs(format!(
             "georeference {:?} {:?}, GDAL {:?} {gdal_epsg:?}",
             header.geo_transform,

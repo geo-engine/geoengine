@@ -152,26 +152,14 @@ impl AssetProber {
         // identify the file and its options
         let cache_key = file_id(&params);
 
-        // a header without a geo transform is not enough with the native reader: it caches such
-        // headers for JPEG 2000 files whose georeference it does not read (e.g. in a GeoJP2 box)
-        let cached = self
-            .headers
-            .get(&cache_key)
-            .filter(|header| header.info.geo_transform.is_some() || self.native.is_none());
-        let info = match cached {
+        let info = match self.headers.get(&cache_key) {
             Some(header) => header.info,
             None => {
                 let (native, headers) = (self.native.clone(), self.headers.clone());
                 let sources = LevelSources::new(reader.clone(), native, headers, listener);
-                let mut header = sources.raster_info(&params).await;
-                // the native reader does not read every georeference of JPEG 2000 files, e.g.
-                // none in a GeoJP2 box; the workers read the others, and then read the file
-                if self.native.is_some()
-                    && matches!(&header, Ok(Some(header)) if header.info.geo_transform.is_none())
-                {
-                    header = sources.gdal_raster_info(&params).await;
-                }
-                let header = header
+                let header = sources
+                    .raster_info(&params)
+                    .await
                     .context(error::Read { path: &file_path })?
                     .context(error::Missing { path: &file_path })?;
                 let info = header.info.clone();
