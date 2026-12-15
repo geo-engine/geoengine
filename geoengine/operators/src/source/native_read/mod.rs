@@ -1234,9 +1234,8 @@ mod tests {
             assert_eq!(native_tile.properties, gdal_tile.properties);
         }
 
-        // With a file next to it, here one that sets a nodata value: GDAL does not look for it
-        // where it takes the directory as empty, and neither does the reader. Where GDAL looks,
-        // the file is the workers'.
+        // With a file next to it, here one that sets a nodata value, the file is the workers',
+        // whether the dataset takes the directory as empty or not.
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("with_sidecar.tiff");
         std::fs::copy(&path, &copy).unwrap();
@@ -1249,7 +1248,7 @@ mod tests {
         let with_gdal = tiles(&alone, 1, &pool(), None).await;
         let natively_pool = pool();
         let natively = tiles(&alone, 1, &natively_pool, Some(local.clone())).await;
-        assert_eq!(natively_pool.request_stats().headers, 0);
+        assert_eq!(natively_pool.request_stats().headers, 1, "a worker read it");
         for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
             assert_eq!(native_tile.grid_array, gdal_tile.grid_array);
         }
@@ -2032,6 +2031,41 @@ mod tests {
         );
         assert_eq!(pool.request_stats().reads, 0, "a worker read");
         assert!(native.target(&params).is_ok(), "not turned down");
+    }
+
+    /// A local file is read alone whatever its dataset says, as the workers' GDAL may take the
+    /// directory as empty or not: with overviews or a mask next to it, it is the workers'.
+    #[tokio::test]
+    async fn it_leaves_a_local_file_with_overviews_next_to_it_to_gdal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.tif");
+        let file = test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff").to_path_buf();
+        std::fs::copy(&file, &path).unwrap();
+        let mut params = at(path.to_str().unwrap(), (600, 600));
+        // as an upload states
+        params.gdal_config_options = None;
+        let local = NativeRasterReader::new(&NativeReaderConfig {
+            local_files: true,
+            ..config()
+        });
+        let target = local.target(&params).unwrap();
+        assert!(local.raster_info(&target, &params).await.is_ok());
+
+        for sidecar in ["a.tif.ovr", "a.tif.msk"] {
+            std::fs::copy(&file, dir.path().join(sidecar)).unwrap();
+            let local = NativeRasterReader::new(&NativeReaderConfig {
+                local_files: true,
+                ..config()
+            });
+            let target = local.target(&params).unwrap();
+            let read = local.raster_info(&target, &params).await;
+            assert!(
+                matches!(read, Err(LevelReadError::NotRead { .. })),
+                "{sidecar}: {:?}",
+                read.map(|info| info.is_some())
+            );
+            std::fs::remove_file(dir.path().join(sidecar)).unwrap();
+        }
     }
 
     /// The files next to a local file are looked for when its header is read, not on each read:

@@ -161,9 +161,11 @@ impl NativeRasterReader {
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
         let alone = Self::option(params, READDIR_ON_OPEN)
             .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
-        if alone {
+        // a local file is always read alone: the workers' GDAL may take its directory as empty or
+        // not, so one with files next to it is the workers' (`without_sidecars`)
+        if alone || local {
             location = location.alone();
-        } else if remote {
+        } else {
             // looking for them costs requests per file, which this reader does not send
             return Err(left(
                 "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone",
@@ -338,20 +340,21 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
 }
 
 /// The header as the workers report it.
-/// GDAL reads files next to a local file as part of it. The reader reads the overviews and masks
-/// of a `GeoTIFF` (`.ovr`, `.msk`), but no others, e.g. with nodata values or the georeference: a
-/// local file with one of them is the workers'.
+/// GDAL may read files next to a local file as part of it (overviews, masks, nodata values, the
+/// georeference), depending on whether the workers take its directory as empty. The reader reads
+/// a local file alone, so one with such a file next to it is the workers'.
 pub(super) async fn without_sidecars(
     params: &GdalDatasetParameters,
     location: &Location,
 ) -> Result<(), LevelReadError> {
     // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have, in
     // lower case; list the directory as GDAL does if files with other names turn up
-    const AFTER_NAME: [&str; 2] = ["aux.xml", "wld"];
+    const AFTER_NAME: [&str; 7] = ["aux.xml", "wld", "ovr", "OVR", "msk", "MSK", "msk.ovr"];
     const FOR_EXTENSION: [&str; 10] = [
         "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
     ];
-    if !location.with_neighbours() {
+    // a local file has no host
+    if !location.host().is_empty() {
         return Ok(());
     }
     let path = params.file_path.clone();
