@@ -508,6 +508,9 @@ fn validate_constraints(declaration: &ParameterDeclaration) -> Result<(), String
 fn value_has_type(value: &ParameterValue, parameter_type: ParameterType) -> bool {
     match (parameter_type, value) {
         (ParameterType::Number, ParameterValue::Number(v)) => v.is_finite(),
+        (ParameterType::Integer, ParameterValue::Number(v)) => {
+            ParameterValue::whole_number_as_integer(*v).is_some()
+        }
         (ParameterType::Number | ParameterType::Integer, ParameterValue::Integer(_))
         | (ParameterType::String, ParameterValue::String(_))
         | (ParameterType::Boolean, ParameterValue::Boolean(_)) => true,
@@ -561,11 +564,7 @@ fn parse_binding(
             .ok_or_else(expected),
         (ParameterType::Integer, serde_json::Value::Number(n)) => n
             .as_i64()
-            .or_else(|| {
-                n.as_f64()
-                    .filter(|v| v.fract() == 0.0 && v.abs() < 2f64.powi(53))
-                    .map(|v| v as i64)
-            })
+            .or_else(|| n.as_f64().and_then(ParameterValue::whole_number_as_integer))
             .map(ParameterValue::Integer)
             .ok_or_else(expected),
         (ParameterType::Integer, serde_json::Value::String(s)) => s
@@ -641,17 +640,15 @@ fn check_constraints(
 
 /// Converts a value to JSON for the target `current`.
 /// A whole number replaces an integer as an integer, so it also fits integer operator fields.
-#[allow(clippy::cast_possible_truncation)] // only whole numbers below 2^53 are converted
 fn value_to_json(value: &ParameterValue, current: &serde_json::Value) -> serde_json::Value {
     match value {
         ParameterValue::Boolean(b) => serde_json::Value::Bool(*b),
         ParameterValue::Integer(i) => serde_json::Value::from(*i),
         ParameterValue::Number(f) => {
             let current_is_float = current.as_number().is_some_and(serde_json::Number::is_f64);
-            if !current_is_float && f.fract() == 0.0 && f.abs() < 2f64.powi(53) {
-                serde_json::Value::from(*f as i64)
-            } else {
-                serde_json::Number::from_f64(*f).map_or(serde_json::Value::Null, Into::into)
+            match ParameterValue::whole_number_as_integer(*f) {
+                Some(i) if !current_is_float => serde_json::Value::from(i),
+                _ => serde_json::Number::from_f64(*f).map_or(serde_json::Value::Null, Into::into),
             }
         }
         ParameterValue::String(s) => serde_json::Value::String(s.clone()),
@@ -1025,6 +1022,67 @@ mod tests {
                 other => panic!("{target}: expected an invalid declaration, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn it_normalizes_whole_floats_for_integer_parameters() {
+        // clients that only know floats (e.g. the generated Rust client) send `1.0` for an integer
+        let with_floats = raster_graph(json!([{
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "enum": [1.0, 2.0, 3],
+            "minimum": 1.0,
+            "maximum": 3.0
+        }]));
+        let with_integers = raster_graph(json!([{
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "enum": [1, 2, 3],
+            "minimum": 1,
+            "maximum": 3
+        }]));
+        validate_parameters(&with_floats).unwrap();
+        assert_eq!(with_floats, with_integers);
+        assert_eq!(
+            ProcessingGraphId::from_hash(&with_floats),
+            ProcessingGraphId::from_hash(&with_integers)
+        );
+        assert_eq!(
+            with_floats.parameters[0].r#enum,
+            Some(vec![
+                ParameterValue::Integer(1),
+                ParameterValue::Integer(2),
+                ParameterValue::Integer(3)
+            ])
+        );
+        bind(
+            &with_floats,
+            &bindings(json!({ "shift": 2.0 })),
+            BindMode::Full,
+        )
+        .unwrap();
+
+        // non-whole floats stay invalid for an integer parameter
+        let mut declaration = shift_declaration();
+        declaration["enum"] = json!([1.0, 2.5]);
+        assert!(declaration_error(json!([declaration])).contains("is no integer"));
+
+        // a number parameter keeps floats
+        let points = points_graph(json!([{
+            "name": "x",
+            "type": "number",
+            "targets": ["/operator/params/points/0/x", "/operator/params/points/1/x"],
+            "enum": [1.5, 2.0]
+        }]));
+        assert_eq!(
+            points.parameters[0].r#enum,
+            Some(vec![
+                ParameterValue::Number(1.5),
+                ParameterValue::Number(2.0)
+            ])
+        );
     }
 
     #[test]

@@ -1220,6 +1220,65 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_round_trips_integer_parameters_sent_as_floats(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        // clients that only know floats (e.g. the generated Rust client) send `1.0` for an integer
+        let graph = |enum_values: serde_json::Value, minimum: serde_json::Value| {
+            json!({
+                "type": "Vector",
+                "operator": {
+                    "type": "TimeShift",
+                    "params": { "type": "relative", "granularity": "months", "value": 1 },
+                    "sources": {
+                        "source": {
+                            "type": "MockPointSource",
+                            "params": { "points": [{ "x": 0.0, "y": 0.1 }] }
+                        }
+                    }
+                },
+                "parameters": [{
+                    "name": "shift",
+                    "type": "integer",
+                    "targets": ["/operator/params/value"],
+                    "enum": enum_values,
+                    "minimum": minimum
+                }]
+            })
+        };
+
+        let register = |graph: serde_json::Value| {
+            let app_ctx = app_ctx.clone();
+            let session_id = session.id();
+            async move {
+                let req = test::TestRequest::post()
+                    .uri("/processingGraphs")
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+                    .set_json(&graph);
+                let res = send_test_request(req, app_ctx).await;
+                assert_eq!(res.status(), 200, "{:?}", res.response().body());
+                test::read_body_json::<IdResponse<ProcessingGraphId>, _>(res)
+                    .await
+                    .id
+            }
+        };
+
+        let from_floats = register(graph(json!([1.0, 2.0]), json!(0.0))).await;
+        let from_integers = register(graph(json!([1, 2]), json!(0))).await;
+        assert_eq!(from_floats, from_integers);
+
+        // GET returns the normalized graph, and POSTing it again gives the same id
+        let req = test::TestRequest::get()
+            .uri(&format!("/processingGraphs/{from_floats}"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let loaded: serde_json::Value = test::read_body_json(res).await;
+        assert_eq!(loaded["parameters"][0]["enum"], json!([1, 2]));
+        assert_eq!(register(loaded).await, from_floats);
+    }
+
+    #[ge_context::test]
     async fn it_rejects_invalid_parameter_declarations(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 

@@ -128,9 +128,10 @@ impl TryFrom<ProcessingGraphParameter> for ServicesParameterDeclaration {
     type Error = anyhow::Error;
 
     fn try_from(value: ProcessingGraphParameter) -> Result<Self, Self::Error> {
+        let r#type: ServicesParameterType = value.r#type.into();
         Ok(Self {
             name: value.name,
-            r#type: value.r#type.into(),
+            r#type,
             targets: value.targets,
             title: value.title,
             description: value.description,
@@ -142,7 +143,9 @@ impl TryFrom<ProcessingGraphParameter> for ServicesParameterDeclaration {
                 .map(|values| {
                     values
                         .into_iter()
-                        .map(TryInto::try_into)
+                        .map(|v| {
+                            ServicesParameterValue::try_from(v).map(|v| v.normalized_for(r#type))
+                        })
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .transpose()?,

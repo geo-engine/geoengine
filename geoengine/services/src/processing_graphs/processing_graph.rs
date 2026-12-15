@@ -126,6 +126,30 @@ pub enum ParameterValue {
     String(String),
 }
 
+impl ParameterValue {
+    /// The largest magnitude below which every whole `f64` is exactly an integer (2^53).
+    pub const MAX_SAFE_INTEGER_F64: f64 = 9_007_199_254_740_992.0;
+
+    /// Returns the whole number `v` as an integer if it is exactly representable, i.e. |v| < 2^53.
+    #[allow(clippy::cast_possible_truncation)] // only whole numbers below 2^53 are converted
+    pub fn whole_number_as_integer(v: f64) -> Option<i64> {
+        (v.fract() == 0.0 && v.abs() < Self::MAX_SAFE_INTEGER_F64).then_some(v as i64)
+    }
+
+    /// Normalizes the value for a parameter of type `parameter_type`:
+    /// a whole number (e.g. `1.0`, which clients that only know floats send) becomes an integer
+    /// for an `integer` parameter, by the same rule as a bound value.
+    #[must_use]
+    pub fn normalized_for(self, parameter_type: ParameterType) -> Self {
+        match (parameter_type, self) {
+            (ParameterType::Integer, Self::Number(v)) => {
+                Self::whole_number_as_integer(v).map_or(Self::Number(v), Self::Integer)
+            }
+            (_, value) => value,
+        }
+    }
+}
+
 impl std::fmt::Display for ParameterValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
