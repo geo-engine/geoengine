@@ -114,6 +114,9 @@ function isFiniteNumber(value: number | null | undefined): value is number {
     return typeof value === 'number' && Number.isFinite(value);
 }
 
+/** Numbers the instances of the component, for ids that are unique in the document */
+let nextInstance = 0;
+
 /**
  * Renders one control per parameter of a processing graph, by its type and constraints: a slider for a number with a
  * minimum and a maximum, a number field otherwise, a select for an `enum`, a slide toggle for a boolean and a text field
@@ -158,6 +161,9 @@ export class ProcessingGraphParametersComponent {
      * they can be the late echo of an earlier emit, e.g. while a project is saved.
      */
     private readonly unsent = new Set<string>();
+
+    /** The prefix of the ids of this instance, since a page can show the parameters of several graphs */
+    protected readonly idPrefix = `geoengine-parameters-${nextInstance++}`;
 
     /**
      * The values the controls show. New bindings or defaults replace them, apart from those of parameters with a change

@@ -3,12 +3,12 @@
         <div class="control">
             @switch (control.kind) {
                 @case ('slider') {
-                    <label class="slider-label" [id]="'parameter-label-' + control.parameter.name">{{ control.label }}</label>
+                    <label class="slider-label" [id]="idPrefix + '-label-' + control.parameter.name">{{ control.label }}</label>
                     <div class="slider-row">
                         <mat-slider [min]="control.min ?? 0" [max]="control.max ?? 100" [step]="control.step ?? 1" discrete>
                             <input
                                 matSliderThumb
-                                [attr.aria-labelledby]="'parameter-label-' + control.parameter.name"
+                                [attr.aria-labelledby]="idPrefix + '-label-' + control.parameter.name"
                                 [value]="control.numberValue"
                                 (valueChange)="setSliderValue(control.parameter, $event)"
                             />

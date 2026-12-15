@@ -362,6 +362,20 @@ describe('ProcessingGraphParametersComponent', () => {
         expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('70');
     });
 
+    it('labels a slider with an id that is unique across instances', () => {
+        const other = TestBed.createComponent(ProcessingGraphParametersComponent);
+        other.componentRef.setInput('parameters', PARAMETERS);
+        other.detectChanges();
+
+        const labelId = (root: HTMLElement): string =>
+            root.querySelector('[data-parameter="cloud"] input')!.getAttribute('aria-labelledby')!;
+        const first = labelId(fixture.nativeElement as HTMLElement);
+        const second = labelId(other.nativeElement as HTMLElement);
+        expect(first).not.toBe(second);
+        expect((fixture.nativeElement as HTMLElement).querySelector(`[id="${first}"]`)?.textContent).toContain('Maximum cloud cover');
+        other.destroy();
+    });
+
     it('does not emit after it is destroyed', () => {
         typeInto('factor', '2');
         fixture.destroy();
