@@ -307,18 +307,15 @@ mod tests {
         for error in [password_error, refresh_error] {
             let (StacAuthError::RequestTokens { source } | StacAuthError::RefreshTokens { source }) =
                 &error;
-            assert!(
-                matches!(
-                    source,
-                    RemoteRequestError::ErrorStatus {
-                        status: reqwest::StatusCode::UNAUTHORIZED,
-                        ..
-                    }
-                ),
-                "{source:?}"
-            );
+            assert!(matches!(
+                source,
+                RemoteRequestError::ErrorStatus {
+                    status: reqwest::StatusCode::UNAUTHORIZED,
+                    ..
+                }
+            ));
             let report = geoengine_error::ErrorReport::new(&error).to_string();
-            assert!(!report.contains("secret"), "{report}");
+            assert!(!report.contains("secret"));
             assert_eq!(error.kind(), geoengine_error::ErrorKind::External);
         }
     }
