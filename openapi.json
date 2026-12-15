@@ -881,7 +881,7 @@
           "Processing Graphs"
         ],
         "summary": "Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.\nReturns the id of the created task",
-        "description": "The dataset is computed from the bound graph: `bindings` give the values, unbound parameters\nkeep their defaults and every `required` parameter must be bound. If the graph has parameters,\nthe bound graph is registered, because the dataset refers to it permanently.",
+        "description": "The dataset is computed from the bound graph: `bindings` give the values, unbound parameters\nkeep their defaults and every `required` parameter must be bound. If the graph has parameters,\nthe bound graph is registered, because the dataset refers to it permanently.\nUnlike queries, which report under the graph `id`, the task reports its quota under the\nbound graph.",
         "operationId": "dataset_from_processing_graph_handler",
         "parameters": [
           {
@@ -2256,7 +2256,7 @@
           "Layers"
         ],
         "summary": "Persist a raster layer from a provider as a dataset.",
-        "description": "The optional body binds values to the parameters of the layer's processing graph.\nThe bound graph is registered, because the dataset refers to it permanently.",
+        "description": "The optional body binds values to the parameters of the layer's processing graph.\nThe bound graph is registered, because the dataset refers to it permanently,\nand the task reports its quota under it.",
         "operationId": "layer_to_dataset",
         "parameters": [
           {

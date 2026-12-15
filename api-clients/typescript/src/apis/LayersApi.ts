@@ -975,7 +975,7 @@ export class LayersApi extends runtime.BaseAPI {
     }
 
     /**
-     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently, and the task reports its quota under it.
      * Persist a raster layer from a provider as a dataset.
      */
     async layerToDatasetRaw(requestParameters: LayerToDatasetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TaskResponse>> {
@@ -986,7 +986,7 @@ export class LayersApi extends runtime.BaseAPI {
     }
 
     /**
-     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently, and the task reports its quota under it.
      * Persist a raster layer from a provider as a dataset.
      */
     async layerToDataset(requestParameters: LayerToDatasetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TaskResponse> {

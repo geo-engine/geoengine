@@ -22,7 +22,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
 
-The dataset is computed from the bound graph: &#x60;bindings&#x60; give the values, unbound parameters keep their defaults and every &#x60;required&#x60; parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
+The dataset is computed from the bound graph: &#x60;bindings&#x60; give the values, unbound parameters keep their defaults and every &#x60;required&#x60; parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph &#x60;id&#x60;, the task reports its quota under the bound graph.
 
 ### Example
 
