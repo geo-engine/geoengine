@@ -450,6 +450,11 @@ pub fn resolve_graph(
 ///   datasets from a graph or a layer, `GET /processingGraphs/{id}` with bindings (it returns the
 ///   bound graph) and `/processingGraphs/{id}/allMetadata/zip` with bindings (it holds the bound
 ///   graph).
+///
+/// Reads and quota of a query are reported under [`ResolvedGraph::stored_id`], the graph that the
+/// user knows. The exception are datasets from a graph or a layer: they refer to the bound graph
+/// permanently, so it is registered, and the task that computes the dataset reports under the
+/// registered bound graph ([`ResolvedGraph::id`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveFor {
     /// A data query, or a bound graph that is returned or kept: every `required` parameter must
@@ -475,6 +480,9 @@ pub struct ResolvedGraph {
     pub id: ProcessingGraphId,
     /// The id of the stored graph that was bound, i.e. of the graph that the user knows.
     /// Queries report their reads and quota under it.
+    ///
+    /// Datasets from a graph or a layer do not: they register the bound graph, which the dataset
+    /// refers to permanently, and their task reports under [`Self::id`], see [`ResolveFor`].
     pub stored_id: ProcessingGraphId,
 }
 
