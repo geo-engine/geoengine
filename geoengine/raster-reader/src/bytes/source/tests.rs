@@ -892,6 +892,27 @@ async fn it_shares_the_connection_limit_of_an_endpoint_between_keys() {
     assert_eq!(server.peak_concurrent_requests(), 2);
 }
 
+/// A host whose endpoint's connections were forgotten and made anew is made anew with them: else
+/// it would keep the old connections, and the endpoint's other hosts would get the new ones.
+#[test]
+fn it_makes_a_host_anew_with_new_connections_of_its_endpoint() {
+    let location = Location::parse(
+        "http://127.0.0.1:1/a.bin",
+        StoreOptions {
+            allow_http: true,
+            ..StoreOptions::default()
+        },
+    )
+    .unwrap();
+    let source = ByteSource::new(config());
+    let old = source.host(&location);
+    source.connections.invalidate(&location.host());
+    let new = source.host(&location);
+    assert!(!Arc::ptr_eq(&old, &new));
+    let connections = source.connections.get(&location.host()).unwrap();
+    assert!(new.takes_connections_of(&connections));
+}
+
 /// A host without requests for its idle time is forgotten, with its connections and stores.
 #[tokio::test]
 async fn it_forgets_hosts_that_were_idle() {

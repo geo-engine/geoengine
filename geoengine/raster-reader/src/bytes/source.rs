@@ -708,9 +708,16 @@ impl ByteSource {
             PacePer::Credentials => location.credential_id().to_owned(),
             PacePer::Endpoint => String::new(),
         };
-        self.hosts.get_with((endpoint, credentials), || {
-            Arc::new(Host::new(connections, self.config.retries))
-        })
+        let key = (endpoint, credentials);
+        let new_host = || Arc::new(Host::new(connections.clone(), self.config.retries));
+        let host = self.hosts.get_with_by_ref(&key, new_host);
+        if host.takes_connections_of(&connections) {
+            return host;
+        }
+        // its connections were forgotten and made anew: the host goes with them, so that the
+        // endpoint's hosts share one connection limit again
+        self.hosts.invalidate(&key);
+        self.hosts.get_with(key, new_host)
     }
 
     /// The rate limits of the host of `location` from now on (HTTP 429 or 503 answers to

@@ -195,6 +195,11 @@ impl Host {
         }
     }
 
+    /// Whether its requests take `connections`.
+    pub fn takes_connections_of(&self, connections: &Arc<Semaphore>) -> bool {
+        Arc::ptr_eq(&self.connections, connections)
+    }
+
     /// The rate limits of the host from now on; the value is the last one.
     pub fn rate_limits(&self) -> watch::Receiver<Option<RateLimited>> {
         self.rate_limit.subscribe()
