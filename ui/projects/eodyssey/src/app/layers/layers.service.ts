@@ -246,6 +246,11 @@ export class EOdysseyLayerService {
     /** Whether a layer declares the maximum cloud cover, by `layerKey`; a layer whose metadata loads is missing. */
     private readonly cloudCoverDeclarations = signal(new Map<string, boolean>());
     private readonly cloudCoverDeclarationLoads = new Set<string>();
+    /**
+     * Layers whose metadata could not be loaded, by `layerKey`. They are not remembered as declaring nothing: the next
+     * selection of the layer or `retryCatalogue` loads it again. Meanwhile, the layer is requested as it is stored.
+     */
+    private readonly cloudCoverDeclarationFailures = signal(new Set<string>());
     /** Whether the selected preset takes a maximum cloud cover, so the control is shown. */
     readonly selectedPresetDeclaresCloudCover = computed(() => {
         const preset = this.selectedPreset();
@@ -408,11 +413,17 @@ export class EOdysseyLayerService {
         const layer = {dataConnectorId: preset.connectorId, layerId: preset.layerId};
         const maxCloudCover = this.maxCloudCover();
         if (maxCloudCover >= NO_CLOUD_COVER_FILTER) return {...layer, parameters: {}};
-        const declared = this.cloudCoverDeclarations().get(presetLayerKey(preset));
-        return declared === undefined ? undefined : {...layer, parameters: cloudCoverParameters(maxCloudCover, declared)};
+        const key = presetLayerKey(preset);
+        const declared = this.cloudCoverDeclarations().get(key);
+        if (declared !== undefined) return {...layer, parameters: cloudCoverParameters(maxCloudCover, declared)};
+        // without its metadata, the layer can only be requested as it is stored, which it always takes
+        return this.cloudCoverDeclarationFailures().has(key) ? {...layer, parameters: {}} : undefined;
     }
 
-    /** Reads from the metadata of the layer of a preset whether it takes the maximum cloud cover, once per layer. */
+    /**
+     * Reads from the metadata of the layer of a preset whether it takes the maximum cloud cover, once per layer; again
+     * after a failure.
+     */
     private async loadCloudCoverDeclaration(preset: VisualizationPreset): Promise<void> {
         const key = presetLayerKey(preset);
         if (this.cloudCoverDeclarations().has(key) || this.cloudCoverDeclarationLoads.has(key)) return;
@@ -421,11 +432,17 @@ export class EOdysseyLayerService {
         try {
             declared = declaresCloudCover((await this.layerService.getLayer(preset.connectorId, preset.layerId)).metadata);
         } catch {
-            // without its metadata, the layer is requested as it is stored, which it always takes
-            declared = false;
+            // a failure is not remembered as an answer, so that the maximum cloud cover, e.g. of the URL, is kept
+            this.cloudCoverDeclarationFailures.update((failures) => new Set(failures).add(key));
+            return;
         } finally {
             this.cloudCoverDeclarationLoads.delete(key);
         }
+        this.cloudCoverDeclarationFailures.update((failures) => {
+            const next = new Set(failures);
+            next.delete(key);
+            return next;
+        });
         this.cloudCoverDeclarations.update((declarations) => new Map(declarations).set(key, declared));
     }
 

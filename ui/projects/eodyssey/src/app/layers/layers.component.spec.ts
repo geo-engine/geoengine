@@ -2024,6 +2024,36 @@ describe('LayersComponent', () => {
             expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'alternate', parameters: {}});
         });
 
+        it('keeps the value after a failed metadata load, shows the layer unfiltered and tries again later', async () => {
+            let failing = true;
+            getLayer.mockImplementation((_provider: string, layerId: string) =>
+                failing && layerId === 'vv' ? Promise.reject(new Error('unavailable')) : Promise.resolve(declaring(layerId)),
+            );
+            // e.g. the value of the URL
+            eodysseyLayerService.setMaxCloudCover(20, {immediate: true});
+            await settle();
+            await vi.waitFor(() =>
+                expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}}),
+            );
+            expect(eodysseyLayerService.selectedLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
+            expect(control()).toBeNull();
+            expect(eodysseyLayerService.maxCloudCover()).toBe(20);
+
+            // loading the catalogue again also loads the metadata again
+            failing = false;
+            eodysseyLayerService.retryCatalogue();
+            await settle();
+            await vi.waitFor(() =>
+                expect(eodysseyLayerService.mapTileLayer()).toEqual({
+                    dataConnectorId: 'provider',
+                    layerId: 'vv',
+                    parameters: {maxCloudCover: 20},
+                }),
+            );
+            await settle();
+            expect(control()).not.toBeNull();
+        });
+
         it('requests a layer of a start value below 100 % only once its declaration is known', async () => {
             let declare!: (layer: unknown) => void;
             getLayer.mockImplementation(
