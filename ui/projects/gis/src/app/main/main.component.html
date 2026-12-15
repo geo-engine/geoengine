@@ -6,23 +6,25 @@
         @let projectSpatialReference = projectService.spatialReference();
         @if (sessionToken(); as sessionToken) {
             @for (layer of layersReverse(); track layer.id) {
+                <!-- undefined while the parameters of the layer load, without which a request for its data can fail -->
+                @let bindings = dataBindings(layer.id);
                 @if (layer.layerType === 'vector') {
                     <geoengine-ol-vector-layer
                         [layerId]="layer.id"
                         [processingGraph]="layer.workflowId"
-                        [bindings]="layer.bindings"
+                        [bindings]="bindings ?? layer.bindings"
                         [symbology]="layer.symbology"
                         [isVisible]="layer.isVisible"
                         [data]="vectorData(layer.id)"
                         (mapRedraw)="map.layerForcesRedraw()"
                     />
                 }
-                @if (layer.layerType === 'raster' && projectTime && projectSpatialReference) {
+                @if (layer.layerType === 'raster' && projectTime && projectSpatialReference && bindings) {
                     <geoengine-ol-ogc-api-map-tile-layer
                         [layerId]="layer.id"
                         [dataConnectorId]="projectService.projectsDataConnectorId"
                         [processingGraph]="layer.workflowId"
-                        [bindings]="layer.bindings"
+                        [bindings]="bindings"
                         [symbology]="layer.symbology"
                         [isVisible]="layer.isVisible"
                         [sessionToken]="sessionToken"

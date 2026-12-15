@@ -10,7 +10,7 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {RasterLayer, UserService, VectorData, VectorLayer} from '@geoengine/common';
+import {Bindings, RasterLayer, UserService, VectorData, VectorLayer} from '@geoengine/common';
 import {
     LayoutService,
     MapContainerComponent,
@@ -115,6 +115,11 @@ export class MainComponent implements OnInit {
     protected vectorData(layerId: string): VectorData | undefined {
         const data = this.projectService.layerState(layerId)?.data();
         return data instanceof VectorData ? data : undefined;
+    }
+
+    /** The bindings of the requests for the data of a layer, `undefined` while its parameters load */
+    protected dataBindings(layerId: string): Bindings | undefined {
+        return this.projectService.layerState(layerId)?.bindings();
     }
 
     /** `Esc` ends the map mode, unless another element, e.g., a dialog, handled it */

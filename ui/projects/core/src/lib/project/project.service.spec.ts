@@ -2,10 +2,11 @@ import {Injector, WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
 import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
-import {Configuration, DefaultConfig, Project as ProjectDict, ProjectsApi, SessionApi} from '@geoengine/api-client';
+import {Configuration, DefaultConfig, OGCWFSApi, Project as ProjectDict, ProjectsApi, SessionApi} from '@geoengine/api-client';
 import {
     LayersService,
     NotificationService,
+    PointSymbology,
     ProcessingGraphsService,
     RasterLayer,
     RasterSymbology,
@@ -14,13 +15,25 @@ import {
     UserService,
     Session,
     UUID,
+    VectorLayer,
 } from '@geoengine/common';
 import {User} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {MapService, ViewportSize} from '../map/map.service';
 import {SpatialReferenceService, WGS_84} from '../spatial-references/spatial-reference.service';
+import {LoadingState} from './loading-state.model';
 import {Project} from './project.model';
 import {ProjectService} from './project.service';
+
+/** A graph with a required parameter `value`, whose default is 5, and an optional one */
+const REQUIRED_VALUE_GRAPH = {
+    type: 'Raster',
+    operator: {type: 'Constant', params: {value: 5, other: 1}},
+    parameters: [
+        {name: 'value', type: 'integer', targets: ['/operator/params/value'], required: true},
+        {name: 'other', type: 'integer', targets: ['/operator/params/other']},
+    ],
+};
 
 /** How long a test waits for a project of a session, which a CI run with coverage takes longer for */
 const WAIT_FOR_PROJECT = {timeout: 5000};
@@ -342,14 +355,7 @@ describe('test project methods in projectService', () => {
         });
 
         it('loads the parameters of the layer and binds the defaults of required ones', async () => {
-            processingGraphsServiceSpy.getProcessingGraph.mockResolvedValue({
-                type: 'Raster',
-                operator: {type: 'Constant', params: {value: 5, other: 1}},
-                parameters: [
-                    {name: 'value', type: 'integer', targets: ['/operator/params/value'], required: true},
-                    {name: 'other', type: 'integer', targets: ['/operator/params/other']},
-                ],
-            });
+            processingGraphsServiceSpy.getProcessingGraph.mockResolvedValue(REQUIRED_VALUE_GRAPH);
             const layer = makeLayer();
             projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
 
@@ -358,6 +364,83 @@ describe('test project methods in projectService', () => {
                 expect(projectService.layers()[0].bindings).toEqual({value: 5});
             });
             expect(projectService.layerState(layer.id)?.parameters()?.defaults).toEqual({value: 5, other: 1});
+        });
+
+        it('holds the data of a layer until its parameters are known, and binds the default of a required one', async () => {
+            let resolveGraph: (graph: unknown) => void = () => undefined;
+            processingGraphsServiceSpy.getProcessingGraph.mockReturnValue(new Promise((resolve) => (resolveGraph = resolve)));
+            processingGraphsServiceSpy.getMetadata.mockResolvedValue(metadataDict);
+            const layer = makeLayer();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+            const state = projectService.layerState(layer.id);
+
+            // the metadata does not wait, since the backend answers it without bindings for required parameters
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(processingGraphsServiceSpy.getMetadata).toHaveBeenCalledTimes(1);
+            });
+            // the map does not request tiles without bindings
+            expect(state?.bindings()).toBeUndefined();
+            expect(state?.status()).toBe(LoadingState.LOADING);
+
+            resolveGraph(REQUIRED_VALUE_GRAPH);
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(state?.bindings()).toEqual({value: 5});
+            });
+            // binding a default gives the same metadata
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(projectService.layers()[0].bindings).toEqual({value: 5});
+            });
+            expect(processingGraphsServiceSpy.getMetadata).toHaveBeenCalledTimes(1);
+        });
+
+        it('requests no features of a vector layer before its parameters are known', async () => {
+            let resolveGraph: (graph: unknown) => void = () => undefined;
+            processingGraphsServiceSpy.getProcessingGraph.mockReturnValue(new Promise((resolve) => (resolveGraph = resolve)));
+            processingGraphsServiceSpy.getMetadata.mockResolvedValue({
+                type: 'vector',
+                dataType: 'MultiPoint',
+                spatialReference: 'EPSG:4326',
+                columns: {},
+                time: null,
+                bbox: null,
+            });
+            const wfsHandler = vi.spyOn(OGCWFSApi.prototype, 'wfsHandler').mockResolvedValue({type: 'FeatureCollection', features: []});
+            const layer = new VectorLayer({
+                id: 'points',
+                name: 'Points',
+                processingGraphId: 'ffffffff-ffff-4fff-afff-ffffffffffff',
+                isLegendVisible: false,
+                isVisible: true,
+                symbology: PointSymbology.fromPointSymbologyDict({
+                    type: 'point',
+                    radius: {type: 'static', value: 5},
+                    stroke: {width: {type: 'static', value: 1}, color: {type: 'static', color: [0, 0, 0, 255]}},
+                    fillColor: {type: 'static', color: [255, 0, 0, 255]},
+                }),
+            });
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer as unknown as RasterLayer]));
+            const state = projectService.layerState(layer.id);
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(state?.metadata()).toBeDefined();
+            });
+            await new Promise((resolve) => setTimeout(resolve, DEFAULT_CORE_CONFIG.DELAYS.DEBOUNCE + 50));
+            TestBed.tick();
+            expect(wfsHandler).not.toHaveBeenCalled();
+
+            resolveGraph(REQUIRED_VALUE_GRAPH);
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(wfsHandler).toHaveBeenCalledWith(
+                    // eslint-disable-next-line @typescript-eslint/naming-convention -- the query parameter of a binding
+                    expect.objectContaining({bindings: {'param.value': '5'}}),
+                    expect.anything(),
+                );
+            }, WAIT_FOR_PROJECT);
+            expect(wfsHandler).toHaveBeenCalledTimes(1);
         });
 
         it('keeps the bindings through a stored change of the layer', async () => {
