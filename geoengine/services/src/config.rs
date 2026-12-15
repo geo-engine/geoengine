@@ -654,6 +654,9 @@ impl GdalProcessPool {
     ///
     /// No processes at all are allowed only if the native reader can read without them: through
     /// block reads, which need the new raster cache, and with a listed format.
+    ///
+    /// With a listed format, the workers' GDAL config options must all be known to the native
+    /// reader, which would else reach files otherwise than the workers do.
     pub fn validate(&self, cache: &Cache, native: &NativeRasterReader) -> Result<()> {
         let invalid = |reason: String| Err(crate::error::Error::InvalidConfig { reason });
         if self.max_active_processes == 0 || self.max_dataset_processes == 0 {
@@ -670,6 +673,14 @@ impl GdalProcessPool {
                 "gdal_process_pool.number_of_processes = 0 needs block reads ([cache] enabled, enable_new_raster_cache and block_reads other than \"off\") and a format in [raster.native_reader] formats"
                     .to_string(),
             );
+        }
+        let options = self.worker.gdal_config_options.iter().flatten();
+        let unknown = native_read::NativeRasterReader::unknown_worker_options(options);
+        if !native.formats.is_empty() && !unknown.is_empty() {
+            // the names only: values may hold secrets
+            return invalid(format!(
+                "the native raster reader does not know the GDAL config options {unknown:?} of gdal_process_pool.worker, which may change how the workers reach files: remove them, add them to the options it knows (`harmless` in the native reader's routing), or empty raster.native_reader.formats"
+            ));
         }
         Ok(())
     }
@@ -1487,6 +1498,29 @@ mod tests {
         assert!(pool(0, 16, 8).validate(&block_reads, &native).is_err());
     }
 
+    /// A GDAL config option of the workers that the native reader does not know stops the start
+    /// if it reads a format, and is named without its value.
+    #[test]
+    fn it_does_not_start_with_worker_options_the_native_reader_does_not_know() {
+        let mut with_proxy = pool(2, 2, 2);
+        with_proxy.worker.gdal_config_options = Some(
+            [("GDAL_HTTP_PROXY".to_string(), "secret:3128".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
+        let error = with_proxy
+            .validate(&Cache::test_default(), &native)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("GDAL_HTTP_PROXY"), "{error}");
+        assert!(!error.contains("secret"), "{error}");
+
+        native.formats.clear();
+        assert!(with_proxy.validate(&Cache::test_default(), &native).is_ok());
+    }
+
     /// Every fetch size of the native reader can be set by an environment variable, which gives
     /// the number as a string.
     #[test]
@@ -1923,10 +1957,9 @@ mod tests {
                 .is_some()
         );
 
-        // it knows every GDAL config option the workers have by default, else it would be off
+        // it knows every GDAL config option the workers have by default
         let pool = get_config_element::<GdalProcessPool>().unwrap();
-        let reader = settings.reader(&pool.worker).unwrap();
-        assert_eq!(reader.formats(), [NativeFormat::Tif]);
+        assert!(pool.validate(&Cache::test_default(), &settings).is_ok());
     }
 
     #[test]

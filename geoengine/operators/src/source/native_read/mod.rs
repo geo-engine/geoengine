@@ -140,8 +140,21 @@ impl std::fmt::Debug for NativeRasterReader {
 }
 
 impl NativeRasterReader {
+    /// The names of those `worker_options`, the GDAL config options of the workers, that this
+    /// reader does not follow and that may change how the workers reach files, e.g. a proxy or
+    /// extra headers. The server does not start with a native reader and any of them.
+    pub fn unknown_worker_options<'a>(
+        worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> Vec<&'a str> {
+        worker_options
+            .into_iter()
+            .filter(|(key, value)| !S3Options::default().apply(key, value) && !harmless(key, value))
+            .map(|(key, _)| key.as_str())
+            .collect()
+    }
+
     /// `worker_options` are the GDAL config options of the workers, from which it takes the S3
-    /// settings.
+    /// settings; none of them may be [unknown](Self::unknown_worker_options).
     pub fn new<'a>(
         config: &NativeReaderConfig,
         worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
@@ -157,31 +170,17 @@ impl NativeRasterReader {
         decoder: Arc<dyn geoengine_raster_reader::TileDecoder>,
     ) -> Self {
         let mut base = S3Options::default();
-        let mut unknown = Vec::new();
         let mut followed = Vec::new();
         for (key, value) in worker_options {
             if FOLLOWED.iter().any(|name| key.eq_ignore_ascii_case(name)) {
                 followed.push((key.clone(), value.clone()));
             }
-            if !base.apply(key, value) && !harmless(key, value) {
-                unknown.push(key.as_str());
-            }
+            base.apply(key, value);
         }
-        // an option that changes how the workers reach files, e.g. a proxy or extra headers,
-        // which this reader would not follow: it reads nothing then
-        let formats = if unknown.is_empty() {
-            config.formats.as_slice()
-        } else {
-            tracing::warn!(
-                options = ?unknown,
-                "the native raster reader is off: it does not know these GDAL config options of the workers"
-            );
-            &[]
-        };
         let store = RasterStore::new(config.store).with_jp2_decoder(decoder);
         Self {
             store,
-            formats: formats.to_vec(),
+            formats: config.formats.clone(),
             followed,
             jp2_trusted_hosts: config
                 .jp2_decoding
@@ -2517,16 +2516,17 @@ mod tests {
     }
 
     #[test]
-    fn it_is_off_if_the_workers_reach_files_in_ways_it_does_not_know() {
-        let with = |key: &str| {
-            let options = [(key.to_string(), "x".to_string())];
-            let reader = NativeRasterReader::new(&config(), options.iter().map(|(k, v)| (k, v)));
-            reader.formats().len()
-        };
-        assert_eq!(with("GDAL_HTTP_PROXY"), 0);
-        assert_eq!(with("gdal_http_headers"), 0);
-        assert_eq!(with("AWS_REGION"), 2);
-        assert_eq!(with("GDAL_CACHEMAX"), 2);
+    fn it_names_the_options_by_which_the_workers_reach_files_in_ways_it_does_not_know() {
+        let options = [
+            "GDAL_HTTP_PROXY",
+            "gdal_http_headers",
+            "AWS_REGION",
+            "GDAL_CACHEMAX",
+        ]
+        .map(|key| (key.to_string(), "x".to_string()));
+        let unknown =
+            NativeRasterReader::unknown_worker_options(options.iter().map(|(k, v)| (k, v)));
+        assert_eq!(unknown, ["GDAL_HTTP_PROXY", "gdal_http_headers"]);
     }
 
     #[test]
