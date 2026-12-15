@@ -6,7 +6,12 @@ import {By} from '@angular/platform-browser';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ProcessingGraphParameter} from '@geoengine/api-client';
 import {Bindings} from '../bindings';
-import {ProcessingGraphParametersComponent, parameterControlKind, parameterStep, roundToStep} from './processing-graph-parameters.component';
+import {
+    ProcessingGraphParametersComponent,
+    parameterControlKind,
+    parameterStep,
+    roundToStep,
+} from './processing-graph-parameters.component';
 
 const SLIDER: ProcessingGraphParameter = {
     name: 'cloud',
