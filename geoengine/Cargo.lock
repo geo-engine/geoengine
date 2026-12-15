@@ -2789,7 +2789,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
- "subtle",
  "tokio",
  "tracing",
  "tracing-appender",

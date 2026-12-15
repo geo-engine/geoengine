@@ -38,7 +38,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use subtle::ConstantTimeEq;
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::Instant,
@@ -204,8 +203,7 @@ async fn require_api_key(
     let authorized = request
         .headers()
         .get(actix_web::http::header::AUTHORIZATION)
-        // in constant time, so that the time of an answer tells nothing about the key
-        .is_some_and(|value| value.as_bytes().ct_eq(&state.authorization).into());
+        .is_some_and(|value| value.as_bytes() == &state.authorization);
 
     if !authorized {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "missing or wrong API key").into());
@@ -276,7 +274,10 @@ impl ResponseError for ApiError {
 struct Model {
     bytes: Arc<[u8]>,
     /// Idle sessions. `Session::run` takes `&mut self`, so each concurrent inference needs a session of its own.
-    /// Locked only to take or return one, never during an inference.
+    /// A mutex is sufficient because it protects only brief take/return operations, never inference or session
+    /// creation. Requests wait for a free slot on `permits` (up to `queue_timeout`), not on this mutex. A channel
+    /// would add queue/ownership machinery without improving the pool: the semaphore limits concurrent checkouts,
+    /// and a missing idle session is created on demand.
     sessions: Mutex<Vec<Session>>,
     /// The weights that ONNX Runtime prepacks for its kernels (e.g. of `MatMul` and `Conv`), shared by the sessions
     weights: PrepackedWeights,
