@@ -379,7 +379,9 @@ impl NativeRasterReader {
         for _ in 0..2 {
             match F::open(&self.store, &location).await {
                 Ok(file) => {
+                    // checked per read as well, for headers copied to other datasets
                     alpha_mask_allowed(file.header(), params)?;
+                    band_of(file.header(), params)?;
                     let mut info = raster_info(file.header());
                     let honoured = file.header().geo_transform_of_negative_scale_y;
                     let honours = self
@@ -1490,6 +1492,25 @@ mod tests {
             matches!(read, Err(LevelReadError::NotRead { .. })),
             "{:?}",
             read.err()
+        );
+    }
+
+    /// A band the file does not have: refused with the header already, so no header of the
+    /// native reader is cached for a read it would refuse.
+    #[tokio::test]
+    async fn it_refuses_a_band_the_file_does_not_have_at_its_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        write_jp2(dir.path(), "a.jp2", "TILEPARTS=DISABLED", 1);
+        let mut params = remote(&server, "a.jp2", (600, 600));
+        params.properties_mapping = None;
+        params.rasterband_channel = 2;
+        let native = native();
+        let target = native.target(&params).unwrap();
+        let header = native.raster_info(&target, &params).await;
+        assert!(
+            matches!(header, Err(LevelReadError::NotRead { .. })),
+            "{header:?}"
         );
     }
 
