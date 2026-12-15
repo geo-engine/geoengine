@@ -30,7 +30,10 @@ use crate::{
         },
         storage::{LayerDb, LayerProviderDb, LayerProviderListingOptions},
     },
-    processing_graphs::{bind::resolve_layer_graph, registry::ProcessingGraphRegistry},
+    processing_graphs::{
+        bind::{ResolveFor, resolve_layer_graph},
+        registry::ProcessingGraphRegistry,
+    },
     util::{
         extractors::{ValidatedJson, ValidatedQuery},
         processing_graphs::validate_processing_graph,
@@ -804,7 +807,12 @@ async fn layer_to_dataset<C: ApplicationContext>(
 
     let layer = load_layer(&db, provider, &item).await?;
 
-    let bound = resolve_layer_graph(layer.processing_graph, &options.bindings.into()).await?;
+    let bound = resolve_layer_graph(
+        layer.processing_graph,
+        &options.bindings.into(),
+        ResolveFor::Query,
+    )
+    .await?;
     let processing_graph_id = db.register_processing_graph(bound.graph).await?;
 
     let from_processing_graph = RasterDatasetFromProcessingGraphParams {
@@ -2994,7 +3002,7 @@ mod tests {
         use crate::api::handlers::ogc::test_util::{
             number_of_processing_graphs, session_and_parametrized_ndvi_layer_id,
         };
-        use crate::processing_graphs::bind::{Bindings, resolve_layer_graph};
+        use crate::processing_graphs::bind::{Bindings, ResolveFor, resolve_layer_graph};
 
         let (session_id, provider_id, layer_id) =
             session_and_parametrized_ndvi_layer_id(&app_ctx).await;
@@ -3050,6 +3058,7 @@ mod tests {
         let bound = resolve_layer_graph(
             layer.processing_graph.clone(),
             &Bindings::from_query_string("param.shift=-1").unwrap(),
+            ResolveFor::Query,
         )
         .await
         .unwrap();

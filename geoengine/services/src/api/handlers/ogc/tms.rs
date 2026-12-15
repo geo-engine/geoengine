@@ -11,6 +11,7 @@ use crate::{
         model::datatypes::{DataProviderId, LayerId},
     },
     contexts::{ApplicationContext, SessionContext},
+    processing_graphs::bind::ResolveFor,
     util::extractors::OgcQueryBindings,
 };
 use actix_web::web;
@@ -55,6 +56,7 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
         data_connector_id,
         layer_id.clone(),
         bindings.into_inner(),
+        ResolveFor::Metadata,
     )
     .await?;
 
@@ -156,6 +158,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
         data_connector_id,
         layer_id.clone(),
         bindings.into_inner(),
+        ResolveFor::Metadata,
     )
     .await?;
     let initialized_operator =

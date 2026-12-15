@@ -182,6 +182,15 @@ impl<E> QueryBindings<E> {
     }
 }
 
+impl<E> From<Bindings> for QueryBindings<E> {
+    fn from(bindings: Bindings) -> Self {
+        Self {
+            bindings,
+            error: std::marker::PhantomData,
+        }
+    }
+}
+
 impl<E> std::ops::Deref for QueryBindings<E> {
     type Target = Bindings;
 

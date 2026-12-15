@@ -17,6 +17,7 @@ use crate::{
     },
     contexts::{ApplicationContext, SessionContext},
     layers::layer::Layer,
+    processing_graphs::bind::ResolveFor,
     quota::ComputationId,
     util::extractors::OgcQueryBindings,
 };
@@ -126,6 +127,7 @@ pub async fn landing_page<C: ApplicationContext>(
         data_connector_id,
         layer_id.clone(),
         bindings.into_inner(),
+        ResolveFor::Metadata,
     )
     .await?;
 
@@ -158,7 +160,14 @@ pub async fn landing_page_head<C: ApplicationContext>(
 ) -> OgcApiResult<HttpResponse> {
     let (data_connector_id, layer_id) = path.into_inner();
     let ctx = app_ctx.session_context(session);
-    load_bound_layer::<C>(&ctx, data_connector_id, layer_id, bindings.into_inner()).await?;
+    load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id,
+        bindings.into_inner(),
+        ResolveFor::Metadata,
+    )
+    .await?;
 
     Ok(HttpResponse::Ok().content_type(JSON).finish()) // return 200 OK with no body
 }
@@ -209,7 +218,14 @@ pub async fn conformance<C: ApplicationContext>(
     let (data_connector_id, layer_id) = path.into_inner();
     // the conformance does not depend on the bindings, but undeclared ones are rejected as everywhere
     let ctx = app_ctx.session_context(session);
-    load_bound_layer::<C>(&ctx, data_connector_id, layer_id, bindings.into_inner()).await?;
+    load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id,
+        bindings.into_inner(),
+        ResolveFor::Metadata,
+    )
+    .await?;
 
     Ok(web::Json(Conformance::new(&[
         "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/core",
@@ -314,6 +330,7 @@ pub async fn collections<C: ApplicationContext>(
         data_connector_id,
         layer_id.clone(),
         bindings.into_inner(),
+        ResolveFor::Metadata,
     )
     .await?;
 
@@ -407,6 +424,7 @@ pub async fn collection<C: ApplicationContext>(
         data_connector_id,
         layer_id.clone(),
         bindings.into_inner(),
+        ResolveFor::Metadata,
     )
     .await?;
 

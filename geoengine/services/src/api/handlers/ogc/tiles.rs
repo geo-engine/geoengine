@@ -21,6 +21,7 @@ use crate::{
     config::{self},
     contexts::{ApplicationContext, SessionContext},
     processing_graphs::bind::Bindings,
+    processing_graphs::bind::ResolveFor,
     queries::{
         ogc_tile::{
             FieldSelection, TileQuery, load_tile_layer, render_coverage_tile, render_tile,
@@ -178,7 +179,14 @@ async fn tilesets<C: ApplicationContext>(
 
     let ctx = app_ctx.session_context(session);
 
-    let layer = load_bound_layer::<C>(&ctx, data_connector_id, layer_id.clone(), bindings).await?;
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings,
+        ResolveFor::Metadata,
+    )
+    .await?;
 
     let descriptor = raster_processing_graph_metadata::<C::SessionContext>(
         layer.layer.processing_graph.clone(),
@@ -354,7 +362,14 @@ async fn tileset<C: ApplicationContext>(
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
     let tiling_specification = execution_context.tiling_specification();
-    let layer = load_bound_layer::<C>(&ctx, data_connector_id, layer_id.clone(), bindings).await?;
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings,
+        ResolveFor::Metadata,
+    )
+    .await?;
     let parameters = layer.parameter_declarations()?;
     let descriptor = raster_processing_graph_metadata::<C::SessionContext>(
         layer.layer.processing_graph.clone(),

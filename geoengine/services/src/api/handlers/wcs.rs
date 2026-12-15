@@ -1,21 +1,24 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::{
     api::ogc::{
-        util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
+        util::{OgcProtocol, OgcQueryExtractor, capabilities_href_prefix, ogc_endpoint_url},
         wcs::request::{DescribeCoverage, GetCapabilities, GetCoverage, WcsVersion},
     },
     config::{self},
     contexts::{ApplicationContext, SessionContext},
     error::{self, Error, Result},
     processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
         processing_graph::ProcessingGraphId as ServicesProcessingGraphId,
-        registry::ProcessingGraphRegistry,
     },
     queries::{
         raster_grid::{RasterEncoding, RasterGridQuery, raster_grid},
         run_query,
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::{
+        extractors::QueryBindings,
+        server::{CacheControlHeader, connection_closed},
+    },
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use geoengine_datatypes::{
@@ -110,7 +113,8 @@ fn wcs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
     ),
     params(
         ("processingGraph" = ProcessingGraphId, description = "Processing graph id"),
-        WcsQueryParams
+        WcsQueryParams,
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -121,32 +125,33 @@ async fn wcs_handler<C: ApplicationContext>(
     req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WcsQueryParams>,
+    // read from the raw query string, so the case of `param.<name>` is kept
+    bindings: QueryBindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse> {
     let processing_graph: ServicesProcessingGraphId = processing_graph.into_inner().into();
+    let bindings = bindings.into_inner();
 
     match request.into_inner() {
         WcsQueryParams::GetCapabilities(r) => {
-            wcs_get_capabilities::<C>(processing_graph, r, session).await
+            wcs_get_capabilities::<C>(processing_graph, bindings, r, app_ctx, session).await
         }
         WcsQueryParams::DescribeCoverage(r) => {
-            wcs_describe_coverage::<C>(processing_graph, r, app_ctx, session).await
+            wcs_describe_coverage::<C>(processing_graph, bindings, r, app_ctx, session).await
         }
         WcsQueryParams::GetCoverage(r) => {
-            wcs_get_coverage::<C>(req, processing_graph, r, app_ctx, session).await
+            wcs_get_coverage::<C>(req, processing_graph, bindings, r, app_ctx, session).await
         }
     }
 }
 
-#[allow(
-    clippy::unused_async, // the function signature of request handlers requires it
-    clippy::no_effect_underscore_binding // need `_session` to quire authentication
-)]
 async fn wcs_get_capabilities<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
+    bindings: Bindings,
     request: GetCapabilities,
-    _session: C::Session,
+    app_ctx: web::Data<C>,
+    session: C::Session,
 ) -> Result<HttpResponse> {
     info!("{request:?}");
 
@@ -154,7 +159,21 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
     // TODO: host schema file(?)
     // TODO: load ServiceIdentification and ServiceProvider from config
 
+    // the capabilities do not depend on the graph, so it is only loaded to check bindings
+    if !bindings.is_empty() {
+        let ctx = app_ctx.session_context(session);
+        resolve(
+            &ctx.db(),
+            &processing_graph,
+            &bindings,
+            ResolveFor::Metadata,
+        )
+        .await?;
+    }
+
     let wcs_url = wcs_url(processing_graph)?;
+    // the links keep the bindings, so that a client that follows them gets the bound graph
+    let wcs_href = capabilities_href_prefix(&wcs_url, &bindings);
     let mock = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
     <wcs:Capabilities version="1.1.1"
@@ -178,21 +197,21 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
                 <ows:Operation name="GetCapabilities">
                     <ows:DCP>
                         <ows:HTTP>
-                                <ows:Get xlink:href="{wcs_url}?"/>
+                                <ows:Get xlink:href="{wcs_href}"/>
                         </ows:HTTP>
                     </ows:DCP>
                 </ows:Operation>
                 <ows:Operation name="DescribeCoverage">
                     <ows:DCP>
                         <ows:HTTP>
-                                <ows:Get xlink:href="{wcs_url}?"/>
+                                <ows:Get xlink:href="{wcs_href}"/>
                         </ows:HTTP>
                     </ows:DCP>
                 </ows:Operation>
                 <ows:Operation name="GetCoverage">
                     <ows:DCP>
                         <ows:HTTP>
-                                <ows:Get xlink:href="{wcs_url}?"/>
+                                <ows:Get xlink:href="{wcs_href}"/>
                         </ows:HTTP>
                     </ows:DCP>
                 </ows:Operation>
@@ -216,6 +235,7 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
 #[allow(clippy::too_many_lines)]
 async fn wcs_describe_coverage<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
+    bindings: Bindings,
     request: DescribeCoverage,
     app_ctx: web::Data<C>,
     session: C::Session,
@@ -240,7 +260,9 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
 
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph = ctx.db().load_processing_graph(&identifiers).await?;
+    let processing_graph = resolve(&ctx.db(), &identifiers, &bindings, ResolveFor::Metadata)
+        .await?
+        .graph;
 
     let exe_ctx = ctx.execution_context()?;
 
@@ -350,6 +372,7 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
 async fn wcs_get_coverage<C: ApplicationContext>(
     req: HttpRequest,
     processing_graph: ServicesProcessingGraphId,
+    bindings: Bindings,
     request: GetCoverage,
     app_ctx: web::Data<C>,
     session: C::Session,
@@ -387,6 +410,7 @@ async fn wcs_get_coverage<C: ApplicationContext>(
     let bounds = request.spatial_partition(axis_order)?;
     let query = RasterGridQuery {
         processing_graph: identifier,
+        bindings,
         crs: request.spatial_ref().map(Into::into)?,
         bounds,
         resolution: request.spatial_resolution(axis_order).transpose()?,

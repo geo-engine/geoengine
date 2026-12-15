@@ -5,8 +5,8 @@ use crate::{
     contexts::SessionContext,
     error::{self, Result},
     processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
         processing_graph::{ProcessingGraph, ProcessingGraphId},
-        registry::ProcessingGraphRegistry,
     },
     quota::ComputationId,
 };
@@ -25,14 +25,22 @@ use geoengine_operators::engine::{
 use snafu::ResultExt;
 use tracing::debug;
 
-/// Computes the plot of a processing graph
+/// Computes the plot of a processing graph, bound to `bindings`.
+/// The query is reported under `processing_graph_id`.
 pub(crate) async fn plot<C: SessionContext>(
     ctx: C,
     processing_graph_id: ProcessingGraphId,
+    bindings: Bindings,
     params: GetPlot,
 ) -> Result<(WrappedPlotOutput, ComputationId)> {
-    let processing_graph = ctx.db().load_processing_graph(&processing_graph_id).await?;
-    plot_processing_graph(ctx, processing_graph, processing_graph_id, params).await
+    let resolved = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Query,
+    )
+    .await?;
+    plot_processing_graph(ctx, resolved.graph, resolved.stored_id, params).await
 }
 
 /// Computes the plot of `processing_graph`, e.g. a bound graph that is not stored.

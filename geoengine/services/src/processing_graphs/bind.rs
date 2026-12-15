@@ -241,7 +241,7 @@ pub fn bind(
     bindings: &Bindings,
     mode: BindMode,
 ) -> Result<ProcessingGraph, ParameterError> {
-    let values = parse_bindings(graph, bindings, mode)?;
+    let values = parse_bindings(graph, bindings, mode == BindMode::Full)?;
     bind_values(graph, &values, mode)
 }
 
@@ -249,15 +249,15 @@ pub fn bind(
 type ParsedBinding<'d> = (&'d ParameterDeclaration, ParameterValue);
 
 /// Parses `bindings` by the declarations of `graph` and checks them, without touching the graph:
-/// every name is declared, every value has the declared type and satisfies the constraints, and in
-/// [`BindMode::Full`] every `required` parameter is bound.
+/// every name is declared, every value has the declared type and satisfies the constraints, and
+/// with `check_required` every `required` parameter is bound.
 ///
 /// The result is sorted like the declarations and holds normalized values, so spellings of the
 /// same value (e.g. `1`, `" 1"` and `"01"` for an integer) give the same result.
 fn parse_bindings<'d>(
     graph: &'d ProcessingGraph,
     bindings: &Bindings,
-    mode: BindMode,
+    check_required: bool,
 ) -> Result<Vec<ParsedBinding<'d>>, ParameterError> {
     check_limits(&graph.parameters)?;
 
@@ -283,7 +283,7 @@ fn parse_bindings<'d>(
                 })?;
                 values.push((declaration, value));
             }
-            None if mode == BindMode::Full && declaration.required => {
+            None if check_required && declaration.required => {
                 return Err(ParameterError::MissingRequiredParameter {
                     name: declaration.name.clone(),
                 });
@@ -365,6 +365,22 @@ pub fn resolve_graph(
     Ok((bound, id))
 }
 
+/// What a request does with a resolved graph. It decides whether `required` parameters must be bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveFor {
+    /// A data query, e.g. a tile, a plot or a stream: every `required` parameter must be bound.
+    Query,
+    /// Metadata, e.g. a result descriptor, provenance or capabilities: an unbound `required`
+    /// parameter keeps its default, like any other unbound parameter.
+    Metadata,
+}
+
+impl ResolveFor {
+    fn check_required(self) -> bool {
+        self == Self::Query
+    }
+}
+
 /// A graph that is fully bound for a query.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedGraph {
@@ -437,6 +453,7 @@ async fn resolve_with_id(
     graph: ProcessingGraph,
     stored_id: ProcessingGraphId,
     bindings: &Bindings,
+    resolve_for: ResolveFor,
 ) -> Result<ResolvedGraph, ParameterError> {
     if graph.parameters.is_empty() {
         if let Some((name, _)) = bindings.iter().next() {
@@ -451,7 +468,8 @@ async fn resolve_with_id(
         });
     }
 
-    let values = parse_bindings(&graph, bindings, BindMode::Full)?;
+    // the bound graph does not depend on `resolve_for`, which only decides whether binding fails
+    let values = parse_bindings(&graph, bindings, resolve_for.check_required())?;
     let key = (stored_id, bindings_cache_key(&values)?);
     if let Some(cached) = BOUND_GRAPH_CACHE.get(&key).await {
         return Ok(ResolvedGraph {
@@ -493,29 +511,34 @@ async fn resolve_with_id(
 /// Results are cached in memory, see [`BOUND_GRAPH_CACHE_BYTES`].
 ///
 /// # Errors
-/// See [`bind`].
+/// See [`bind`]. An unbound `required` parameter only fails for [`ResolveFor::Query`].
 pub async fn resolve_layer_graph(
     graph: ProcessingGraph,
     bindings: &Bindings,
+    resolve_for: ResolveFor,
 ) -> Result<ResolvedGraph, ParameterError> {
     let stored_id = ProcessingGraphId::from_hash(&graph);
-    resolve_with_id(graph, stored_id, bindings).await
+    resolve_with_id(graph, stored_id, bindings, resolve_for).await
 }
 
-/// Loads the graph `id` and fully binds it.
+/// Loads the graph `id` and fully binds it. Every request that takes a graph id uses it between
+/// loading the graph and initializing it.
 ///
+/// The result is reported under [`ResolvedGraph::stored_id`], which is `id`.
 /// A graph without parameters and empty bindings keeps its id.
 /// Results are cached in memory, see [`BOUND_GRAPH_CACHE_BYTES`].
 ///
 /// # Errors
 /// Fails if the graph cannot be loaded or bound, see [`bind`].
+/// An unbound `required` parameter only fails for [`ResolveFor::Query`].
 pub async fn resolve<R: ProcessingGraphRegistry + ?Sized>(
     registry: &R,
     id: &ProcessingGraphId,
     bindings: &Bindings,
+    resolve_for: ResolveFor,
 ) -> Result<ResolvedGraph> {
     let graph = registry.load_processing_graph(id).await?;
-    Ok(resolve_with_id(graph, *id, bindings).await?)
+    Ok(resolve_with_id(graph, *id, bindings, resolve_for).await?)
 }
 
 fn graph_to_api_json(graph: &ProcessingGraph) -> Result<serde_json::Value, ParameterError> {
@@ -1743,9 +1766,13 @@ mod tests {
         let stored_id = ProcessingGraphId::from_hash(&graph);
 
         for _ in 0..2 {
-            let resolved = resolve_layer_graph(graph.clone(), &bindings(json!({"shift": 3})))
-                .await
-                .unwrap();
+            let resolved = resolve_layer_graph(
+                graph.clone(),
+                &bindings(json!({"shift": 3})),
+                ResolveFor::Query,
+            )
+            .await
+            .unwrap();
             let (expected, expected_id) =
                 resolve_graph(&graph, &bindings(json!({"shift": 3}))).unwrap();
             assert_eq!(resolved.graph, expected);
@@ -1757,21 +1784,21 @@ mod tests {
         // errors are not cached and are returned each time
         for _ in 0..2 {
             assert!(matches!(
-                resolve_layer_graph(graph.clone(), &bindings(json!({"nope": 3}))).await,
+                resolve_layer_graph(graph.clone(), &bindings(json!({"nope": 3})), ResolveFor::Query).await,
                 Err(ParameterError::UnknownParameter { name }) if name == "nope"
             ));
         }
 
         // a graph without parameters keeps its id and rejects every binding
         let plain = raster_graph(json!([]));
-        let resolved = resolve_layer_graph(plain.clone(), &Bindings::new())
+        let resolved = resolve_layer_graph(plain.clone(), &Bindings::new(), ResolveFor::Query)
             .await
             .unwrap();
         assert_eq!(resolved.graph, plain);
         assert_eq!(resolved.id, ProcessingGraphId::from_hash(&plain));
         assert_eq!(resolved.id, resolved.stored_id);
         assert!(matches!(
-            resolve_layer_graph(plain, &bindings(json!({"shift": 3}))).await,
+            resolve_layer_graph(plain, &bindings(json!({"shift": 3})), ResolveFor::Query).await,
             Err(ParameterError::UnknownParameter { name }) if name == "shift"
         ));
     }
@@ -1813,8 +1840,7 @@ mod tests {
             no_data_declaration()
         ]));
         let key = |object: serde_json::Value| {
-            bindings_cache_key(&parse_bindings(&graph, &bindings(object), BindMode::Full).unwrap())
-                .unwrap()
+            bindings_cache_key(&parse_bindings(&graph, &bindings(object), true).unwrap()).unwrap()
         };
 
         // spellings of the same value share a key
@@ -1865,7 +1891,9 @@ mod tests {
         for round in 0..2 {
             for (stored, object) in &cases {
                 let b = bindings(object.clone());
-                let resolved = resolve_layer_graph((*stored).clone(), &b).await.unwrap();
+                let resolved = resolve_layer_graph((*stored).clone(), &b, ResolveFor::Query)
+                    .await
+                    .unwrap();
                 let (expected, expected_id) = resolve_graph(stored, &b).unwrap();
                 assert_eq!(resolved.graph, expected, "{object}");
                 assert_eq!(resolved.id, expected_id, "{object}");
@@ -1877,5 +1905,36 @@ mod tests {
         }
         // two graphs with equal bindings and one graph with two bindings are all different
         assert_eq!(ids.len(), cases.len());
+    }
+
+    #[tokio::test]
+    async fn it_applies_defaults_of_required_parameters_for_metadata() {
+        let mut declaration = shift_declaration();
+        declaration["required"] = json!(true);
+        let graph = raster_graph(json!([declaration]));
+
+        // a query needs the binding, metadata takes the default
+        assert!(matches!(
+            resolve_layer_graph(graph.clone(), &Bindings::new(), ResolveFor::Query).await,
+            Err(ParameterError::MissingRequiredParameter { name }) if name == "shift"
+        ));
+        let metadata = resolve_layer_graph(graph.clone(), &Bindings::new(), ResolveFor::Metadata)
+            .await
+            .unwrap();
+        assert_eq!(metadata.graph.parameters, Vec::new());
+        assert_eq!(
+            api_json(&metadata.graph)["operator"],
+            api_json(&graph)["operator"]
+        );
+
+        // with the binding, both give the same graph
+        let b = bindings(json!({"shift": 2}));
+        let query = resolve_layer_graph(graph.clone(), &b, ResolveFor::Query)
+            .await
+            .unwrap();
+        let metadata = resolve_layer_graph(graph, &b, ResolveFor::Metadata)
+            .await
+            .unwrap();
+        assert_eq!(query, metadata);
     }
 }

@@ -1638,6 +1638,11 @@ pub struct RasterDatasetFromProcessingGraph {
     #[schema(default = default_as_cog)]
     #[serde(default = "default_as_cog")]
     pub as_cog: bool,
+    /// Values for the parameters of the processing graph.
+    /// The dataset is computed from the graph with these values; unbound parameters keep their defaults.
+    /// The bound graph is registered, because the dataset refers to it permanently.
+    #[serde(default)]
+    pub bindings: crate::api::model::processing_graphs::ProcessingGraphBindings,
 }
 
 /// By default, we set [`RasterDatasetFromProcessingGraph::as_cog`] to true to produce cloud-optmized `GeoTiff`s.

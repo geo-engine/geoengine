@@ -5,7 +5,9 @@ use crate::{
     contexts::SessionContext,
     error::Result,
     processing_graphs::{
-        WebsocketStreamTask, processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry,
+        WebsocketStreamTask,
+        bind::{Bindings, ResolveFor, resolve},
+        processing_graph::ProcessingGraphId,
     },
     quota::ComputationId,
 };
@@ -18,21 +20,27 @@ use geoengine_datatypes::{
 };
 use geoengine_operators::engine::{ExecutionContext, ProcessingGraphOperatorPath};
 
-/// Initializes a raster processing graph and starts streaming the tiles within `spatial_bounds`
+/// Initializes a raster processing graph, bound to `bindings`, and starts streaming the tiles
+/// within `spatial_bounds`. The query is reported under `processing_graph_id`.
 pub async fn raster_stream<C: SessionContext>(
     ctx: C,
     processing_graph_id: ProcessingGraphId,
+    bindings: Bindings,
     spatial_bounds: SpatialPartition2D,
     time_interval: TimeInterval,
     bands: BandSelection,
 ) -> Result<WebsocketStreamTask> {
-    let operator = ctx
-        .db()
-        .load_processing_graph(&processing_graph_id)
-        .await?
-        .operator
-        .get_raster()
-        .boxed_context(error::ProcessingGraphMustBeOfTypeRaster)?;
+    let operator = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Query,
+    )
+    .await?
+    .graph
+    .operator
+    .get_raster()
+    .boxed_context(error::ProcessingGraphMustBeOfTypeRaster)?;
 
     let execution_context = ctx.execution_context()?;
 
@@ -59,19 +67,25 @@ pub async fn raster_stream<C: SessionContext>(
     )
 }
 
-/// Initializes a vector processing graph and starts streaming its chunks
+/// Initializes a vector processing graph, bound to `bindings`, and starts streaming its chunks.
+/// The query is reported under `processing_graph_id`.
 pub async fn vector_stream<C: SessionContext>(
     ctx: C,
     processing_graph_id: ProcessingGraphId,
+    bindings: Bindings,
     query_rectangle: VectorQueryRectangle,
 ) -> Result<WebsocketStreamTask> {
-    let operator = ctx
-        .db()
-        .load_processing_graph(&processing_graph_id)
-        .await?
-        .operator
-        .get_vector()
-        .boxed_context(error::ProcessingGraphMustBeOfTypeVector)?;
+    let operator = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Query,
+    )
+    .await?
+    .graph
+    .operator
+    .get_vector()
+    .boxed_context(error::ProcessingGraphMustBeOfTypeVector)?;
 
     WebsocketStreamTask::new_vector::<C>(
         operator,

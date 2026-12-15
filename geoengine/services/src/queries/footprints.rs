@@ -7,7 +7,10 @@ use crate::{
     },
     contexts::SessionContext,
     error::Result,
-    processing_graphs::{processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry},
+    processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
+        processing_graph::ProcessingGraphId,
+    },
     quota::ComputationId,
 };
 use futures::{StreamExt, TryStreamExt};
@@ -26,22 +29,30 @@ use geoengine_operators::{
 };
 
 /// Tells for at most `limit` time steps within `time_interval` where the graph may have data.
+///
+/// The graph is bound to `bindings`; the query is reported under `processing_graph_id`.
+#[allow(clippy::too_many_arguments)]
 pub async fn raster_footprints<C: SessionContext>(
     ctx: C,
     processing_graph_id: ProcessingGraphId,
+    bindings: Bindings,
     spatial_bounds: SpatialPartition2D,
     time_interval: TimeInterval,
     bands: BandSelection,
     limit: usize,
     detail: FootprintDetail,
 ) -> Result<RasterFootprints> {
-    let operator = ctx
-        .db()
-        .load_processing_graph(&processing_graph_id)
-        .await?
-        .operator
-        .get_raster()
-        .boxed_context(error::ProcessingGraphMustBeOfTypeRaster)?;
+    let operator = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Query,
+    )
+    .await?
+    .graph
+    .operator
+    .get_raster()
+    .boxed_context(error::ProcessingGraphMustBeOfTypeRaster)?;
 
     let execution_context = ctx.execution_context()?;
 

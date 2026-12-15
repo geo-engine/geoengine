@@ -4,7 +4,8 @@ use crate::config::{self, get_config_element};
 use crate::contexts::SessionContext;
 use crate::error::Result;
 use crate::processing_graphs::{
-    processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry,
+    bind::{Bindings, ResolveFor, resolve},
+    processing_graph::ProcessingGraphId,
 };
 use crate::quota::ComputationId;
 use geoengine_datatypes::{
@@ -36,7 +37,10 @@ use tracing::{Instrument, debug, debug_span};
 
 /// A raster processing graph, projected and resampled onto the requested grid
 pub struct RasterGridQuery {
+    /// the stored graph, under which the query is reported
     pub processing_graph: ProcessingGraphId,
+    /// the values for the parameters of the graph
+    pub bindings: Bindings,
     pub crs: SpatialReference,
     pub bounds: SpatialPartition2D,
     /// `None` keeps the processing graph's resolution
@@ -150,13 +154,17 @@ async fn load_on_grid<C: SessionContext>(
     encoding: impl FnOnce(&RasterResultDescriptor) -> RasterEncoding,
     execution_context: &C::ExecutionContext,
 ) -> Result<(AdaptToGrid, RasterEncoding)> {
-    let operator = ctx
-        .db()
-        .load_processing_graph(&query.processing_graph)
-        .instrument(debug_span!("load_processing_graph"))
-        .await?
-        .operator
-        .get_raster()?;
+    let operator = resolve(
+        &ctx.db(),
+        &query.processing_graph,
+        &query.bindings,
+        ResolveFor::Query,
+    )
+    .instrument(debug_span!("load_processing_graph"))
+    .await?
+    .graph
+    .operator
+    .get_raster()?;
 
     async move {
         let initialized = operator

@@ -22,6 +22,7 @@ use crate::{
     error::Result,
     layers::storage::LayerProviderDb,
     processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
         handle_websocket_message,
         processing_graph::{
             ProcessingGraph as ServicesProcessingGraph,
@@ -36,6 +37,7 @@ use crate::{
         stream::{raster_stream, vector_stream},
     },
     util::{
+        extractors::QueryBindings,
         parsing::{parse_band_selection, parse_spatial_partition},
         processing_graphs::validate_processing_graph,
         server::connection_closed,
@@ -202,6 +204,10 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
 }
 
 /// Retrieves an existing processing graph.
+///
+/// Without bindings, it returns the stored graph with its parameter declarations.
+/// With bindings, it returns the fully bound graph: the values are written into the graph and
+/// it has no declarations, so a client can embed it into another graph.
 #[utoipa::path(
     tag = "Processing Graphs",
     get,
@@ -212,7 +218,8 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
         )
     ),
     params(
-        ("id" = ProcessingGraphId, description = "Processing graph id")
+        ("id" = ProcessingGraphId, description = "Processing graph id"),
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -220,14 +227,17 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
 )]
 async fn load_processing_graph_handler<C: ApplicationContext>(
     id: web::Path<ProcessingGraphId>,
+    bindings: QueryBindings,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
-    let wf = app_ctx
-        .session_context(session)
-        .db()
-        .load_processing_graph(&id.into_inner().into())
-        .await?;
+    let db = app_ctx.session_context(session).db();
+    let id = id.into_inner().into();
+    let wf = if bindings.is_empty() {
+        db.load_processing_graph(&id).await?
+    } else {
+        resolve(&db, &id, &bindings, ResolveFor::Query).await?.graph
+    };
     let processing_graph = ProcessingGraph::try_from(&wf).context(crate::error::Api)?;
     Ok(web::Json(processing_graph))
 }
@@ -243,7 +253,8 @@ async fn load_processing_graph_handler<C: ApplicationContext>(
         )
     ),
     params(
-        ("id" = ProcessingGraphId, description = "Processing graph id")
+        ("id" = ProcessingGraphId, description = "Processing graph id"),
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -251,15 +262,21 @@ async fn load_processing_graph_handler<C: ApplicationContext>(
 )]
 async fn get_processing_graph_metadata_handler<C: ApplicationContext>(
     id: web::Path<ProcessingGraphId>,
+    bindings: QueryBindings,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph = ctx
-        .db()
-        .load_processing_graph(&id.into_inner().into())
-        .await?;
+    // the result descriptor belongs to the bound graph
+    let processing_graph = resolve(
+        &ctx.db(),
+        &id.into_inner().into(),
+        &bindings,
+        ResolveFor::Metadata,
+    )
+    .await?
+    .graph;
 
     let execution_context = ctx.execution_context()?;
 
@@ -302,7 +319,8 @@ pub(crate) async fn processing_graph_metadata<C: SessionContext>(
         )
     ),
     params(
-        ("id" = ProcessingGraphId, description = "Processing graph id")
+        ("id" = ProcessingGraphId, description = "Processing graph id"),
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -310,15 +328,21 @@ pub(crate) async fn processing_graph_metadata<C: SessionContext>(
 )]
 async fn get_processing_graph_provenance_handler<C: ApplicationContext>(
     id: web::Path<ProcessingGraphId>,
+    bindings: QueryBindings,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph: ServicesProcessingGraph = ctx
-        .db()
-        .load_processing_graph(&id.into_inner().into())
-        .await?;
+    // a binding can select other data
+    let processing_graph: ServicesProcessingGraph = resolve(
+        &ctx.db(),
+        &id.into_inner().into(),
+        &bindings,
+        ResolveFor::Metadata,
+    )
+    .await?
+    .graph;
 
     let provenance = processing_graph_provenance(&processing_graph, &ctx).await?;
 
@@ -388,6 +412,8 @@ pub(crate) async fn processing_graph_provenance<C: SessionContext>(
 }
 
 /// Gets a ZIP archive of the processing graph, its provenance and the output metadata.
+///
+/// With bindings, the archive holds the bound graph and its provenance and metadata.
 #[utoipa::path(
     tag = "Processing Graphs",
     get,
@@ -396,7 +422,8 @@ pub(crate) async fn processing_graph_provenance<C: SessionContext>(
         (status = 200, response = crate::api::model::responses::ZipResponse)
     ),
     params(
-        ("id" = ProcessingGraphId, description = "Processing graph id")
+        ("id" = ProcessingGraphId, description = "Processing graph id"),
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -404,6 +431,7 @@ pub(crate) async fn processing_graph_provenance<C: SessionContext>(
 )]
 async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
     id: web::Path<ProcessingGraphId>,
+    bindings: QueryBindings,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
@@ -411,7 +439,14 @@ async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
 
     let id = id.into_inner();
 
-    let processing_graph = ctx.db().load_processing_graph(&id.into()).await?;
+    let processing_graph = if bindings.is_empty() {
+        // the stored graph with its declarations, as before
+        ctx.db().load_processing_graph(&id.into()).await?
+    } else {
+        resolve(&ctx.db(), &id.into(), &bindings, ResolveFor::Metadata)
+            .await?
+            .graph
+    };
 
     let (metadata, provenance) = futures::try_join!(
         processing_graph_metadata::<C::SessionContext>(
@@ -503,6 +538,9 @@ async fn resolve_provenance<C: SessionContext>(
 
 /// Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.
 /// Returns the id of the created task
+///
+/// With `bindings`, the dataset is computed from the bound graph, which is registered,
+/// because the dataset refers to it permanently.
 #[utoipa::path(
     tag = "Processing Graphs",
     post,
@@ -529,17 +567,27 @@ async fn dataset_from_processing_graph_handler<C: ApplicationContext>(
     let ctx = Arc::new(app_ctx.session_context(session));
 
     let id = id.into_inner();
+    let mut info = info.into_inner();
+    let bindings: Bindings = std::mem::take(&mut info.bindings).into();
+
+    // the dataset refers to the graph permanently, so a bound graph is registered
+    let processing_graph_id: ServicesProcessingGraphId = if bindings.is_empty() {
+        id.into()
+    } else {
+        let db = ctx.db();
+        let resolved = resolve(&db, &id.into(), &bindings, ResolveFor::Query).await?;
+        db.register_processing_graph(resolved.graph).await?
+    };
 
     let compression_num_threads =
         get_config_element::<crate::config::Gdal>()?.compression_num_threads;
 
-    let info_inner = RasterDatasetFromProcessingGraphParams::from_request_and_result_descriptor(
-        info.into_inner().into(),
-    );
+    let info_inner =
+        RasterDatasetFromProcessingGraphParams::from_request_and_result_descriptor(info.into());
 
     let task_id = schedule_raster_dataset_from_processing_graph_task(
         format!("processing graph {id}"),
-        id.into(),
+        processing_graph_id,
         ctx,
         info_inner,
         compression_num_threads,
@@ -640,6 +688,7 @@ pub struct RasterFootprints {
     params(
         ("id" = ProcessingGraphId, description = "Processing graph id"),
         RasterFootprintsQuery,
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -650,6 +699,7 @@ async fn get_processing_graph_footprints_handler<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     query: web::Query<RasterFootprintsQuery>,
+    bindings: QueryBindings,
     request: HttpRequest,
 ) -> Result<impl Responder> {
     let ctx = app_ctx.session_context(session);
@@ -661,6 +711,7 @@ async fn get_processing_graph_footprints_handler<C: ApplicationContext>(
         raster_footprints(
             ctx.clone(),
             id.into_inner().into(),
+            bindings.into_inner(),
             query.spatial_bounds,
             query.time_interval.into(),
             query.attributes.try_into()?,
@@ -720,16 +771,18 @@ pub enum RasterStreamWebsocketResultType {
     params(
         ("id" = ProcessingGraphId, description = "Processing graph id"),
         RasterStreamWebsocketQuery,
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
     )
 )]
-async fn raster_stream_websocket<C: ApplicationContext>(
+pub(crate) async fn raster_stream_websocket<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     session: C::Session,
     id: web::Path<ProcessingGraphId>,
     query: web::Query<RasterStreamWebsocketQuery>,
+    bindings: QueryBindings,
     request: HttpRequest,
     stream: web::Payload,
 ) -> Result<HttpResponse> {
@@ -749,6 +802,7 @@ async fn raster_stream_websocket<C: ApplicationContext>(
         raster_stream(
             ctx.clone(),
             processing_graph_id,
+            bindings.into_inner(),
             query.spatial_bounds,
             query.time_interval.into(),
             query.attributes.try_into()?,
@@ -823,16 +877,18 @@ pub struct VectorStreamWebsocketQuery {
     params(
         ("id" = ProcessingGraphId, description = "Processing graph id"),
         VectorStreamWebsocketQuery,
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
     )
 )]
-async fn vector_stream_websocket<C: ApplicationContext>(
+pub(crate) async fn vector_stream_websocket<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     session: C::Session,
     id: web::Path<ProcessingGraphId>,
     query: web::Query<VectorStreamWebsocketQuery>,
+    bindings: QueryBindings,
     request: HttpRequest,
     stream: web::Payload,
 ) -> Result<HttpResponse> {
@@ -854,7 +910,12 @@ async fn vector_stream_websocket<C: ApplicationContext>(
     let mut stream_task = run_query(
         &ctx,
         connection_closed(&request, None),
-        vector_stream(ctx.clone(), processing_graph_id, query_rectangle),
+        vector_stream(
+            ctx.clone(),
+            processing_graph_id,
+            bindings.into_inner(),
+            query_rectangle,
+        ),
     )
     .await?;
 
@@ -2239,6 +2300,7 @@ mod tests {
                         attributes: geoengine_datatypes::primitives::BandSelection::first().into(),
                         result_type: RasterStreamWebsocketResultType::Arrow,
                     }),
+                    QueryBindings::from(Bindings::new()),
                     req,
                     payload,
                 )
@@ -2325,6 +2387,7 @@ mod tests {
                         .into(),
                         result_type: RasterStreamWebsocketResultType::Arrow,
                     }),
+                    QueryBindings::from(Bindings::new()),
                     req,
                     payload,
                 )

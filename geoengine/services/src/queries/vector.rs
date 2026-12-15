@@ -4,8 +4,8 @@ use crate::{
     contexts::SessionContext,
     error::{self, Result},
     processing_graphs::{
-        processing_graph::{ProcessingGraph, ProcessingGraphId},
-        registry::ProcessingGraphRegistry,
+        bind::{Bindings, ResolveFor, resolve},
+        processing_graph::ProcessingGraphId,
     },
     quota::ComputationId,
 };
@@ -31,7 +31,10 @@ use serde_json::json;
 
 /// A vector processing graph, reprojected to `crs` if needed
 pub struct VectorQuery {
+    /// the stored graph, under which the query is reported
     pub processing_graph: ProcessingGraphId,
+    /// the values for the parameters of the graph
+    pub bindings: Bindings,
     pub crs: SpatialReference,
     pub bounds: BoundingBox2D,
     pub time: TimeInterval,
@@ -44,13 +47,20 @@ pub async fn features_geojson<C: SessionContext>(
 ) -> Result<(serde_json::Value, CacheHint, ComputationId)> {
     let VectorQuery {
         processing_graph: processing_graph_id,
+        bindings,
         crs,
         bounds,
         time,
     } = query;
 
-    let processing_graph: ProcessingGraph =
-        ctx.db().load_processing_graph(&processing_graph_id).await?;
+    let processing_graph = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Query,
+    )
+    .await?
+    .graph;
 
     let operator = processing_graph.operator.get_vector()?;
 

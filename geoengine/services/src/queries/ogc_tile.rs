@@ -10,6 +10,7 @@ use crate::{
     },
     api::model::datatypes::{DataProviderId, LayerId},
     contexts::{ApplicationContext, SessionContext},
+    processing_graphs::bind::ResolveFor,
     processing_graphs::{
         bind::Bindings,
         processing_graph::{ProcessingGraph, ProcessingGraphId},
@@ -181,6 +182,7 @@ pub async fn load_tile_layer<C: ApplicationContext>(
         query.data_connector_id,
         query.layer_id.clone(),
         bindings,
+        ResolveFor::Query,
     )
     .instrument(debug_span!("load_processing_graph"))
     .await
