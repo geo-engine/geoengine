@@ -182,6 +182,7 @@ impl AssetProber {
         if tile_params.rasterband_channel != probe_params.rasterband_channel
             || tile_params.gdal_open_options != probe_params.gdal_open_options
             || tile_params.gdal_config_options != probe_params.gdal_config_options
+            || tile_params.s3_read_scope() != probe_params.s3_read_scope()
         {
             return;
         }
@@ -226,6 +227,7 @@ fn header_params(
         gdal_config_options,
         allow_alphaband_as_mask: false,
         retry: None,
+        s3_read_scope: Default::default(),
     }
 }
 

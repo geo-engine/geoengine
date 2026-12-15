@@ -763,6 +763,7 @@ impl EdrCollectionMetaData {
                 ]),
                 allow_alphaband_as_mask: false,
                 retry: None,
+                s3_read_scope: Default::default(),
             }),
             cache_ttl: provider.cache_ttl,
         })
@@ -1831,6 +1832,7 @@ mod tests {
                         ),]),
                         allow_alphaband_as_mask: false,
                         retry: None,
+                        s3_read_scope: Default::default(),
                     }),
                     cache_ttl: Default::default(),
                 },
@@ -1861,6 +1863,7 @@ mod tests {
                         ),]),
                         allow_alphaband_as_mask: false,
                         retry: None,
+                        s3_read_scope: Default::default(),
                     }),
                     cache_ttl: Default::default(),
                 }

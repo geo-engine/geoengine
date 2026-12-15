@@ -2321,7 +2321,7 @@ mod tests {
     // --- BrokerState dispatch tests ---
 
     use crate::source::gdal_worker_process::gdal_dataset_params::{
-        FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+        FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, S3ReadScope,
     };
     use crate::source::gdal_worker_process::process_common::{
         GdalDataGridByteVariant, GdalIpcBytePayload, GdalIpcRasterProperties, GdalReadAdvise,
@@ -2388,6 +2388,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
+            s3_read_scope: Default::default(),
         }
     }
 
@@ -4429,6 +4430,73 @@ mod tests {
         );
         assert_ne!(routing_hash(&account_a), routing_hash(&account_b));
         assert_ne!(tile_key(&account_a), tile_key(&account_b));
+    }
+
+    #[test]
+    fn it_ignores_an_s3_read_scope_in_deserialized_parameters() {
+        use crate::source::gdal_read::file_id;
+
+        let victim = scoped_s3_request("victim", 1);
+        let scope = uuid::Uuid::from_u128(1).to_string();
+        let deserialize = |forge: &dyn Fn(&mut serde_json::Value)| {
+            let mut request = scoped_s3_request("attacker", 1);
+            request.0.dataset_params.s3_read_scope = S3ReadScope::default();
+            let unscoped = request.clone();
+            let mut json = serde_json::to_value(&request.0.dataset_params).unwrap();
+            assert!(
+                json.get("s3ReadScope").is_none(),
+                "the scope is not serialized"
+            );
+            forge(&mut json);
+            request.0.dataset_params = serde_json::from_value(json).unwrap();
+            (unscoped, request)
+        };
+
+        // the scope as a field or under the key of the former config option marker
+        let field = |json: &mut serde_json::Value| {
+            for key in ["s3ReadScope", "shareS3Reads", "s3_read_scope"] {
+                json[key] = serde_json::json!(scope);
+            }
+        };
+        let marker = |json: &mut serde_json::Value| {
+            json["gdalConfigOptions"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!(["GEOENGINE_SHARE_S3_READS", scope]));
+        };
+
+        let (unscoped, forged) = deserialize(&field);
+        assert_eq!(forged.0.dataset_params.s3_read_scope(), None);
+        assert_eq!(forged.0.dataset_params, unscoped.0.dataset_params);
+        assert!(same_read(&forged, &unscoped));
+        assert_eq!(
+            file_id(&forged.0.dataset_params),
+            file_id(&unscoped.0.dataset_params)
+        );
+        assert_eq!(tile_key(&forged), tile_key(&unscoped));
+
+        for forge in [
+            &field as &dyn Fn(&mut serde_json::Value),
+            &marker,
+            &|json| {
+                field(json);
+                marker(json);
+            },
+        ] {
+            let (_, forged) = deserialize(forge);
+            let params = &forged.0.dataset_params;
+            assert_eq!(params.s3_read_scope(), None);
+            // identified by its own credentials, so it neither joins nor reads the cache of the scope
+            assert!(file_id(params).contains("attacker"));
+            assert!(!same_read(&forged, &victim));
+            assert_ne!(file_id(params), file_id(&victim.0.dataset_params));
+            assert_ne!(routing_hash(&forged), routing_hash(&victim));
+            assert_ne!(tile_key(&forged), tile_key(&victim));
+            assert_ne!(
+                params.rate_limit_domain(),
+                victim.0.dataset_params.rate_limit_domain()
+            );
+        }
     }
 
     #[tokio::test]

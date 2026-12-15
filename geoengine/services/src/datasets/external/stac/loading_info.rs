@@ -1619,6 +1619,7 @@ impl StacMultiBandMetaData {
                         gdal_config_options: gdal_config_options.clone(),
                         allow_alphaband_as_mask: false,
                         retry: Some(GdalRetryOptions { max_retries: 99 }), // TODO: make configurable?
+                        s3_read_scope: Default::default(),
                     },
                 },
             ));
@@ -2264,6 +2265,7 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: false,
                 retry: None,
+                s3_read_scope: Default::default(),
             },
         }
     }

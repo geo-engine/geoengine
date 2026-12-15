@@ -25,9 +25,6 @@ use rustc_hash::FxHasher;
 
 use super::process_common::GdalReadAdvise;
 
-// Read sharing scope set by services after validating the S3 destination, see `share_s3_reads`.
-const SHARE_S3_READS: &str = "GEOENGINE_SHARE_S3_READS";
-
 /// Parameters for loading data using Gdal
 #[derive(PartialEq, Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +48,17 @@ pub struct GdalDatasetParameters {
     #[serde(default)]
     pub allow_alphaband_as_mask: bool,
     pub retry: Option<GdalRetryOptions>,
+    /// The scope that the reads of an S3 object are shared in, see [`Self::share_s3_reads`].
+    /// It is never serialized or deserialized, so that no definition from the API, the database
+    /// or a file can choose one and join the reads of another account.
+    #[serde(skip)]
+    pub s3_read_scope: S3ReadScope,
 }
+
+/// The scope that the reads of an S3 object are shared in, see
+/// [`GdalDatasetParameters::share_s3_reads`], which alone sets one. The default is none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct S3ReadScope(Option<uuid::Uuid>);
 
 impl GdalDatasetParameters {
     pub fn dataset_bounds(&self) -> GridBoundingBox2D {
@@ -166,7 +173,6 @@ impl GdalDatasetParameters {
     /// [`cpl_debug_with_http_keys`].
     pub fn gdal_config_options_for_request(&self) -> Option<Vec<(String, String)>> {
         let mut options = self.gdal_config_options.clone()?;
-        options.retain(|(key, _)| key != SHARE_S3_READS);
         for (key, value) in &mut options {
             if key == "CPL_DEBUG" {
                 *value = cpl_debug_with_http_keys(Some(value));
@@ -185,21 +191,23 @@ impl GdalDatasetParameters {
     /// caller with other credentials reads once more with its own, still within the scope, so
     /// that a renewed grant resumes a read that failed under an expired one. `scope` is part of
     /// cache keys that may be logged, so it must not carry personal data or secrets.
+    ///
+    /// Only code sets the scope: it is not part of the serialized parameters, see
+    /// [`Self::s3_read_scope`].
     pub fn share_s3_reads(&mut self, scope: uuid::Uuid) {
-        let options = self.gdal_config_options.get_or_insert_with(Vec::new);
-        options.retain(|(key, _)| key != SHARE_S3_READS);
-        options.push((SHARE_S3_READS.to_owned(), scope.to_string()));
+        self.s3_read_scope = S3ReadScope(Some(scope));
     }
 
-    /// The parameters that identify a read: all of them, except the AWS credentials of an S3
-    /// object whose reads are shared within a scope, see [`Self::share_s3_reads`].
+    /// The scope set by [`Self::share_s3_reads`], if any.
+    pub fn s3_read_scope(&self) -> Option<uuid::Uuid> {
+        self.s3_read_scope.0
+    }
+
+    /// The parameters that identify a read: all of them, including the scope, except the AWS
+    /// credentials of an S3 object whose reads are shared within a scope, see
+    /// [`Self::share_s3_reads`].
     pub(crate) fn read_identity(&self) -> Cow<'_, Self> {
-        if self.file_path.to_string_lossy().starts_with("s3://")
-            && self
-                .gdal_config_options
-                .as_ref()
-                .is_some_and(|options| options.iter().any(|(key, _)| key == SHARE_S3_READS))
-        {
+        if self.file_path.to_string_lossy().starts_with("s3://") && self.s3_read_scope.0.is_some() {
             let mut identity = self.clone();
             if let Some(options) = &mut identity.gdal_config_options {
                 options.retain(|(key, _)| {
@@ -228,6 +236,11 @@ impl GdalDatasetParameters {
 
         // 3. Hash gdal_config_options
         self.read_identity().gdal_config_options.hash(state);
+
+        // 4. Hash the scope of shared S3 reads, which stands in for the credentials
+        if let Some(scope) = self.s3_read_scope() {
+            scope.hash(state);
+        }
     }
 
     pub fn full_hash<H: Hasher>(&self, state: &mut H) {
@@ -491,6 +504,7 @@ mod rate_limit_domain_tests {
             }),
             allow_alphaband_as_mask: false,
             retry: None,
+            s3_read_scope: Default::default(),
         }
     }
 

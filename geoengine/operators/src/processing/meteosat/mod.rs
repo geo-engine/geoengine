@@ -273,6 +273,7 @@ mod test_util {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
+                s3_read_scope: Default::default(),
             },
             result_descriptor: RasterResultDescriptor {
                 data_type: RasterDataType::I16,

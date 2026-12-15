@@ -630,6 +630,7 @@ mod tests {
                     ),
                     allow_alphaband_as_mask: true,
                     retry: None,
+                    s3_read_scope: Default::default(),
                 },
             ),
             cache_ttl: Some(CacheTtlSeconds::new(

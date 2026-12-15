@@ -742,6 +742,7 @@ mod tests {
             )]),
             allow_alphaband_as_mask: false,
             retry: None,
+            s3_read_scope: Default::default(),
         };
         access
             .prepare_reads(std::iter::once(&mut params))

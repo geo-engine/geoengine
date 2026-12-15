@@ -911,6 +911,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let dataset_parameters_json = serde_json::to_value(&dataset_parameters).unwrap();
@@ -2513,6 +2514,7 @@ mod tests {
                             gdal_config_options: None,
                             allow_alphaband_as_mask: true,
                             retry: None,
+                            s3_read_scope: Default::default(),
                         },
                     });
                 }
@@ -2732,6 +2734,7 @@ mod tests {
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
                     retry: None,
+                    s3_read_scope: Default::default(),
                 },
             };
 
@@ -2833,6 +2836,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let mut params_b = dataset_params.clone();

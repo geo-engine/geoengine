@@ -383,6 +383,7 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: false,
                 retry: None,
+                s3_read_scope: Default::default(),
             },
             result_descriptor: RasterResultDescriptor {
                 data_type: RasterDataType::U8,

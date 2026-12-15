@@ -93,6 +93,7 @@ pub fn create_ndvi_meta_data_with_cache_ttl(cache_ttl: CacheTtlSeconds) -> GdalM
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         },
         result_descriptor: create_ndvi_result_descriptor(true),
         cache_ttl: Some(cache_ttl),
@@ -174,6 +175,7 @@ pub fn create_ndvi_meta_data_cropped_to_valid_webmercator_bounds_with_cache_ttl(
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         },
         result_descriptor: RasterResultDescriptor {
             data_type: RasterDataType::U8,
@@ -265,6 +267,7 @@ pub fn create_ndvi_downscaled_3x_meta_data_with_cache_ttl(
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         },
         result_descriptor: RasterResultDescriptor {
             data_type: RasterDataType::U8,
@@ -597,6 +600,7 @@ pub fn gdal_parameters_from_dataset(
         gdal_config_options: None,
         allow_alphaband_as_mask: true,
         retry: None,
+        s3_read_scope: Default::default(),
     })
 }
 

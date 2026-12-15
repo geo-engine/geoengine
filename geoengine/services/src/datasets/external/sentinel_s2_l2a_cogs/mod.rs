@@ -642,6 +642,7 @@ impl SentinelS2L2aCogsMetaData {
                 retry: Some(GdalRetryOptions {
                     max_retries: self.gdal_retries.number_of_retries,
                 }),
+                s3_read_scope: Default::default(),
             }),
             cache_ttl,
         })
@@ -995,6 +996,7 @@ mod tests {
                     ]),
                 allow_alphaband_as_mask: true,
                 retry: Some(GdalRetryOptions { max_retries: 10 }),
+                s3_read_scope: Default::default(),
             }),
             cache_ttl: Some(CacheTtlSeconds::new(86_400)),
         }];
@@ -1395,6 +1397,7 @@ mod tests {
                         ]),
                     allow_alphaband_as_mask: true,
                     retry: Some(GdalRetryOptions { max_retries: 999 }),
+                    s3_read_scope: Default::default(),
                 }),
                 cache_ttl: None,
             }]
