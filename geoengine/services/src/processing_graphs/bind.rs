@@ -396,9 +396,9 @@ pub fn resolve_graph(
 /// [`ResolveFor::Query`].
 ///
 /// - [`ResolveFor::Metadata`]: the result descriptor (`/processingGraphs/{id}/metadata`),
-///   provenance, WMS/WFS/WCS GetCapabilities, WCS DescribeCoverage, and the OGC API landing page,
-///   conformance, collections, tilesets and tile matrix sets. The OGC API collection may still
-///   run a query of the time steps of the graph, with the defaults of unbound parameters.
+///   provenance, WMS/WFS/WCS `GetCapabilities`, WCS `DescribeCoverage`, and the OGC API landing
+///   page, conformance, collections, tilesets and tile matrix sets. The OGC API collection may
+///   still run a query of the time steps of the graph, with the defaults of unbound parameters.
 /// - [`ResolveFor::Query`]: tiles, maps, features, coverages, plots, streams, footprints,
 ///   datasets from a graph or a layer, `GET /processingGraphs/{id}` with bindings (it returns the
 ///   bound graph) and `/processingGraphs/{id}/allMetadata/zip` with bindings (it holds the bound

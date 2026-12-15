@@ -763,6 +763,7 @@ async fn it_binds_streams(app_ctx: PostgresContext<NoTls>) {
 }
 
 #[ge_context::test]
+#[allow(clippy::too_many_lines)]
 async fn it_creates_datasets_from_bound_graphs(app_ctx: PostgresContext<NoTls>) {
     let graphs = register_test_graphs(&app_ctx).await;
     let session = app_ctx.session_by_id(graphs.session_id).await.unwrap();
