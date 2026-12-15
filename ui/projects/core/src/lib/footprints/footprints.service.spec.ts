@@ -18,12 +18,12 @@ describe('FootprintsService overlay', () => {
         vi.fn<
             (
                 id: string,
-                query: {includeAreas?: boolean; limit?: number; spatialBounds?: string; timeInterval?: string},
+                query: {includeAreas?: boolean; limit?: number; spatialBounds?: string; timeInterval?: string; bindings?: unknown},
                 signal?: AbortSignal,
             ) => Promise<RasterFootprints>
         >();
 
-    const getMetadata = vi.fn<(id: string) => Promise<unknown>>();
+    const getMetadata = vi.fn<(id: string, bindings?: unknown) => Promise<unknown>>();
     let viewport: WritableSignal<unknown>;
     /** The selected time of the project. */
     let projectTime: WritableSignal<Time>;
@@ -338,6 +338,37 @@ describe('FootprintsService overlay', () => {
         await settle();
         expect(boxesRequests()).toBe(1);
         expect(getFootprints).toHaveBeenCalledWith('graph', expect.objectContaining({limit: 1}), expect.anything());
+    });
+
+    it('asks for the metadata, dates and boxes with the bindings of the layer, and again for other values', async () => {
+        const service = createService();
+        service.layer.set({key: 'provider/layer', processingGraphId: () => registerLayer('provider', 'layer'), bindings: {shift: 1}});
+        service.datesNeeded.set(true);
+        openCalendar(service);
+        service.overlayVisible.set(true);
+        await settle();
+        expect(getMetadata).toHaveBeenLastCalledWith('graph', {shift: 1});
+        expect(getFootprints).toHaveBeenCalledWith(
+            'graph',
+            expect.objectContaining({includeAreas: false, bindings: {shift: 1}}),
+            expect.anything(),
+        );
+        expect(getFootprints).toHaveBeenCalledWith(
+            'graph',
+            expect.objectContaining({includeAreas: true, bindings: {shift: 1}}),
+            expect.anything(),
+        );
+
+        // the same values in a new object ask for nothing again
+        const requests = getFootprints.mock.calls.length;
+        service.layer.set({key: 'provider/layer', processingGraphId: () => registerLayer('provider', 'layer'), bindings: {shift: 1}});
+        await settle();
+        expect(getFootprints.mock.calls.length).toBe(requests);
+
+        service.layer.set({key: 'provider/layer', processingGraphId: () => registerLayer('provider', 'layer'), bindings: {shift: 2}});
+        await settle();
+        expect(getMetadata).toHaveBeenLastCalledWith('graph', {shift: 2});
+        expect(getFootprints).toHaveBeenLastCalledWith('graph', expect.objectContaining({bindings: {shift: 2}}), expect.anything());
     });
 
     it('asks for no boxes where the map does not load the tiles of the layer', async () => {

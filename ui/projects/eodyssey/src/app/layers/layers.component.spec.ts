@@ -1387,6 +1387,75 @@ describe('LayersComponent', () => {
         expect(getLayer).toHaveBeenLastCalledWith('provider', 'alternate');
     });
 
+    describe('parameters of the layer', () => {
+        const parameter = {name: 'threshold', type: 'integer', targets: ['/operator/params/value'], minimum: 0, maximum: 100};
+        const graphWith = (parameters: unknown[]): unknown => ({
+            type: 'Raster',
+            operator: {type: 'Constant', params: {value: 50}},
+            parameters,
+        });
+
+        async function settle(): Promise<void> {
+            for (let i = 0; i < 3; i++) {
+                fixture.detectChanges();
+                await fixture.whenStable();
+            }
+            fixture.detectChanges();
+        }
+
+        it('shows the controls of the selected layer and passes its bindings with the layer', async () => {
+            getLayer.mockImplementation((_provider: string, layerId: string) =>
+                Promise.resolve({name: layerId, symbology: undefined, processingGraph: graphWith(layerId === 'vv' ? [parameter] : [])}),
+            );
+            await settle();
+            const element = fixture.nativeElement as HTMLElement;
+
+            expect(eodysseyLayerService.selectedParameters()?.defaults).toEqual({threshold: 50});
+            expect(element.querySelector('geoengine-processing-graph-parameters [data-parameter="threshold"]')).not.toBeNull();
+            // the defaults are bound by binding nothing
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+
+            eodysseyLayerService.setSelectedBindings({threshold: 20});
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', bindings: {threshold: 20}});
+
+            // a layer without the parameter binds nothing and shows no controls, but the value stays for the layer before
+            eodysseyLayerService.setSelectedPreset(eodysseyLayerService.currentPresets()[1].key);
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'alternate'});
+            expect(element.querySelector('geoengine-processing-graph-parameters')).toBeNull();
+
+            eodysseyLayerService.setSelectedPreset(eodysseyLayerService.currentPresets()[0].key);
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()?.bindings).toEqual({threshold: 20});
+        });
+
+        it('applies values of the start only to layers that declare them, as valid values of their type', async () => {
+            getLayer.mockResolvedValue({name: 'Layer', symbology: undefined, processingGraph: graphWith([parameter])});
+            eodysseyLayerService.requestStartBindings({threshold: '30', other: '1'});
+            await settle();
+            expect(eodysseyLayerService.selectedBindings()).toEqual({threshold: 30});
+
+            eodysseyLayerService.requestStartBindings({threshold: '300'});
+            await settle();
+            expect(eodysseyLayerService.selectedBindings()).toEqual({});
+        });
+
+        it('loads the legend with the bindings of the layer', async () => {
+            getLayer.mockResolvedValue({
+                name: 'Layer',
+                symbology: {type: 'raster', opacity: 1, rasterColorizer: {type: 'singleBand', band: 0, bandColorizer: {}}},
+                processingGraph: graphWith([parameter]),
+            });
+            getProcessingGraphIdMetadata.mockRejectedValue(new Error('no metadata'));
+            await settle();
+
+            eodysseyLayerService.setSelectedBindings({threshold: 70});
+            await settle();
+            expect(getProcessingGraphIdMetadata).toHaveBeenLastCalledWith('workflow-id', {threshold: 70});
+        });
+    });
+
     it('loads source and region collections and fetches presets from the single selected region', async () => {
         fixture.detectChanges();
         await fixture.whenStable();

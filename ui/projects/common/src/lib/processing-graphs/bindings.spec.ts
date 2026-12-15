@@ -1,8 +1,13 @@
+// query parameters and JSON Pointers have names that are no identifiers
+/* eslint-disable @typescript-eslint/naming-convention */
 import {describe, expect, it} from 'vitest';
 import {ProcessingGraph, ProcessingGraphParameter} from '@geoengine/api-client';
 import {
     NO_BINDINGS,
     bindingError,
+    bindingsFromQueryParameters,
+    coerceBinding,
+    coerceBindings,
     bindingsEqual,
     bindingsKey,
     bindingsOfParameters,
@@ -89,7 +94,12 @@ describe('bindings', () => {
             type: 'Raster',
             operator: {
                 type: 'Expression',
-                params: {expression: 'A + 1', outputType: 'F32', mapNoData: false, outputBand: {name: 'b', measurement: {type: 'unitless'}}},
+                params: {
+                    expression: 'A + 1',
+                    outputType: 'F32',
+                    mapNoData: false,
+                    outputBand: {name: 'b', measurement: {type: 'unitless'}},
+                },
                 sources: {raster: {type: 'GdalSource', params: {data: 'ndvi'}}},
             },
             parameters: [
@@ -119,5 +129,28 @@ describe('required parameters', () => {
         expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0})).toEqual({r: 3});
         expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0}, {r: 4, shift: 2, other: 1})).toEqual({r: 4, shift: 2});
         expect(initialBindings([SHIFT], {shift: 0})).toBe(NO_BINDINGS);
+    });
+});
+
+describe('bindings from texts', () => {
+    it('parses a text by the type of the parameter', () => {
+        expect(coerceBinding(SHIFT, '2.5')).toBe(2.5);
+        expect(coerceBinding(SHIFT, '11')).toBeUndefined();
+        expect(coerceBinding(SHIFT, '')).toBeUndefined();
+        expect(coerceBinding(SHIFT, 'x')).toBeUndefined();
+        expect(coerceBinding(SHIFT, 3)).toBe(3);
+        expect(coerceBinding({name: 'b', type: 'boolean', targets: []}, 'true')).toBe(true);
+        expect(coerceBinding({name: 'b', type: 'boolean', targets: []}, 'yes')).toBeUndefined();
+        expect(coerceBinding({name: 's', type: 'string', targets: []}, '7')).toBe('7');
+    });
+
+    it('keeps the valid values of declared parameters', () => {
+        expect(coerceBindings({shift: '4', other: '1'}, [SHIFT])).toEqual({shift: 4});
+        expect(coerceBindings({shift: '40'}, [SHIFT])).toBe(NO_BINDINGS);
+    });
+
+    it('reads the bindings from the query parameters of a URL', () => {
+        expect(bindingsFromQueryParameters({'param.shift': '2', date: '2024-01-01', 'param.': 'x', param: 'y'})).toEqual({shift: '2'});
+        expect(bindingsFromQueryParameters({date: '2024-01-01'})).toBe(NO_BINDINGS);
     });
 });
