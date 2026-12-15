@@ -1,0 +1,767 @@
+//! Tests of `param.*` bindings on every endpoint that takes a processing graph id, and a contract
+//! test that every such endpoint declares them.
+
+use crate::{
+    api::handlers::tasks::TaskResponse,
+    api::{
+        apidoc::ApiDoc,
+        handlers::processing_graphs::{
+            RasterStreamWebsocketQuery, RasterStreamWebsocketResultType,
+            VectorStreamWebsocketQuery, raster_stream_websocket, vector_stream_websocket,
+        },
+        model::{processing_graphs::ProcessingGraphId, responses::IdResponse},
+    },
+    contexts::{ApplicationContext, PostgresContext, SessionContext, SessionId},
+    datasets::RasterDatasetFromProcessingGraphResult,
+    ge_context,
+    processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
+        processing_graph::ProcessingGraphId as ServicesProcessingGraphId,
+        registry::ProcessingGraphRegistry,
+    },
+    tasks::{TaskManager, TaskStatus, util::test::wait_for_task_to_finish},
+    util::{
+        extractors::QueryBindings,
+        tests::{
+            TestDataUploads, add_land_cover_to_datasets, add_ndvi_to_datasets2, admin_login,
+            read_body_string, send_test_request,
+        },
+        websocket_tests,
+    },
+};
+use actix_web::{
+    ResponseError,
+    http::{StatusCode, header},
+    test, web,
+};
+use actix_web_httpauth::headers::authorization::Bearer;
+use futures::StreamExt;
+use geoengine_datatypes::primitives::{
+    BandSelection, BoundingBox2D, DateTime, SpatialPartition2D, TimeInterval,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio_postgres::NoTls;
+use utoipa::OpenApi;
+
+/// The NDVI test dataset, shifted in time by `shift` months. The parameter `data` selects the
+/// NDVI or the land cover dataset.
+fn shifted_raster(data: &str) -> Value {
+    json!({
+        "type": "TimeShift",
+        "params": { "type": "relative", "granularity": "months", "value": 0 },
+        "sources": {
+            "source": { "type": "GdalSource", "params": { "data": data } }
+        }
+    })
+}
+
+fn raster_parameters(shift_target: &str, data_target: &str, land_cover: &str) -> Value {
+    json!([{
+        "name": "shift",
+        "type": "integer",
+        "title": "Shift",
+        "description": "Months to shift the data in time",
+        "targets": [shift_target],
+        "minimum": -2,
+        "maximum": 2
+    }, {
+        "name": "data",
+        "type": "string",
+        "title": "Data",
+        "description": "The dataset",
+        "targets": [data_target],
+        "enum": ["NDVI", land_cover]
+    }])
+}
+
+struct TestGraphs {
+    session_id: SessionId,
+    /// The name of the land cover dataset, a value of the parameter `data`
+    land_cover: String,
+    /// The shifted NDVI with the parameters `shift` and `data`
+    raster: ServicesProcessingGraphId,
+    /// The NDVI without parameters
+    plain_raster: ServicesProcessingGraphId,
+    /// Two points, the first one at `x`
+    points: ServicesProcessingGraphId,
+    /// Statistics of the shifted NDVI with the parameter `shift`
+    plot: ServicesProcessingGraphId,
+}
+
+async fn register(app_ctx: &PostgresContext<NoTls>, session_id: SessionId, graph: Value) -> Value {
+    let req = test::TestRequest::post()
+        .uri("/processingGraphs")
+        .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+        .set_json(&graph);
+    let res = send_test_request(req, app_ctx.clone()).await;
+    let status = res.status();
+    let body = read_body_string(res).await;
+    assert_eq!(status, 200, "{body}");
+    let IdResponse { id } = serde_json::from_str::<IdResponse<ProcessingGraphId>>(&body).unwrap();
+    json!(id)
+}
+
+async fn register_test_graphs(app_ctx: &PostgresContext<NoTls>) -> TestGraphs {
+    let session = admin_login(app_ctx).await;
+    let session_id = session.id;
+    add_ndvi_to_datasets2(app_ctx, true, true).await;
+    let land_cover = add_land_cover_to_datasets(&app_ctx.session_context(session).db())
+        .await
+        .to_string();
+
+    let raster = register(
+        app_ctx,
+        session_id,
+        json!({
+            "type": "Raster",
+            "operator": shifted_raster("NDVI"),
+            "parameters": raster_parameters(
+                "/operator/params/value",
+                "/operator/sources/source/params/data",
+                &land_cover,
+            ),
+        }),
+    )
+    .await;
+    let plain_raster = register(
+        app_ctx,
+        session_id,
+        json!({ "type": "Raster", "operator": shifted_raster("NDVI") }),
+    )
+    .await;
+    let points = register(
+        app_ctx,
+        session_id,
+        json!({
+            "type": "Vector",
+            "operator": {
+                "type": "MockPointSource",
+                "params": { "points": [{ "x": 0.0, "y": 0.1 }, { "x": 1.0, "y": 1.1 }] }
+            },
+            "parameters": [{
+                "name": "x",
+                "type": "number",
+                "title": "First x",
+                "description": "The x coordinate of the first point",
+                "targets": ["/operator/params/points/0/x"],
+                "minimum": -10.0,
+                "maximum": 10.0
+            }]
+        }),
+    )
+    .await;
+    let plot = register(
+        app_ctx,
+        session_id,
+        json!({
+            "type": "Plot",
+            "operator": {
+                "type": "Statistics",
+                "params": {},
+                "sources": { "source": shifted_raster("NDVI") }
+            },
+            "parameters": [raster_parameters(
+                "/operator/sources/source/params/value",
+                "/operator/sources/source/sources/source/params/data",
+                &land_cover,
+            )[0]]
+        }),
+    )
+    .await;
+
+    let id = |v: Value| {
+        serde_json::from_value::<ProcessingGraphId>(v)
+            .unwrap()
+            .into()
+    };
+    TestGraphs {
+        session_id,
+        land_cover,
+        raster: id(raster),
+        plain_raster: id(plain_raster),
+        points: id(points),
+        plot: id(plot),
+    }
+}
+
+/// Sends a GET request and returns its status, content type and body.
+async fn get(
+    app_ctx: &PostgresContext<NoTls>,
+    session_id: SessionId,
+    uri: &str,
+) -> (StatusCode, String, Vec<u8>) {
+    let req = test::TestRequest::get()
+        .uri(uri)
+        .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+    let res = send_test_request(req, app_ctx.clone()).await;
+    let status = res.status();
+    let content_type = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .map_or_else(String::new, |v| v.to_str().unwrap().to_string());
+    let body = test::read_body(res).await.to_vec();
+    (status, content_type, body)
+}
+
+fn json_body(body: &[u8]) -> Value {
+    serde_json::from_slice(body).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(body)))
+}
+
+/// Asserts that `uri` (with `?` or `&` at its end) answers 200 without bindings and with
+/// `bound`, that the binding changes the body, and that an undeclared name is a 400.
+/// Returns the bodies without and with the binding.
+async fn assert_binding_changes_result(
+    app_ctx: &PostgresContext<NoTls>,
+    session_id: SessionId,
+    uri: &str,
+    bound: &str,
+) -> (Vec<u8>, Vec<u8>) {
+    let (status, _, unbound_body) = get(app_ctx, session_id, uri).await;
+    assert_eq!(
+        status,
+        200,
+        "{uri}: {}",
+        String::from_utf8_lossy(&unbound_body)
+    );
+    let (status, _, bound_body) = get(app_ctx, session_id, &format!("{uri}{bound}")).await;
+    assert_eq!(
+        status,
+        200,
+        "{uri}{bound}: {}",
+        String::from_utf8_lossy(&bound_body)
+    );
+    assert!(
+        unbound_body != bound_body,
+        "{uri}{bound} should change the result: {}",
+        String::from_utf8_lossy(&bound_body)
+    );
+
+    assert_undeclared_is_rejected(app_ctx, session_id, uri).await;
+
+    (unbound_body, bound_body)
+}
+
+async fn assert_undeclared_is_rejected(
+    app_ctx: &PostgresContext<NoTls>,
+    session_id: SessionId,
+    uri: &str,
+) {
+    let (status, _, body) = get(app_ctx, session_id, &format!("{uri}param.nope=1")).await;
+    assert_eq!(
+        status,
+        400,
+        "{uri}param.nope=1: {}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(
+        String::from_utf8_lossy(&body).contains("nope"),
+        "{uri}param.nope=1 should name the parameter: {}",
+        String::from_utf8_lossy(&body)
+    );
+}
+
+#[ge_context::test]
+async fn it_loads_the_bound_graph(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let uri = format!("/processingGraphs/{}?", graphs.raster);
+
+    let (unbound, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &uri, "param.shift=1").await;
+
+    // without bindings, the stored graph with its declarations
+    let unbound = json_body(&unbound);
+    assert_eq!(unbound["parameters"].as_array().unwrap().len(), 2);
+    assert_eq!(unbound["operator"]["params"]["value"], 0);
+
+    // with bindings, the bound graph without declarations, ready to be embedded
+    let bound = json_body(&bound);
+    assert!(bound.get("parameters").is_none(), "{bound}");
+    assert_eq!(bound["operator"]["params"]["value"], 1);
+
+    // a graph without parameters rejects any binding
+    assert_undeclared_is_rejected(
+        &app_ctx,
+        graphs.session_id,
+        &format!("/processingGraphs/{}?", graphs.plain_raster),
+    )
+    .await;
+}
+
+#[ge_context::test]
+async fn it_binds_the_metadata(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let uri = format!("/processingGraphs/{}/metadata?", graphs.raster);
+
+    let (unbound, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &uri, "param.shift=1").await;
+
+    let (unbound, bound) = (json_body(&unbound), json_body(&bound));
+    assert_ne!(unbound["time"], bound["time"]);
+    assert_eq!(unbound["bands"], bound["bands"]);
+
+    assert_undeclared_is_rejected(
+        &app_ctx,
+        graphs.session_id,
+        &format!("/processingGraphs/{}/metadata?", graphs.plain_raster),
+    )
+    .await;
+}
+
+#[ge_context::test]
+async fn it_binds_the_provenance(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let land_cover = &graphs.land_cover;
+    let uri = format!("/processingGraphs/{}/provenance?", graphs.raster);
+
+    let (unbound, bound) = assert_binding_changes_result(
+        &app_ctx,
+        graphs.session_id,
+        &uri,
+        &format!("param.data={land_cover}"),
+    )
+    .await;
+
+    // the provenance is the one of the bound dataset
+    assert_ne!(json_body(&unbound), json_body(&bound));
+}
+
+#[ge_context::test]
+async fn it_binds_the_metadata_zip(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let uri = format!("/processingGraphs/{}/allMetadata/zip?", graphs.raster);
+
+    let (unbound, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &uri, "param.shift=1").await;
+
+    let graph_in_zip = |bytes: Vec<u8>| {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let file = zip.by_name("processing_graph.json").unwrap();
+        serde_json::from_reader::<_, Value>(file).unwrap()
+    };
+    let (unbound, bound) = (graph_in_zip(unbound), graph_in_zip(bound));
+    assert_eq!(unbound["parameters"].as_array().unwrap().len(), 2);
+    assert!(bound.get("parameters").is_none(), "{bound}");
+    assert_eq!(bound["operator"]["params"]["value"], 1);
+}
+
+#[ge_context::test]
+async fn it_binds_the_footprints(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let uri = format!(
+        "/processingGraphs/{}/footprints?spatialBounds=-180,-90,180,90&timeInterval=2014-04-01T00:00:00.000Z/2014-05-01T00:00:00.000Z&attributes=0&",
+        graphs.raster
+    );
+
+    let (unbound, bound) = assert_binding_changes_result(
+        &app_ctx,
+        graphs.session_id,
+        &uri,
+        &format!("param.data={}", graphs.land_cover),
+    )
+    .await;
+
+    let steps = |body: &[u8]| json_body(body)["steps"].clone();
+    assert_ne!(steps(&unbound), steps(&bound));
+}
+
+#[ge_context::test]
+async fn it_binds_plots(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let uri = format!(
+        "/plot/{}?bbox=-180,-90,180,90&crs=EPSG:4326&time=2014-04-01T00:00:00.000Z&spatialResolution=0.1,0.1&",
+        graphs.plot
+    );
+
+    let (unbound, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &uri, "param.shift=1").await;
+    assert_ne!(json_body(&unbound)["data"], json_body(&bound)["data"]);
+}
+
+#[ge_context::test]
+async fn it_binds_wms(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let id = graphs.raster;
+    let get_map = format!(
+        "/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=100&height=100&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&time=2014-04-01T12%3A00%3A00.000%2B00%3A00&"
+    );
+    assert_binding_changes_result(&app_ctx, graphs.session_id, &get_map, "param.shift=1").await;
+
+    // bindings that do not fit are reported with their status, not as a 200 exception
+    assert_undeclared_is_rejected(
+        &app_ctx,
+        graphs.session_id,
+        &format!("{get_map}exceptions=application/json&"),
+    )
+    .await;
+    let (status, content_type, _) = get(
+        &app_ctx,
+        graphs.session_id,
+        &format!("{get_map}param.shift=9"),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert!(content_type.contains("xml"), "{content_type}");
+
+    // the capabilities keep the bindings in their links
+    let capabilities = format!("/wms/{id}?service=WMS&version=1.3.0&request=GetCapabilities&");
+    let (unbound, bound) = assert_binding_changes_result(
+        &app_ctx,
+        graphs.session_id,
+        &capabilities,
+        "param.shift=1&param.data=NDVI",
+    )
+    .await;
+    let (unbound, bound) = (
+        String::from_utf8(unbound).unwrap(),
+        String::from_utf8(bound).unwrap(),
+    );
+    assert!(unbound.contains(&format!("/wms/{id}\"")), "{unbound}");
+    assert!(
+        bound.contains(&format!("/wms/{id}?param.data=NDVI&amp;param.shift=1\"")),
+        "{bound}"
+    );
+}
+
+#[ge_context::test]
+async fn it_binds_wfs(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let id = graphs.points;
+    let get_feature = format!(
+        "/wfs/{id}?request=GetFeature&service=WFS&version=2.0.0&typeNames={id}&bbox=-90,-180,90,180&srsName=EPSG:4326&"
+    );
+    let (unbound, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &get_feature, "param.x=5").await;
+    let first_point =
+        |body: &[u8]| json_body(body)["features"][0]["geometry"]["coordinates"].clone();
+    assert_eq!(first_point(&unbound), json!([0.0, 0.1]));
+    assert_eq!(first_point(&bound), json!([5.0, 0.1]));
+
+    let capabilities = format!("/wfs/{id}?service=WFS&version=2.0.0&request=GetCapabilities&");
+    let (_, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &capabilities, "param.x=5")
+            .await;
+    let bound = String::from_utf8(bound).unwrap();
+    assert!(bound.contains(&format!("/wfs/{id}?param.x=5\"")), "{bound}");
+}
+
+#[ge_context::test]
+async fn it_binds_wcs(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let id = graphs.raster;
+
+    let get_coverage = format!(
+        "/wcs/{id}?service=WCS&request=GetCoverage&version=1.1.1&identifier={id}&boundingbox=20,-10,80,50,urn:ogc:def:crs:EPSG::4326&format=image/tiff&gridbasecrs=urn:ogc:def:crs:EPSG::4326&gridcs=urn:ogc:def:cs:OGC:0.0:Grid2dSquareCS&gridtype=urn:ogc:def:method:WCS:1.1:2dSimpleGrid&gridorigin=80,-10&gridoffsets=0.1,0.1&time=2014-04-01T00:00:00.0Z&"
+    );
+    assert_binding_changes_result(&app_ctx, graphs.session_id, &get_coverage, "param.shift=1")
+        .await;
+
+    let describe =
+        format!("/wcs/{id}?service=WCS&request=DescribeCoverage&version=1.1.1&identifiers={id}&");
+    // the bound graph describes the coverage
+    assert_binding_changes_result(
+        &app_ctx,
+        graphs.session_id,
+        &describe,
+        &format!("param.data={}", graphs.land_cover),
+    )
+    .await;
+
+    // the capabilities do not depend on the graph, but keep the bindings in their links
+    let capabilities = format!("/wcs/{id}?service=WCS&request=GetCapabilities&version=1.1.1&");
+    let (unbound, bound) =
+        assert_binding_changes_result(&app_ctx, graphs.session_id, &capabilities, "param.shift=1")
+            .await;
+    let (unbound, bound) = (
+        String::from_utf8(unbound).unwrap(),
+        String::from_utf8(bound).unwrap(),
+    );
+    assert!(unbound.contains(&format!("/wcs/{id}?\"")), "{unbound}");
+    assert!(
+        bound.contains(&format!("/wcs/{id}?param.shift=1&amp;\"")),
+        "{bound}"
+    );
+}
+
+#[ge_context::test]
+#[allow(clippy::too_many_lines)]
+async fn it_binds_streams(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let session = app_ctx.session_by_id(graphs.session_id).await.unwrap();
+
+    let raster_stream = |bindings: Bindings| {
+        let app_ctx = app_ctx.clone();
+        let session = session.clone();
+        async move {
+            let (req, payload, mut input_tx, send_next_msg_trigger) =
+                websocket_tests::test_client().await;
+            tokio::task::spawn(async move {
+                websocket_tests::send_text(&mut input_tx, "NEXT").await;
+                websocket_tests::send_close(&mut input_tx).await;
+            });
+            tokio::task::LocalSet::new()
+                .run_until(async move {
+                    let response = raster_stream_websocket(
+                        web::Data::new(app_ctx),
+                        session,
+                        web::Path::from(ProcessingGraphId::from(graphs.raster)),
+                        web::Query(RasterStreamWebsocketQuery {
+                            spatial_bounds: SpatialPartition2D::new(
+                                (-180., 90.).into(),
+                                (180., -90.).into(),
+                            )
+                            .unwrap(),
+                            time_interval: TimeInterval::new_instant(DateTime::new_utc(
+                                2014, 4, 1, 0, 0, 0,
+                            ))
+                            .unwrap()
+                            .into(),
+                            attributes: BandSelection::first().into(),
+                            result_type: RasterStreamWebsocketResultType::Arrow,
+                        }),
+                        QueryBindings::from(bindings),
+                        req,
+                        payload,
+                    )
+                    .await?;
+                    let mut messages =
+                        websocket_tests::response_messages(response, send_next_msg_trigger)
+                            .boxed_local();
+                    Ok::<_, crate::error::Error>(messages.next().await.unwrap())
+                })
+                .await
+        }
+    };
+
+    let unbound = raster_stream(Bindings::new()).await.unwrap();
+    let bound = raster_stream(Bindings::from_query_string("param.shift=1").unwrap())
+        .await
+        .unwrap();
+    assert_ne!(unbound, bound);
+    let error = raster_stream(Bindings::from_query_string("param.nope=1").unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(error.status_code(), 400);
+
+    let vector_stream = |bindings: Bindings| {
+        let app_ctx = app_ctx.clone();
+        let session = session.clone();
+        async move {
+            let (req, payload, mut input_tx, send_next_msg_trigger) =
+                websocket_tests::test_client().await;
+            tokio::task::spawn(async move {
+                websocket_tests::send_text(&mut input_tx, "NEXT").await;
+                websocket_tests::send_close(&mut input_tx).await;
+            });
+            tokio::task::LocalSet::new()
+                .run_until(async move {
+                    let response = vector_stream_websocket(
+                        web::Data::new(app_ctx),
+                        session,
+                        web::Path::from(ProcessingGraphId::from(graphs.points)),
+                        web::Query(VectorStreamWebsocketQuery {
+                            spatial_bounds: BoundingBox2D::new(
+                                (-180., -90.).into(),
+                                (180., 90.).into(),
+                            )
+                            .unwrap(),
+                            time_interval: TimeInterval::default().into(),
+                            result_type: RasterStreamWebsocketResultType::Arrow,
+                        }),
+                        QueryBindings::from(bindings),
+                        req,
+                        payload,
+                    )
+                    .await?;
+                    let mut messages =
+                        websocket_tests::response_messages(response, send_next_msg_trigger)
+                            .boxed_local();
+                    Ok::<_, crate::error::Error>(messages.next().await.unwrap())
+                })
+                .await
+        }
+    };
+
+    let unbound = vector_stream(Bindings::new()).await.unwrap();
+    let bound = vector_stream(Bindings::from_query_string("param.x=5").unwrap())
+        .await
+        .unwrap();
+    assert_ne!(unbound, bound);
+    let error = vector_stream(Bindings::from_query_string("param.nope=1").unwrap())
+        .await
+        .unwrap_err();
+    assert_eq!(error.status_code(), 400);
+}
+
+#[ge_context::test]
+async fn it_creates_datasets_from_bound_graphs(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let session = app_ctx.session_by_id(graphs.session_id).await.unwrap();
+    let ctx = app_ctx.session_context(session);
+
+    let post = |bindings: Option<Value>| {
+        let mut body = json!({
+            "displayName": "shifted",
+            "description": null,
+            "query": {
+                "spatialBounds": {
+                    "upperLeftCoordinate": { "x": 0.0, "y": 52.0 },
+                    "lowerRightCoordinate": { "x": 52.0, "y": 0.0 }
+                },
+                "timeInterval": { "start": 1_396_310_400_000_i64, "end": 1_396_310_401_000_i64 }
+            }
+        });
+        if let Some(bindings) = bindings {
+            body["bindings"] = bindings;
+        }
+        let req = test::TestRequest::post()
+            .uri(&format!("/datasetFromProcessingGraph/{}", graphs.raster))
+            .append_header((
+                header::AUTHORIZATION,
+                Bearer::new(graphs.session_id.to_string()),
+            ))
+            .set_json(body);
+        send_test_request(req, app_ctx.clone())
+    };
+
+    let bound = resolve(
+        &ctx.db(),
+        &graphs.raster,
+        &Bindings::from_query_string("param.shift=1").unwrap(),
+        ResolveFor::Query,
+    )
+    .await
+    .unwrap();
+    assert!(ctx.db().load_processing_graph(&bound.id).await.is_err());
+
+    for (bindings, error) in [
+        (json!({ "nope": 1 }), "UnknownParameter"),
+        (json!({ "shift": 9 }), "InvalidParameterValue"),
+    ] {
+        let res = post(Some(bindings)).await;
+        let status = res.status();
+        let body = read_body_string(res).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(json_body(body.as_bytes())["error"], error, "{body}");
+    }
+    assert!(ctx.db().load_processing_graph(&bound.id).await.is_err());
+
+    // the dataset refers to the bound graph, so it is registered
+    let res = post(Some(json!({ "shift": 1 }))).await;
+    let status = res.status();
+    let body = read_body_string(res).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        ctx.db().load_processing_graph(&bound.id).await.unwrap(),
+        bound.graph
+    );
+
+    let task_id = serde_json::from_str::<TaskResponse>(&body).unwrap().task_id;
+    let tasks = Arc::new(ctx.tasks());
+    wait_for_task_to_finish(tasks.clone(), task_id).await;
+    let TaskStatus::Completed { info, .. } = tasks.get_task_status(task_id).await.unwrap() else {
+        panic!("the task should be completed");
+    };
+    let result = info
+        .as_any_arc()
+        .downcast::<RasterDatasetFromProcessingGraphResult>()
+        .unwrap();
+    let _uploads = TestDataUploads {
+        uploads: vec![result.upload],
+    };
+
+    // without bindings, nothing is registered
+    let before = crate::api::handlers::ogc::test_util::number_of_processing_graphs(&app_ctx).await;
+    let res = post(None).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        crate::api::handlers::ogc::test_util::number_of_processing_graphs(&app_ctx).await,
+        before
+    );
+}
+
+/// Every operation that takes a processing graph id or a layer, i.e. that loads a graph to query
+/// it or to describe its result, declares the `bindings` query parameter (or, for a POST, a
+/// `bindings` property in its body).
+///
+/// It walks the OpenAPI document, so a new route of that kind without bindings fails it.
+#[tokio::test]
+async fn every_graph_endpoint_declares_bindings() {
+    // operations that take a graph or a layer, but do not query or describe it
+    let exempt = [
+        // the definition of the layer, with its declarations
+        "GET /layers/{provider}/{layer}",
+        // registers the stored graph of the layer and returns its id
+        "POST /layers/{provider}/{layer}/processingGraphId",
+    ];
+
+    let openapi = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let schemas = &openapi["components"]["schemas"];
+    let mut checked = Vec::new();
+    for (path, item) in openapi["paths"].as_object().unwrap() {
+        for (method, operation) in item.as_object().unwrap() {
+            let endpoint = format!("{} {path}", method.to_uppercase());
+            if exempt.contains(&endpoint.as_str()) {
+                continue;
+            }
+            let parameters = operation["parameters"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let path_parameter = |name: &str, schema: &str| {
+                parameters.iter().any(|p| {
+                    p["in"] == "path"
+                        && (name.is_empty() || p["name"] == name)
+                        && (schema.is_empty()
+                            || p["schema"]["$ref"] == format!("#/components/schemas/{schema}"))
+                })
+            };
+            let takes_graph = path_parameter("", "ProcessingGraphId");
+            let takes_layer = path_parameter("", "DataProviderId")
+                && (path_parameter("layer", "") || path_parameter("layerId", ""));
+            if !(takes_graph || takes_layer || path.starts_with("/ogc/")) {
+                continue;
+            }
+
+            let in_query = parameters
+                .iter()
+                .any(|p| p["in"] == "query" && p["name"] == "bindings");
+            // the body schema, also if it is optional (`oneOf` with `null`)
+            let body = &operation["requestBody"]["content"]["application/json"]["schema"];
+            let body_refs = std::iter::once(body)
+                .chain(body["oneOf"].as_array().into_iter().flatten())
+                .filter_map(|schema| schema["$ref"].as_str());
+            let in_body = body_refs
+                .map(|r| &schemas[r.trim_start_matches("#/components/schemas/")])
+                .any(|schema| schema["properties"].get("bindings").is_some());
+            assert!(
+                in_query || in_body,
+                "{endpoint} takes a processing graph or a layer, but declares no bindings"
+            );
+            checked.push(endpoint);
+        }
+    }
+
+    // the walk finds the endpoints (and fails if they vanish from the document)
+    for expected in [
+        "GET /processingGraphs/{id}",
+        "GET /processingGraphs/{id}/metadata",
+        "GET /processingGraphs/{id}/provenance",
+        "GET /processingGraphs/{id}/allMetadata/zip",
+        "GET /processingGraphs/{id}/footprints",
+        "GET /processingGraphs/{id}/rasterStream",
+        "POST /datasetFromProcessingGraph/{id}",
+        "GET /plot/{id}",
+        "GET /plot/{provider}/{layer}",
+        "POST /layers/{provider}/{layer}/dataset",
+        "GET /wms/{processingGraph}",
+        "GET /wfs/{processingGraph}",
+        "GET /wcs/{processingGraph}",
+        "GET /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
+    ] {
+        assert!(
+            checked.contains(&expected.to_string()),
+            "{expected} is missing from {checked:#?}"
+        );
+    }
+}

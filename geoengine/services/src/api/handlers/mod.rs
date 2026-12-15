@@ -5,6 +5,8 @@ use actix_web::http::header;
 use actix_web_httpauth::headers::authorization::{Bearer, Scheme};
 use std::str::FromStr;
 
+#[cfg(test)]
+mod bindings_tests;
 pub mod cache;
 pub mod datasets;
 pub mod ebv;
