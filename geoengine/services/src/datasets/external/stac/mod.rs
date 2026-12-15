@@ -420,11 +420,7 @@ impl StacDataProviderDefinition {
             grant_revision,
         )?;
 
-        provider.client = if provider.client.access.is_some() {
-            provider.client.with_lazy_authentication(authentication)
-        } else {
-            provider.client.with_authentication(authentication).await?
-        };
+        provider.client = provider.client.with_authentication(authentication).await?;
 
         Ok(Box::new(provider))
     }

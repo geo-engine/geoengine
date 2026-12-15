@@ -352,10 +352,6 @@ struct AttemptJob {
     client: reqwest::Client,
     request: reqwest::Request,
     authentication: Option<StacAuthentication>,
-    lazy_auth: Option<(
-        Arc<tokio::sync::OnceCell<StacAuthentication>>,
-        StacProviderAuthentication,
-    )>,
     access: Option<ProviderAccess>,
     rejected: Option<AccessToken>,
     reply: oneshot::Sender<Result<AttemptReply, StacClientError>>,
@@ -725,7 +721,6 @@ pub(crate) struct StacClient {
     pub(super) request_registry: StacRequestRegistry,
     coordinator_authentication: Option<StacProviderAuthentication>,
     pub(super) authentication: Option<StacAuthentication>,
-    lazy_auth: Option<Arc<tokio::sync::OnceCell<StacAuthentication>>>,
     pub(super) access: Option<ProviderAccess>,
 }
 
@@ -791,7 +786,6 @@ impl StacClient {
             request_registry,
             coordinator_authentication: None,
             authentication: None,
-            lazy_auth: None,
             access: None,
         })
     }
@@ -809,17 +803,6 @@ impl StacClient {
             None => None,
         };
         Ok(self)
-    }
-
-    pub(crate) fn with_lazy_authentication(
-        mut self,
-        config: Option<StacProviderAuthentication>,
-    ) -> Self {
-        self.lazy_auth = config
-            .as_ref()
-            .map(|_| Arc::new(tokio::sync::OnceCell::new()));
-        self.coordinator_authentication = config;
-        self
     }
 
     pub(super) fn http_client(&self) -> &reqwest::Client {
@@ -1007,10 +990,6 @@ impl StacClient {
                 .as_ref()
                 .filter(|_| self.origin.origin() == request.url().origin())
                 .cloned(),
-            lazy_auth: self
-                .lazy_auth
-                .clone()
-                .zip(self.coordinator_authentication.clone()),
             access: self.access.clone(),
             rejected,
             reply,
@@ -1054,7 +1033,6 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
         client,
         request,
         authentication,
-        lazy_auth,
         access,
         rejected,
         mut reply,
@@ -1063,7 +1041,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
     } = job;
     let mut delegated_token = None;
     let send = async {
-        let mut builder = reqwest::RequestBuilder::from_parts(client.clone(), request);
+        let mut builder = reqwest::RequestBuilder::from_parts(client, request);
         match access.as_ref().map(|access| &access.mode) {
             Some(AccessMode::Oidc { session, .. }) => {
                 let token = session
@@ -1081,13 +1059,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
                         .await
                         .map_err(|_| StacClientError::DelegationUnavailable)?;
                 }
-                if let Some((cell, config)) = lazy_auth {
-                    let authentication = cell
-                        .get_or_try_init(|| StacAuthentication::initialize(client, config))
-                        .await
-                        .map_err(|_| StacClientError::DelegationUnavailable)?;
-                    builder = builder.bearer_auth(authentication.access_token().await);
-                } else if let Some(authentication) = authentication {
+                if let Some(authentication) = authentication {
                     builder = builder.bearer_auth(authentication.access_token().await);
                 }
             }

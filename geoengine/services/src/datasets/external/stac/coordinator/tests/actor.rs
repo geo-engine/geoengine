@@ -20,7 +20,6 @@ fn test_job(
             client,
             request,
             authentication: None,
-            lazy_auth: None,
             access: None,
             rejected: None,
             reply,
