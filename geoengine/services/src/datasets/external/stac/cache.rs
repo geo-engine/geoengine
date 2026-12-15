@@ -71,7 +71,6 @@ pub(crate) struct StacQueryCache {
     /// [`InFlightHandle`].
     in_flight: DashMap<Key, InFlightSearch>,
     datasets: Mutex<Vec<StacProviderDataset>>,
-    generation: std::sync::atomic::AtomicU64,
     max_bytes: usize,
     ttl: Duration,
     search_chunk_steps: std::num::NonZeroU32,
@@ -213,7 +212,6 @@ impl Drop for InFlightHandle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     dataset_id: u64,
-    generation: u64,
     scope: Option<uuid::Uuid>,
     cell: GridIdx2D,
     time_start: i64,
@@ -223,14 +221,12 @@ struct Key {
 impl Key {
     fn new(
         dataset_id: u64,
-        generation: u64,
         scope: Option<uuid::Uuid>,
         cell: GridIdx2D,
         time: TimeInterval,
     ) -> Self {
         Self {
             dataset_id,
-            generation,
             scope,
             cell,
             time_start: time.start().inner(),
@@ -294,13 +290,7 @@ impl StacQueryCache {
         Self::from_config(&config)
     }
 
-    pub(super) fn generation(&self) -> u64 {
-        self.generation.load(std::sync::atomic::Ordering::Acquire)
-    }
-
     pub(crate) async fn clear(&self) {
-        self.generation
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.cache.invalidate_all();
         self.cache.run_pending_tasks().await;
         self.aggregations.invalidate_all();
@@ -371,7 +361,6 @@ impl StacQueryCache {
             cache,
             in_flight: DashMap::new(),
             datasets: Mutex::new(Vec::new()),
-            generation: std::sync::atomic::AtomicU64::default(),
             max_bytes,
             ttl,
             search_chunk_steps: std::num::NonZeroU32::new(30).expect("is not zero"),
@@ -442,7 +431,7 @@ impl StacQueryCache {
         time: TimeInterval,
     ) -> bool {
         self.cache
-            .contains_key(&Key::new(dataset_id, self.generation(), scope, cell, time))
+            .contains_key(&Key::new(dataset_id, scope, cell, time))
     }
 
     /// The files of a completed search for this cell and time step, if it is cached. Makes no
@@ -455,7 +444,7 @@ impl StacQueryCache {
         time: TimeInterval,
     ) -> Option<Arc<Vec<StacTileFile>>> {
         self.cache
-            .get(&Key::new(dataset_id, self.generation(), scope, cell, time))
+            .get(&Key::new(dataset_id, scope, cell, time))
             .await
     }
 
@@ -468,7 +457,7 @@ impl StacQueryCache {
         time: TimeInterval,
     ) {
         self.cache
-            .invalidate(&Key::new(dataset_id, self.generation(), scope, cell, time))
+            .invalidate(&Key::new(dataset_id, scope, cell, time))
             .await;
     }
 
@@ -491,13 +480,7 @@ impl StacQueryCache {
             return;
         }
 
-        let key = Key::new(
-            self.dataset_id(dataset),
-            self.generation(),
-            scope,
-            cell,
-            time,
-        );
+        let key = Key::new(self.dataset_id(dataset), scope, cell, time);
         self.cache.insert(key, Arc::new(files)).await;
     }
 
@@ -523,13 +506,7 @@ impl StacQueryCache {
         F: FnOnce(Arc<dyn ReadStatusListener>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
-        let key = Key::new(
-            self.dataset_id(dataset),
-            self.generation(),
-            scope,
-            cell,
-            time,
-        );
+        let key = Key::new(self.dataset_id(dataset), scope, cell, time);
 
         // Keep warm hits off the task-spawn and try_get_with paths.
         if let Some(result) = self.cache.get(&key).await {
@@ -1156,7 +1133,6 @@ mod tests {
         let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
         let key = Key {
             dataset_id: cache.dataset_id(dataset("same")),
-            generation: 0,
             scope: None,
             cell: GridIdx2D::new_y_x(0, 0),
             time_start: 0,
@@ -1207,7 +1183,6 @@ mod tests {
         let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
         let key = Key {
             dataset_id: 0,
-            generation: 0,
             scope: None,
             cell: GridIdx2D::new_y_x(0, 0),
             time_start: 0,
