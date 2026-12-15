@@ -461,10 +461,9 @@ where
             .prepare(
                 "
                 INSERT INTO oidc_session_tokens
-                    (session_id, access_token, access_token_encryption_nonce, access_token_valid_until, refresh_token, refresh_token_encryption_nonce, issuer, access_token_refresh_after)
+                    (session_id, access_token, access_token_encryption_nonce, access_token_valid_until, refresh_token, refresh_token_encryption_nonce)
                 VALUES
-                    ($1, $2, $3, CURRENT_TIMESTAMP + make_interval(secs := $4), $5, $6, $7,
-                     CURRENT_TIMESTAMP + make_interval(secs := $4 - LEAST(5, $4 * 0.1)))
+                    ($1, $2, $3, CURRENT_TIMESTAMP + make_interval(secs:=$4), $5, $6)
                 RETURNING
                     access_token_valid_until;
                 ;"
@@ -481,7 +480,6 @@ where
                     &(oidc_tokens.expires_in.num_seconds() as f64),
                     &flat_tokens.refresh_token_value,
                     &flat_tokens.refresh_token_nonce,
-                    &self.oidc_manager().issuer().map(url::Url::as_str),
                 ],
             )
             .await?
@@ -565,6 +563,11 @@ where
     .map_err(|_| Error::InvalidSession)?
 }
 
+/// Seconds before expiry from which an access token is refreshed if it has a refresh token, so
+/// that it does not expire while it is used, e.g. during a credential exchange. Identity
+/// providers issue tokens that live much longer; a shorter-lived token is refreshed on every use.
+const ACCESS_TOKEN_REFRESH_MARGIN_SECONDS: f64 = 5.;
+
 async fn resolve_oidc_session_token(
     manager: &OidcManager,
     session: SessionId,
@@ -584,28 +587,24 @@ async fn resolve_oidc_session_token(
         .query_opt(
             "
         SELECT access_token, access_token_encryption_nonce, access_token_valid_until,
-               refresh_token, refresh_token_encryption_nonce, issuer,
+               refresh_token, refresh_token_encryption_nonce,
                clock_timestamp() < access_token_valid_until,
-               clock_timestamp() < COALESCE(access_token_refresh_after, access_token_valid_until)
+               clock_timestamp() < access_token_valid_until - make_interval(secs := $2)
         FROM oidc_session_tokens
         WHERE session_id = $1
         ",
-            &[&session],
+            &[&session, &ACCESS_TOKEN_REFRESH_MARGIN_SECONDS],
         )
         .await?
         .ok_or(Error::InvalidSession)?;
 
-    let issuer: Option<&str> = row.get(5);
-    if issuer.is_some() && issuer != manager.issuer().map(url::Url::as_str) {
-        return Err(Error::InvalidSession);
-    }
     let access = manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
         value: row.get(0),
         nonce: row.get(1),
     })?;
     let refresh: Option<Vec<u8>> = row.get(3);
-    let valid: bool = row.get(6);
-    let valid_with_margin: bool = row.get(7);
+    let valid: bool = row.get(5);
+    let valid_with_margin: bool = row.get(6);
     let was_rejected = rejected.is_some_and(|token| token.secret() == access.secret());
 
     if valid && !was_rejected && (!use_margin || valid_with_margin || refresh.is_none()) {
@@ -629,7 +628,6 @@ async fn resolve_oidc_session_token(
         SET access_token = $2,
             access_token_encryption_nonce = $3,
             access_token_valid_until = clock_timestamp() + make_interval(secs := $4),
-            access_token_refresh_after = clock_timestamp() + make_interval(secs := $4 - LEAST(5, $4 * 0.1)),
             refresh_token = COALESCE($5, refresh_token),
             refresh_token_encryption_nonce = CASE
                 WHEN $5 IS NULL THEN refresh_token_encryption_nonce ELSE $6 END
@@ -1353,7 +1351,7 @@ where
         let row = conn
             .query_opt(
                 "
-            SELECT eu.id IS NOT NULL, eu.external_id, t.issuer,
+            SELECT eu.id IS NOT NULL, eu.external_id, t.session_id IS NOT NULL,
                    u.email IS NULL AND u.password_hash IS NULL AND t.session_id IS NULL
             FROM sessions AS s
             JOIN users AS u ON s.user_id = u.id
@@ -1367,10 +1365,10 @@ where
             .ok_or(Error::InvalidSession)?;
         let external: bool = row.get(0);
         let subject: Option<String> = row.get(1);
-        let stored_issuer: Option<&str> = row.get(2);
+        let has_tokens: bool = row.get(2);
         let anonymous: bool = row.get(3);
         if external {
-            if stored_issuer == Some(issuer.as_str())
+            if has_tokens
                 && self.context.oidc_manager().issuer() == Some(issuer)
                 && let Some(subject) = subject
             {

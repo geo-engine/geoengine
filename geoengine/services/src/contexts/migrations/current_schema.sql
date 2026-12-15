@@ -1391,9 +1391,7 @@ CREATE TABLE oidc_session_tokens (
     access_token_encryption_nonce bytea,
     access_token_valid_until timestamp with time zone NOT NULL,
     refresh_token bytea,
-    refresh_token_encryption_nonce bytea,
-    issuer text,
-    access_token_refresh_after timestamp with time zone
+    refresh_token_encryption_nonce bytea
 );
 
 CREATE VIEW user_permitted_ml_models

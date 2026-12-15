@@ -5391,7 +5391,8 @@ mod tests {
         let tokens = OidcTokens {
             access: AccessToken::new("FIRST_ACCESS_TOKEN".into()),
             refresh: Some(RefreshToken::new("FIRST_REFRESH_TOKEN".into())),
-            expires_in: Duration::seconds(2),
+            // longer than the refresh margin, so that the first access uses this token
+            expires_in: Duration::seconds(6),
         };
 
         let login_result = app_ctx
@@ -5408,8 +5409,8 @@ mod tests {
             access_token.secret().to_owned()
         );
 
-        //Access token duration oidc_login_refresh is 2 sec, i.e., session times out after 2 sec.
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        // The access token and thus the session expire after 6 sec.
+        tokio::time::sleep(std::time::Duration::from_secs(7)).await;
 
         let (first, session, second) = tokio::join!(
             app_ctx.get_access_token(session_id),
@@ -5439,7 +5440,8 @@ mod tests {
     pub fn oidc_only_refresh() -> (Server, impl Fn() -> OidcManager) {
         let mock_refresh_server_config = MockRefreshServerConfig {
             expected_discoveries: 1,
-            token_duration: std::time::Duration::from_secs(2),
+            // longer than the refresh margin, so that the refreshed token is not refreshed again
+            token_duration: std::time::Duration::from_secs(60),
             creates_first_token: false,
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
@@ -5494,7 +5496,8 @@ mod tests {
     pub fn oidc_only_refresh_with_encryption() -> (Server, impl Fn() -> OidcManager) {
         let mock_refresh_server_config = MockRefreshServerConfig {
             expected_discoveries: 1,
-            token_duration: std::time::Duration::from_secs(2),
+            // longer than the refresh margin, so that the refreshed token is not refreshed again
+            token_duration: std::time::Duration::from_secs(60),
             creates_first_token: false,
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
