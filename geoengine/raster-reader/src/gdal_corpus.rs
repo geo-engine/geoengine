@@ -19,6 +19,7 @@
 
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
+use crate::jpeg2000::gml::GEOJP2;
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{location, values};
 use crate::test_server::RangeServer;
@@ -379,6 +380,12 @@ async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
     let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
     let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
+    let copies_dir = tempfile::tempdir().unwrap();
+    write_without_geojp2(&files_dir, copies_dir.path());
+    let copies = Copies {
+        dir: copies_dir.path().to_path_buf(),
+        server: Arc::new(RangeServer::start(copies_dir.path().into(), Duration::ZERO)),
+    };
     let bless = std::env::var_os("GDAL_CORPUS_BLESS").is_some();
     // path -> (outcome, reason)
     let expected: BTreeMap<String, (String, String)> = std::fs::read_to_string(&list)
@@ -394,7 +401,7 @@ async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     let mut problems = Vec::new();
     for remote in [true, false] {
         let how = if remote { "over HTTP" } else { "from the disk" };
-        let outcomes = run(&files_dir, &server, remote).await;
+        let outcomes = run(&files_dir, &server, &copies, remote).await;
         let count = |kind: &str| {
             let is_kind = |o: &Outcome| o.expectation().is_some_and(|(k, _)| k == kind);
             outcomes.iter().filter(|(_, o)| is_kind(o)).count()
@@ -446,38 +453,110 @@ fn stable(reason: &str) -> &str {
     reason.split("Got data length").next().unwrap_or("")
 }
 
+/// The JPEG 2000 files with a `GeoJP2` box, as copies in which the box is a `free` box, and the
+/// range server of their directory.
+struct Copies {
+    dir: PathBuf,
+    server: Arc<RangeServer>,
+}
+
+/// Writes a copy of every JPEG 2000 file below `files_dir` that has a `GeoJP2` box before its
+/// codestream to the same path below `copies`, with the box's type `free`: GDAL and the reader
+/// skip it, so both see the file's other georeference or none.
+fn write_without_geojp2(files_dir: &Path, copies: &Path) {
+    for (path, format) in files(files_dir) {
+        if format != Format::Jp2 {
+            continue;
+        }
+        let mut file = std::fs::read(&path).unwrap();
+        let mut at = 0;
+        let mut changed = false;
+        while let Some(header) = file.get(at..at + 8) {
+            let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+            let kind = [header[4], header[5], header[6], header[7]];
+            // a box to the end of the file, or of 64-bit length, is never one before the codestream
+            if &kind == b"jp2c" || length < 8 {
+                break;
+            }
+            if &kind == b"uuid" && file.get(at + 8..at + 24) == Some(&GEOJP2[..]) {
+                file[at + 4..at + 8].copy_from_slice(b"free");
+                changed = true;
+            }
+            at += length as usize;
+        }
+        if changed {
+            let copy = copies.join(path.strip_prefix(files_dir).unwrap());
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(copy, file).unwrap();
+        }
+    }
+}
+
 /// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,
 /// by the file's path below it. Reasons name no place, so that they are the same for both.
-async fn run(files_dir: &Path, server: &Arc<RangeServer>, remote: bool) -> Vec<(String, Outcome)> {
+///
+/// A JPEG 2000 file refused for its `GeoJP2` box is compared without it too, so that its pixels
+/// are checked: its reason states the outcome of the copy.
+async fn run(
+    files_dir: &Path,
+    server: &Arc<RangeServer>,
+    copies: &Copies,
+    remote: bool,
+) -> Vec<(String, Outcome)> {
     let store = Arc::new(store());
     let compared = files(files_dir).into_iter().map(|(path, format)| {
         let name = path.strip_prefix(files_dir).unwrap().to_str().unwrap();
         let name = name.to_string();
-        let (gdal_path, place) = if remote {
-            (server.vsicurl_path(&name), location(server, &name))
-        } else {
-            let path = path.to_str().unwrap().to_string();
-            let place = Location::parse(&path, StoreOptions::default()).unwrap();
-            (path, place)
-        };
-        let (store, shown) = (store.clone(), place.to_string());
+        let original = place(server, &path, &name, remote);
+        let copy = place(&copies.server, &copies.dir.join(&name), &name, remote);
+        let store = store.clone();
         async move {
-            let task = tokio::spawn(async move {
-                match format {
-                    Format::Cog => compare::<Cog>(&store, &gdal_path, &place, format).await,
-                    Format::Jp2 => compare::<Jp2>(&store, &gdal_path, &place, format).await,
+            let outcome = outcome(&store, original, format).await;
+            let outcome = match outcome {
+                Outcome::Refused(reason) if reason.contains("a GeoJP2 box") => {
+                    match self::outcome(&store, copy, format).await {
+                        copy @ (Outcome::Differs(_) | Outcome::Panicked(_) | Outcome::Hung) => copy,
+                        copy => {
+                            let (kind, why) = copy.expectation().unwrap_or_default();
+                            let copy = format!("{kind} {why}");
+                            Outcome::Refused(format!("{reason}; without it: {}", copy.trim_end()))
+                        }
+                    }
                 }
-            });
-            let outcome = match tokio::time::timeout(Duration::from_secs(120), task).await {
-                Ok(Ok(Outcome::Refused(reason))) => {
-                    Outcome::Refused(reason.replace(&shown, "the file"))
-                }
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(error)) => Outcome::Panicked(error.to_string()),
-                Err(_) => Outcome::Hung,
+                outcome => outcome,
             };
             (name, outcome)
         }
     });
     futures::stream::iter(compared).buffered(16).collect().await
+}
+
+/// GDAL's path and the reader's location of the file `name` at `path`, over HTTP from `server`
+/// or from the disk.
+fn place(server: &RangeServer, path: &Path, name: &str, remote: bool) -> (String, Location) {
+    if remote {
+        (server.vsicurl_path(name), location(server, name))
+    } else {
+        let path = path.to_str().unwrap().to_string();
+        let place = Location::parse(&path, StoreOptions::default()).unwrap();
+        (path, place)
+    }
+}
+
+/// What becomes of the file at `place`, with a refusal's reason naming no place.
+async fn outcome(store: &Arc<RasterStore>, place: (String, Location), format: Format) -> Outcome {
+    let (gdal_path, place) = place;
+    let (store, shown) = (store.clone(), place.to_string());
+    let task = tokio::spawn(async move {
+        match format {
+            Format::Cog => compare::<Cog>(&store, &gdal_path, &place, format).await,
+            Format::Jp2 => compare::<Jp2>(&store, &gdal_path, &place, format).await,
+        }
+    });
+    match tokio::time::timeout(Duration::from_secs(120), task).await {
+        Ok(Ok(Outcome::Refused(reason))) => Outcome::Refused(reason.replace(&shown, "the file")),
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(error)) => Outcome::Panicked(error.to_string()),
+        Err(_) => Outcome::Hung,
+    }
 }
