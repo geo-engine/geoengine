@@ -364,11 +364,20 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _detail: crate::engine::FootprintDetail,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // shortcut: data anywhere, a model can give data where its input has none; forward the
-        // footprint of its source for models that keep no-data
+        if self.model_loading_info.metadata.input_no_data_handling
+            == MlModelInputNoDataHandling::SkipIfNoData
+        {
+            // assume that the footprint of the output is the same as the footprint of the input, since we skip tiles with no data
+            return self.source.footprint_query(query, detail, ctx).await;
+        }
+        // no matter what the input footprint is, the model might produce valid pixels even if the input is empty. However thats a really unreasoable. So better log a warning and return an unknown footprint.
+        tracing::debug!(
+            "footprint query for Onnx operator with model {} returns unknown footprint",
+            self.model_loading_info.storage_path.to_string_lossy()
+        );
         Ok(crate::engine::unknown_footprints(
             self.time_query(query.time_interval(), ctx).await?,
         ))
