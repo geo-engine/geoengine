@@ -415,6 +415,10 @@ export class ProjectService implements MapState, OnDestroy {
     /**
      * The processing graph. With bindings, it is the bound graph, e.g. for embedding the graph of a layer into a new one
      * with the values the layer uses.
+     *
+     * The dialogs of operators load the graphs of their input layers here, so a layer they derive is a snapshot of the
+     * bindings of its inputs: its graph embeds their values, declares none of their parameters, and does not follow
+     * later changes of their bindings.
      */
     async getProcessingGraph(processingGraphId: UUID, bindings?: Bindings): Promise<ProcessingGraph> {
         return await this.processingGraphAPI().loadProcessingGraphHandler({
