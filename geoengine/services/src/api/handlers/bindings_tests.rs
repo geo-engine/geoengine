@@ -2,7 +2,7 @@
 //! test that every such endpoint declares them.
 
 use crate::{
-    api::handlers::ogc::test_util::number_of_processing_graphs,
+    api::handlers::ogc::test_util::{number_of_processing_graphs, quota_log_processing_graphs},
     api::handlers::tasks::TaskResponse,
     api::{
         apidoc::ApiDoc,
@@ -454,6 +454,125 @@ async fn it_escapes_bindings_in_wms_exceptions(app_ctx: PostgresContext<NoTls>) 
         }
     }
     assert!(text.contains("`<x>&\"'`"), "{text}");
+}
+
+/// The keys of WMS, WFS and WCS are case-insensitive, so the prefix `param.` is as well.
+/// The name of the parameter keeps its case. A parameter that is bound twice is a 400.
+#[ge_context::test]
+async fn it_reads_wms_bindings_with_any_case_of_the_prefix(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let id = graphs.raster;
+    let get_map = format!(
+        "/wms/{id}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&STYLES=&WIDTH=100&HEIGHT=100&CRS=EPSG:4326&BBOX=-90.0,-180.0,90.0,180.0&FORMAT=image/png&TRANSPARENT=FALSE&BGCOLOR=0xFFFFFF&TIME=2014-04-01T12%3A00%3A00.000%2B00%3A00&EXCEPTIONS=application/json&"
+    );
+    let (status, _, lower) = get(
+        &app_ctx,
+        graphs.session_id,
+        &format!("{get_map}param.shift=1"),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&lower));
+    let (status, _, upper) = get(
+        &app_ctx,
+        graphs.session_id,
+        &format!("{get_map}PARAM.shift=1"),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&upper));
+    assert_eq!(lower, upper);
+    let (_, _, unbound) = get(&app_ctx, graphs.session_id, &get_map).await;
+    assert_ne!(unbound, upper);
+
+    // the name is case-sensitive
+    let (status, _, body) = get(
+        &app_ctx,
+        graphs.session_id,
+        &format!("{get_map}PARAM.SHIFT=1"),
+    )
+    .await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("SHIFT"), "{body}");
+
+    for duplicate in ["param.shift=1&param.shift=2", "param.shift=1&PARAM.shift=1"] {
+        let (status, _, body) = get(
+            &app_ctx,
+            graphs.session_id,
+            &format!("{get_map}{duplicate}"),
+        )
+        .await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 400, "{duplicate}: {body}");
+        assert!(body.contains("more than once"), "{duplicate}: {body}");
+    }
+}
+
+/// The quota of a query of a bound graph is logged under the stored graph, which a client can load.
+#[ge_context::test]
+async fn it_logs_the_quota_of_bound_queries_under_the_stored_graph(
+    app_ctx: PostgresContext<NoTls>,
+) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let rows = number_of_processing_graphs(&app_ctx).await;
+    let get_map = format!(
+        "/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=100&height=100&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&time=2014-04-01T12%3A00%3A00.000%2B00%3A00&param.shift=1",
+        id = graphs.raster
+    );
+    let plot = format!(
+        "/plot/{}?bbox=-180,-90,180,90&crs=EPSG:4326&time=2014-04-01T00:00:00.000Z&spatialResolution=0.1,0.1&param.shift=1",
+        graphs.plot
+    );
+    for (uri, stored) in [(get_map, graphs.raster), (plot, graphs.plot)] {
+        let req = test::TestRequest::get().uri(&uri).append_header((
+            header::AUTHORIZATION,
+            Bearer::new(graphs.session_id.to_string()),
+        ));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200, "{uri}");
+        let computation_id = res
+            .headers()
+            .get("x-computation-id")
+            .unwrap_or_else(|| panic!("{uri} has no computation id"))
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            quota_log_processing_graphs(&app_ctx, &computation_id).await,
+            [stored.0],
+            "{uri}"
+        );
+    }
+    // queries never register the bound graph
+    assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+}
+
+/// The websocket routes read the bindings from the query string of the request.
+#[ge_context::test]
+async fn it_extracts_bindings_on_the_stream_routes(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    for uri in [
+        format!(
+            "/processingGraphs/{}/rasterStream?spatialBounds=-180,-90,180,90&timeInterval=2014-04-01T00:00:00.000Z&attributes=0&resultType=arrow&",
+            graphs.raster
+        ),
+        format!(
+            "/processingGraphs/{}/vectorStream?spatialBounds=-180,-90,180,90&timeInterval=2014-04-01T00:00:00.000Z&resultType=arrow&",
+            graphs.points
+        ),
+    ] {
+        // the route takes the query, so the binding is the only error
+        assert_undeclared_is_rejected(&app_ctx, graphs.session_id, &uri).await;
+
+        let (status, _, body) = get(
+            &app_ctx,
+            graphs.session_id,
+            &format!("{uri}param.x=1&param.x=2"),
+        )
+        .await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 400, "{uri}: {body}");
+        assert!(body.contains("more than once"), "{uri}: {body}");
+    }
 }
 
 #[ge_context::test]
