@@ -32,6 +32,7 @@ import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {VegaViewerComponent} from '../../plots/vega-viewer/vega-viewer.component';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
+import {OperatorWrapping, WrappedProcessingGraphId} from '../../util/operator-wrapping';
 import {ColorizerCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {SymbologyQueryParams} from '../symbology.model';
 
@@ -238,8 +239,13 @@ export class RasterGradientSymbologyEditorComponent {
         this.histogramCreated = true;
         this.isHistogramLoading.set(true);
         try {
-            const histogramWorkflowId = await this.createHistogramWorkflowId();
-            this.histogramData.set(await this.createHistogram(histogramWorkflowId, histogramParams));
+            const histogramWorkflow = await this.createHistogramWorkflow();
+            try {
+                this.histogramData.set(await this.createHistogram(histogramWorkflow.id, histogramParams));
+            } catch (error) {
+                // the user knows only the processing graph of the raster, not the `Histogram` on top of it
+                throw await histogramWorkflow.wrapping.unwrapError(error);
+            }
         } catch (error) {
             await this.notificationService.errorOf(error, 'Could not create the histogram');
         } finally {
@@ -285,33 +291,31 @@ export class RasterGradientSymbologyEditorComponent {
             .then((plotData) => plotData.data as VegaChartData);
     }
 
-    private createHistogramWorkflowId(): Promise<UUID> {
-        return this.processingGraphsService.getProcessingGraph(this.workflowId()).then((workflow) => {
-            if (workflow.type !== 'Raster') {
-                throw new Error('Expected a raster processing graph for histogram plotting.');
-            }
+    private async createHistogramWorkflow(): Promise<WrappedProcessingGraphId> {
+        const workflow = await this.processingGraphsService.getProcessingGraph(this.workflowId());
+        if (workflow.type !== 'Raster') {
+            throw new Error('Expected a raster processing graph for histogram plotting.');
+        }
 
-            const sourceOperator: RasterOperator = workflow.operator;
+        const sourceOperator: RasterOperator = workflow.operator;
+        const operator: Histogram = {
+            type: 'Histogram',
+            params: {
+                columnName: this.band(),
+                buckets: {
+                    type: 'number',
+                    value: 20,
+                },
+                bounds: 'data',
+                interactive: true,
+            },
+            sources: {
+                source: sourceOperator,
+            },
+        };
 
-            return this.processingGraphsService.registerProcessingGraph({
-                type: 'Plot',
-                operator: {
-                    type: 'Histogram',
-                    params: {
-                        columnName: this.band(),
-                        buckets: {
-                            type: 'number',
-                            value: 20,
-                        },
-                        bounds: 'data',
-                        interactive: true,
-                    },
-                    sources: {
-                        source: sourceOperator,
-                    },
-                } as Histogram,
-            });
-        });
+        const id = await this.processingGraphsService.registerProcessingGraph({type: 'Plot', operator});
+        return {id, wrapping: OperatorWrapping.NONE.wrappedIn(operator)};
     }
 }
 

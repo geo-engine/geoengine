@@ -125,6 +125,19 @@ export class GeoEngineError extends Error {
         this.operator = operator;
     }
 
+    /** The same error with another failed operator, or none, e.g., relative to a processing graph that the app wrapped */
+    withOperator(operator: FailedOperator | undefined): GeoEngineError {
+        return new GeoEngineError(this.code, this.message, {
+            response: this.response,
+            status: this.status,
+            isMessageHelpful: this.isMessageHelpful,
+            causes: this.causes,
+            requestId: this.requestId,
+            retryable: this.retryable,
+            operator,
+        });
+    }
+
     /** The code of the error, e.g., `unknown-dataset-name` for a problem of the backend */
     get code(): string {
         return this.name;
