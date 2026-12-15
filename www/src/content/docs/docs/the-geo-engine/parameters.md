@@ -72,7 +72,8 @@ A declaration has these fields:
 ### Targets
 
 A target is a [JSON Pointer (RFC 6901)](https://www.rfc-editor.org/rfc/rfc6901) into the processing graph as the API returns it, i.e., the JSON of `GET /processingGraphs/{id}`.
-It is read from the root of the graph, one object key or array index per step:
+It is read from the root of the graph, one object key or array index per step.
+The steps of the `data` target in the [example with several targets](#several-targets) are:
 
 | Step                 | Selects                                        |
 | -------------------- | ---------------------------------------------- |
@@ -81,11 +82,19 @@ It is read from the root of the graph, one object key or array index per step:
 | `/sources/source`    | The input of that operator                     |
 | `/params/data`       | The field of that operator that gets the value |
 
+Together, they form the single pointer `/operator/sources/rasters/1/sources/source/params/data`.
+
 A target must start with `/operator/`, so declarations cannot point at the `type` of the graph or at other declarations.
-It must point at a value that exists in the graph and has the declared type: a number for `number` and `integer` (a whole number for `integer`), a string for `string`, and `true` or `false` for `boolean`.
+It must point at a value that exists in the graph and has the declared type: a number for `number`, a string for `string`, and `true` or `false` for `boolean`.
+For `integer`, the field must be an integer field of the operator.
+Geo Engine checks the graph as it serializes it again, so a field of a floating-point type holds, e.g., `1.0` and is no valid `integer` target, even if you wrote `1`.
+Use `number` for such fields.
 An object, an array, `null` or a field that is left out is not a valid target.
 To turn an optional field into a parameter, write its value into the graph explicitly.
 In a key, `~1` stands for `/` and `~0` for `~`.
+
+Targets refer to the graph as Geo Engine returns it, which can differ from what you posted, e.g., in the format of numbers.
+To find a pointer reliably, register the graph without `parameters`, read it with `GET /processingGraphs/{id}`, follow the keys of that JSON to the field, and register the graph again with `parameters`.
 
 The name and the target are independent.
 A parameter `threshold` may target a field called `value`, and any field without a declaration cannot be changed by a request.
@@ -178,12 +187,12 @@ GET /api/processingGraphs/{id}/metadata?param.expression=A%20*%203
 
 Values in the query string are text and are parsed by the declared type:
 
-| Type      | Accepted values                                                                    |
-| --------- | ---------------------------------------------------------------------------------- |
-| `number`  | A finite decimal number, e.g., `0.5`, `-3` or `1e3`. Spaces around it are ignored. |
-| `integer` | A whole number without a decimal point, e.g., `-2`. Spaces around it are ignored.  |
-| `string`  | Any text of at most 4096 bytes, taken as it is.                                    |
-| `boolean` | `true` or `false`, in lower case.                                                  |
+| Type      | Accepted values                                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------- |
+| `number`  | A finite decimal number, e.g., `0.5`, `-3` or `1e3`. Spaces around it are ignored.                                    |
+| `integer` | A whole number without a decimal point or exponent, e.g., `-2`, but not `2.0` or `1e3`. Spaces around it are ignored. |
+| `string`  | Any text of at most 4096 bytes, taken as it is.                                                                       |
+| `boolean` | `true` or `false`, in lower case. Spaces around it are ignored.                                                       |
 
 Encode values as usual for URLs.
 In particular, a `+` in a query string means a space, so write `A%20%2B%201` for the expression `A + 1`.
@@ -210,6 +219,8 @@ Endpoints that take a JSON body accept a `bindings` object that maps parameter n
 Values may be JSON numbers, strings or booleans.
 A string is parsed by the declared type, like a value from a query string, so `"months": "-3"` works, too.
 For an `integer` parameter, a JSON number must be a whole number, e.g., `-3` or `-3.0`.
+Other values are not converted to strings: a number or a boolean for a `string` parameter fails with `expected a string`.
+`null`, arrays and objects are no valid values at all, and the body is rejected with a generic `400 Bad Request` when it is read.
 
 ### Unbound parameters
 
@@ -226,12 +237,17 @@ Whether a `required` parameter must be bound depends on what a request returns:
 
 `GET /processingGraphs/{id}` and `GET /processingGraphs/{id}/allMetadata/zip` return the stored graph with its declarations if the request binds nothing.
 With bindings, they return the bound graph without declarations, so every `required` parameter must be bound.
-Such a bound graph can be embedded into another processing graph.
+
+A bound graph is always fully concrete: the bound values and the defaults of all other parameters are written into it, and it declares no parameters.
+There is no way to bind only some parameters and keep the others open.
+To build on a bound graph, embed its `operator` into another processing graph.
+The declarations are not inherited, so the new graph must declare its own parameters, with pointers into the new graph.
+Likewise, a dataset created from a bound graph is fixed to the bound values.
 
 ### Errors
 
 A request with bindings that do not fit the declarations fails with `400 Bad Request`.
-The REST endpoints, WFS and WCS answer with the usual [error body](/docs/api/rest-api#errors):
+The REST endpoints, WFS, WCS and WMS `GetCapabilities` answer with the usual [error body](/docs/api/rest-api#errors):
 
 ```json
 {
@@ -240,18 +256,19 @@ The REST endpoints, WFS and WCS answer with the usual [error body](/docs/api/res
 }
 ```
 
-| `error`                       | Cause                                                                                                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UnknownParameter`            | The graph does not declare the name. This also applies to graphs without any parameters.                                                              |
-| `InvalidParameterValue`       | The value cannot be parsed as the declared type, violates `minimum`, `maximum` or `enum`, is longer than 4096 bytes, or the same name is bound twice. |
-| `MissingRequiredParameter`    | A `required` parameter is not bound on a request that computes data.                                                                                  |
-| `InvalidBoundProcessingGraph` | The value passes the declaration, but the graph with this value is no valid processing graph, e.g., an unknown `outputType`.                          |
+| `error`                       | Cause                                                                                                                                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UnknownParameter`            | The graph does not declare the name. This also applies to graphs without any parameters.                                                                                                       |
+| `InvalidParameterValue`       | The value cannot be parsed as the declared type, is a number that is not finite, violates `minimum`, `maximum` or `enum`, is a string longer than 4096 bytes, or the same name is bound twice. |
+| `MissingRequiredParameter`    | A `required` parameter is not bound on a request that computes data.                                                                                                                           |
+| `InvalidBoundProcessingGraph` | The value passes the declaration, but the graph with this value is no valid processing graph, e.g., an unknown `outputType`.                                                                   |
 
 OGC API Tiles answers with an OGC API exception, whose `title` is `Invalid processing graph parameter` and whose `detail` is the message above.
 WMS `GetMap` answers with its usual exception report (XML, or JSON with `exceptions=application/json`), but with the status `400` instead of `200`.
+On WMS, a name that is bound twice is rejected before the request is processed, so it gets the JSON error body, also on `GetMap`.
 
 A value that passes the declaration can still be rejected when the graph is initialized, e.g., a dataset that does not exist or that you may not read.
-Such errors are the same as for any other processing graph.
+Such errors are the same as for any other processing graph, so they are not always a `400`: OGC API Tiles answers with `500 Internal Server Error`, and WMS `GetMap` with an exception report and the status `200`.
 Use `enum` to offer only values that work.
 
 If the declarations of a layer's graph are invalid, e.g., in a layer definition file or a graph that a data connector builds, requests fail with `500 Internal Server Error`, because this is a fault of the catalogue and not of the request.
@@ -282,11 +299,12 @@ A graph without parameters is used as it is, and no other endpoint stores a boun
 
 A layer has no parameters of its own.
 Its parameters are those of its processing graph, visible in `processingGraph.parameters` of `GET /layers/{provider}/{layer}`.
-This works for layers of the layer database, of layer definition files and of data connectors.
+Geo Engine binds the graph that the layer's source returns, so this is the same for the layer database and for data connectors.
+Whether a data connector declares parameters in the graphs it builds is up to the connector.
 
 OGC API Tiles serves a layer, so it binds the layer's parameters:
 
-- The collections (`/collections` and `/collections/{layerId}`) and the tile sets (`/map/tiles/{tileMatrixSetId}`, `/coverage/tiles/{tileMatrixSetId}`) list the declarations in a `parameters` field, if there are any.
+- The collections (`/collections` and `/collections/{layerId}`) and a single tile set (`/map/tiles/{tileMatrixSetId}`, `/coverage/tiles/{tileMatrixSetId}`) list the declarations in a `parameters` field, if there are any. The list of tile sets does not.
 - All metadata, e.g., the extent of a collection, describes the graph with the bound values.
 - The links to other resources of the layer repeat the bindings, including the templated tile link of a tile set.
 
@@ -311,15 +329,16 @@ A map client can therefore use the tile link of `GET …/map/tiles/WebMercatorQu
   Send the same bindings to the metadata request as to the data requests, so that the description matches the data.
 - **Caching.**
   Every value has its own URL, so HTTP caches keep one entry per value.
-  The `ETag` of an OGC API tile is computed from the bound graph: two values give two ETags, and binding the default gives the same ETag as binding nothing.
-  Internal caches use the bound graph, too.
+  The `ETag` of an OGC API map tile is computed from the bound graph: two values give two ETags, and binding the default gives the same ETag as binding nothing.
+  Coverage tiles have no `ETag`.
+  Operators are created from the bound graph, so the operator result cache, which is keyed by the JSON of an operator, keeps a separate entry per value.
 - **Permissions.**
   Binding needs no extra permission.
   If you may read the layer or know the id of the processing graph, you may bind its parameters.
   The bound graph is checked like any other graph, so a value that selects a dataset you may not read fails.
 - **Quota.**
   Computations with bindings are counted under the id of the stored graph (for a layer: the id of its registered graph), not under the bound graph.
-  The quota log does not record the bound values.
+  The quota log records this id, but not the bound values.
 
 ## Examples
 
@@ -410,7 +429,8 @@ data = tripled.get_xarray(
 `ge.processing_graph_by_id(id, bindings={...})` creates a bound `ProcessingGraph` from an id.
 
 Values may be `int`, `float`, `str` or `bool`, or NumPy scalars of these types.
-Bind `integer` parameters as `int`: a float is sent as a float, e.g., `5.0`, which an `integer` parameter rejects.
+Bind `integer` parameters as `int`.
+The library sends all values as text, like a query string, so the float `5.0` arrives as `"5.0"`, which an `integer` parameter rejects, unlike a JSON number `5.0` in a request body.
 
 For a layer, `layer.parameters()` lists the parameters of its processing graph without a request.
 `layer.as_processing_graph(bindings={...})` registers the layer's graph and returns it bound, and `layer.save_as_dataset(bindings={...})` creates a dataset from the bound graph:
