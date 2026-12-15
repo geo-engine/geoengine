@@ -341,6 +341,25 @@ describe('test project methods in projectService', () => {
             expect(processingGraphsServiceSpy.getMetadata.mock.calls.length).toBe(metadataRequests);
         });
 
+        it('loads the parameters of the layer and binds the defaults of required ones', async () => {
+            processingGraphsServiceSpy.getProcessingGraph.mockResolvedValue({
+                type: 'Raster',
+                operator: {type: 'Constant', params: {value: 5, other: 1}},
+                parameters: [
+                    {name: 'value', type: 'integer', targets: ['/operator/params/value'], required: true},
+                    {name: 'other', type: 'integer', targets: ['/operator/params/other']},
+                ],
+            });
+            const layer = makeLayer();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(projectService.layers()[0].bindings).toEqual({value: 5});
+            });
+            expect(projectService.layerState(layer.id)?.parameters()?.defaults).toEqual({value: 5, other: 1});
+        });
+
         it('keeps the bindings through a stored change of the layer', async () => {
             const symbology = {opacity: 1, toDict: () => ({}), equals: () => true} as unknown as RasterSymbology;
             const layer = makeLayer().updateFields({symbology});

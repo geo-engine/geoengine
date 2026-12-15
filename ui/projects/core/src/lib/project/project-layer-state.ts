@@ -36,6 +36,7 @@ import {
     bboxDictToExtent,
     errorMessage,
     extentToBboxDict,
+    initialBindings,
     parameterDefaults,
     unixTimestampToIsoString,
     UUID,
@@ -90,6 +91,11 @@ export interface LayerStateContext {
     readonly notificationService: NotificationService;
     /** The injector of the resources, which live until `destroy` */
     readonly injector: Injector;
+    /**
+     * Sets the bindings of the layer, e.g. the defaults of its required parameters, which a request for its data must
+     * bind. Without it, the state binds nothing by itself.
+     */
+    readonly setBindings?: (layer: Layer, bindings: Bindings) => void;
 }
 
 /** What the features of a vector layer are requested for */
@@ -130,6 +136,9 @@ export class ProjectLayerState implements LayerState {
     private readonly queryProcessingGraphIds = new Map<string, UUID>();
     /** The bound graphs of the layer, by bindings, which the graphs for clustered or simplified features embed */
     private readonly originalProcessingGraphs = new Map<string, Promise<ProcessingGraph>>();
+
+    /** Binds the defaults of required parameters, see `LayerStateContext.setBindings` */
+    private readonly bindRequired?: EffectRef;
 
     /** Aborts on `destroy`, e.g., to end the waiting of `loadedMetadata` */
     private readonly destroyed = new AbortController();
@@ -198,6 +207,21 @@ export class ProjectLayerState implements LayerState {
             injector: context.injector,
         });
         this.parameters = computed(() => (this.parametersResource.hasValue() ? this.parametersResource.value() : undefined));
+
+        // a required parameter must be bound in every request for the data, so its default is bound unless it has a value
+        const setBindings = context.setBindings;
+        if (setBindings) {
+            this.bindRequired = effect(
+                () => {
+                    const parameters = this.parameters();
+                    const current = this.layer();
+                    if (!parameters?.parameters.some((parameter) => parameter.required)) return;
+                    const bindings = initialBindings(parameters.parameters, parameters.defaults, current.bindings);
+                    if (!bindingsEqual(bindings, current.bindings)) untracked(() => setBindings(current, bindings));
+                },
+                {injector: context.injector, manualCleanup: true},
+            );
+        }
     }
 
     /** Takes the latest version of the layer, e.g., after a change of its name or symbology */
@@ -257,6 +281,7 @@ export class ProjectLayerState implements LayerState {
 
     destroy(): void {
         this.destroyed.abort();
+        this.bindRequired?.destroy();
         this.metadataResource.destroy();
         this.parametersResource.destroy();
         this.vectorDataResource?.destroy();

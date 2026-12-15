@@ -222,6 +222,7 @@ export class ProjectService implements MapState, OnDestroy {
         processingGraphsService: this.processingGraphsService,
         notificationService: this.notificationService,
         injector: this.injector,
+        setBindings: (layer, bindings): void => void this.setLayerBindings(layer, bindings),
     };
 
     private readonly plotStateContext: PlotStateContext = {
