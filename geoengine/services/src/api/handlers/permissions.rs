@@ -1,3 +1,5 @@
+use crate::util::extractors::{Json, Path, Query};
+use crate::util::server::AppState;
 use crate::{
     api::model::datatypes::{DataProviderId, LayerId},
     contexts::{ApplicationContext, GeoEngineDb, SessionContext},
@@ -11,7 +13,10 @@ use crate::{
     },
     projects::ProjectId,
 };
-use actix_web::{FromRequest, HttpResponse, web};
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
+use axum::http::StatusCode;
+use axum::routing::{get, put};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_macros::type_tag;
@@ -21,23 +26,21 @@ use std::str::FromStr;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-pub(crate) fn init_permissions_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_permissions_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
+    <<C as ApplicationContext>::SessionContext as SessionContext>::GeoEngineDB: GeoEngineDb,
 {
-    cfg.service(
-        web::scope("/permissions")
-            .service(
-                web::resource("")
-                    .route(web::put().to(add_permission_handler::<C>))
-                    .route(web::delete().to(remove_permission_handler::<C>)),
-            )
-            .service(
-                web::resource("/resources/{resource_type}/{resource_id}")
-                    .route(web::get().to(get_resource_permissions_handler::<C>)),
-            ),
-    );
+    Router::new()
+        .route(
+            "/permissions",
+            put(add_permission_handler::<C>).delete(remove_permission_handler::<C>),
+        )
+        .route(
+            "/permissions/resources/{resource_type}/{resource_id}",
+            get(get_resource_permissions_handler::<C>),
+        )
 }
 
 /// Request for adding a new permission to the given role on the given resource
@@ -232,18 +235,17 @@ pub struct PermissionListOptions {
     )
 )]
 async fn get_resource_permissions_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    resource_id: web::Path<(String, String)>,
-    options: web::Query<PermissionListOptions>,
-) -> Result<web::Json<Vec<PermissionListing>>>
+    Path(resource_id): Path<(String, String)>,
+    Query(options): Query<PermissionListOptions>,
+) -> Result<axum::Json<Vec<PermissionListing>>>
 where
     <<C as ApplicationContext>::SessionContext as SessionContext>::GeoEngineDB: GeoEngineDb,
 {
-    let resource = Resource::try_from(resource_id.into_inner())?;
-    let db = app_ctx.session_context(session).db();
+    let resource = Resource::try_from(resource_id)?;
+    let db = state.app_ctx.session_context(session).db();
     let resource_id = resource.resolve_resource_id(&db).await?;
-    let options = options.into_inner();
 
     let permissions = db
         .list_permissions(resource_id, options.offset, options.limit)
@@ -255,7 +257,7 @@ where
         .map(|p| PermissionListing::wrap_permission_listing_and_resource(resource.clone(), p))
         .collect();
 
-    Ok(web::Json(permissions))
+    Ok(axum::Json(permissions))
 }
 
 /// Adds a new permission.
@@ -281,20 +283,18 @@ where
     )
 )]
 async fn add_permission_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    permission: web::Json<PermissionRequest>,
-) -> Result<HttpResponse> {
-    let permission = permission.into_inner();
-
-    let db = app_ctx.session_context(session).db();
+    Json(permission): Json<PermissionRequest>,
+) -> Result<StatusCode> {
+    let db = state.app_ctx.session_context(session).db();
     let permission_id = permission.resource.resolve_resource_id(&db).await?;
 
     db.add_permission::<ResourceId>(permission.role_id, permission_id, permission.permission)
         .await
         .boxed_context(crate::error::PermissionDb)?;
 
-    Ok(HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 /// Removes an existing permission.
@@ -320,24 +320,23 @@ async fn add_permission_handler<C: ApplicationContext>(
     )
 )]
 async fn remove_permission_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    permission: web::Json<PermissionRequest>,
-) -> Result<HttpResponse> {
-    let permission = permission.into_inner();
-
-    let db = app_ctx.session_context(session).db();
+    Json(permission): Json<PermissionRequest>,
+) -> Result<StatusCode> {
+    let db = state.app_ctx.session_context(session).db();
     let permission_id = permission.resource.resolve_resource_id(&db).await?;
 
     db.remove_permission::<ResourceId>(permission.role_id, permission_id, permission.permission)
         .await
         .boxed_context(crate::error::PermissionDb)?;
 
-    Ok(HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::util::tests::{Bearer, TestRequest};
 
     use super::*;
     use crate::{
@@ -357,8 +356,7 @@ mod tests {
             send_test_request,
         },
     };
-    use actix_http::header;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use geoengine_datatypes::{
         machine_learning::MlTensorShape3D, primitives::Coordinate2D, raster::RasterDataType,
         util::Identifier,
@@ -481,7 +479,7 @@ mod tests {
 
         let (_dataset_id, dataset_name) = add_ndvi_to_datasets2(&app_ctx, true, true).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/permissions/resources/dataset/{dataset_name}?offset=0&limit=10",
             ))
@@ -568,7 +566,7 @@ mod tests {
             name: model_name,
         } = db.add_model(model).await.unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/permissions/resources/mlModel/{model_name}?offset=0&limit=10",
             ))
@@ -609,7 +607,7 @@ mod tests {
 
         let root_collection = &db.get_root_layer_collection_id().await.unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/permissions/resources/layerCollection/{root_collection}?offset=0&limit=10",
             ))
@@ -692,7 +690,7 @@ mod tests {
 
         let l_id = db.add_layer(layer, root_collection).await.unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/permissions/resources/layer/{l_id}?offset=0&limit=10",
             ))

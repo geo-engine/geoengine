@@ -65,7 +65,6 @@ where
             .configure(configure_extractors)
             .configure(handlers::datasets::init_dataset_routes::<C>)
             .configure(handlers::layers::init_layer_routes::<C>)
-            .configure(handlers::permissions::init_permissions_routes::<C>)
             .configure(handlers::plots::init_plot_routes::<C>)
             .configure(handlers::projects::init_project_routes::<C>)
             .configure(handlers::users::init_user_routes::<C>)
@@ -152,6 +151,7 @@ where
 {
     axum::Router::new()
         .merge(handlers::cache::init_cache_routes::<C>())
+        .merge(handlers::permissions::init_permissions_routes::<C>())
         .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
         .merge(handlers::tasks::init_task_routes::<C>())
         .merge(crate::axum_spike::ws::init_ws_routes::<C>())
