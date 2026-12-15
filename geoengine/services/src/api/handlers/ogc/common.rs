@@ -28,7 +28,7 @@ use geoengine_datatypes::{
     primitives::{TimeInstance, TimeInterval},
     spatial_reference::{
         CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
-        SpatialReferenceAuthority,
+        SpatialReferenceAuthority, SpatialReferenceOption,
     },
     util::Identifier,
 };
@@ -43,7 +43,6 @@ use ogcapi_types::common::{
     link_rel::{CONFORMANCE, DATA, SELF, TILING_SCHEMES},
     media_type::JSON,
 };
-use snafu::OptionExt;
 use std::collections::HashSet;
 use tracing::warn;
 use utoipa::{IntoParams, ToSchema};
@@ -474,7 +473,7 @@ async fn build_collection(
         futures::try_join!(descriptor, provenance, futures::future::ok(None))?
     };
 
-    let (crs, spatial_extent) = collection_crs_and_spatial_extent(&descriptor)?;
+    let collection_crs = CollectionCrs::new(&descriptor)?;
 
     Ok(Collection {
         title: Some(format!("Raster Layer [{collection_id}]")),
@@ -496,62 +495,77 @@ async fn build_collection(
             )?,
         ],
         extent: Some(Extent {
-            spatial: Some(spatial_extent),
+            spatial: Some(collection_crs.spatial_extent),
             temporal: timestamps.map(|timestamps| TemporalExtent {
                 interval: timestamps,
                 ..TemporalExtent::default()
             }),
         }),
-        crs,
+        crs: collection_crs.crs,
         attribution: attribution_from_provenance(&provenance),
         ..Collection::new(collection_id.to_string())
     })
 }
 
-/// The CRS of a collection and its spatial extent.
-///
-/// For an EPSG code, both are in the CRS of the data. The OGC CRS register has no URI for other
-/// authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and gives its extent in
-/// WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its tilesets and tile matrix
-/// sets define the CRS of the data as PROJJSON, see `tiles_crs_from_spatial_reference_option`.
-fn collection_crs_and_spatial_extent(
-    descriptor: &RasterResultDescriptor,
-) -> OgcApiResult<(Vec<Crs>, SpatialExtent)> {
-    let spatial_reference = descriptor
-        .spatial_reference
-        .as_option()
-        .context(error::MissingSpatialReference)?;
+/// The CRS of a collection and the spatial extent of its data
+struct CollectionCrs {
+    /// The CRS of the collection, empty if it has none that a URI of the OGC CRS register names
+    crs: Vec<Crs>,
+    spatial_extent: SpatialExtent,
+}
 
-    if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg {
-        let crs = crs_from_spatial_reference_option(descriptor.spatial_reference)?;
-        return Ok((
-            vec![crs.clone()],
-            SpatialExtent {
-                bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
-                crs: Some(crs),
-            },
-        ));
-    }
+impl CollectionCrs {
+    /// For an EPSG code, the CRS and the extent are in the CRS of the data, and without a spatial
+    /// reference, the extent has no CRS, as before. The OGC CRS register has no URI for other
+    /// authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and gives its extent in
+    /// WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its tilesets and tile matrix
+    /// sets define the CRS of the data as PROJJSON, see `tiles_crs_from_spatial_reference_option`.
+    fn new(descriptor: &RasterResultDescriptor) -> OgcApiResult<Self> {
+        let spatial_reference = match descriptor.spatial_reference {
+            SpatialReferenceOption::Unreferenced => {
+                return Ok(Self {
+                    crs: Vec::new(),
+                    spatial_extent: SpatialExtent {
+                        bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
+                        crs: None,
+                    },
+                });
+            }
+            SpatialReferenceOption::SpatialReference(spatial_reference)
+                if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg =>
+            {
+                let crs = crs_from_spatial_reference_option(descriptor.spatial_reference)?;
+                return Ok(Self {
+                    crs: vec![crs.clone()],
+                    spatial_extent: SpatialExtent {
+                        bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
+                        crs: Some(crs),
+                    },
+                });
+            }
+            SpatialReferenceOption::SpatialReference(spatial_reference) => spatial_reference,
+        };
 
-    let projector = DefaultCoordinateProjector::from_known_srs(
-        spatial_reference,
-        SpatialReference::epsg_4326(),
-    )
-    .map_err(crate::error::Error::from)?;
-    let bounds = descriptor
-        .spatial_bounds()
-        .reproject_clipped(&projector)
-        .map_err(crate::error::Error::from)?
-        .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
+        let projector = DefaultCoordinateProjector::from_known_srs(
+            spatial_reference,
+            SpatialReference::epsg_4326(),
+        )
         .map_err(crate::error::Error::from)?;
+        let bounds = descriptor
+            .spatial_bounds()
+            .reproject_clipped(&projector)
+            .map_err(crate::error::Error::from)?
+            .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
+            .map_err(crate::error::Error::from)?;
 
-    Ok((
-        Vec::new(),
-        SpatialExtent {
-            bbox: vec![to_ogc_bbox(bounds)],
-            crs: Some(Crs::default2d()),
-        },
-    ))
+        Ok(Self {
+            crs: Vec::new(),
+            spatial_extent: SpatialExtent {
+                bbox: vec![to_ogc_bbox(bounds)],
+                crs: Some(Crs::default2d()),
+            },
+        })
+    }
 }
 
 fn attribution_from_provenance(provenance: &[ProvenanceEntry]) -> Option<String> {
@@ -598,6 +612,66 @@ mod tests {
     use actix_web_httpauth::headers::authorization::Bearer;
     use pretty_assertions::assert_eq;
     use tokio_postgres::NoTls;
+
+    #[test]
+    async fn it_derives_the_crs_and_spatial_extent_of_a_collection() {
+        use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType};
+        use geoengine_operators::engine::TimeDescriptor;
+
+        // a 10 x 10 km raster around the origin
+        let descriptor = |spatial_reference: SpatialReferenceOption| RasterResultDescriptor {
+            spatial_reference,
+            ..RasterResultDescriptor::with_datatype_and_num_bands(
+                RasterDataType::U8,
+                1,
+                GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+                GeoTransform::new_unchecked((-5_000., 5_000.).into(), 1_000., -1_000.),
+                TimeDescriptor::new_irregular(None),
+            )
+        };
+        let native_bbox = OgcBbox::Bbox2D([-5_000., -5_000., 5_000., 5_000.]);
+
+        // without a spatial reference, as before: no CRS
+        let unreferenced =
+            CollectionCrs::new(&descriptor(SpatialReferenceOption::Unreferenced)).unwrap();
+        assert_eq!(unreferenced.crs, Vec::<Crs>::new());
+        assert_eq!(unreferenced.spatial_extent.bbox, vec![native_bbox.clone()]);
+        assert_eq!(unreferenced.spatial_extent.crs, None);
+
+        // an EPSG code, as before: the CRS of the data
+        let epsg = CollectionCrs::new(&descriptor(
+            SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857).into(),
+        ))
+        .unwrap();
+        assert_eq!(epsg.crs, vec![Crs::from_epsg(3857)]);
+        assert_eq!(epsg.spatial_extent.bbox, vec![native_bbox]);
+        assert_eq!(epsg.spatial_extent.crs, Some(Crs::from_epsg(3857)));
+
+        // no URI in the OGC CRS register: no CRS, the extent in CRS84
+        let esri = CollectionCrs::new(&descriptor(
+            SpatialReference::new(SpatialReferenceAuthority::Esri, 102_033).into(),
+        ))
+        .unwrap();
+        assert_eq!(esri.crs, Vec::<Crs>::new());
+        assert_eq!(esri.spatial_extent.crs, Some(Crs::default2d()));
+        // the origin of ESRI:102033 is at 60° W, 32° S
+        let [OgcBbox::Bbox2D([west, south, east, north])] = esri.spatial_extent.bbox[..] else {
+            panic!(
+                "extent should be one 2D bbox: {:?}",
+                esri.spatial_extent.bbox
+            );
+        };
+        assert!(
+            west < -60. && -60. < east && south < -32. && -32. < north,
+            "{:?}",
+            esri.spatial_extent.bbox
+        );
+        assert!(
+            east - west < 0.5 && north - south < 0.5,
+            "{:?}",
+            esri.spatial_extent.bbox
+        );
+    }
 
     #[ge_context::test]
     async fn it_returns_ogc_landing_page(app_ctx: PostgresContext<NoTls>) {
