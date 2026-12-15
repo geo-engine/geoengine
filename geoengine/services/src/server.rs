@@ -73,7 +73,6 @@ where
             .configure(handlers::wfs::init_wfs_routes::<C>)
             .configure(handlers::wms::init_wms_routes::<C>)
             .configure(handlers::processing_graphs::init_processing_graph_routes::<C>)
-            .configure(handlers::machine_learning::init_ml_routes::<C>)
             .configure(handlers::ogc::init_ogc_routes::<C>)
             .route(
                 "/available",
@@ -151,6 +150,7 @@ where
 {
     axum::Router::new()
         .merge(handlers::cache::init_cache_routes::<C>())
+        .merge(handlers::machine_learning::init_ml_routes::<C>())
         .merge(handlers::permissions::init_permissions_routes::<C>())
         .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
         .merge(handlers::tasks::init_task_routes::<C>())

@@ -795,7 +795,6 @@ pub fn create_actix_test_app(
         .configure(
             handlers::processing_graphs::init_processing_graph_routes::<PostgresContext<NoTls>>,
         )
-        .configure(handlers::machine_learning::init_ml_routes::<PostgresContext<NoTls>>)
         .configure(handlers::ogc::init_ogc_routes::<PostgresContext<NoTls>>)
         .service(dummy_handler)
 }
@@ -1244,27 +1243,41 @@ pub trait SetMultipartBody {
     }
 }
 
+const MULTIPART_CONTENT_TYPE: &str = "multipart/form-data; boundary=10196671711503402186283068890";
+
+/// A multipart body with one `files[]` field per part.
+fn multipart_body<B: Into<Vec<u8>>>(parts: Vec<(&str, B)>) -> Vec<u8> {
+    let mut body: Vec<u8> = Vec::new();
+
+    for (file_name, content) in parts {
+        write!(body, "--10196671711503402186283068890\r\n").unwrap();
+        write!(
+            body,
+            "Content-Disposition: form-data; name=\"files[]\"; filename=\"{file_name}\"\r\n\r\n"
+        )
+        .unwrap();
+        body.append(&mut content.into());
+        write!(body, "\r\n").unwrap();
+    }
+    write!(body, "--10196671711503402186283068890--\r\n").unwrap();
+
+    body
+}
+
 impl SetMultipartBody for test::TestRequest {
     fn set_multipart<B: Into<Vec<u8>>>(self, parts: Vec<(&str, B)>) -> Self {
-        let mut body: Vec<u8> = Vec::new();
-
-        for (file_name, content) in parts {
-            write!(body, "--10196671711503402186283068890\r\n").unwrap();
-            write!(
-                body,
-                "Content-Disposition: form-data; name=\"files[]\"; filename=\"{file_name}\"\r\n\r\n"
-            )
-            .unwrap();
-            body.append(&mut content.into());
-            write!(body, "\r\n").unwrap();
-        }
-        write!(body, "--10196671711503402186283068890--\r\n").unwrap();
-
+        let body = multipart_body(parts);
         self.append_header((header::CONTENT_LENGTH, body.len()))
-            .append_header((
-                header::CONTENT_TYPE,
-                "multipart/form-data; boundary=10196671711503402186283068890",
-            ))
+            .append_header((header::CONTENT_TYPE, MULTIPART_CONTENT_TYPE))
+            .set_payload(body)
+    }
+}
+
+impl SetMultipartBody for TestRequest {
+    fn set_multipart<B: Into<Vec<u8>>>(self, parts: Vec<(&str, B)>) -> Self {
+        let body = multipart_body(parts);
+        self.append_header((axum::http::header::CONTENT_LENGTH, body.len()))
+            .append_header((axum::http::header::CONTENT_TYPE, MULTIPART_CONTENT_TYPE))
             .set_payload(body)
     }
 }
