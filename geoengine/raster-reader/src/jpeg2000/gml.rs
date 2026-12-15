@@ -234,16 +234,19 @@ mod tests {
 
     /// A `gml.data` box with `xml` as its root instance.
     fn gml_data_box(xml: &str) -> Vec<u8> {
-        fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+        fn boxed(kind: [u8; 4], content: &[u8]) -> Vec<u8> {
             let length = u32::try_from(content.len() + 8).unwrap().to_be_bytes();
-            [&length[..], kind, content].concat()
+            [&length[..], &kind, content].concat()
         }
         let root = [
-            boxed(b"lbl ", b"gml.root-instance"),
-            boxed(b"xml ", xml.as_bytes()),
+            boxed(*b"lbl ", b"gml.root-instance"),
+            boxed(*b"xml ", xml.as_bytes()),
         ];
-        let data = [boxed(b"lbl ", b"gml.data"), boxed(b"asoc", &root.concat())];
-        boxed(b"asoc", &data.concat())
+        let data = [
+            boxed(*b"lbl ", b"gml.data"),
+            boxed(*b"asoc", &root.concat()),
+        ];
+        boxed(*b"asoc", &data.concat())
     }
 
     /// UTM zones and Web Mercator list easting first; the others northing or latitude.
