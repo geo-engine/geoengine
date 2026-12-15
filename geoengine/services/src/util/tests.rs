@@ -39,7 +39,7 @@ use crate::{
         Identifier,
         middleware::OutputRequestId,
         postgres::DatabaseConnectionConfig,
-        server::{configure_extractors, render_404, render_405},
+        server::{AppState, ServerInfo, configure_extractors, render_404, render_405},
     },
 };
 use actix_web::{
@@ -678,28 +678,58 @@ pub async fn add_pro_file_definition_to_datasets_as_admin(
     add_file_definition_to_datasets(&ctx.db(), definition).await
 }
 
-pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
+/// An HTTP method of the tests, of either framework while both are in use.
+pub trait TestMethod: PartialEq + Sized {
+    /// All methods that `check_allowed_http_methods` tries.
+    fn all() -> [Self; 9];
+}
+
+impl TestMethod for Method {
+    fn all() -> [Self; 9] {
+        [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::CONNECT,
+            Method::OPTIONS,
+            Method::TRACE,
+            Method::PATCH,
+        ]
+    }
+}
+
+impl TestMethod for axum::http::Method {
+    fn all() -> [Self; 9] {
+        use axum::http::Method;
+        [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::CONNECT,
+            Method::OPTIONS,
+            Method::TRACE,
+            Method::PATCH,
+        ]
+    }
+}
+
+/// Checks that every method but `allowed_methods` is answered with `405`.
+pub async fn check_allowed_http_methods2<M, T, TRes, P, PParam, R>(
     test_helper: T,
-    allowed_methods: &[Method],
+    allowed_methods: &[M],
     projector: P,
 ) where
-    T: Fn(Method) -> TRes,
+    M: TestMethod,
+    T: Fn(M) -> TRes,
     TRes: futures::Future<Output = PParam>,
-    P: Fn(PParam) -> ServiceResponse,
+    P: Fn(PParam) -> R,
+    R: TestResponseBody,
 {
-    const HTTP_METHODS: [Method; 9] = [
-        Method::GET,
-        Method::HEAD,
-        Method::POST,
-        Method::PUT,
-        Method::DELETE,
-        Method::CONNECT,
-        Method::OPTIONS,
-        Method::TRACE,
-        Method::PATCH,
-    ];
-
-    for method in HTTP_METHODS {
+    for method in M::all() {
         if !allowed_methods.contains(&method) {
             let res = test_helper(method).await;
             let res = projector(res);
@@ -709,13 +739,16 @@ pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
     }
 }
 
-pub fn check_allowed_http_methods<'a, T, TRes>(
+/// Checks that every method but `allowed_methods` is answered with `405`.
+pub fn check_allowed_http_methods<'a, M, T, TRes, R>(
     test_helper: T,
-    allowed_methods: &'a [Method],
+    allowed_methods: &'a [M],
 ) -> impl futures::Future + 'a
 where
-    T: Fn(Method) -> TRes + 'a,
-    TRes: futures::Future<Output = ServiceResponse> + 'a,
+    M: TestMethod,
+    T: Fn(M) -> TRes + 'a,
+    TRes: futures::Future<Output = R> + 'a,
+    R: TestResponseBody + 'a,
 {
     check_allowed_http_methods2(test_helper, allowed_methods, |res| res)
 }
@@ -726,7 +759,7 @@ async fn dummy_handler() -> impl Responder {
     HttpResponse::Ok().body("Hey there!")
 }
 
-pub fn create_test_app(
+pub fn create_actix_test_app(
     app_ctx: PostgresContext<NoTls>,
 ) -> App<
     impl actix_web::dev::ServiceFactory<
@@ -773,26 +806,120 @@ pub fn create_test_app(
         .service(dummy_handler)
 }
 
-pub async fn send_test_request(
-    req: test::TestRequest,
+/// The axum app the tests send their requests to: all routes, all middleware, no prefix.
+pub fn create_test_app(
     app_ctx: PostgresContext<NoTls>,
-) -> ServiceResponse {
-    #[allow(unused_mut)]
-    let mut app = create_test_app(app_ctx);
+) -> tower_http::normalize_path::NormalizePath<axum::Router> {
+    use tower::Layer;
 
-    let app = test::init_service(app).await;
-    test::call_service(&app, req.to_request())
-        .await
-        .map_into_boxed_body()
+    let app = crate::server::app(
+        "",
+        AppState {
+            app_ctx,
+            server_info: TEST_SERVER_INFO,
+        },
+    )
+    .route("/dummy", axum::routing::get(|| async { "Hey there!" }));
+
+    tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash().layer(app)
+}
+
+/// The server info in tests.
+pub const TEST_SERVER_INFO: ServerInfo = ServerInfo {
+    build_date: "test",
+    commit_hash: "test",
+    version: "test",
+    features: "test",
+};
+
+/// A request that the tests send to the app, see [`send_test_request`]. While both frameworks are
+/// in use, an actix `TestRequest` goes to the actix app and a [`TestRequest`] to the axum router.
+#[allow(async_fn_in_trait)] // only used in tests
+pub trait SendTestRequest {
+    type Response: TestResponseBody;
+
+    async fn send(self, app_ctx: PostgresContext<NoTls>) -> Self::Response;
+}
+
+impl SendTestRequest for test::TestRequest {
+    type Response = ServiceResponse;
+
+    async fn send(self, app_ctx: PostgresContext<NoTls>) -> ServiceResponse {
+        let app = test::init_service(create_actix_test_app(app_ctx)).await;
+        test::call_service(&app, self.to_request())
+            .await
+            .map_into_boxed_body()
+    }
+}
+
+impl SendTestRequest for TestRequest {
+    type Response = TestResponse;
+
+    async fn send(self, app_ctx: PostgresContext<NoTls>) -> TestResponse {
+        use tower::ServiceExt;
+
+        let response = create_test_app(app_ctx)
+            .oneshot(self.into_request())
+            .await
+            .expect("the router is infallible");
+        TestResponse(response)
+    }
+}
+
+/// A response of [`send_test_request`] whose status and body the tests read.
+#[allow(async_fn_in_trait)] // only used in tests
+pub trait TestResponseBody {
+    fn status_code(&self) -> u16;
+
+    async fn into_bytes(self) -> axum::body::Bytes;
+}
+
+impl TestResponseBody for ServiceResponse {
+    fn status_code(&self) -> u16 {
+        self.status().as_u16()
+    }
+
+    async fn into_bytes(self) -> axum::body::Bytes {
+        axum::body::Bytes::copy_from_slice(&test::read_body(self).await)
+    }
+}
+
+impl TestResponseBody for TestResponse {
+    fn status_code(&self) -> u16 {
+        self.status().as_u16()
+    }
+
+    async fn into_bytes(self) -> axum::body::Bytes {
+        use http_body_util::BodyExt;
+
+        self.0
+            .into_body()
+            .collect()
+            .await
+            .expect("the body should be readable")
+            .to_bytes()
+    }
+}
+
+/// Sends `req` to an app with all routes and middleware, like the server.
+pub async fn send_test_request<R: SendTestRequest>(
+    req: R,
+    app_ctx: PostgresContext<NoTls>,
+) -> R::Response {
+    req.send(app_ctx).await
+}
+
+/// The response body.
+pub async fn read_body<R: TestResponseBody>(res: R) -> axum::body::Bytes {
+    res.into_bytes().await
 }
 
 /// # Panics
 ///
 /// Panics if response string is not valid utf8
 ///
-pub async fn read_body_string(res: ServiceResponse) -> String {
-    let body = test::read_body(res).await;
-    String::from_utf8(body.to_vec()).expect("Body is utf 8 string")
+pub async fn read_body_string<R: TestResponseBody>(res: R) -> String {
+    String::from_utf8(res.into_bytes().await.to_vec()).expect("Body is utf 8 string")
 }
 
 /// # Panics
@@ -800,10 +927,216 @@ pub async fn read_body_string(res: ServiceResponse) -> String {
 /// * Panics if response string is not valid utf8.
 /// * Panics if response body is not valid json.
 ///
-pub async fn read_body_json(res: ServiceResponse) -> serde_json::Value {
-    let body = test::read_body(res).await;
-    let s = String::from_utf8(body.to_vec()).expect("Body is utf 8 string");
-    serde_json::from_str(&s).expect("Body is valid json")
+pub async fn read_body_json<R: TestResponseBody>(res: R) -> serde_json::Value {
+    serde_json::from_str(&read_body_string(res).await).expect("Body is valid json")
+}
+
+/// A test request for the axum router, with the API of actix' `TestRequest` that the tests use.
+#[derive(Debug, Clone)]
+pub struct TestRequest {
+    method: axum::http::Method,
+    uri: String,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+}
+
+impl Default for TestRequest {
+    fn default() -> Self {
+        Self {
+            method: axum::http::Method::GET,
+            uri: "/".to_string(),
+            headers: axum::http::HeaderMap::new(),
+            body: axum::body::Bytes::new(),
+        }
+    }
+}
+
+impl TestRequest {
+    pub fn with_uri(uri: &str) -> Self {
+        Self::default().uri(uri)
+    }
+
+    pub fn get() -> Self {
+        Self::default().method(axum::http::Method::GET)
+    }
+
+    pub fn post() -> Self {
+        Self::default().method(axum::http::Method::POST)
+    }
+
+    pub fn put() -> Self {
+        Self::default().method(axum::http::Method::PUT)
+    }
+
+    pub fn patch() -> Self {
+        Self::default().method(axum::http::Method::PATCH)
+    }
+
+    pub fn delete() -> Self {
+        Self::default().method(axum::http::Method::DELETE)
+    }
+
+    #[must_use]
+    pub fn uri(mut self, uri: &str) -> Self {
+        uri.clone_into(&mut self.uri);
+        self
+    }
+
+    #[must_use]
+    pub fn method(mut self, method: axum::http::Method) -> Self {
+        self.method = method;
+        self
+    }
+
+    /// Adds a header, keeping other values of the same name.
+    #[must_use]
+    pub fn append_header(mut self, header: impl TestHeader) -> Self {
+        let (name, value) = header.into_pair();
+        self.headers.append(name, value);
+        self
+    }
+
+    /// Sets a header, replacing other values of the same name.
+    #[must_use]
+    pub fn insert_header(mut self, header: impl TestHeader) -> Self {
+        let (name, value) = header.into_pair();
+        self.headers.insert(name, value);
+        self
+    }
+
+    /// Sets `data` as JSON body, with its content type.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `data` cannot be serialized.
+    #[must_use]
+    pub fn set_json(mut self, data: impl serde::Serialize) -> Self {
+        self.body = serde_json::to_vec(&data)
+            .expect("the test data should serialize")
+            .into();
+        self.insert_header((
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json"),
+        ))
+    }
+
+    #[must_use]
+    pub fn set_payload(mut self, data: impl Into<axum::body::Bytes>) -> Self {
+        self.body = data.into();
+        self
+    }
+
+    /// # Panics
+    ///
+    /// Panics if the uri is not valid.
+    pub fn into_request(self) -> axum::extract::Request {
+        let mut request = axum::extract::Request::new(axum::body::Body::from(self.body));
+        *request.method_mut() = self.method;
+        *request.uri_mut() = self.uri.parse().expect("the test uri should be valid");
+        *request.headers_mut() = self.headers;
+        request
+    }
+}
+
+/// A header that [`TestRequest::append_header`] and [`TestRequest::insert_header`] accept.
+pub trait TestHeader {
+    fn into_pair(self) -> (axum::http::HeaderName, axum::http::HeaderValue);
+}
+
+impl<K, V> TestHeader for (K, V)
+where
+    K: TryInto<axum::http::HeaderName>,
+    K::Error: std::fmt::Debug,
+    V: TestHeaderValue,
+{
+    fn into_pair(self) -> (axum::http::HeaderName, axum::http::HeaderValue) {
+        let name = self
+            .0
+            .try_into()
+            .expect("the test header name should be valid");
+        (name, self.1.into_header_value())
+    }
+}
+
+/// A header value that a [`TestHeader`] accepts.
+pub trait TestHeaderValue {
+    fn into_header_value(self) -> axum::http::HeaderValue;
+}
+
+impl TestHeaderValue for axum::http::HeaderValue {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self
+    }
+}
+
+impl TestHeaderValue for &str {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        axum::http::HeaderValue::from_str(self).expect("the test header value should be valid")
+    }
+}
+
+impl TestHeaderValue for String {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.as_str().into_header_value()
+    }
+}
+
+impl TestHeaderValue for mime::Mime {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.as_ref().into_header_value()
+    }
+}
+
+impl TestHeaderValue for i32 {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.into()
+    }
+}
+
+impl TestHeaderValue for usize {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.into()
+    }
+}
+
+impl TestHeaderValue for Bearer {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        format!("Bearer {}", self.0).into_header_value()
+    }
+}
+
+/// The value of an `Authorization: Bearer <token>` header.
+#[derive(Debug, Clone)]
+pub struct Bearer(String);
+
+impl Bearer {
+    pub fn new(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+}
+
+/// A response of the axum router, with the parts of actix' `ServiceResponse` API that the tests use.
+pub struct TestResponse(axum::response::Response);
+
+impl TestResponse {
+    pub fn status(&self) -> axum::http::StatusCode {
+        self.0.status()
+    }
+
+    pub fn headers(&self) -> &axum::http::HeaderMap {
+        self.0.headers()
+    }
+
+    /// `ServiceResponse::response()`, only for `res.response().error()` in assertion messages
+    pub fn response(&self) -> &Self {
+        self
+    }
+
+    /// axum responses carry no error, the body is in the response
+    #[allow(clippy::unused_self)] // mirrors `ServiceResponse::error`
+    pub fn error(&self) -> Option<()> {
+        None
+    }
 }
 
 /// Helper struct that removes all specified uploads on drop

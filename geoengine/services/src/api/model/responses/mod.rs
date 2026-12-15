@@ -2,7 +2,7 @@ pub mod datasets;
 pub mod ml_models;
 
 use actix_http::StatusCode;
-use actix_web::{HttpResponse, dev::ServiceResponse};
+use actix_web::HttpResponse;
 use convert_case::{Converter, Pattern};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -67,10 +67,16 @@ impl ErrorResponse {
     /// # Panics
     /// Panics if `status` or `error` do not match.
     ///
-    pub async fn assert(res: ServiceResponse, status: u16, error: &str, message: &str) {
-        assert_eq!(res.status(), status);
+    pub async fn assert(
+        res: impl crate::util::tests::TestResponseBody,
+        status: u16,
+        error: &str,
+        message: &str,
+    ) {
+        assert_eq!(res.status_code(), status);
 
-        let body: Self = actix_web::test::read_body_json(res).await;
+        let body: Self = serde_json::from_slice(&res.into_bytes().await)
+            .expect("the body should be an ErrorResponse");
         assert_eq!(
             body,
             Self {
@@ -86,14 +92,15 @@ impl ErrorResponse {
     /// Panics if `status` or `error` do not match.
     ///
     pub async fn assert_eq_message_starts_with(
-        res: ServiceResponse,
+        res: impl crate::util::tests::TestResponseBody,
         status: u16,
         error: &str,
         message: &str,
     ) {
-        assert_eq!(res.status(), status);
+        assert_eq!(res.status_code(), status);
 
-        let body: Self = actix_web::test::read_body_json(res).await;
+        let body: Self = serde_json::from_slice(&res.into_bytes().await)
+            .expect("the body should be an ErrorResponse");
         assert_eq!(&body.error, error);
         assert!(&body.message.starts_with(message));
     }

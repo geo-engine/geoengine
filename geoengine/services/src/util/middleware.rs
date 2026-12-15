@@ -147,4 +147,24 @@ mod tests {
         assert!(res.status().is_success());
         assert!(res.headers().get(REQUEST_ID_HEADER).is_none());
     }
+
+    #[ge_context::test]
+    async fn it_sends_the_request_id_of_failed_requests(app_ctx: PostgresContext<NoTls>) {
+        let req = crate::util::tests::TestRequest::get().uri("/asdf1234_notfound");
+
+        let res = send_test_request(req, app_ctx).await;
+
+        assert!(!res.status().is_success());
+        assert!(res.headers().get(REQUEST_ID_HEADER).is_some());
+    }
+
+    #[ge_context::test]
+    async fn it_hides_the_request_id_of_successful_requests(app_ctx: PostgresContext<NoTls>) {
+        let req = crate::util::tests::TestRequest::get().uri("/dummy");
+
+        let res = send_test_request(req, app_ctx).await;
+
+        assert!(res.status().is_success());
+        assert!(res.headers().get(REQUEST_ID_HEADER).is_none());
+    }
 }

@@ -8,11 +8,7 @@ pub mod tasks;
 pub mod ws;
 
 #[cfg(test)]
-pub mod test_util;
-
-#[cfg(test)]
 mod tests {
-    use super::test_util::{TestResponse, assert_error_response, send_test_request};
     use crate::api::model::processing_graphs::{
         GdalSource, GdalSourceParameters, RasterOperator, TypedOperator,
     };
@@ -22,10 +18,10 @@ mod tests {
     use crate::processing_graphs::processing_graph::ProcessingGraph as ServicesProcessingGraph;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::users::UserAuth;
-    use crate::util::tests::add_ndvi_to_datasets;
-    use actix_http::header;
-    use actix_web::test::TestRequest;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use crate::util::tests::{
+        Bearer, TestRequest, add_ndvi_to_datasets, read_body_string, send_test_request,
+    };
+    use axum::http::header;
     use futures::{SinkExt, StreamExt};
     use geoengine_datatypes::util::arrow::arrow_ipc_file_to_record_batches;
     use std::time::{Duration, Instant};
@@ -57,17 +53,29 @@ mod tests {
         }
     }
 
+    /// The same request for the actix app.
+    fn to_actix(req: TestRequest) -> actix_web::test::TestRequest {
+        let req = req.into_request();
+        let mut actix = actix_web::test::TestRequest::default()
+            .method(req.method().as_str().parse().unwrap())
+            .uri(&req.uri().to_string());
+        for (name, value) in req.headers() {
+            actix = actix.append_header((name.as_str(), value.as_bytes()));
+        }
+        actix
+    }
+
     async fn actix_and_axum(
         app_ctx: &PostgresContext<NoTls>,
         req: impl Fn() -> TestRequest,
     ) -> ((u16, String), (u16, String)) {
-        let actix = crate::util::tests::send_test_request(req(), app_ctx.clone()).await;
+        let actix = send_test_request(to_actix(req()), app_ctx.clone()).await;
         let actix_status = actix.status().as_u16();
-        let actix_body = crate::util::tests::read_body_string(actix).await;
+        let actix_body = read_body_string(actix).await;
 
-        let axum: TestResponse = send_test_request(req(), app_ctx.clone()).await;
+        let axum = send_test_request(req(), app_ctx.clone()).await;
         let axum_status = axum.status().as_u16();
-        let axum_body = super::test_util::read_body_string(axum).await;
+        let axum_body = read_body_string(axum).await;
 
         ((actix_status, actix_body), (axum_status, axum_body))
     }
@@ -163,13 +171,23 @@ mod tests {
     #[ge_context::test]
     async fn it_renders_404_for_unknown_routes(app_ctx: PostgresContext<NoTls>) {
         let res = send_test_request(TestRequest::get().uri("/doesNotExist"), app_ctx).await;
-        assert_error_response(res, 404, "NotFound", "Not Found").await;
-        let _ = ErrorResponse::assert; // the actix variant, for comparison
+        ErrorResponse::assert(res, 404, "NotFound", "Not Found").await;
     }
 
-    async fn spawn_server(app: axum::Router) -> std::net::SocketAddr {
+    async fn spawn_server<S>(app: S) -> std::net::SocketAddr
+    where
+        S: tower::Service<
+                axum::extract::Request,
+                Response = axum::response::Response,
+                Error = std::convert::Infallible,
+            > + Clone
+            + Send
+            + 'static,
+        S::Future: Send,
+    {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let app = axum::ServiceExt::<axum::extract::Request>::into_make_service(app);
         tokio::spawn(async move { axum::serve(listener, app).await });
         address
     }
@@ -244,7 +262,7 @@ mod tests {
             .await
             .unwrap();
 
-        let address = spawn_server(super::test_util::create_test_app(app_ctx.clone())).await;
+        let address = spawn_server(crate::util::tests::create_test_app(app_ctx.clone())).await;
 
         let mut request = format!(
             "ws://{address}/processingGraphs/{processing_graph_id}/rasterStream?spatialBounds=-180,-90,180,90&timeInterval=2014-03-01T00:00:00Z&attributes=0&resultType=arrow"

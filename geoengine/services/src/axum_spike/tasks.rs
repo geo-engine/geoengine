@@ -150,7 +150,6 @@ pub struct TasksApiDoc;
 mod tests {
 
     use super::*;
-    use crate::axum_spike::test_util::{read_body_json, send_test_request};
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::ge_context;
@@ -158,8 +157,8 @@ mod tests {
         Task, TaskContext, TaskStatus, TaskStatusInfo, util::test::wait_for_task_to_finish,
     };
     use crate::users::UserAuth;
-    use actix_http::header;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use crate::util::tests::{Bearer, TestRequest, read_body_json, send_test_request};
+    use axum::http::header;
     use futures::{channel::oneshot, lock::Mutex};
     use geoengine_datatypes::error::ErrorSource;
     use serde_json::json;
@@ -351,7 +350,7 @@ mod tests {
 
         // 1. initially, we should get a running status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -376,7 +375,7 @@ mod tests {
 
         // 3. finally, it should complete
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -407,7 +406,7 @@ mod tests {
 
         // 1. initially, we should get a running status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -441,7 +440,7 @@ mod tests {
 
         wait_for_task_to_finish(tasks, task_id).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/tasks/list")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -476,7 +475,7 @@ mod tests {
 
         // 2. Abort task
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -493,7 +492,7 @@ mod tests {
 
         // 4. check status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -532,7 +531,7 @@ mod tests {
 
         // 2. Abort task
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}?force=true"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -547,7 +546,7 @@ mod tests {
 
         // 4. check status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -585,7 +584,7 @@ mod tests {
 
         // 2. Abort task
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -598,7 +597,7 @@ mod tests {
 
         // 3. Abort again without force
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -619,7 +618,7 @@ mod tests {
 
         // 5. Abort again with force
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}?force=true"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -630,7 +629,7 @@ mod tests {
 
         // 6. Check abortion status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
