@@ -27,7 +27,12 @@ ParameterValue = int | float | str | bool
 """A scalar value of a processing graph parameter."""
 
 Bindings = Mapping[str, ParameterValue]
-"""Values for the parameters of a processing graph, keyed by parameter name (without the `param.` prefix)."""
+"""
+Values for the parameters of a processing graph, keyed by parameter name (without the `param.` prefix).
+
+Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
+parameter rejects. NumPy scalars are accepted.
+"""
 
 BINDING_QUERY_PREFIX = "param."
 """The prefix of the query parameters that carry bindings, e.g. `param.threshold=5`."""
@@ -302,8 +307,16 @@ def with_parameters(
 
 
 def _value_to_string(value: ParameterValue) -> str:
+    """
+    The string form of a checked value, as Geo Engine parses it by the declared type.
+
+    Integers are exact, floats use `repr` (a whole float stays `5.0`, which an `integer` parameter
+    rejects), booleans are `true`/`false`.
+    """
     if isinstance(value, bool):  # before int, since bool is a subclass of int
         return "true" if value else "false"
+    if isinstance(value, float):
+        return repr(value)
     return str(value)
 
 
@@ -338,11 +351,15 @@ def bindings_to_query(bindings: Bindings | None) -> dict[str, str] | None:
 
 def bindings_to_body(bindings: Bindings | None) -> dict[str, geoc.ProcessingGraphParameterValue] | None:
     """
-    Convert bindings to the `bindings` object of a request body (names without prefix, typed values).
+    Convert bindings to the `bindings` object of a request body (names without prefix).
+
+    The values are the same strings as in the query (see `bindings_to_query`). Geo Engine parses a
+    string by the declared type of the parameter, so the body and the query behave the same, and
+    large integers stay exact (the API client would send every number as a float).
 
     Returns `None` without bindings, so that the request does not change.
     """
     checked = check_bindings(bindings)
     if not checked:
         return None
-    return {name: geoc.ProcessingGraphParameterValue(value) for name, value in checked.items()}
+    return {name: geoc.ProcessingGraphParameterValue(_value_to_string(value)) for name, value in checked.items()}

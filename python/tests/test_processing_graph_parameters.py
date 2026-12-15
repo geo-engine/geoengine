@@ -306,7 +306,7 @@ class BindingConversionTests(unittest.TestCase):
     def test_body(self) -> None:
         body = bindings_to_body({"a": True, "b": "x", "c": 1.5})
         assert body is not None
-        self.assertEqual({k: v.to_dict() for k, v in body.items()}, {"a": True, "b": "x", "c": 1.5})
+        self.assertEqual({k: v.to_dict() for k, v in body.items()}, {"a": "true", "b": "x", "c": "1.5"})
         self.assertIsNone(bindings_to_body(None))
 
     def test_invalid(self) -> None:
@@ -501,8 +501,10 @@ class BindingTests(unittest.TestCase):
 
             graph.bind(BINDINGS).save_as_dataset(QUERY, name=None, display_name="test")
             body = m.last("POST", f"/datasetFromProcessingGraph/{GRAPH_ID}")["body"]
-            # names without prefix, typed values
-            self.assertEqual(body["bindings"], {"threshold": "A + 2", "mapNoData": True, "shift": 3, "factor": 0.5})
+            # names without prefix, the same strings as in the query
+            self.assertEqual(
+                body["bindings"], {"threshold": "A + 2", "mapNoData": "true", "shift": "3", "factor": "0.5"}
+            )
 
     def test_raster_stream(self) -> None:
         with RecordingMocker() as m:
@@ -645,7 +647,7 @@ class LayerParameterTests(unittest.TestCase):
             self.assertIsNone(m.last("POST", path)["body"])
 
             layer.save_as_dataset(bindings={"data": "ndvi_3857", "shift": 2})
-            self.assertEqual(m.last("POST", path)["body"], {"bindings": {"data": "ndvi_3857", "shift": 2}})
+            self.assertEqual(m.last("POST", path)["body"], {"bindings": {"data": "ndvi_3857", "shift": "2"}})
 
     def test_as_processing_graph(self) -> None:
         layer = self._layer(RASTER_GRAPH)
