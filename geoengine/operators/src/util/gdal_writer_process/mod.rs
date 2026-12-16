@@ -1,4 +1,4 @@
-//! Writes raster streams to files in a separate `gdalwriter-process`, so that the server never calls GDAL.
+//! Writes raster streams to dataset files in a separate `gdalwriter-process`, so that the server does not write them with GDAL.
 //!
 //! The server sends a [`WriterBegin`], then for every time step a [`WriterRequest::NextTimeStep`] followed by its
 //! tiles, and finally [`WriterRequest::Finish`]. The writer answers once with a [`WriterResponse`].
@@ -44,7 +44,7 @@ pub struct WriterBegin {
     pub height: usize,
     pub geo_transform: GdalDatasetGeoTransform,
     pub spatial_reference: SpatialReference,
-    /// block size `[x, y]`, equal to the tile size, so every tile is written as exactly one block
+    /// block size `[x, y]`, the tile size rounded up to a multiple of 16
     pub block_size: [usize; 2],
     /// one entry per band, in band selection order
     pub band_resampling: Vec<ResamplingMethod>,
