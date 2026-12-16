@@ -130,8 +130,6 @@ fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str
     let dataset = gdal_open_dataset(&path).unwrap();
     let mut params = gdal_parameters_from_dataset(&dataset, 1, &path, None, None).unwrap();
     params.file_path = server.vsicurl_path(file).into();
-    // the native reader takes the dataset's options only
-    params.gdal_config_options = Some(common::read_alone());
     params.retry = Some(GdalRetryOptions { max_retries: 99 });
     let result_descriptor = raster_descriptor_from_dataset(&dataset, 1).unwrap();
     env.add_data(

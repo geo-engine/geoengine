@@ -1,9 +1,6 @@
 //! Which files the native reader reads, and which it leaves to GDAL: by the file's place and
-//! format and by the GDAL config options of its dataset. The server's GDAL settings (the workers'
-//! GDAL config options and environment) are never taken, only the HTTP client takes the proxy
-//! variables of the environment: what a remote file needs, e.g.
-//! `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` or S3 credentials, its dataset states, or the file
-//! stays with GDAL.
+//! format and by the GDAL config options it follows, the dataset's and else the workers', as GDAL
+//! takes them. No environment is read, except the proxy variables by the HTTP client.
 
 use super::*;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, GdalMetadataMapping};
@@ -73,13 +70,16 @@ pub(super) fn jp2_left_to_gdal(
 pub(super) const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
 impl NativeRasterReader {
-    /// The value of the GDAL config option `name` of the dataset of `params`, its last one.
-    pub(super) fn option<'a>(params: &'a GdalDatasetParameters, name: &str) -> Option<&'a str> {
-        params
-            .gdal_config_options
-            .iter()
-            .flatten()
-            .rev()
+    /// The value of the GDAL config option `name` for the file of `params`: the dataset's last
+    /// one, or else the workers'.
+    pub(super) fn option<'a>(
+        &'a self,
+        params: &'a GdalDatasetParameters,
+        name: &str,
+    ) -> Option<&'a str> {
+        let of_dataset = params.gdal_config_options.iter().flatten().rev();
+        of_dataset
+            .chain(&self.worker_options)
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
@@ -133,11 +133,15 @@ impl NativeRasterReader {
             candidate: true,
         };
         let mut options = S3Options::default();
+        for (key, value) in &self.worker_options {
+            options.apply(key, value);
+        }
         for (key, value) in params.gdal_config_options.iter().flatten() {
-            if !options.apply(key, value) && !harmless(key, value) {
+            if !followed(key) && !harmless(key, value) {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
                 return Err(left("a GDAL config option it does not know"));
             }
+            options.apply(key, value);
         }
         // GDAL would look for credentials in its environment, in files or at the machine's
         // metadata service. This reader uses only what the options say.
@@ -160,7 +164,8 @@ impl NativeRasterReader {
         let mut location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
-        let alone = Self::option(params, READDIR_ON_OPEN)
+        let alone = self
+            .option(params, READDIR_ON_OPEN)
             .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
         // a local file is always read alone: the workers' GDAL may take its directory as empty or
         // not, so one with files next to it is the workers' (`without_sidecars`)
@@ -298,6 +303,15 @@ pub(super) const HONOUR_NEGATIVE_SCALE_Y: &str = "GTIFF_HONOUR_NEGATIVE_SCALEY";
 /// The GDAL config option that says whether GDAL looks for files next to the one it opens.
 pub(super) const READDIR_ON_OPEN: &str = "GDAL_DISABLE_READDIR_ON_OPEN";
 
+/// Whether the reader follows the GDAL config option `key`: the dataset's value, or else the
+/// workers'.
+pub(super) fn followed(key: &str) -> bool {
+    S3Options::default().apply(key, "")
+        || [HONOUR_NEGATIVE_SCALE_Y, READDIR_ON_OPEN]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+}
+
 /// GDAL's `CPLTestBool`: everything but these is true.
 pub(super) fn cpl_test_bool(value: &str) -> bool {
     !["NO", "FALSE", "OFF", "0"]
@@ -329,10 +343,7 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
         || key.starts_with("VSI_CACHE")
         || matches!(
             key,
-            // the two that are followed
-            HONOUR_NEGATIVE_SCALE_Y
-                | READDIR_ON_OPEN
-                | "GDAL_INGESTED_BYTES_AT_OPEN"
+            "GDAL_INGESTED_BYTES_AT_OPEN"
                 | "GDAL_NUM_THREADS"
                 | "GDAL_CACHEMAX"
                 | "GDAL_PAM_ENABLED"

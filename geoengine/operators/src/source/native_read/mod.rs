@@ -135,6 +135,8 @@ pub struct NativeRasterReader {
     /// lower-case hosts whose JPEG 2000 files it decodes, see [`NativeReaderConfig`]; every host
     /// with `None`, for a decoder that needs no trust
     jp2_trusted_hosts: Option<Vec<String>>,
+    /// the workers' GDAL config options that it follows after a dataset's own, as GDAL does
+    worker_options: Vec<(String, String)>,
     /// files it turned down, which it does not try again for a while
     turned_down: moka::future::Cache<Location, ()>,
     /// whether it reads local files
@@ -154,27 +156,25 @@ impl std::fmt::Debug for NativeRasterReader {
 }
 
 impl NativeRasterReader {
-    /// The names of those of the server's GDAL settings, the workers' GDAL config options or
-    /// environment variables, with which GDAL may reach or read files otherwise than this reader
-    /// does for a dataset that does not state them: all but the harmless ones, and those it
-    /// follows from a dataset's options (except `GDAL_DISABLE_READDIR_ON_OPEN`, without which it
-    /// leaves a remote file to GDAL). This reader takes none of them. Proxy settings are not
-    /// named: the HTTP client takes the proxy variables of the environment.
+    /// The names of those of the server's GDAL settings with which GDAL may reach or read files
+    /// otherwise than this reader: of the workers' GDAL config options those it does not follow,
+    /// of the `environment`, which it never reads, all; harmless ones aside. Proxy settings are
+    /// not named: the HTTP client takes the proxy variables of the environment.
     pub fn ignored_server_settings<'a>(
         settings: impl IntoIterator<Item = (&'a String, &'a String)>,
+        environment: bool,
     ) -> Vec<&'a str> {
         settings
             .into_iter()
-            .filter(|(key, value)| {
-                !harmless(key, value) || key.eq_ignore_ascii_case(HONOUR_NEGATIVE_SCALE_Y)
-            })
+            .filter(|(key, value)| !harmless(key, value) && (environment || !followed(key)))
             .filter(|(key, _)| !key.to_ascii_uppercase().contains("PROXY"))
             .map(|(key, _)| key.as_str())
             .collect()
     }
 
-    /// A reader that takes only the GDAL config options of a file's dataset, never the server's
-    /// GDAL settings or environment (except the HTTP client's proxy variables). With `OpenJPEG`,
+    /// A reader that follows the GDAL config options of a file's dataset, and with
+    /// [`Self::with_worker_options`] the workers'; it reads no environment (except the HTTP
+    /// client's proxy variables). With `OpenJPEG`,
     /// it reads no JPEG 2000 if the system's `OpenJPEG` is of a version whose structs it does not
     /// know.
     pub fn new(config: &NativeReaderConfig) -> Self {
@@ -225,7 +225,22 @@ impl NativeRasterReader {
                 .build(),
             local_files: config.local_files,
             retry: config.retry,
+            worker_options: Vec::new(),
         }
+    }
+
+    /// It follows the workers' GDAL config `options` that a dataset does not state.
+    #[must_use]
+    pub fn with_worker_options<'a>(
+        mut self,
+        options: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> Self {
+        self.worker_options = options
+            .into_iter()
+            .filter(|(key, _)| followed(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        self
     }
 
     /// The formats it reads; empty if it reads nothing.
@@ -493,8 +508,9 @@ impl NativeRasterReader {
                     band_of(file.header(), params)?;
                     let mut info = raster_info(file.header());
                     let honoured = file.header().geo_transform_of_negative_scale_y;
-                    let honours =
-                        Self::option(params, HONOUR_NEGATIVE_SCALE_Y).is_some_and(cpl_test_bool);
+                    let honours = self
+                        .option(params, HONOUR_NEGATIVE_SCALE_Y)
+                        .is_some_and(cpl_test_bool);
                     if let Some(honoured) = honoured.filter(|_| honours) {
                         info.geo_transform = GdalDatasetGeoTransform::try_from(honoured).ok();
                     }
@@ -2818,15 +2834,22 @@ mod tests {
             "GDAL_HTTP_MAX_CONNECTIONS",
         ]
         .map(|key| (key.to_string(), "x".to_string()));
-        let ignored =
-            NativeRasterReader::ignored_server_settings(options.iter().map(|(k, v)| (k, v)));
+        let ignored = |environment| {
+            NativeRasterReader::ignored_server_settings(
+                options.iter().map(|(k, v)| (k, v)),
+                environment,
+            )
+        };
+        assert_eq!(ignored(false), ["gdal_http_headers"], "worker options");
         assert_eq!(
-            ignored,
+            ignored(true),
             [
                 "gdal_http_headers",
                 "AWS_REGION",
-                "GTIFF_HONOUR_NEGATIVE_SCALEY"
-            ]
+                "GTIFF_HONOUR_NEGATIVE_SCALEY",
+                "GDAL_DISABLE_READDIR_ON_OPEN"
+            ],
+            "environment"
         );
     }
 
