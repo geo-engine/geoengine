@@ -1,6 +1,7 @@
 //! Which files the native reader reads, and which it leaves to GDAL: by the file's place and
 //! format and by the GDAL config options of its dataset. The server's GDAL settings (the workers'
-//! GDAL config options and environment) are never taken: what a remote file needs, e.g.
+//! GDAL config options and environment) are never taken, only the HTTP client takes the proxy
+//! variables of the environment: what a remote file needs, e.g.
 //! `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` or S3 credentials, its dataset states, or the file
 //! stays with GDAL.
 

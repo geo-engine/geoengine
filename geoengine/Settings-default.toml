@@ -67,13 +67,13 @@ tile_shape_pixels_y = 512
 # whole tiles; without a tile index (TLM), the parts of a tile must follow each
 # other); empty: none, every file is read with GDAL. A file of a listed format that the reader
 # cannot read is read with GDAL. This reader takes only the dataset's GDAL config options, never
-# the server's GDAL settings (`[gdal_process_pool.worker]`), the environment, files or the
-# machine; worker settings with which GDAL may read otherwise are named in a warning at start.
+# the server's GDAL settings (`[gdal_process_pool.worker]`), the environment (except the HTTP
+# client's proxy variables, e.g. HTTPS_PROXY, NO_PROXY), files or the machine; worker settings with which GDAL may read otherwise are named in a warning at start.
 # So a file on S3 whose keys (or AWS_NO_SIGN_REQUEST) and endpoint or region are not in the
 # dataset's GDAL config options is read with GDAL, as is a remote file without
 # GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR among them (without it GDAL looks for files next to a
 # raster, such as overviews, masks and world files, and reads them with it, which this reader does
-# only for local files). A file over HTTP(S) that needs `~/.netrc` or GDAL_HTTP_* variables of
+# not). A file over HTTP(S) that needs `~/.netrc` or GDAL_HTTP_* variables of
 # the server's environment is denied, not passed on to GDAL: state them in the dataset's GDAL
 # config options, or leave the format out here. GTIFF_HONOUR_NEGATIVE_SCALEY counts only from the
 # dataset's options as well.

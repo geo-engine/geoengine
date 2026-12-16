@@ -139,7 +139,8 @@ impl NativeRasterReader {
     /// environment variables, with which GDAL may reach or read files otherwise than this reader
     /// does for a dataset that does not state them: all but the harmless ones, and those it
     /// follows from a dataset's options (except `GDAL_DISABLE_READDIR_ON_OPEN`, without which it
-    /// leaves a remote file to GDAL). This reader takes none of them.
+    /// leaves a remote file to GDAL). This reader takes none of them. Proxy settings are not
+    /// named: the HTTP client takes the proxy variables of the environment.
     pub fn ignored_server_settings<'a>(
         settings: impl IntoIterator<Item = (&'a String, &'a String)>,
     ) -> Vec<&'a str> {
@@ -148,12 +149,13 @@ impl NativeRasterReader {
             .filter(|(key, value)| {
                 !harmless(key, value) || key.eq_ignore_ascii_case(HONOUR_NEGATIVE_SCALE_Y)
             })
+            .filter(|(key, _)| !key.to_ascii_uppercase().contains("PROXY"))
             .map(|(key, _)| key.as_str())
             .collect()
     }
 
     /// A reader that takes only the GDAL config options of a file's dataset, never the server's
-    /// GDAL settings or environment. It reads no JPEG 2000 if the system's `OpenJPEG` is of a
+    /// GDAL settings or environment (except the HTTP client's proxy variables). It reads no JPEG 2000 if the system's `OpenJPEG` is of a
     /// version whose structs it does not know.
     pub fn new(config: &NativeReaderConfig) -> Self {
         let decoder = Arc::new(OpenJpeg::with_threads(config.jp2_decoding.threads));
@@ -2529,6 +2531,7 @@ mod tests {
     fn it_names_the_server_settings_with_which_gdal_may_read_otherwise() {
         let options = [
             "GDAL_HTTP_PROXY",
+            "https_proxy",
             "gdal_http_headers",
             "AWS_REGION",
             "GTIFF_HONOUR_NEGATIVE_SCALEY",
@@ -2547,7 +2550,6 @@ mod tests {
         assert_eq!(
             ignored,
             [
-                "GDAL_HTTP_PROXY",
                 "gdal_http_headers",
                 "AWS_REGION",
                 "GTIFF_HONOUR_NEGATIVE_SCALEY"

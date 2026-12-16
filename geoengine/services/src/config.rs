@@ -674,7 +674,6 @@ impl GdalProcessPool {
                 ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_"]
                     .iter()
                     .any(|prefix| key.starts_with(prefix))
-                    || key.ends_with("_PROXY")
             })
             .collect();
         let ignored = native_read::NativeRasterReader::ignored_server_settings;
@@ -1541,9 +1540,12 @@ mod tests {
     fn it_starts_with_server_gdal_settings_the_native_reader_ignores() {
         let mut with_proxy = pool(2, 2, 2);
         with_proxy.worker.gdal_config_options = Some(
-            [("GDAL_HTTP_PROXY".to_string(), "secret:3128".to_string())]
-                .into_iter()
-                .collect(),
+            [
+                ("GDAL_HTTP_HEADERS".to_string(), "X: secret".to_string()),
+                ("GDAL_HTTP_PROXY".to_string(), "secret:3128".to_string()),
+            ]
+            .into_iter()
+            .collect(),
         );
         with_proxy.worker.environment = Some(
             [("aws_access_key_id".to_string(), "secret-key".to_string())]
@@ -1557,7 +1559,7 @@ mod tests {
         let worker = &with_proxy.worker;
         assert_eq!(
             ignored(worker.gdal_config_options.iter().flatten()),
-            ["GDAL_HTTP_PROXY"]
+            ["GDAL_HTTP_HEADERS"]
         );
         assert_eq!(
             ignored(worker.environment.iter().flatten()),
