@@ -1,6 +1,6 @@
 use crate::{api::model::responses::ErrorResponse, config::get_config_element, error::Result};
 use actix_http::{
-    HttpMessage, StatusCode,
+    HttpMessage,
     body::{BoxBody, EitherBody, MessageBody},
     header::{HeaderName, HeaderValue},
     uri::PathAndQuery,
@@ -11,6 +11,7 @@ use actix_web::{
     error::{InternalError, JsonPayloadError, QueryPayloadError},
     http, middleware, web,
 };
+use axum::extract::State;
 use futures::future::BoxFuture;
 use geoengine_datatypes::primitives::CacheHint;
 use std::{fmt::Write, num::NonZeroUsize, time::Duration};
@@ -256,10 +257,10 @@ pub struct ServerInfo {
     )
 )]
 #[allow(clippy::unused_async)] // the function signature of request handlers requires it
-pub(crate) async fn server_info_handler(
-    server_info: web::Data<ServerInfo>,
-) -> impl actix_web::Responder {
-    web::Json(**server_info)
+pub(crate) async fn server_info_handler<C>(
+    State(AppState { server_info, .. }): State<AppState<C>>,
+) -> axum::Json<ServerInfo> {
+    axum::Json(server_info)
 }
 
 /// Server availablity check.
@@ -272,8 +273,8 @@ pub(crate) async fn server_info_handler(
     )
 )]
 #[allow(clippy::unused_async)] // the function signature of request handlers requires it
-pub(crate) async fn available_handler() -> impl actix_web::Responder {
-    HttpResponse::Ok().status(StatusCode::NO_CONTENT).finish()
+pub(crate) async fn available_handler() -> axum::http::StatusCode {
+    axum::http::StatusCode::NO_CONTENT
 }
 
 #[allow(clippy::unnecessary_wraps)]
@@ -451,7 +452,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_serves_the_server_info_passed_in_by_the_binary() {
-        use actix_web::{App, test};
+        use tower::ServiceExt;
 
         let server_info = ServerInfo {
             build_date: "2026-11-10",
@@ -459,15 +460,23 @@ mod tests {
             version: "1.2.3",
             features: "feature-a,feature-b",
         };
-        let app = test::init_service(
-            App::new()
-                .app_data(web::Data::new(server_info))
-                .route("/info", web::get().to(server_info_handler)),
-        )
-        .await;
+        let app = axum::Router::new()
+            .route("/info", axum::routing::get(server_info_handler::<()>))
+            .with_state(AppState {
+                app_ctx: (),
+                server_info,
+            });
 
+        let response = app
+            .oneshot(
+                crate::util::tests::TestRequest::get()
+                    .uri("/info")
+                    .into_request(),
+            )
+            .await
+            .unwrap();
         let response: serde_json::Value =
-            test::call_and_read_body_json(&app, test::TestRequest::get().uri("/info").to_request())
+            crate::util::tests::read_body_json_as(crate::util::tests::TestResponse::new(response))
                 .await;
 
         assert_eq!(

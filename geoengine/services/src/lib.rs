@@ -1,5 +1,4 @@
 pub mod api;
-pub mod axum_spike;
 pub mod cli;
 pub mod config;
 pub mod contexts;
