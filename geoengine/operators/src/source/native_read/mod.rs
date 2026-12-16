@@ -422,7 +422,8 @@ impl NativeRasterReader {
             let Some(mut read) = read.await? else {
                 return Ok(None);
             };
-            let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop) else {
+            let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop, read.block.width)
+            else {
                 return Err(LevelReadError::failed(
                     file_name(params),
                     "pixels of another type than the read's",
@@ -562,7 +563,7 @@ impl NativeRasterReader {
             report(&location, &plan, &stats, started);
             let header = file.header();
             return Ok(Some(WindowRead {
-                crop: plan.crop(block.width),
+                crop: plan.crop,
                 block,
                 nodata: header.nodata,
                 has_mask: header.has_mask,
@@ -621,24 +622,8 @@ struct Plan {
     level: usize,
     columns: std::ops::Range<u64>,
     rows: std::ops::Range<u64>,
-    /// the window's corner in the read blocks, and its size
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
-}
-
-impl Plan {
-    /// The window in a read block of `stride` pixels per row.
-    fn crop(&self, stride: usize) -> Crop {
-        Crop {
-            x: self.x,
-            y: self.y,
-            width: self.width,
-            height: self.height,
-            stride,
-        }
-    }
+    /// the window in the read blocks
+    crop: Crop,
 }
 
 /// The blocks of the file with `header` that a read needs.
@@ -679,10 +664,12 @@ fn plan(
     Ok(Plan {
         band,
         level,
-        x: to_usize(x0 - columns.start * level_info.block_width),
-        y: to_usize(y0 - rows.start * level_info.block_height),
-        width: to_usize(width),
-        height: to_usize(height),
+        crop: Crop {
+            x: to_usize(x0 - columns.start * level_info.block_width),
+            y: to_usize(y0 - rows.start * level_info.block_height),
+            width: to_usize(width),
+            height: to_usize(height),
+        },
         columns,
         rows,
     })
