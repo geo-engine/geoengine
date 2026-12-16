@@ -481,7 +481,7 @@ mod tests {
     use geoengine_datatypes::{
         dataset::{DataId, DatasetId, NamedData},
         primitives::{BandSelection, Measurement, TimeInterval},
-        raster::{GridBoundingBox2D, GridBounds, GridOrEmpty, RasterTile2D},
+        raster::{GridBoundingBox2D, GridBounds, GridIndexAccess, GridOrEmpty, RasterTile2D},
         util::Identifier,
         util::test::TestDefault,
     };
@@ -822,8 +822,8 @@ mod tests {
         let GridOrEmpty::Grid(grid) = &tile.grid_array else {
             panic!("tile is empty");
         };
-        let width = grid.inner_grid.shape.x();
-        grid.inner_grid.data[row * width + col]
+        grid.inner_grid
+            .get_at_grid_index_unchecked([row as isize, col as isize])
     }
 
     const DAY: i64 = 86_400_000;
@@ -1040,12 +1040,9 @@ mod tests {
                 b.y_min() <= row && row <= b.y_max() && b.x_min() <= col && col <= b.x_max()
             })
             .unwrap_or_else(|| panic!("no tile covers ({row}, {col})"));
-        let GridOrEmpty::Grid(grid) = &tile.grid_array else {
-            return None;
-        };
         let min = tile.tile_information().global_pixel_bounds().min_index();
-        let index = (row - min.y()) as usize * grid.inner_grid.shape.x() + (col - min.x()) as usize;
-        grid.validity_mask.data[index].then(|| grid.inner_grid.data[index])
+        tile.grid_array
+            .get_at_grid_index_unchecked([row - min.y(), col - min.x()])
     }
 
     #[tokio::test]
