@@ -2,7 +2,7 @@
 //! this crate (see the README there for where they come from and which were left out).
 //!
 //! The rule for every file: either the reader gives what GDAL gives
-//! (levels, block sizes, bands, the pixels and masks of every level, and the georeference and
+//! (levels, the block sizes of TIFFs, bands, the pixels and masks of every level, and the georeference and
 //! nodata where it reports them), or it refuses the file with an error that leaves it to GDAL.
 //! Never other pixels, never a panic, never a hang. Both read the files twice, without sidecar
 //! files: over HTTP from the same range server, as the workers read remote files, and from the
@@ -214,10 +214,16 @@ async fn compare<F: RasterFile>(
     let Some(levels) = gdal_levels(&gdal) else {
         return Outcome::NotForGdal("no levels".to_string());
     };
+    // a JPEG 2000 file's blocks are its tiles, not GDAL's blocks
+    let blocks = |(width, height, block_width, block_height)| match format {
+        Format::Cog => (width, height, block_width, block_height),
+        Format::Jp2 => (width, height, 0, 0),
+    };
+    let levels: Vec<_> = levels.into_iter().map(blocks).collect();
     let our_levels: Vec<_> = header
         .levels
         .iter()
-        .map(|l| (l.width, l.height, l.block_width, l.block_height))
+        .map(|l| blocks((l.width, l.height, l.block_width, l.block_height)))
         .collect();
     if our_levels != levels {
         return Outcome::Differs(format!("levels {our_levels:?}, GDAL {levels:?}"));

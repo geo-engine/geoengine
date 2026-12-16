@@ -10,6 +10,7 @@ Every file of the two folders that starts as a TIFF or a JPEG 2000 file, whateve
 
 - files with the same content as another one (294 files, mostly the stubs of GDAL's Sentinel-2 tests): the first by path is kept;
 - `gdrivers/data/wcs/` (72 files): saved responses of map servers of others;
+- TIFFs in strips, which the reader refuses and whose only check is that refusal (279 files): five are kept, `gcore/data/byte.tif`, `bigtiff_two_strip_be_long8.tif`, `seperate_strip.tif`, `tiff_dos_strip_chop.tif` and `strip_larger_than_2GB_header.tif`;
 - `gcore/data/sasha.tif`: a photo with a copyright note in its EXIF data;
 - `gdrivers/data/jpeg2000/ll.jp2`: its metadata state licence and property right constraints;
 - `gdrivers/data/jpeg2000/IMG_md_ple_R1C1.jp2`, `IMG_md_pneo_R1C1.jp2` and `gdrivers/data/dimap2/` (11 files): named after products of commercial satellites.

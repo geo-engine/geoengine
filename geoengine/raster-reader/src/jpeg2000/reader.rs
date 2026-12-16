@@ -341,25 +341,8 @@ impl RasterFile for Jp2 {
         let mut stats = ReadStats::default();
         // of all requests of the read, its searches included
         let budget = source.budget();
-        // the tiles of the read: its blocks, or with small tiles, whose blocks are not the
-        // tiles, those in its area
-        let (columns, x, y) = if small_tiles(&self.main) {
-            let (size, tile) = (self.main.size, self.main.tile);
-            let columns = u64::from(size.0.div_ceil(tile.0));
-            (columns, 0..columns, 0..u64::from(size.1.div_ceil(tile.1)))
-        } else {
-            (columns, x, y)
-        };
-        let blocks: Vec<(u64, u64)> = y
-            .flat_map(|by| x.clone().map(move |bx| (bx, by)))
-            .filter(|&tile| {
-                let (left, top, tile_width, tile_height) = self.tile_rect(level, tile);
-                left < x0 + width
-                    && x0 < left + tile_width
-                    && top < y0 + height
-                    && y0 < top + tile_height
-            })
-            .collect();
+        // the tiles of the read are its blocks
+        let blocks: Vec<(u64, u64)> = y.flat_map(|by| x.clone().map(move |bx| (bx, by))).collect();
 
         // Without a tile index each tile is searched for. The searches run together: one after
         // the other, a read of a whole level waited for a window per tile row. Their windows lie
@@ -966,63 +949,28 @@ fn opaque(alpha: &Pixels) -> Vec<bool> {
     }
 }
 
-/// Whether GDAL reads the tiles as one block of the image: tiles under 32 pixels of an image of
-/// up to 1024 pixels that is neither one tile nor smaller than its tile.
-fn small_tiles(main: &MainHeader) -> bool {
-    let (size, tile) = (main.size, main.tile);
-    let fits_in_a_tile = size == tile || (size.0 < tile.0 && size.1 < tile.1);
-    size.0 <= 1024 && size.1 <= 1024 && tile.0 < 32 && tile.1 < 32 && !fits_in_a_tile
-}
-
-/// The levels as GDAL lists them: one per dropped resolution while the level before is larger
-/// than 128 pixels in either direction and the tiles halve evenly, each with the tile as block,
-/// so that a block of every level is one tile. An image smaller than its one tile has the level
-/// as block, and so has an image of up to 1024 pixels with tiles under 32 pixels. GDAL picks
-/// other blocks for one tile over 1024 pixels (`jp2opjlikedataset.cpp`); these files are
-/// `Unsupported`.
+/// The levels as GDAL lists them (`jp2opjlikedataset.cpp`): one per dropped resolution while the
+/// level before is larger than 128 pixels in either direction and the tiles halve evenly. GDAL
+/// does not ask the tiles to halve if they are under 32 pixels in an image of up to 1024, if one
+/// tile is an image over 1024 pixels, or if the image is smaller than its tile. The block of each
+/// level is the tile, cut to the level.
 fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     if main.origin != (0, 0) || main.tile_origin != (0, 0) {
         return unsupported(location, "an image or tile grid that does not start at 0");
     }
     let (width, height) = (u64::from(main.size.0), u64::from(main.size.1));
     let (tile_width, tile_height) = (u64::from(main.tile.0), u64::from(main.tile.1));
-    let smaller_than_tile = width < tile_width && height < tile_height;
-    let one_tile = width == tile_width && height == tile_height;
-    // GDAL reads one big tile in blocks of 1024
-    if (smaller_than_tile && (width > 2048 || height > 2048))
-        || (one_tile && (width > 1024 || height > 1024))
-    {
-        return unsupported(location, "a tile size for which GDAL picks other blocks");
-    }
-    let one_block = smaller_than_tile || small_tiles(main);
-    // a read of the one block decodes every tile
-    if small_tiles(main) && width.div_ceil(tile_width) * height.div_ceil(tile_height) > 256 {
-        return unsupported(location, "more than 256 tiles in one block");
-    }
+    let one_tile = width <= tile_width && height <= tile_height;
+    let halving = !((width <= 1024 && height <= 1024 && tile_width < 32 && tile_height < 32)
+        || ((width, height) == (tile_width, tile_height) && (width > 1024 || height > 1024))
+        || (width < tile_width && height < tile_height));
     let level = |d: u64| {
         let (width, height) = (width.div_ceil(d), height.div_ceil(d));
-        if one_block && d == 1 {
-            Level {
-                width,
-                height,
-                block_width: width,
-                block_height: height,
-            }
-        } else if one_block {
-            // GDAL's blocks of these overviews are not the tiles
-            Level {
-                width,
-                height,
-                block_width: width.min(tile_width),
-                block_height: height.min(tile_height),
-            }
-        } else {
-            Level {
-                width,
-                height,
-                block_width: tile_width / d,
-                block_height: tile_height / d,
-            }
+        Level {
+            width,
+            height,
+            block_width: tile_width.div_ceil(d).min(width),
+            block_height: tile_height.div_ceil(d).min(height),
         }
     };
     let mut levels = vec![level(1)];
@@ -1032,9 +980,14 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
             break;
         }
         let d = 1_u64 << n;
-        // GDAL lists no level whose tiles would not halve evenly, if its blocks are the tiles
-        if !one_block && (tile_width % d != 0 || tile_height % d != 0) {
-            break;
+        if tile_width % d != 0 || tile_height % d != 0 {
+            if halving {
+                break;
+            }
+            // a block is one tile only while the tiles halve evenly
+            if !one_tile {
+                return unsupported(location, "small tiles that do not halve evenly");
+            }
         }
         levels.push(level(d));
     }

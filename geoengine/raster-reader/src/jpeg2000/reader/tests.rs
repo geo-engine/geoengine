@@ -48,14 +48,11 @@ fn write(dir: &Path, name: &str, size: (usize, usize), bands: usize, options: &[
     write_jpeg2000(dir, name, size, bands, value, &options)
 }
 
-/// GDAL's sizes and block sizes of the file and its overviews.
-fn gdal_levels(path: &Path) -> Vec<(u64, u64, u64, u64)> {
+/// GDAL's sizes of the file and its overviews.
+fn gdal_levels(path: &Path) -> Vec<(u64, u64)> {
     let dataset = Dataset::open(path).unwrap();
     let band = dataset.rasterband(1).unwrap();
-    let level = |b: &gdal::raster::RasterBand| {
-        let ((w, h), (bw, bh)) = (b.size(), b.block_size());
-        (w as u64, h as u64, bw as u64, bh as u64)
-    };
+    let level = |b: &gdal::raster::RasterBand| (b.size().0 as u64, b.size().1 as u64);
     let mut levels = vec![level(&band)];
     for i in 0..band.overview_count().unwrap() {
         levels.push(level(&band.overview(i as usize).unwrap()));
@@ -64,7 +61,7 @@ fn gdal_levels(path: &Path) -> Vec<(u64, u64, u64, u64)> {
 }
 
 #[tokio::test]
-async fn it_lists_the_levels_and_blocks_gdal_does() {
+async fn it_lists_the_levels_gdal_does_with_the_tiles_as_blocks() {
     let dir = tempfile::tempdir().unwrap();
     let cases = [
         (
@@ -99,6 +96,12 @@ async fn it_lists_the_levels_and_blocks_gdal_does() {
             (300, 200),
             ["BLOCKXSIZE=2048", "BLOCKYSIZE=2048", "RESOLUTIONS=3"],
         ),
+        // one tile over 1024 pixels, which GDAL reads in other blocks
+        (
+            "g.jp2",
+            (1100, 1100),
+            ["BLOCKXSIZE=1100", "BLOCKYSIZE=1100", "RESOLUTIONS=4"],
+        ),
     ];
     let paths: Vec<PathBuf> = cases
         .iter()
@@ -109,13 +112,15 @@ async fn it_lists_the_levels_and_blocks_gdal_does() {
     for path in &paths {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
         let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
-        let levels: Vec<_> = jp2
-            .header()
-            .levels
-            .iter()
-            .map(|l| (l.width, l.height, l.block_width, l.block_height))
-            .collect();
-        assert_eq!(levels, gdal_levels(path), "{name}");
+        let levels = &jp2.header().levels;
+        let sizes: Vec<_> = levels.iter().map(|l| (l.width, l.height)).collect();
+        assert_eq!(sizes, gdal_levels(path), "{name}");
+        let (tile_width, tile_height) = (u64::from(jp2.main.tile.0), u64::from(jp2.main.tile.1));
+        for (n, level) in levels.iter().enumerate() {
+            let tile = (tile_width.div_ceil(1 << n), tile_height.div_ceil(1 << n));
+            let block = (level.block_width, level.block_height);
+            assert_eq!(block, (tile.0.min(level.width), tile.1.min(level.height)));
+        }
         assert_eq!(jp2.header().data_type, crate::DataType::U16, "{name}");
     }
 }
@@ -185,20 +190,6 @@ async fn it_reads_the_georeference_of_gmljp2_and_geojp2_boxes() {
 #[tokio::test]
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
-    // GDAL reads one tile of more than 1024 pixels in blocks of 1024
-    let big_tile = write(
-        dir.path(),
-        "big_tile.jp2",
-        (1100, 1100),
-        1,
-        &["BLOCKXSIZE=1100", "BLOCKYSIZE=1100"],
-    );
-    let (_served, server) = serve(&[&big_tile]);
-    let name = "big_tile.jp2";
-    let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, name))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 
     // a file the reader reads, but not without a decoder
     let readable = write(dir.path(), "readable.jp2", (600, 600), 1, &[]);
@@ -700,7 +691,13 @@ mod decoded {
             1,
             &[&tiles[..], &["QUALITY=50,100", "PLT=YES"]].concat(),
         );
-        // GDAL reads tiles under 32 pixels as one block of the image
+        let big_tile = write(
+            dir.path(),
+            "big_tile.jp2",
+            (1100, 1100),
+            1,
+            &["BLOCKXSIZE=1100", "BLOCKYSIZE=1100", "RESOLUTIONS=4"],
+        );
         let small_tiles = write(
             dir.path(),
             "small_tiles.jp2",
@@ -724,7 +721,7 @@ mod decoded {
             1,
             &[&tiles[..], &eph[..]].concat(),
         );
-        let files: [&Path; 10] = [
+        let files: [&Path; 11] = [
             &indexed,
             &plain,
             &rpcl,
@@ -735,6 +732,7 @@ mod decoded {
             &scattered,
             &layers,
             &small_tiles,
+            &big_tile,
         ];
         let (_served, server) = serve(&files);
         let store = store(Arc::new(OpenJpeg::default()));
