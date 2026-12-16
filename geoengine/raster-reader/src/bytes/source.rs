@@ -44,8 +44,8 @@ pub struct ByteSourceConfig {
     pub pace_per: PacePer,
     /// Bytes of all requests under way together; requests beyond it wait.
     pub max_bytes_in_flight: u64,
-    /// The most one read may need, over all its calls of [`ByteSource::read`]: see
-    /// [`ReadBudget`].
+    /// The most one read, or one step of it, may need, over all its calls of [`ByteSource::read`]:
+    /// see [`ReadBudget`].
     pub max_bytes_per_read: u64,
     /// How long a file's version is trusted before the next open asks for it again.
     pub version_check: Duration,
@@ -146,8 +146,8 @@ impl std::ops::AddAssign for ReadStats {
     }
 }
 
-/// What one read may still need of the bytes of its files, over all its calls of
-/// [`ByteSource::read`], concurrent ones included. Each chunk of a file counts once, the first time
+/// What one read, or one step of it, may still need of the bytes of its files, over all its calls
+/// of [`ByteSource::read`], concurrent ones included. Each chunk of a file counts once, the first time
 /// a call of the read needs it, cached or not: the budget bounds the bytes of the files the read
 /// touches, does not depend on the chunk cache, and read-ahead does not count.
 #[derive(Debug)]
@@ -308,7 +308,7 @@ impl ByteSource {
         }
     }
 
-    /// A budget of [`ByteSourceConfig::max_bytes_per_read`], for one read.
+    /// A budget of [`ByteSourceConfig::max_bytes_per_read`], for one read or one step of it.
     pub fn budget(&self) -> ReadBudget {
         ReadBudget {
             left: AtomicU64::new(self.config.max_bytes_per_read),

@@ -1175,3 +1175,49 @@ async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
     );
     assert_eq!(server.gets(), gets);
 }
+
+/// The tile searches of a read go in groups, each with a budget of its own: a level whose
+/// searches together need more than the limit reads, as each group needs less.
+#[tokio::test]
+async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let noise = |x: usize, y: usize| {
+        let v = (x * 73_856_093) ^ (y * 19_349_663);
+        ((v ^ (v >> 13)).wrapping_mul(0x5bd1_e995) >> 16) as u16
+    };
+    let path = write_jpeg2000(
+        dir.path(),
+        "groups.jp2",
+        (4096, 4096),
+        1,
+        noise,
+        &[
+            "BLOCKXSIZE=256",
+            "BLOCKYSIZE=256",
+            "RESOLUTIONS=5",
+            "PLT=YES",
+        ],
+    );
+    let size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = RasterStore::new(RasterStoreConfig {
+        bytes: ByteSourceConfig {
+            chunk_size: 16 * KIB,
+            // a whole level's searches need nearly all of the file, a group's about half
+            max_bytes_per_read: size * 3 / 4,
+            ..ByteSourceConfig::default()
+        },
+        jp2: Fetch {
+            open_bytes: 16 * KIB,
+            miss_bytes: 16 * KIB,
+        },
+        ..RasterStoreConfig::default()
+    })
+    .with_jp2_decoder(Arc::new(crate::OpenJpeg::default()));
+    let jp2 = Jp2::open(&store, &location(&server, "groups.jp2"))
+        .await
+        .unwrap();
+    assert!(jp2.main.tile_parts.is_none(), "a tile index");
+    assert_eq!(jp2.header().levels[4].blocks(), (16, 16));
+    jp2.read_blocks(&store, 0, 4, 0..16, 0..16).await.unwrap();
+}

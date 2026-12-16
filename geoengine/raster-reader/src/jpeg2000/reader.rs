@@ -96,6 +96,9 @@ struct PartAt {
 /// its start.
 type ReadPart = CutPart<Bytes>;
 
+/// Tiles searched for together under one budget: a Sentinel-2 file of 121 tiles stays one group.
+const SEARCH_GROUP: usize = 128;
+
 /// What a read knows of one of its tiles while it takes the tile's parts.
 struct TileRead {
     tile: usize,
@@ -304,30 +307,31 @@ impl RasterFile for Jp2 {
         let area = (self.header).area(&location, (band, level), (&x, &y), bands, limits)?;
         let (columns, _) = self.header.levels[level].blocks();
         let mut stats = ReadStats::default();
-        // of all requests of the read, its searches included
-        let budget = source.budget();
         // the tiles of the read are its blocks
         let blocks: Vec<(u64, u64)> = y.flat_map(|by| x.clone().map(move |bx| (bx, by))).collect();
 
-        // Without a tile index each tile is searched for. The searches run together, as their
-        // windows lie all over the file, and what one finds, the others take from `parts`. They
-        // are not bounded: their memory is the chunk cache's.
-        let (location_ref, budget_ref) = (&location, &budget);
-        let searches = blocks.iter().map(|&(bx, by)| async move {
-            let tile = usize::try_from(by * columns + bx).unwrap_or(usize::MAX);
-            let mut stats = ReadStats::default();
-            let at = self
-                .locate(source, location_ref, tile, budget_ref, &mut stats)
-                .await?;
-            Ok::<_, Error>((tile, at, stats))
-        });
+        // Without a tile index each tile is searched for. The searches of a group run together,
+        // as their windows lie all over the file, and what one finds, the others take from
+        // `parts`. Each group has a budget of its own and drops its windows when it ends.
         let mut positions = Vec::with_capacity(blocks.len());
-        for (tile, at, searched) in futures::future::try_join_all(searches).await? {
-            stats += searched;
-            positions.push((tile, at));
+        for group in blocks.chunks(SEARCH_GROUP) {
+            let (location_ref, budget) = (&location, &source.budget());
+            let searches = group.iter().map(|&(bx, by)| async move {
+                let tile = usize::try_from(by * columns + bx).unwrap_or(usize::MAX);
+                let mut stats = ReadStats::default();
+                let at = self
+                    .locate(source, location_ref, tile, budget, &mut stats)
+                    .await?;
+                Ok::<_, Error>((tile, at, stats))
+            });
+            for (tile, at, searched) in futures::future::try_join_all(searches).await? {
+                stats += searched;
+                positions.push((tile, at));
+            }
         }
 
         let reduce = u8::try_from(level).unwrap_or(u8::MAX);
+        let budget = source.budget();
         let parts = self
             .tile_parts(source, &location, &positions, reduce, &budget, &mut stats)
             .await?;

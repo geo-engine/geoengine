@@ -162,8 +162,9 @@ pace_per = "credentials"
 # requests wait
 max_download_mb = 256
 # the most one read (of one unit of one file) may need of the file, and the most it may decode to.
-# The bytes count every chunk (cache.chunk_kb) the read needs, once, whether cached or not, its
-# searches for the tiles of JPEG 2000 files without a tile index included; read-ahead (fetch_kb)
+# The bytes count every chunk (cache.chunk_kb) the read needs, once, whether cached or not; the
+# searches for the tiles of JPEG 2000 files without a tile index count apart, per 128 tiles, and
+# so do the tile-parts they find; read-ahead (fetch_kb)
 # does not count, so the answer does not depend on the cache. The decoded size counts all bands of
 # blocks that hold several. A read over either fails; the file is not left to GDAL, whose read of
 # the same window would need as much. Measured: a zoomed-out read of 64 tiles of a Sentinel-2 file
