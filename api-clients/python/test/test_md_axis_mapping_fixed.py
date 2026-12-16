@@ -35,12 +35,12 @@ class TestMdAxisMappingFixed(unittest.TestCase):
         model = MdAxisMappingFixed()
         if include_optional:
             return MdAxisMappingFixed(
-                index = 56,
+                index = 0,
                 role = 'fixed'
             )
         else:
             return MdAxisMappingFixed(
-                index = 56,
+                index = 0,
                 role = 'fixed',
         )
         """

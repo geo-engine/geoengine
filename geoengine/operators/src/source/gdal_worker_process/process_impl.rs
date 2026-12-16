@@ -524,8 +524,7 @@ fn md_read_window(
             MdAxisMapping::Time => {
                 start[axis] = z_index as u64;
             }
-            // `validate_md_axis_mapping` rejects negative indices
-            MdAxisMapping::Fixed { index } => start[axis] = *index as u64,
+            MdAxisMapping::Fixed { index } => start[axis] = *index,
         }
     }
 
