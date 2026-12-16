@@ -783,8 +783,15 @@ describe('OGC map tile projection switching', () => {
         expect(metadataRequest[1].headers).toEqual({Authorization: 'Bearer session'});
         const previousSignal = metadataRequest[1].signal!;
 
+        const getSpecification = vi.spyOn(TestBed.inject(SpatialReferenceService), 'getSpatialReferenceSpecification');
         fixture.componentRef.setInput('tmsId', 'Custom');
         const nativeSource = await readySource();
+        // OpenLayers defines EPSG:4326 itself; UTM zones are registered, so their tiles match the map's projection
+        if (epsg === 4326) {
+            expect(getSpecification).not.toHaveBeenCalled();
+        } else {
+            expect(getSpecification).toHaveBeenCalledWith(`EPSG:${epsg}`);
+        }
         expect(nativeSource).not.toBe(backendSource);
         expect(previousSignal.aborted).toBe(true);
         expect(revokeObjectUrl).toHaveBeenCalled();

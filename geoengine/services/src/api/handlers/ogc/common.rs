@@ -23,7 +23,7 @@ use actix_web::{HttpResponse, web};
 use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
-    error::BoxedResultExt,
+    error::{BoxedResultExt, ErrorReport},
     operations::reproject::ReprojectClipped,
     primitives::{TimeInstance, TimeInterval},
     spatial_reference::{
@@ -562,13 +562,16 @@ impl CollectionCrs {
             }),
             Ok(None) => {
                 warn!(
-                    "The extent of a collection in {spatial_reference} lies outside the area of use of its CRS"
+                    spatial_reference = %spatial_reference,
+                    "The extent of a collection lies outside the area of use of its CRS"
                 );
                 None
             }
             Err(error) => {
                 warn!(
-                    "Cannot reproject the extent of a collection in {spatial_reference} to CRS84: {error}"
+                    spatial_reference = %spatial_reference,
+                    error = %ErrorReport::new(&error),
+                    "Cannot reproject the extent of a collection to CRS84"
                 );
                 None
             }

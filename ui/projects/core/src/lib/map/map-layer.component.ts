@@ -450,6 +450,16 @@ export class OlWmsLayerComponent
 const TILING_SCHEME_REL = 'http://www.opengis.net/def/rel/ogc/1.0/tiling-scheme';
 
 /**
+ * The CRS URIs that OpenLayers defines itself. It also makes projections for other URIs, e.g., of UTM zones,
+ * but without extent and not equivalent to the registered projection of the map, so those are registered instead.
+ */
+const OL_BUILT_IN_CRS_URIS: ReadonlySet<string> = new Set([
+    'http://www.opengis.net/def/crs/EPSG/0/4326',
+    'http://www.opengis.net/def/crs/EPSG/0/3857',
+    'http://www.opengis.net/def/crs/OGC/1.3/CRS84',
+]);
+
+/**
  * A short fingerprint of what determines the tiles of a project layer besides the data:
  * its processing graph and its symbology.
  */
@@ -739,13 +749,13 @@ export class OlOgcApiMapTileLayerComponent
     }
 
     /**
-     * OpenLayers knows only a few CRS by their URI, e.g., EPSG:4326, EPSG:3857 and CRS84. For any other
+     * OpenLayers knows only a few CRS by their URI, see {@link OL_BUILT_IN_CRS_URIS}. For any other
      * CRS of the tile matrix set, registers its projection and refers to it by its SRS string instead.
      */
     private async useRegisteredCrs(metadata: unknown): Promise<void> {
         const tileMatrixSet = metadata as {crs?: TilesCrs};
         const uri = uriOfTilesCrs(tileMatrixSet.crs);
-        if (uri && olGetProj(uri)) {
+        if (uri && OL_BUILT_IN_CRS_URIS.has(uri)) {
             tileMatrixSet.crs = uri;
             return;
         }

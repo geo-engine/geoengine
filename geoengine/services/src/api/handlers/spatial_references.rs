@@ -357,8 +357,12 @@ fn custom_spatial_reference_specification(
         "SR-ORG:81" => Some(SpatialReferenceSpecification {
             name: "GEOS - GEOstationary Satellite".to_owned(),
             spatial_reference: SpatialReference::new(SpatialReferenceAuthority::SrOrg, 81),
-            proj_string: "+proj=geos +lon_0=0 +h=-0 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs"
-                .into(),
+            // the same definition as the PROJJSON of `SpatialReferenceCache::projjson`
+            proj_string: geoengine_datatypes::spatial_reference::SpatialReference::from(
+                spatial_ref,
+            )
+            .proj_string()
+            .ok()?,
             extent: BoundingBox2D {
                 lower_left_coordinate: Coordinate2D {
                     x: -5_568_748.276,
@@ -516,7 +520,7 @@ mod tests {
             (
                 "SR-ORG:81",
                 "GEOS - GEOstationary Satellite",
-                "+proj=geos +lon_0=0 +h=-0 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs",
+                "+proj=geos +lon_0=0 +h=35785831 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs +type=crs",
                 [-5_568_748.276, -5_568_748.276, 5_568_748.276, 5_568_748.276],
                 None,
                 Some(AxisOrder::EastNorth),
@@ -849,8 +853,7 @@ mod tests {
                 name: "GEOS - GEOstationary Satellite".to_owned(),
                 spatial_reference: SpatialReference::new(SpatialReferenceAuthority::SrOrg, 81)
                     .into(),
-                proj_string:
-                    "+proj=geos +lon_0=0 +h=-0 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs".into(),
+                proj_string: "+proj=geos +lon_0=0 +h=35785831 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs +type=crs".into(),
                 extent: BoundingBox2D::new_unchecked(
                     (-5_568_748.276, -5_568_748.276).into(),
                     (5_568_748.276, 5_568_748.276).into()
