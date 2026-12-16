@@ -226,7 +226,7 @@ pub struct MdDatasetFile {
     /// name of the array within `group` the worker reads
     pub array_name: String,
     /// "/"-separated path to the MD group below the root group; `None` = root group
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     pub z_start: usize,
     pub z_end: usize,
@@ -262,7 +262,7 @@ pub struct MdLoadingInfo {
     /// the dataset's variables, indexed by the `output_band` of their files
     variables: Vec<MdVariable>,
     /// Fallback TTL used when the dataset does not provide its own.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cache_ttl: Option<CacheTtlSeconds>,
     /// show the stored 0..360° coverage as −180..180° (see [`MdPresentation`])
     ///
