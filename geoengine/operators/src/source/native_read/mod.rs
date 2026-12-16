@@ -2152,39 +2152,6 @@ mod tests {
         );
     }
 
-    /// A read beyond the download limit of a read fails, and is not read by the workers instead:
-    /// it is too large, not a file the reader leaves to GDAL.
-    #[tokio::test]
-    async fn it_fails_a_read_over_the_limit_instead_of_handing_it_to_gdal() {
-        let dir = tempfile::tempdir().unwrap();
-        // noise, uncompressed: a unit of four blocks is 256 KiB
-        let noise = |i: usize| (i.wrapping_mul(2_654_435_761) >> 7) as u8;
-        write_tiff(
-            &dir.path().join("a.tif"),
-            None,
-            (0..600 * 600).map(noise).collect(),
-        );
-        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
-        let mut params = remote(&server, "a.tif", (600, 600));
-        params.properties_mapping = None;
-        let mut config = config();
-        // more than opening the file fetches, less than a unit
-        config.store.bytes.max_bytes_per_read = 100 * 1024;
-        let native = Arc::new(NativeRasterReader::new(&config));
-        let pool = pool();
-        let gdal_worker = pool.get_gdal_worker();
-        let blocks = block_io(&gdal_worker, Some(native.clone()));
-
-        let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
-        assert!(
-            matches!(read, Err(LevelReadError::Failed { .. })),
-            "{:?}",
-            read.err()
-        );
-        assert_eq!(pool.request_stats().reads, 0, "a worker read");
-        assert!(native.target(&params).is_ok(), "not turned down");
-    }
-
     /// An uncompressed noise COG of 600 by 600 pixels in 256 pixel blocks on its own range server,
     /// whose units are read with requests of their own, and its dataset with `max_retries`.
     fn noise_file(max_retries: usize) -> (tempfile::TempDir, RangeServer, GdalDatasetParameters) {
@@ -2266,20 +2233,24 @@ mod tests {
         assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
     }
 
-    /// A read over `max_read_mb` fails at once: retrying does not make it smaller.
+    /// A read beyond the download limit of a read fails at once, and is not read by the workers
+    /// instead: it is too large, not a file the reader leaves to GDAL, and retrying does not make
+    /// it smaller.
     #[tokio::test]
-    async fn it_does_not_retry_a_read_over_the_limit() {
+    async fn it_fails_a_read_over_the_limit_at_once() {
         let (_dir, _server, params) = noise_file(3);
         let mut config = config();
+        // more than opening the file fetches, less than a unit
         config.store.bytes.max_bytes_per_read = 100 * 1024;
         config.retry = retries_after_an_hour();
         let native = without_store_retries(config);
-        let target = native.target(&params).unwrap();
-        let window = GridBoundingBox2D::new([0, 0], [599, 599]).unwrap();
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(native.clone()));
 
         let read = tokio::time::timeout(
             Duration::from_secs(30),
-            native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window),
+            tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks),
         )
         .await
         .expect("no retry");
@@ -2289,6 +2260,8 @@ mod tests {
             "{:?}",
             read.err()
         );
+        assert_eq!(pool.request_stats().reads, 0, "a worker read");
+        assert!(native.target(&params).is_ok(), "not turned down");
     }
 
     /// A rate limit that the requests waited out for `rate_limit_timeout` is not waited out again
@@ -3065,93 +3038,6 @@ mod tests {
         assert!(!reads(&rust(false), &file), "without local_files");
     }
 
-    #[test]
-    fn it_reads_only_files_with_options_it_understands() {
-        let native = native();
-        let server_url = "http://127.0.0.1:1";
-        // the dataset states what a remote file needs; a later value of an option goes first
-        let params = |path: &str, options: Vec<(&str, &str)>| GdalDatasetParameters {
-            file_path: path.into(),
-            gdal_config_options: Some(
-                std::iter::once(("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"))
-                    .chain(options)
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect(),
-            ),
-            ..at(path, (1, 1))
-        };
-        let reads = |p: &GdalDatasetParameters| native.target_or_reason(p).is_ok();
-
-        assert!(reads(&params(&format!("{server_url}/a.tif"), vec![])));
-        // GDAL would look for files next to it, which this reader does not do for remote files
-        assert!(!reads(&params(
-            &format!("{server_url}/a.tif"),
-            vec![("GDAL_DISABLE_READDIR_ON_OPEN", "TRUE")]
-        )));
-        assert!(reads(&params(
-            "/vsis3/bucket/a.TIF",
-            vec![
-                ("AWS_S3_ENDPOINT", "eodata.example"),
-                ("AWS_HTTPS", "NO"),
-                ("AWS_ACCESS_KEY_ID", "id"),
-                ("AWS_SECRET_ACCESS_KEY", "secret")
-            ]
-        )));
-        assert!(reads(&params(
-            "s3://bucket/a.tiff",
-            vec![
-                ("CPL_VSIL_CURL_CHUNK_SIZE", "65536"),
-                ("AWS_NO_SIGN_REQUEST", "YES"),
-                ("AWS_REGION", "eu-central-1")
-            ]
-        )));
-        assert!(
-            !reads(&params(
-                "/vsis3/bucket/a.tif",
-                vec![
-                    ("AWS_S3_ENDPOINT", "eodata.example"),
-                    ("AWS_ACCESS_KEY_ID", "id")
-                ]
-            )),
-            "credentials that GDAL would take from its environment"
-        );
-        assert!(
-            !reads(&params(&format!("{server_url}/a.nc"), vec![])),
-            "not a listed format"
-        );
-        assert!(!reads(&params("/local/a.tif", vec![])), "not remote");
-        assert!(
-            !reads(&params(
-                &format!("{server_url}/a.tif"),
-                vec![("GDAL_HTTP_HEADERS", "X: y")]
-            )),
-            "an option that changes the request"
-        );
-
-        let s3 = params(
-            "/vsis3/bucket/a.tif",
-            vec![
-                ("AWS_S3_ENDPOINT", "eodata.example"),
-                ("AWS_HTTPS", "NO"),
-                ("AWS_VIRTUAL_HOSTING", "FALSE"),
-                ("AWS_NO_SIGN_REQUEST", "YES"),
-            ],
-        );
-        let location = native.target(&s3).unwrap().location;
-        assert_eq!(location.to_string(), "s3://bucket/a.tif");
-
-        let percent = GdalDatasetParameters {
-            file_path: "/vsis3/bucket/a%20b.tif".into(),
-            ..s3
-        };
-        let location = native.target(&percent).unwrap().location;
-        assert_eq!(
-            location.to_string(),
-            "s3://bucket/a%20b.tif",
-            "the key as it is"
-        );
-    }
-
     /// A remote file of a listed format that is left to GDAL has a reason; other files are not
     /// the reader's.
     #[test]
@@ -3176,6 +3062,18 @@ mod tests {
         assert_eq!(
             why(&headers),
             (true, "a GDAL config option it does not know")
+        );
+        let mut readdir = remote();
+        readdir.gdal_config_options = Some(vec![(
+            "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
+            "TRUE".to_string(),
+        )]);
+        assert_eq!(
+            why(&readdir),
+            (
+                true,
+                "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone"
+            )
         );
         let s3 = GdalDatasetParameters {
             properties_mapping: None,
@@ -3206,10 +3104,19 @@ mod tests {
             )
         );
         let region = [("AWS_REGION", "eu-central-1")];
-        assert!(
-            native
-                .target_or_reason(&keys("/vsis3/bucket/a.tif", &region))
-                .is_ok()
+        // an option that changes no byte GDAL reads
+        let harmless = [
+            ("AWS_REGION", "eu-central-1"),
+            ("CPL_VSIL_CURL_CHUNK_SIZE", "65536"),
+        ];
+        let (location, _) = native
+            .target_or_reason(&keys("/vsis3/bucket/a%20b.tif", &harmless))
+            .ok()
+            .unwrap();
+        assert_eq!(
+            location.to_string(),
+            "s3://bucket/a%20b.tif",
+            "the key as it is"
         );
         let by_path = |virtual_hosted_style| {
             let options = StoreOptions {

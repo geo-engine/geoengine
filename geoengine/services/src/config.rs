@@ -1712,29 +1712,39 @@ mod tests {
         );
     }
 
-    /// Every fetch size of the native reader can be set by an environment variable, which gives
-    /// the number as a string.
-    #[test]
-    fn it_takes_the_native_fetch_sizes_from_environment_variables() {
-        let config = Config::builder()
+    /// The native reader's settings from `Settings-default.toml` and the environment variables
+    /// `GEOENGINE__RASTER__NATIVE_READER__{name}`.
+    fn native_settings(
+        variables: &[(&str, &str)],
+    ) -> std::result::Result<NativeRasterReader, config::ConfigError> {
+        let variables = variables
+            .iter()
+            .map(|(name, value)| {
+                let name = format!("GEOENGINE__RASTER__NATIVE_READER__{name}");
+                (name, (*value).to_string())
+            })
+            .collect();
+        Config::builder()
             .add_source(default_settings())
             .add_source(
                 Environment::with_prefix("geoengine")
                     .separator("__")
-                    .source(Some(
-                        [
-                            ("GEOENGINE__RASTER__NATIVE_READER__JP2__FETCH_KB", "512"),
-                            ("GEOENGINE__RASTER__NATIVE_READER__JP2__HEADER_KB", "32"),
-                            ("GEOENGINE__RASTER__NATIVE_READER__COG__FETCH_KB", "256"),
-                        ]
-                        .into_iter()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect(),
-                    )),
+                    .source(Some(variables)),
             )
-            .build()
-            .unwrap();
-        let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
+            .build()?
+            .get(NativeRasterReader::KEY)
+    }
+
+    /// Every fetch size of the native reader can be set by an environment variable, which gives
+    /// the number as a string.
+    #[test]
+    fn it_takes_the_native_fetch_sizes_from_environment_variables() {
+        let reader = native_settings(&[
+            ("JP2__FETCH_KB", "512"),
+            ("JP2__HEADER_KB", "32"),
+            ("COG__FETCH_KB", "256"),
+        ])
+        .unwrap();
         assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
         assert_eq!(reader.jp2.decoded_cache_mb, 64);
         assert_eq!(reader.cog.decoded_cache_mb, 64);
@@ -1744,61 +1754,25 @@ mod tests {
     /// The native reader paces per credentials by default, per endpoint if set so.
     #[test]
     fn it_reads_how_the_native_reader_paces_rate_limited_requests() {
-        let pace_per = |env: Option<&str>| {
-            let variables = env.map(|value| {
-                [(
-                    "GEOENGINE__RASTER__NATIVE_READER__REQUESTS__PACE_PER".to_string(),
-                    value.to_string(),
-                )]
-                .into_iter()
-                .collect()
-            });
-            let config = Config::builder()
-                .add_source(default_settings())
-                .add_source(
-                    Environment::with_prefix("geoengine")
-                        .separator("__")
-                        .source(variables),
-                )
-                .build()
-                .unwrap();
-            let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
-            reader.requests.pace_per
-        };
-        assert_eq!(pace_per(None), PaceRequestsPer::Credentials);
-        assert_eq!(pace_per(Some("endpoint")), PaceRequestsPer::Endpoint);
+        let pace_per =
+            |variables: &[(&str, &str)]| native_settings(variables).unwrap().requests.pace_per;
+        assert_eq!(pace_per(&[]), PaceRequestsPer::Credentials);
+        assert_eq!(
+            pace_per(&[("REQUESTS__PACE_PER", "endpoint")]),
+            PaceRequestsPer::Endpoint
+        );
     }
 
     #[test]
     fn it_reads_the_jpeg_2000_decoder() {
-        let decoder = |env: Option<&str>| {
-            let variables = env.map(|value| {
-                [(
-                    "GEOENGINE__RASTER__NATIVE_READER__JP2__DECODER".to_string(),
-                    value.to_string(),
-                )]
-                .into_iter()
-                .collect()
-            });
-            let config = Config::builder()
-                .add_source(default_settings())
-                .add_source(
-                    Environment::with_prefix("geoengine")
-                        .separator("__")
-                        .source(variables),
-                )
-                .build()
-                .unwrap();
-            config
-                .get::<NativeRasterReader>(NativeRasterReader::KEY)
-                .map(|reader| reader.jp2.decoder)
-        };
-        assert_eq!(decoder(None).unwrap(), Jp2DecoderSetting::OpenJpeg);
+        let decoder =
+            |value| native_settings(&[("JP2__DECODER", value)]).map(|reader| reader.jp2.decoder);
         assert_eq!(
-            decoder(Some("j2k-native")).unwrap(),
-            Jp2DecoderSetting::J2kNative
+            native_settings(&[]).unwrap().jp2.decoder,
+            Jp2DecoderSetting::OpenJpeg
         );
-        assert!(decoder(Some("grok")).is_err());
+        assert_eq!(decoder("j2k-native").unwrap(), Jp2DecoderSetting::J2kNative);
+        assert!(decoder("grok").is_err());
     }
 
     /// The worker config from `Settings-default.toml`, a `Settings.toml` with `local`, and the
