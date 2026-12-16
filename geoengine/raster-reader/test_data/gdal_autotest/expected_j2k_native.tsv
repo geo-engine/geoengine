@@ -368,40 +368,40 @@ gdrivers/data/gti/tile-001-001.tif	refused	the file: strips is not supported
 gdrivers/data/gtiff/byte_with_xmp.tif	refused	the file: strips is not supported
 gdrivers/data/gtiff/int8.tif	refused	the file: strips is not supported
 gdrivers/data/isis3/isis3_geotiff.tif	refused	the file: strips is not supported
-gdrivers/data/jpeg2000/3_13bit_and_1bit.jp2	same	
-gdrivers/data/jpeg2000/513x513.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/byte.jp2	same	
-gdrivers/data/jpeg2000/byte_2gcps.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/3_13bit_and_1bit.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
+gdrivers/data/jpeg2000/513x513.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/byte.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
+gdrivers/data/jpeg2000/byte_2gcps.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/byte_gmljp2_with_nul_car.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/byte_image_origin_not_zero.jp2	refused	JPEG 2000 with an image or tile grid that does not start at 0 (the file) is not supported
-gdrivers/data/jpeg2000/byte_lossless_openjp2_golden.jp2	same	
+gdrivers/data/jpeg2000/byte_lossless_openjp2_golden.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
 gdrivers/data/jpeg2000/byte_nogeoref.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/byte_one_poc.j2k	same	
-gdrivers/data/jpeg2000/byte_point.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/byte_tile_2048.jp2	same	
-gdrivers/data/jpeg2000/byte_tlm_plt.jp2	same	
-gdrivers/data/jpeg2000/byte_with_xmp.jp2	same	
+gdrivers/data/jpeg2000/byte_point.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/byte_tile_2048.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
+gdrivers/data/jpeg2000/byte_tlm_plt.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
+gdrivers/data/jpeg2000/byte_with_xmp.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
 gdrivers/data/jpeg2000/byte_without_geotransform.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/dimensions_above_31bit.jp2	no-gdal	
-gdrivers/data/jpeg2000/erdas_foo.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/erdas_foo.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/fake_sent2_preview.jp2	refused	JPEG 2000 with more than 256 tiles in one block (the file) is not supported
 gdrivers/data/jpeg2000/float32_ieee754_split_reversible.jp2	refused	JPEG 2000 with components of different precisions (the file) is not supported
 gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes_alt_offsetVector.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/gmljp2_epsg3035_easting_northing.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/gtsmall_11_int16.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/inconsitant_geojp2_gmljp2.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/int16.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/int16_lossless.jp2	same	
-gdrivers/data/jpeg2000/rgb16_ecwsdk.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
-gdrivers/data/jpeg2000/rgbwcmyk01_YeGeo_kakadu.jp2	same	
+gdrivers/data/jpeg2000/gmljp2_epsg3035_easting_northing.jp2	refused	JPEG 2000 with a GMLJP2 georeference that is not read here (the file) is not supported
+gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/gtsmall_11_int16.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/inconsitant_geojp2_gmljp2.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/int16.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/int16_lossless.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
+gdrivers/data/jpeg2000/rgb16_ecwsdk.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
+gdrivers/data/jpeg2000/rgbwcmyk01_YeGeo_kakadu.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: same
 gdrivers/data/jpeg2000/single_block_32769_16385.jp2	refused	JPEG 2000 tiles of 32769 by 16385 pixels (the file) is not supported
-gdrivers/data/jpeg2000/small_200ppcm.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/jpeg2000/small_world_truncated.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/small_200ppcm.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/small_world_truncated.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/stefan_full_rgba.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/stefan_full_rgba_alpha_1bit.jp2	same	
-gdrivers/data/jpeg2000/tile_size_16.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/jpeg2000/tile_size_16.jp2	refused	JPEG 2000 with a GeoJP2 box (the file) is not supported; without it: refused JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
 gdrivers/data/jpeg2000/truncated.jp2	no-gdal	
 gdrivers/data/jpeg2000/uint32_2x2_lossless_nbits_20.j2k	same	
 gdrivers/data/mrf/tif/byte.ptf	same	
@@ -447,9 +447,9 @@ gdrivers/data/stacta/WorldCRS84Quad/0/0/0.tif	same
 gdrivers/data/stacta/WorldCRS84Quad/1/0/0.tif	same	
 gdrivers/data/stacta/WorldCRS84Quad/2/0/0.tif	same	
 gdrivers/data/stacta/WorldCRS84Quad/2/0/1.tif	same	
-gdrivers/data/test_validate_jp2/byte.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
+gdrivers/data/test_validate_jp2/byte.jp2	refused	JPEG 2000 with boxes after its codestream (the file) is not supported
 gdrivers/data/test_validate_jp2/stefan_full_rgba.jp2	refused	JPEG 2000 of the 9/7 wavelet with j2k-native (the file) is not supported
-gdrivers/data/test_validate_jp2/utmsmall_pct.jp2	same	
+gdrivers/data/test_validate_jp2/utmsmall_pct.jp2	refused	JPEG 2000 with boxes after its codestream (the file) is not supported
 gdrivers/data/utm.tif	refused	the file: strips is not supported
 gdrivers/data/vrt/geos_vrtwarp.tif	refused	the file: its sample type is not supported
 gdrivers/data/vrt/test_vrt_filter_nodata.tif	refused	the file: strips is not supported
