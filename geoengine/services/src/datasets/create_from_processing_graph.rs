@@ -14,6 +14,7 @@ use crate::{
     error,
     tasks::{Task, TaskId, TaskManager, TaskStatusInfo},
 };
+use async_trait::async_trait;
 use geoengine_datatypes::dataset::DatasetId;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::{BandSelection, CacheTtlSeconds, TimeInterval};
@@ -94,7 +95,7 @@ pub struct ToGeoTiffTaskContext<TC: TaskContext> {
     context: TC,
 }
 
-#[async_trait::async_trait]
+#[async_trait]
 impl<TC: TaskContext> ToGeoTiffProgressConsumer for ToGeoTiffTaskContext<TC> {
     async fn consume_progress(&self, status: ToGeoTiffProgress) {
         self.context
@@ -119,7 +120,7 @@ pub struct RasterDatasetFromProcessingGraphTask<C: SessionContext> {
 impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
     async fn process(
         &self,
-        progress: impl ToGeoTiffProgressConsumer + Send,
+        to_geo_tiff_task_context: ToGeoTiffTaskContext<C::TaskContext>,
     ) -> error::Result<RasterDatasetFromProcessingGraphResult> {
         let processing_graph = self
             .ctx
@@ -197,7 +198,7 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             },
             &worker_config,
             Box::pin(futures::future::pending()), // datasets shall continue to be built in the background and not cancelled
-            progress,
+            to_geo_tiff_task_context,
         ).await)
         .map_err(crate::error::Error::from)?;
 
