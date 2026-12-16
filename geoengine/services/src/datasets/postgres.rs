@@ -31,13 +31,13 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeInterval, VectorQueryRectangle};
 use geoengine_datatypes::raster::{GridBoundingBoxExt, SpatialGridDefinition};
 use geoengine_datatypes::util::Identifier;
-use geoengine_operators::engine::{FootprintDetail, TimeDescriptor, TypedResultDescriptor};
+use geoengine_operators::engine::{FootprintDetail, TypedResultDescriptor};
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalDatasetParameters, GdalLoadingInfo, GdalMdMetaData, MdDatasetFile, MdFileTimes,
+    GdalDatasetParameters, GdalLoadingInfo, GdalMdMetaData, MdDatasetFile,
     MdLoadingInfo, MdLoadingInfoQueryRectangle, MdPresentation, MdVariable,
     MultiBandGdalFootprints, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart,
     MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
@@ -1358,7 +1358,7 @@ where
             .query(
                 "
             SELECT
-                time_descriptor, time_steps
+                time_steps
             FROM
                 dataset_md_tiles
             WHERE
@@ -1370,13 +1370,7 @@ where
                 source: Box::new(e),
             })?;
 
-        let times = rows
-            .iter()
-            .map(|row| MdFileTimes::from_columns(row.get(0), row.get(1)))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+        let times: Vec<Vec<TimeInterval>> = rows.iter().map(|row| row.get(0)).collect();
 
         // `try_time_irregular_range_fill` *extends* coverage to `query` but never clips the
         // source intervals to it, so a row's whole axis (8760 hourly slices for a year) would
@@ -1442,7 +1436,7 @@ where
             .query(
                 "
             SELECT
-                z_index, band, array_name, array_group, time_descriptor, time_steps, gdal_params
+                z_index, band, array_name, array_group, time_steps, gdal_params
             FROM
                 dataset_md_tiles
             WHERE
@@ -1465,15 +1459,12 @@ where
                 source: Box::new(e),
             })?;
 
-        md_files_from_rows(
+        Ok(md_files_from_rows(
             rows,
             base_path.as_deref(),
             query.time_interval(),
             time_steps,
-        )
-        .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
-        })
+        ))
     }
 }
 
@@ -1541,28 +1532,17 @@ fn md_files_from_rows(
     base_path: Option<&std::path::Path>,
     query_time: TimeInterval,
     time_steps: &[TimeInterval],
-) -> Result<Vec<MdDatasetFile>> {
+) -> Vec<MdDatasetFile> {
     let mut files: Vec<MdDatasetFile> = Vec::with_capacity(rows.len());
 
     for row in rows {
-        let mut params: GdalDatasetParameters = row.get(6);
+        let mut params: GdalDatasetParameters = row.get(5);
 
         if let Some(base_path) = base_path {
             params.file_path = base_path.join(&params.file_path);
         }
 
-        // same trust boundary as `dataset_time_axis`: both columns come from outside, and a row
-        // whose descriptor disagrees with its steps would be read with `steps` while
-        // advertised with `descriptor`
-        let times = MdFileTimes::from_columns(row.get(4), row.get(5)).map_err(|e| {
-            crate::error::Error::Operator {
-                source: geoengine_operators::error::Error::MetaData {
-                    source: Box::new(e),
-                },
-            }
-        })?;
-
-        let intervals = times.intervals();
+        let intervals: Vec<TimeInterval> = row.get(4);
         // a file with no slice in the window keeps `z_start == z_end`, which `z_slices` skips
         let (z_start, z_end, local_offset) =
             match intervals.iter().position(|iv| iv.intersects(&query_time)) {
@@ -1585,12 +1565,12 @@ fn md_files_from_rows(
             z_start,
             z_end,
             local_offset,
-            times,
+            steps: intervals,
             output_band: row.get(1),
         });
     }
 
-    Ok(files)
+    files
 }
 
 /// The dataset's time axis: the union of every file's per-slice intervals, gap-filled to cover
@@ -1603,12 +1583,8 @@ fn md_files_from_rows(
 /// overlapping file), so collapsing them keeps one step instead of N, which would otherwise
 /// leave every file but the first realigned onto one index and the rest of the axis as gap
 /// tiles.
-fn md_time_axis(times: &[MdFileTimes], query_time: TimeInterval) -> Result<Vec<TimeInterval>> {
-    let mut intervals: Vec<TimeInterval> = times
-        .iter()
-        .flat_map(MdFileTimes::intervals)
-        .copied()
-        .collect();
+fn md_time_axis(times: &[Vec<TimeInterval>], query_time: TimeInterval) -> Result<Vec<TimeInterval>> {
+    let mut intervals: Vec<TimeInterval> = times.iter().flatten().copied().collect();
     intervals.sort_by_key(TimeInterval::start);
     intervals.dedup();
     // steps that overlap without being equal (e.g. bands with different steps) have no z index
@@ -1671,7 +1647,6 @@ struct MdTileEntry {
     z_index: i64,
     array_name: String,
     array_group: Option<String>,
-    time_descriptor: TimeDescriptor,
     time_steps: Vec<TimeInterval>,
     gdal_params: GdalDatasetParameters,
 }
@@ -2062,7 +2037,6 @@ async fn batch_insert_md_tiles(
     let tile_entries = tiles
         .iter()
         .map(|tile| {
-            let times = tile.md_times();
             MdTileEntry {
                 id: DatasetMdTileId::new(),
                 dataset_id: dataset,
@@ -2072,8 +2046,7 @@ async fn batch_insert_md_tiles(
                 z_index: tile.z_index,
                 array_name: tile.array_name.clone(),
                 array_group: tile.array_group.clone(),
-                time_descriptor: times.descriptor,
-                time_steps: times.steps,
+                time_steps: tile.md_times(),
                 gdal_params: tile.params.clone().into(),
             }
         })
@@ -2083,7 +2056,7 @@ async fn batch_insert_md_tiles(
         r#"
             INSERT INTO dataset_md_tiles (
                 id, dataset_id, time, bbox, band, z_index,
-                array_name, array_group, time_descriptor, time_steps, gdal_params
+                array_name, array_group, time_steps, gdal_params
             )
                 SELECT * FROM unnest($1::"MdTileEntry"[]);
             "#,
@@ -2429,8 +2402,8 @@ mod tests {
     #[test]
     fn it_collapses_shared_time_steps_in_the_md_time_axis() {
         let mosaic = vec![
-            MdFileTimes::from_intervals(vec![interval(0, 1)]),
-            MdFileTimes::from_intervals(vec![interval(0, 1)]),
+            vec![interval(0, 1)],
+            vec![interval(0, 1)],
         ];
         assert_eq!(
             md_time_axis(&mosaic, interval(0, 1)).unwrap().len(),
@@ -2440,8 +2413,8 @@ mod tests {
 
         // overlapping ranges: A covers 0..3, B covers 2..5, so 2..3 is stored twice
         let overlap = vec![
-            MdFileTimes::from_intervals(vec![interval(0, 1), interval(1, 2), interval(2, 3)]),
-            MdFileTimes::from_intervals(vec![interval(2, 3), interval(3, 4), interval(4, 5)]),
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+            vec![interval(2, 3), interval(3, 4), interval(4, 5)],
         ];
         let axis = md_time_axis(&overlap, interval(0, 5)).unwrap();
         assert_eq!(axis.len(), 5);
@@ -2451,8 +2424,8 @@ mod tests {
         // Concatenated this is 0,1,2,0,1,2, and no two neighbours are equal, so the axis used
         // to hold six steps and both files realigned onto z 0..2
         let mosaic = vec![
-            MdFileTimes::from_intervals(vec![interval(0, 1), interval(1, 2), interval(2, 3)]),
-            MdFileTimes::from_intervals(vec![interval(0, 1), interval(1, 2), interval(2, 3)]),
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
         ];
         let axis = md_time_axis(&mosaic, interval(0, 3)).unwrap();
         assert_eq!(axis.len(), 3, "shared multi-slice ranges give one copy");
@@ -2463,8 +2436,8 @@ mod tests {
 
         // overlapping and shifted: A covers 0..3, B covers 1..4
         let shifted = vec![
-            MdFileTimes::from_intervals(vec![interval(0, 1), interval(1, 2), interval(2, 3)]),
-            MdFileTimes::from_intervals(vec![interval(1, 2), interval(2, 3), interval(3, 4)]),
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+            vec![interval(1, 2), interval(2, 3), interval(3, 4)],
         ];
         let axis = md_time_axis(&shifted, interval(0, 4)).unwrap();
         assert_eq!(
@@ -2478,8 +2451,8 @@ mod tests {
     #[test]
     fn it_rejects_overlapping_unequal_md_time_steps() {
         let bands = vec![
-            MdFileTimes::from_intervals(vec![interval(0, 2), interval(2, 4)]),
-            MdFileTimes::from_intervals(vec![interval(0, 1), interval(1, 2), interval(2, 3)]),
+            vec![interval(0, 2), interval(2, 4)],
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
         ];
         assert!(md_time_axis(&bands, interval(0, 4)).is_err());
     }
@@ -2599,7 +2572,7 @@ mod tests {
         let result_descriptor = RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::U8,
             SpatialReference::epsg_4326().into(),
-            TimeDescriptor::new_irregular(None),
+            geoengine_operators::engine::TimeDescriptor::new_irregular(None),
             geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 south_up,
                 geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [179, 359]),

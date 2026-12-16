@@ -461,13 +461,7 @@ pub struct AddDatasetMdTile {
     /// "/"-separated path to the MD group below the root group; `None` = root group
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_group: Option<String>,
-    pub time_descriptor: crate::api::model::operators::TimeDescriptor,
-    /// One interval per z slice, always required.
-    ///
-    /// Both forms are stored on purpose: `time_descriptor` is the compact form the API
-    /// advertises, `time_steps` says which slices exist and is what the read path derives
-    /// the file's slice count from. Omitting it would make the file contribute zero slices
-    /// and every later file come back at the wrong time.
+    /// One interval per z slice, in slice order.
     pub time_steps: Vec<crate::api::model::datatypes::TimeInterval>,
     pub params: GdalDatasetParameters,
 }
@@ -479,25 +473,24 @@ impl AddDatasetMdTile {
     /// extent the steps actually cover. Deriving it keeps a row from being described as
     /// covering a window it does not.
     pub(crate) fn file_time_bounds(&self) -> crate::api::model::datatypes::TimeInterval {
-        self.md_times().bounds().into()
+        let (Some(first), Some(last)) = (self.time_steps.first(), self.time_steps.last()) else {
+            return geoengine_datatypes::primitives::TimeInterval::default().into();
+        };
+        crate::api::model::datatypes::TimeInterval {
+            start: first.start,
+            end: last.end,
+        }
     }
 
-    pub(crate) fn md_times(&self) -> geoengine_operators::source::MdFileTimes {
-        geoengine_operators::source::MdFileTimes {
-            descriptor: self.time_descriptor.clone().into(),
-            steps: self
-                .time_steps
-                .iter()
-                .map(|t| geoengine_datatypes::primitives::TimeInterval::from(*t))
-                .collect(),
-        }
+    pub(crate) fn md_times(&self) -> Vec<geoengine_datatypes::primitives::TimeInterval> {
+        self.time_steps.iter().map(|&t| t.into()).collect()
     }
 }
 
 /// Adds MD array files to an `MultiDimensionalGdalSource` dataset.
 ///
 /// One row per file, covering all of that file's z slices. The per-slice times live in
-/// `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them
+/// `timeSteps`, and the file's overall bounds are derived from them
 /// when the row is stored, so a request cannot describe a row as covering a window it does
 /// not.
 #[utoipa::path(
@@ -862,18 +855,11 @@ fn validate_md_tile(
             file_path: file_path.clone(),
         })?;
 
-    // both columns come from outside, and a row whose descriptor disagrees with its steps
-    // would be read with `steps` while advertised with `descriptor`. Checked before anything
-    // path-specific: it needs no file, and external rows are stored exactly the same way.
     let times = tile.md_times();
     ensure!(
-        times.is_consistent(),
-        MdTileTimeAxisInconsistent {
-            file_path: file_path.clone(),
-        }
-    );
-    ensure!(
-        times.is_ordered(),
+        times
+            .windows(2)
+            .all(|pair| pair[0].start() <= pair[1].start()),
         MdTileTimeAxisUnordered {
             file_path: file_path.clone(),
         }
@@ -885,7 +871,6 @@ fn validate_md_tile(
     // empty step, which no file's offset accounts for.
     ensure!(
         times
-            .intervals()
             .windows(2)
             .all(|pair| pair[0].end() == pair[1].start()),
         MdTileTimeAxisHoles {
@@ -6533,7 +6518,7 @@ mod tests {
             .grid_to_spatial_bounds(&grid)
     }
 
-    /// A regular daily axis over `steps`, as `MdFileTimes` would have derived it.
+    /// A regular daily axis over `steps`.
     fn daily_descriptor(
         steps: &[geoengine_datatypes::primitives::TimeInterval],
     ) -> geoengine_operators::engine::TimeDescriptor {
@@ -6612,7 +6597,6 @@ mod tests {
                         z_index: r.z_index,
                         array_name: r.array_name.to_owned(),
                         array_group: r.group.map(str::to_string),
-                        time_descriptor: daily_descriptor(file_steps).into(),
                         time_steps: file_steps.iter().map(|&iv| iv.into()).collect(),
                         params,
                     }
@@ -7531,50 +7515,29 @@ mod tests {
     }
 
     /// External data is never opened while a row is validated, so the declared axis is the
-    /// only thing that can be wrong about such a row. A descriptor that disagrees with its
-    /// steps is read as `steps` but advertised as `descriptor`, and out-of-order steps derive
-    /// an inverted file extent - both have to be rejected on every data path, not just the
-    /// ones where a file can be opened.
+    /// only thing that can be wrong about such a row. Out-of-order steps derive an inverted
+    /// file extent and a hole shifts every later slice - both have to be rejected on every
+    /// data path, not just the ones where a file can be opened.
     #[test]
     fn it_rejects_a_bad_axis_on_external_rows() {
         let (md, tiles) = md_dataset_meta(
             &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
             vec![api_band("temperature")],
         );
-        // a descriptor re-derived from the steps, so only the steps themselves are wrong
-        let rederive_descriptor = |tile: &mut AddDatasetMdTile| {
-            tile.time_descriptor =
-                geoengine_operators::source::MdFileTimes::from_intervals(tile.md_times().steps)
-                    .descriptor
-                    .into();
-        };
 
-        // `variables.nc` has a uniform daily axis, which has to be advertised as Regular
-        let mut tile = external_md_tile(&tiles[0]);
-        tile.time_descriptor = TimeDescriptor {
-            bounds: None,
-            dimension: TimeDimension::Irregular,
-        };
-        assert!(matches!(
-            validate_external_md_tile(&tile, md.wrap, &md),
-            Err(AddDatasetMdTilesError::MdTileTimeAxisInconsistent { .. }),
-        ));
-
-        // consistent, but reversed: `MdFileTimes::bounds` would take the first and last
-        // step and describe the file as covering an inverted window
+        // reversed: the file extent is taken from the first and last step, so it would
+        // describe the file as covering an inverted window
         let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.reverse();
-        rederive_descriptor(&mut tile);
         assert!(matches!(
             validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisUnordered { .. }),
         ));
 
-        // ordered and consistent, but with a hole: the reader maps a global z index onto a
-        // slice by offset, so the slice after the hole would be read as the hole's step
+        // ordered, but with a hole: the reader maps a global z index onto a slice by offset,
+        // so the slice after the hole would be read as the hole's step
         let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.remove(3);
-        rederive_descriptor(&mut tile);
         assert!(matches!(
             validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
@@ -7655,7 +7618,6 @@ mod tests {
             z_index: 0,
             array_name: "temperature".to_owned(),
             array_group: None,
-            time_descriptor: daily_descriptor(&time_steps).into(),
             time_steps: time_steps.iter().map(|&iv| iv.into()).collect(),
             params: GdalDatasetParameters {
                 // a volume row stores the path relative to the volume root

@@ -8,16 +8,6 @@ pub enum MultiDimensionalGdalSourceError {
     ReadTile { source: GdalProcessPoolError },
 
     #[snafu(display(
-        "Stored MD time axis is inconsistent: the time descriptor does not describe the stored time steps"
-    ))]
-    InconsistentTimeAxis,
-
-    #[snafu(display(
-        "Stored MD time axis is not ordered: time steps do not run in non-decreasing start order"
-    ))]
-    UnorderedTimeAxis,
-
-    #[snafu(display(
         "MD time steps {first} and {second} overlap without being equal, e.g. as two bands have different steps, so the dataset has no common time axis"
     ))]
     OverlappingTimeSteps {
