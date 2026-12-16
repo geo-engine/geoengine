@@ -949,7 +949,8 @@ pub struct NativeReaderCache {
     pub chunk_kb: u64,
     /// how long a file's version is trusted before it is checked again
     pub version_check_seconds: u64,
-    /// how long a host and its store clients are kept after their last request
+    /// how long a host and its store clients are kept after their last request, at least as long
+    /// as a request may wait for its turns
     pub idle_host_seconds: u64,
     /// memory for the headers of files, per format
     pub headers_in_mb: u64,
@@ -1102,16 +1103,6 @@ impl NativeRasterReader {
                 "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
             ));
         }
-        // a host forgotten while its requests wait for their turns would meet the next reads
-        // unpaced, with a second connection limit
-        let longest_wait =
-            self.requests.rate_limit_retry_seconds + self.requests.retry_timeout_seconds;
-        if self.cache.idle_host_seconds < longest_wait {
-            return invalid(format!(
-                "cache.idle_host_seconds ({}) must be at least requests.rate_limit_retry_seconds + requests.retry_timeout_seconds ({longest_wait})",
-                self.cache.idle_host_seconds
-            ));
-        }
         let chunk_kb = self.cache.chunk_kb;
         for (name, mb) in [
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
@@ -1152,7 +1143,12 @@ impl NativeRasterReader {
                     max_bytes_in_flight: self.limits.max_download_mb * MB,
                     max_bytes_per_read: self.limits.max_read_mb * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
-                    idle_host: Duration::from_secs(self.cache.idle_host_seconds),
+                    // a host forgotten while its requests wait for their turns would meet the
+                    // next reads unpaced, with a second connection limit
+                    idle_host: Duration::from_secs(self.cache.idle_host_seconds.max(
+                        self.requests.rate_limit_retry_seconds
+                            + self.requests.retry_timeout_seconds,
+                    )),
                     retries: Retries {
                         max: self.requests.retries,
                         timeout: Duration::from_secs(self.requests.retry_timeout_seconds),
@@ -2083,20 +2079,6 @@ mod tests {
             .validate()
             .is_err()
         );
-    }
-
-    /// A host is kept at least as long as a request may wait for its turns: else it would be
-    /// forgotten while reads wait, and the next ones would meet a new host, unpaced.
-    #[test]
-    fn it_rejects_an_idle_time_of_hosts_shorter_than_a_paced_request_waits() {
-        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
-        settings.formats = vec![NativeFormat::Tif];
-        settings.requests.rate_limit_retry_seconds = 180;
-        settings.requests.retry_timeout_seconds = 30;
-        settings.cache.idle_host_seconds = 209;
-        assert!(settings.validate().is_err());
-        settings.cache.idle_host_seconds = 210;
-        assert!(settings.validate().is_ok());
     }
 
     #[test]
