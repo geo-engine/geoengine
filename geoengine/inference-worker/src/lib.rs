@@ -14,6 +14,10 @@
 
 pub mod settings;
 
+// the protocol's tensor bytes are little-endian, and the worker reads and writes them as they lie in memory
+#[cfg(target_endian = "big")]
+compile_error!("the inference worker supports little-endian hosts only");
+
 use actix_web::{
     App, HttpRequest, HttpResponse, HttpServer, ResponseError,
     body::MessageBody,
@@ -255,6 +259,12 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+impl From<actix_web::error::BlockingError> for ApiError {
+    fn from(error: actix_web::error::BlockingError) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+    }
+}
+
 impl ResponseError for ApiError {
     fn status_code(&self) -> StatusCode {
         self.status
@@ -433,8 +443,6 @@ fn datatype_size(datatype: &str) -> Result<usize, ApiError> {
     with_datatype!(datatype, size())
 }
 
-// shortcut: the bytes are read and written as little-endian, which is what the protocol defines, but only correct on
-// little-endian hosts (x86, ARM); swap bytes when a big-endian host is needed.
 fn run_session(
     session: &mut Session,
     run_options: &RunOptions,
@@ -599,6 +607,20 @@ fn validate_name(name: &str) -> Result<(), ApiError> {
     }
 }
 
+/// The model file of a load request.
+fn model_file(body: &[u8]) -> Result<Vec<u8>, ApiError> {
+    let request: LoadRequest = serde_json::from_slice(body)
+        .map_err(|error| ApiError::bad_request(format!("invalid load request: {error}")))?;
+    let file = request.parameters.model.ok_or_else(|| {
+        ApiError::bad_request(
+            "the worker has no model repository, send the model as `file:1/model.onnx`",
+        )
+    })?;
+    base64::engine::general_purpose::STANDARD
+        .decode(file.as_bytes())
+        .map_err(|error| ApiError::bad_request(format!("the model file is no base64: {error}")))
+}
+
 async fn load(
     state: web::Data<State>,
     name: web::Path<String>,
@@ -616,21 +638,9 @@ async fn load(
         return Ok(HttpResponse::Ok().finish());
     }
 
-    let bytes = {
-        let body = read_body(payload, state.config.max_model_bytes).await?;
-        let request: LoadRequest = serde_json::from_slice(&body)
-            .map_err(|error| ApiError::bad_request(format!("invalid load request: {error}")))?;
-        let file = request.parameters.model.ok_or_else(|| {
-            ApiError::bad_request(
-                "the worker has no model repository, send the model as `file:1/model.onnx`",
-            )
-        })?;
-        base64::engine::general_purpose::STANDARD
-            .decode(file.as_bytes())
-            .map_err(|error| {
-                ApiError::bad_request(format!("the model file is no base64: {error}"))
-            })?
-    };
+    let body = read_body(payload, state.config.max_model_bytes).await?;
+    // decoding hundreds of MB takes a second, in which the HTTP thread would stall every request of its connections
+    let bytes = web::block(move || model_file(&body)).await??;
     let weight_mb = model_weight_mb(bytes.len(), state.config.sessions_per_model);
     if weight_mb > state.config.max_models_mb {
         return Err(ApiError::new(
@@ -652,8 +662,7 @@ async fn load(
                 let _entered = span.enter();
                 Model::new(&loader_state.environment, bytes, sessions_per_model).map(Arc::new)
             })
-            .await
-            .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            .await?
         })
         .await
         .map_err(|error| (*error).clone())?;
@@ -908,8 +917,7 @@ async fn infer(
                     &output_name,
                 )
             })
-            .await
-            .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            .await?
         }
     }));
     let outputs = match deadline {

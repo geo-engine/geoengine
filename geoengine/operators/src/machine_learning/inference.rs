@@ -177,10 +177,22 @@ impl InferenceEnvironment {
 
     /// Pushes the model file to the worker unless it has it, and returns its name and metadata.
     async fn load(&self, path: &Path) -> Result<Arc<WorkerModel>, MachineLearningError> {
-        let bytes = tokio::fs::read(path)
-            .await
-            .context(error::ModelFile { path })?;
-        let name = model_name(&bytes);
+        // hashing and encoding a file of hundreds of MB takes a second, which the async threads must not wait
+        let file = path.to_owned();
+        let (name, body) = crate::util::spawn_blocking(move || {
+            let bytes = std::fs::read(file)?;
+            let body = serde_json::to_vec(&LoadRequest {
+                parameters: LoadParameters {
+                    config: r#"{"backend":"onnxruntime"}"#,
+                    model: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                },
+            })?;
+            Ok::<_, std::io::Error>((model_name(&bytes), Bytes::from(body)))
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .flatten()
+        .context(error::ModelFile { path })?;
 
         let ready = self
             .request(reqwest::Method::GET, &format!("/v2/models/{name}/ready"))
@@ -188,7 +200,7 @@ impl InferenceEnvironment {
             .await
             .context(error::WorkerRequest)?;
         if ready.status() == StatusCode::NOT_FOUND {
-            self.push(&name, &bytes).await?;
+            self.push(&name, &body).await?;
         } else {
             checked(ready).await?;
         }
@@ -202,7 +214,7 @@ impl InferenceEnvironment {
         let mut response = get_metadata().await?;
         if response.status() == StatusCode::NOT_FOUND {
             // the worker evicted it since `ready`
-            self.push(&name, &bytes).await?;
+            self.push(&name, &body).await?;
             response = get_metadata().await?;
         }
         let metadata: ModelMetadata = checked(response)
@@ -214,37 +226,57 @@ impl InferenceEnvironment {
         Ok(Arc::new(WorkerModel { name, metadata }))
     }
 
-    /// Sends the model file to the worker.
-    async fn push(&self, name: &str, bytes: &[u8]) -> Result<(), MachineLearningError> {
-        let body = LoadRequest {
-            parameters: LoadParameters {
-                config: r#"{"backend":"onnxruntime"}"#,
-                model: base64::engine::general_purpose::STANDARD.encode(bytes),
-            },
-        };
-
+    /// Sends the model file, as the body of a load request, to the worker.
+    /// The worker loads few models at once, so a busy worker is asked again until `load_timeout`.
+    async fn push(&self, name: &str, body: &Bytes) -> Result<(), MachineLearningError> {
+        let path = format!("/v2/repository/models/{name}/load");
         async {
-            checked(
-                self.request(
-                    reqwest::Method::POST,
-                    &format!("/v2/repository/models/{name}/load"),
-                )
-                .timeout(self.load_timeout)
-                .json(&body)
-                .send()
-                .await
-                .context(error::WorkerRequest)?,
-            )
-            .await
+            let response = self
+                .send_while_busy(Instant::now() + self.load_timeout, || {
+                    self.request(reqwest::Method::POST, &path)
+                        .timeout(self.load_timeout)
+                        .header(reqwest::header::CONTENT_TYPE, "application/json")
+                        .body(body.clone())
+                })
+                .await?;
+            checked(response).await.map(|_| ())
         }
         .instrument(tracing::info_span!(
             "inference_worker_push",
             model = name,
-            model_bytes = bytes.len()
+            model_bytes = body.len()
         ))
-        .await?;
+        .await
+    }
 
-        Ok(())
+    /// Sends the request until the worker is not busy (`503`) or `deadline` passed, and returns the last answer.
+    /// The pauses double, up to the one the worker's `Retry-After` asks for (1 s without it). The number of
+    /// requests goes into the `requests` field of the current span.
+    async fn send_while_busy(
+        &self,
+        deadline: Instant,
+        request: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, MachineLearningError> {
+        let mut busy_delay = self.busy_retry_delay;
+        let mut requests = 0_u32;
+        loop {
+            requests += 1;
+            let response = request().send().await.context(error::WorkerRequest)?;
+            if response.status() != StatusCode::SERVICE_UNAVAILABLE || Instant::now() >= deadline {
+                tracing::Span::current().record("requests", requests);
+                return Ok(response);
+            }
+            let longest = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()?.parse().ok())
+                .map_or(Duration::from_secs(1), Duration::from_secs);
+            let delay = busy_delay
+                .min(longest)
+                .min(deadline.saturating_duration_since(Instant::now()));
+            tokio::time::sleep(delay).await;
+            busy_delay = busy_delay.saturating_mul(2);
+        }
     }
 
     /// Runs the model on `input` of `shape` and returns its first output.
@@ -296,48 +328,30 @@ impl InferenceEnvironment {
 
         let deadline = Instant::now() + self.request_timeout;
         let mut pushed_again = false;
-        let mut requests = 0_u32;
-        let mut busy_delay = self.busy_retry_delay;
         let response = loop {
-            requests += 1;
             let response = self
-                .request(
-                    reqwest::Method::POST,
-                    &format!("/v2/models/{}/infer", model.name),
-                )
-                .header(INFERENCE_HEADER_CONTENT_LENGTH, header.len())
-                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-                .header(reqwest::header::CONTENT_LENGTH, header.len() + data.len())
-                .body(reqwest::Body::wrap_stream(futures::stream::iter(
-                    [header.clone(), data.clone()].map(Ok::<_, std::convert::Infallible>),
-                )))
-                .send()
-                .await
-                .context(error::WorkerRequest)?;
+                .send_while_busy(deadline, || {
+                    self.request(
+                        reqwest::Method::POST,
+                        &format!("/v2/models/{}/infer", model.name),
+                    )
+                    .header(INFERENCE_HEADER_CONTENT_LENGTH, header.len())
+                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                    .header(reqwest::header::CONTENT_LENGTH, header.len() + data.len())
+                    .body(reqwest::Body::wrap_stream(futures::stream::iter(
+                        [header.clone(), data.clone()].map(Ok::<_, std::convert::Infallible>),
+                    )))
+                })
+                .await?;
 
-            match response.status() {
-                StatusCode::NOT_FOUND if !pushed_again => {
-                    pushed_again = true;
-                    // the worker lost the model, e.g. after a restart; the tiles waiting for it share one push.
-                    // shortcut: a tile whose 404 arrives after that push finished pushes once more; compare the
-                    // cached entry before invalidating if restarts under heavy load make this a problem.
-                    self.models.invalidate(&loading_info.storage_path).await;
-                    self.model(loading_info).await?;
-                }
-                StatusCode::SERVICE_UNAVAILABLE if Instant::now() < deadline => {
-                    // doubling, up to the pause the worker asks for (1 s from ours)
-                    let longest = response
-                        .headers()
-                        .get(reqwest::header::RETRY_AFTER)
-                        .and_then(|value| value.to_str().ok()?.parse().ok())
-                        .map_or(Duration::from_secs(1), Duration::from_secs);
-                    let delay = busy_delay
-                        .min(longest)
-                        .min(deadline.saturating_duration_since(Instant::now()));
-                    tokio::time::sleep(delay).await;
-                    busy_delay = busy_delay.saturating_mul(2);
-                }
-                _ => break checked(response).await?,
+            if response.status() == StatusCode::NOT_FOUND && !pushed_again {
+                pushed_again = true;
+                // the worker lost the model, e.g. after a restart or an eviction; the tiles waiting for it share
+                // one push
+                self.models.invalidate(&loading_info.storage_path).await;
+                self.model(loading_info).await?;
+            } else {
+                break checked(response).await?;
             }
         };
 
@@ -345,7 +359,6 @@ impl InferenceEnvironment {
 
         let span = tracing::Span::current();
         span.record("output_bytes", size_of_val(values.as_slice()));
-        span.record("requests", requests);
 
         Ok(values)
     }
@@ -515,7 +528,7 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, Machi
         }
         StatusCode::PAYLOAD_TOO_LARGE => {
             message.push_str(
-                " (the input of a tile is larger than the worker's `web.max_infer_mb` allows)",
+                " (a model larger than the worker's `web.max_model_mb` or `onnx.max_models_mb`, or a tile's input larger than its `web.max_infer_mb`)",
             );
         }
         _ => {}
@@ -636,5 +649,32 @@ mod tests {
             matches!(result, Err(MachineLearningError::WorkerAnswer { status, .. }) if status == StatusCode::SERVICE_UNAVAILABLE),
             "{result:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn it_pushes_a_model_while_the_worker_is_busy_loading_another() {
+        use httptest::{Expectation, Server, cycle, matchers::request, responders::status_code};
+
+        // the worker loads one model at a time, so the push waits for its turn
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("POST", "/v2/repository/models/m/load"))
+                .times(3)
+                .respond_with(cycle![
+                    status_code(503).insert_header("Retry-After", "1"),
+                    status_code(503).insert_header("Retry-After", "1"),
+                    status_code(200),
+                ]),
+        );
+        let environment = InferenceEnvironment::new(crate::util::test::test_inference_config(
+            &format!("http://{}", server.addr()),
+            None,
+        ))
+        .unwrap();
+
+        environment
+            .push("m", &Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
     }
 }
