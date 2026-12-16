@@ -56,7 +56,7 @@ Name | Type | Description  | Required | Notes
 > add_md_dataset_tiles_handler(dataset, add_dataset_md_tile)
 Adds MD array files to an `MultiDimensionalGdalSource` dataset.
 
-One row per file, covering all of that file's z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+One row per file, covering all of that file's z slices. The per-slice times live in `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 
 ### Parameters
 

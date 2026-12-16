@@ -732,7 +732,7 @@
           "Datasets"
         ],
         "summary": "Adds MD array files to an `MultiDimensionalGdalSource` dataset.",
-        "description": "One row per file, covering all of that file's z slices. The per-slice times live in\n`timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them\nwhen the row is stored, so a request cannot describe a row as covering a window it does\nnot.",
+        "description": "One row per file, covering all of that file's z slices. The per-slice times live in\n`timeSteps`, and the file's overall bounds are derived from them\nwhen the row is stored, so a request cannot describe a row as covering a window it does\nnot.",
         "operationId": "add_md_dataset_tiles_handler",
         "parameters": [
           {
@@ -6434,7 +6434,6 @@
           "band",
           "z_index",
           "array_name",
-          "time_descriptor",
           "time_steps",
           "params"
         ],
@@ -6451,7 +6450,7 @@
           "z_index": {
             "type": "integer",
             "format": "int64",
-            "description": "position of this file in the concatenated z axis of `band`"
+            "description": "orders the files of `band` that hold the same time step, e.g. overlapping spatial\npieces: where they overlap, the one with the higher `z_index` wins"
           },
           "array_name": {
             "type": "string"
@@ -6463,15 +6462,12 @@
             ],
             "description": "\"/\"-separated path to the MD group below the root group; `None` = root group"
           },
-          "time_descriptor": {
-            "$ref": "#/components/schemas/TimeDescriptor"
-          },
           "time_steps": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TimeInterval"
             },
-            "description": "One interval per z slice, always required.\n\nBoth forms are stored on purpose: `time_descriptor` is the compact form the API\nadvertises, `time_steps` says which slices exist and is what the read path derives\nthe file's slice count from. Omitting it would make the file contribute zero slices\nand every later file come back at the wrong time."
+            "description": "One interval per z slice, in slice order."
           },
           "params": {
             "$ref": "#/components/schemas/GdalDatasetParameters"

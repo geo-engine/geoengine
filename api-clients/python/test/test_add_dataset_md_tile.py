@@ -46,9 +46,6 @@ class TestAddDatasetMdTile(unittest.TestCase):
                 z_index = 56,
                 array_name = '',
                 array_group = '',
-                time_descriptor = geoengine_api_client.models.time_descriptor.TimeDescriptor(
-                    bounds = null, 
-                    dimension = null, ),
                 time_steps = [
                     geoengine_api_client.models.time_interval.TimeInterval(
                         start = 56, 
@@ -99,9 +96,6 @@ class TestAddDatasetMdTile(unittest.TestCase):
                 band = 0,
                 z_index = 56,
                 array_name = '',
-                time_descriptor = geoengine_api_client.models.time_descriptor.TimeDescriptor(
-                    bounds = null, 
-                    dimension = null, ),
                 time_steps = [
                     geoengine_api_client.models.time_interval.TimeInterval(
                         start = 56, 

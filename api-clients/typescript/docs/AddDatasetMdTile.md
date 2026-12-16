@@ -12,7 +12,6 @@ Name | Type
 `zIndex` | number
 `arrayName` | string
 `arrayGroup` | string
-`timeDescriptor` | [TimeDescriptor](TimeDescriptor.md)
 `timeSteps` | [Array&lt;TimeInterval&gt;](TimeInterval.md)
 `params` | [GdalDatasetParameters](GdalDatasetParameters.md)
 
@@ -28,7 +27,6 @@ const example = {
   "zIndex": null,
   "arrayName": null,
   "arrayGroup": null,
-  "timeDescriptor": null,
   "timeSteps": null,
   "params": null,
 } satisfies AddDatasetMdTile

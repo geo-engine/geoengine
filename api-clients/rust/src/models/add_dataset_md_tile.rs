@@ -18,7 +18,7 @@ pub struct AddDatasetMdTile {
     pub spatial_partition: Box<models::SpatialPartition2D>,
     #[serde(rename = "band")]
     pub band: i32,
-    /// position of this file in the concatenated z axis of `band`
+    /// orders the files of `band` that hold the same time step, e.g. overlapping spatial pieces: where they overlap, the one with the higher `z_index` wins
     #[serde(rename = "z_index")]
     pub z_index: i64,
     #[serde(rename = "array_name")]
@@ -26,9 +26,7 @@ pub struct AddDatasetMdTile {
     /// \"/\"-separated path to the MD group below the root group; `None` = root group
     #[serde(rename = "array_group", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub array_group: Option<Option<String>>,
-    #[serde(rename = "time_descriptor")]
-    pub time_descriptor: Box<models::TimeDescriptor>,
-    /// One interval per z slice, always required.  Both forms are stored on purpose: `time_descriptor` is the compact form the API advertises, `time_steps` says which slices exist and is what the read path derives the file's slice count from. Omitting it would make the file contribute zero slices and every later file come back at the wrong time.
+    /// One interval per z slice, in slice order.
     #[serde(rename = "time_steps")]
     pub time_steps: Vec<models::TimeInterval>,
     #[serde(rename = "params")]
@@ -37,14 +35,13 @@ pub struct AddDatasetMdTile {
 
 impl AddDatasetMdTile {
     /// One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
-    pub fn new(spatial_partition: models::SpatialPartition2D, band: i32, z_index: i64, array_name: String, time_descriptor: models::TimeDescriptor, time_steps: Vec<models::TimeInterval>, params: models::GdalDatasetParameters) -> AddDatasetMdTile {
+    pub fn new(spatial_partition: models::SpatialPartition2D, band: i32, z_index: i64, array_name: String, time_steps: Vec<models::TimeInterval>, params: models::GdalDatasetParameters) -> AddDatasetMdTile {
         AddDatasetMdTile {
             spatial_partition: Box::new(spatial_partition),
             band,
             z_index,
             array_name,
             array_group: None,
-            time_descriptor: Box::new(time_descriptor),
             time_steps,
             params: Box::new(params),
         }

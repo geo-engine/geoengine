@@ -174,12 +174,12 @@ export declare class DatasetsApi extends runtime.BaseAPI {
      */
     addMdDatasetTilesHandlerRequestOpts(requestParameters: AddMdDatasetTilesHandlerRequest): Promise<runtime.RequestOpts>;
     /**
-     * One row per file, covering all of that file\'s z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file\'s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+     * One row per file, covering all of that file\'s z slices. The per-slice times live in `timeSteps`, and the file\'s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
      * Adds MD array files to an `MultiDimensionalGdalSource` dataset.
      */
     addMdDatasetTilesHandlerRaw(requestParameters: AddMdDatasetTilesHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>>;
     /**
-     * One row per file, covering all of that file\'s z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file\'s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+     * One row per file, covering all of that file\'s z slices. The per-slice times live in `timeSteps`, and the file\'s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
      * Adds MD array files to an `MultiDimensionalGdalSource` dataset.
      */
     addMdDatasetTilesHandler(requestParameters: AddMdDatasetTilesHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void>;

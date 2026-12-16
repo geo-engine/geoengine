@@ -8,7 +8,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { TimeDescriptor } from './TimeDescriptor';
 import type { TimeInterval } from './TimeInterval';
 import type { GdalDatasetParameters } from './GdalDatasetParameters';
 import type { SpatialPartition2D } from './SpatialPartition2D';
@@ -27,7 +26,8 @@ export interface AddDatasetMdTile {
      */
     band: number;
     /**
-     * position of this file in the concatenated z axis of `band`
+     * orders the files of `band` that hold the same time step, e.g. overlapping spatial
+     * pieces: where they overlap, the one with the higher `z_index` wins
      */
     zIndex: number;
     /**
@@ -39,16 +39,7 @@ export interface AddDatasetMdTile {
      */
     arrayGroup?: string | null;
     /**
-     *
-     */
-    timeDescriptor: TimeDescriptor;
-    /**
-     * One interval per z slice, always required.
-     *
-     * Both forms are stored on purpose: `time_descriptor` is the compact form the API
-     * advertises, `time_steps` says which slices exist and is what the read path derives
-     * the file's slice count from. Omitting it would make the file contribute zero slices
-     * and every later file come back at the wrong time.
+     * One interval per z slice, in slice order.
      */
     timeSteps: Array<TimeInterval>;
     /**

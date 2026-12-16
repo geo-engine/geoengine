@@ -12,13 +12,6 @@
  */
 
 import { mapValues } from '../runtime';
-import type { TimeDescriptor } from './TimeDescriptor';
-import {
-    TimeDescriptorFromJSON,
-    TimeDescriptorFromJSONTyped,
-    TimeDescriptorToJSON,
-    TimeDescriptorToJSONTyped,
-} from './TimeDescriptor';
 import type { TimeInterval } from './TimeInterval';
 import {
     TimeIntervalFromJSON,
@@ -56,7 +49,8 @@ export interface AddDatasetMdTile {
      */
     band: number;
     /**
-     * position of this file in the concatenated z axis of `band`
+     * orders the files of `band` that hold the same time step, e.g. overlapping spatial
+     * pieces: where they overlap, the one with the higher `z_index` wins
      */
     zIndex: number;
     /**
@@ -68,16 +62,7 @@ export interface AddDatasetMdTile {
      */
     arrayGroup?: string | null;
     /**
-     * 
-     */
-    timeDescriptor: TimeDescriptor;
-    /**
-     * One interval per z slice, always required.
-     * 
-     * Both forms are stored on purpose: `time_descriptor` is the compact form the API
-     * advertises, `time_steps` says which slices exist and is what the read path derives
-     * the file's slice count from. Omitting it would make the file contribute zero slices
-     * and every later file come back at the wrong time.
+     * One interval per z slice, in slice order.
      */
     timeSteps: Array<TimeInterval>;
     /**
@@ -94,7 +79,6 @@ export function instanceOfAddDatasetMdTile(value: object): value is AddDatasetMd
     if (!('band' in value) || value['band'] === undefined) return false;
     if ((!('zIndex' in (value as Record<string, any>)) && !('z_index' in (value as Record<string, any>))) || ((value as Record<string, any>)['zIndex'] === undefined && (value as Record<string, any>)['z_index'] === undefined)) return false;
     if ((!('arrayName' in (value as Record<string, any>)) && !('array_name' in (value as Record<string, any>))) || ((value as Record<string, any>)['arrayName'] === undefined && (value as Record<string, any>)['array_name'] === undefined)) return false;
-    if ((!('timeDescriptor' in (value as Record<string, any>)) && !('time_descriptor' in (value as Record<string, any>))) || ((value as Record<string, any>)['timeDescriptor'] === undefined && (value as Record<string, any>)['time_descriptor'] === undefined)) return false;
     if ((!('timeSteps' in (value as Record<string, any>)) && !('time_steps' in (value as Record<string, any>))) || ((value as Record<string, any>)['timeSteps'] === undefined && (value as Record<string, any>)['time_steps'] === undefined)) return false;
     if (!('params' in value) || value['params'] === undefined) return false;
     return true;
@@ -115,7 +99,6 @@ export function AddDatasetMdTileFromJSONTyped(json: any, ignoreDiscriminator: bo
         'zIndex': json['z_index'],
         'arrayName': json['array_name'],
         'arrayGroup': json['array_group'] === undefined ? undefined : json['array_group'] === null ? null : json['array_group'],
-        'timeDescriptor': TimeDescriptorFromJSON(json['time_descriptor']),
         'timeSteps': ((json['time_steps'] as Array<any>).map(TimeIntervalFromJSON)),
         'params': GdalDatasetParametersFromJSON(json['params']),
     };
@@ -137,7 +120,6 @@ export function AddDatasetMdTileToJSONTyped(value?: AddDatasetMdTile | null, ign
         'z_index': value['zIndex'],
         'array_name': value['arrayName'],
         'array_group': value['arrayGroup'],
-        'time_descriptor': TimeDescriptorToJSON(value['timeDescriptor']),
         'time_steps': ((value['timeSteps'] as Array<any>).map(TimeIntervalToJSON)),
         'params': GdalDatasetParametersToJSON(value['params']),
     };

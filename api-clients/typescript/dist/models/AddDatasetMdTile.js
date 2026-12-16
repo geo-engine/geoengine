@@ -17,7 +17,6 @@ exports.AddDatasetMdTileFromJSON = AddDatasetMdTileFromJSON;
 exports.AddDatasetMdTileFromJSONTyped = AddDatasetMdTileFromJSONTyped;
 exports.AddDatasetMdTileToJSON = AddDatasetMdTileToJSON;
 exports.AddDatasetMdTileToJSONTyped = AddDatasetMdTileToJSONTyped;
-const TimeDescriptor_1 = require("./TimeDescriptor");
 const TimeInterval_1 = require("./TimeInterval");
 const GdalDatasetParameters_1 = require("./GdalDatasetParameters");
 const SpatialPartition2D_1 = require("./SpatialPartition2D");
@@ -32,8 +31,6 @@ function instanceOfAddDatasetMdTile(value) {
     if ((!('zIndex' in value) && !('z_index' in value)) || (value['zIndex'] === undefined && value['z_index'] === undefined))
         return false;
     if ((!('arrayName' in value) && !('array_name' in value)) || (value['arrayName'] === undefined && value['array_name'] === undefined))
-        return false;
-    if ((!('timeDescriptor' in value) && !('time_descriptor' in value)) || (value['timeDescriptor'] === undefined && value['time_descriptor'] === undefined))
         return false;
     if ((!('timeSteps' in value) && !('time_steps' in value)) || (value['timeSteps'] === undefined && value['time_steps'] === undefined))
         return false;
@@ -54,7 +51,6 @@ function AddDatasetMdTileFromJSONTyped(json, ignoreDiscriminator) {
         'zIndex': json['z_index'],
         'arrayName': json['array_name'],
         'arrayGroup': json['array_group'] === undefined ? undefined : json['array_group'] === null ? null : json['array_group'],
-        'timeDescriptor': (0, TimeDescriptor_1.TimeDescriptorFromJSON)(json['time_descriptor']),
         'timeSteps': (json['time_steps'].map(TimeInterval_1.TimeIntervalFromJSON)),
         'params': (0, GdalDatasetParameters_1.GdalDatasetParametersFromJSON)(json['params']),
     };
@@ -72,7 +68,6 @@ function AddDatasetMdTileToJSONTyped(value, ignoreDiscriminator = false) {
         'z_index': value['zIndex'],
         'array_name': value['arrayName'],
         'array_group': value['arrayGroup'],
-        'time_descriptor': (0, TimeDescriptor_1.TimeDescriptorToJSON)(value['timeDescriptor']),
         'time_steps': (value['timeSteps'].map(TimeInterval_1.TimeIntervalToJSON)),
         'params': (0, GdalDatasetParameters_1.GdalDatasetParametersToJSON)(value['params']),
     };

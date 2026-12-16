@@ -173,7 +173,7 @@ pub async fn add_dataset_tiles_handler(configuration: &configuration::Configurat
     }
 }
 
-/// One row per file, covering all of that file's z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+/// One row per file, covering all of that file's z slices. The per-slice times live in `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 pub async fn add_md_dataset_tiles_handler(configuration: &configuration::Configuration, dataset: &str, add_dataset_md_tile: Vec<models::AddDatasetMdTile>) -> Result<(), Error<AddMdDatasetTilesHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_dataset = dataset;
