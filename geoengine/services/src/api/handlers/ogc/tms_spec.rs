@@ -43,7 +43,7 @@ pub trait TileMatrixSetProvider: Send + Sync {
     fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>>;
 
     /// Returns the CRS for this tile matrix set
-    fn tiles_crs(&self) -> OgcApiResult<TilesCrs>;
+    fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs>;
 
     /// Returns the ordered axes labels (e.g., `["Lon", "Lat"]` or `["x", "y"]`)
     fn ordered_axes(
@@ -231,11 +231,17 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
         }
     }
 
-    fn tiles_crs(&self) -> OgcApiResult<TilesCrs> {
+    fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs> {
         match self {
-            TypedTileMatrixSetProvider::Custom(provider) => provider.tiles_crs(),
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => provider.tiles_crs(),
-            TypedTileMatrixSetProvider::WebMercatorQuad(provider) => provider.tiles_crs(),
+            TypedTileMatrixSetProvider::Custom(provider) => {
+                provider.tiles_crs(spatial_reference_cache)
+            }
+            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+                provider.tiles_crs(spatial_reference_cache)
+            }
+            TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
+                provider.tiles_crs(spatial_reference_cache)
+            }
         }
     }
 
@@ -351,7 +357,7 @@ impl TileMatrixSetProvider for CustomNativeTMS {
             description: None,
             keywords: Vec::new(),
             uri: None,
-            crs: self.tiles_crs()?,
+            crs: self.tiles_crs(spatial_reference_cache)?,
             ordered_axes: self.ordered_axes(spatial_reference_cache)?,
             well_known_scale_set: None,
             bounding_box: None,
@@ -367,8 +373,11 @@ impl TileMatrixSetProvider for CustomNativeTMS {
         )
     }
 
-    fn tiles_crs(&self) -> OgcApiResult<TilesCrs> {
-        tiles_crs_from_spatial_reference_option(self.result_descriptor.spatial_reference())
+    fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs> {
+        tiles_crs_from_spatial_reference_option(
+            self.result_descriptor.spatial_reference(),
+            spatial_reference_cache,
+        )
     }
 
     fn ordered_axes(
@@ -445,8 +454,8 @@ impl TileMatrixSetProvider for CustomWebMercatorTMS {
         self.0.tile_matrices()
     }
 
-    fn tiles_crs(&self) -> OgcApiResult<TilesCrs> {
-        self.0.tiles_crs()
+    fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs> {
+        self.0.tiles_crs(spatial_reference_cache)
     }
 
     fn ordered_axes(
@@ -531,7 +540,7 @@ impl TileMatrixSetProvider for WebMercatorQuadTMS {
 
     fn tile_matrix_set_definition(
         &self,
-        _spatial_reference_cache: &SpatialReferenceCache,
+        spatial_reference_cache: &SpatialReferenceCache,
     ) -> OgcApiResult<TileMatrixSet> {
         Ok(TileMatrixSet {
             id: self.id(),
@@ -539,7 +548,7 @@ impl TileMatrixSetProvider for WebMercatorQuadTMS {
             description: None,
             keywords: Vec::new(),
             uri: Some(Self::TILE_MATRIX_SET_URI.to_string()),
-            crs: self.tiles_crs()?,
+            crs: self.tiles_crs(spatial_reference_cache)?,
             ordered_axes: vec!["X".to_string(), "Y".to_string()],
             well_known_scale_set: "http://www.opengis.net/def/wkss/OGC/1.0/GoogleMapsCompatible"
                 .to_string()
@@ -573,7 +582,10 @@ impl TileMatrixSetProvider for WebMercatorQuadTMS {
         Ok(matrices)
     }
 
-    fn tiles_crs(&self) -> OgcApiResult<TilesCrs> {
+    fn tiles_crs(
+        &self,
+        _spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<TilesCrs> {
         Ok(TilesCrs::Uri {
             uri: "http://www.opengis.net/def/crs/EPSG/0/3857".to_string(),
         })

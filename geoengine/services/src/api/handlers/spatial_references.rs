@@ -116,12 +116,17 @@ fn count_proj_context(srs_string: &str) {
 }
 
 /// Get the proj json information for the given `srs_string` if it is known.
-// TODO: expose method in proj crate instead
 fn proj_json(srs_string: &str) -> Option<ProjJson> {
-    unsafe {
-        let c_definition = std::ffi::CString::new(srs_string).ok()?;
+    proj_json_string(srs_string).and_then(|s| serde_json::from_str(&s).ok())
+}
 
-        count_proj_context(srs_string);
+/// The PROJJSON of the CRS that `definition` (an SRS or PROJ string) defines, if PROJ knows it.
+// TODO: expose method in proj crate instead
+fn proj_json_string(definition: &str) -> Option<String> {
+    unsafe {
+        let c_definition = std::ffi::CString::new(definition).ok()?;
+
+        count_proj_context(definition);
         let ctx = proj_sys::proj_context_create();
         let c_proj = proj_sys::proj_create(ctx, c_definition.as_ptr());
 
@@ -144,7 +149,7 @@ fn proj_json(srs_string: &str) -> Option<ProjJson> {
         proj_sys::proj_destroy(c_proj);
         proj_sys::proj_context_destroy(ctx);
 
-        string.and_then(|s| serde_json::from_str(&s).ok())
+        string
     }
 }
 
@@ -247,7 +252,11 @@ pub(crate) async fn get_spatial_reference_specification_handler<C: ApplicationCo
 pub struct SpatialReferenceCache {
     specifications: Arc<DashMap<SpatialReference, SpatialReferenceSpecification>>,
     axis_orders: Arc<DashMap<SpatialReference, Option<AxisOrder>>>,
+    projjsons: Arc<DashMap<SpatialReference, ProjJsonObject>>,
 }
+
+/// A CRS definition as PROJJSON object
+pub type ProjJsonObject = serde_json::Map<String, serde_json::Value>;
 
 impl SpatialReferenceCache {
     /// Returns the name, PROJ string, extent and axis order of a spatial reference.
@@ -266,6 +275,34 @@ impl SpatialReferenceCache {
         let spec = spatial_reference_specification(spatial_reference)?;
         self.specifications.insert(spatial_reference, spec.clone());
         Ok(spec)
+    }
+
+    /// Returns the definition of a spatial reference as PROJJSON, as PROJ exports it.
+    ///
+    /// PROJ resolves the definition of
+    /// [`geoengine_datatypes::spatial_reference::SpatialReference::proj_string`], e.g.,
+    /// `ESRI:102033` from its database, once per reference.
+    pub fn projjson(&self, spatial_reference: SpatialReference) -> Result<ProjJsonObject> {
+        // clone before resolving, so that no shard lock is held while PROJ runs and during the insert
+        let cached = self
+            .projjsons
+            .get(&spatial_reference)
+            .map(|projjson| projjson.clone());
+        if let Some(projjson) = cached {
+            return Ok(projjson);
+        }
+
+        let definition =
+            geoengine_datatypes::spatial_reference::SpatialReference::from(spatial_reference)
+                .proj_string()?;
+        let projjson: ProjJsonObject = proj_json_string(&definition)
+            .and_then(|projjson| serde_json::from_str(&projjson).ok())
+            .ok_or_else(|| Error::UnknownSrsString {
+                srs_string: spatial_reference.srs_string(),
+            })?;
+
+        self.projjsons.insert(spatial_reference, projjson.clone());
+        Ok(projjson)
     }
 
     /// Returns the axis order of a spatial reference, the same as its specification has, but
@@ -541,6 +578,27 @@ mod tests {
             ));
         }
         assert_eq!(cache.specifications.len(), 1);
+    }
+
+    #[test]
+    fn it_caches_the_projjson_of_known_spatial_references_only() {
+        let cache = SpatialReferenceCache::default();
+        for srs in ["ESRI:102033", "SR-ORG:81"] {
+            let spatial_reference = SpatialReference::from_str(srs).unwrap().into();
+            let first = cache.projjson(spatial_reference).unwrap();
+            assert_eq!(first["type"], "ProjectedCRS", "{srs}");
+            assert_eq!(cache.projjson(spatial_reference).unwrap(), first, "{srs}");
+        }
+        assert_eq!(cache.projjsons.len(), 2);
+
+        let unknown = SpatialReference::from_str("IAU2000:49900").unwrap().into();
+        for _ in 0..2 {
+            assert!(matches!(
+                cache.projjson(unknown),
+                Err(Error::UnknownSrsString { .. })
+            ));
+        }
+        assert_eq!(cache.projjsons.len(), 2);
     }
 
     /// The spatial references of the regression tests above, known and unknown

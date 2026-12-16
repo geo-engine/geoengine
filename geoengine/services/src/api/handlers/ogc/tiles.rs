@@ -165,7 +165,10 @@ async fn tilesets<C: ApplicationContext>(
             TileSetItem {
                 title: Some(CustomNativeTMS::TILE_MATRIX_SET_TITLE.to_string()),
                 data_type: tile_data_type.data_type(),
-                crs: tiles_crs_from_spatial_reference_option(descriptor.spatial_reference)?,
+                crs: tiles_crs_from_spatial_reference_option(
+                    descriptor.spatial_reference,
+                    app_ctx.spatial_reference_cache(),
+                )?,
                 tile_matrix_set_uri: None,
                 links: vec![create_link(
                     &format!(
@@ -308,7 +311,7 @@ async fn tileset<C: ApplicationContext>(
     )?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
-    let crs = provider.tiles_crs()?;
+    let crs = provider.tiles_crs(app_ctx.spatial_reference_cache())?;
     let spatial_bounds = descriptor.spatial_bounds();
     let tileset_path = format!(
         "{tilesets_path}/{tile_matrix_set_id}",

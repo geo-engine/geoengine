@@ -4,6 +4,7 @@ use crate::{
         handlers::{
             ogc::{OgcApiResult, error::OgcApiError},
             processing_graphs::processing_graph_metadata,
+            spatial_references::{ProjJsonObject, SpatialReferenceCache},
         },
         model::datatypes::{DataProviderId, LayerId},
     },
@@ -11,9 +12,8 @@ use crate::{
     layers::layer::Layer,
     processing_graphs::processing_graph::ProcessingGraph,
 };
-use gdal::spatial_ref::SpatialRef;
 use geoengine_datatypes::{
-    error::{BoxedResultExt, ErrorSource},
+    error::BoxedResultExt,
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
     spatial_reference::{SpatialReference, SpatialReferenceAuthority, SpatialReferenceOption},
 };
@@ -131,6 +131,7 @@ pub fn crs_from_spatial_reference_option(
 /// names the authority and the code, so that clients can also look the CRS up.
 pub fn tiles_crs_from_spatial_reference_option(
     spatial_reference_option: SpatialReferenceOption,
+    spatial_reference_cache: &SpatialReferenceCache,
 ) -> OgcApiResult<TilesCrs> {
     let spatial_reference = spatial_reference_option
         .as_option()
@@ -141,33 +142,21 @@ pub fn tiles_crs_from_spatial_reference_option(
     }
 
     Ok(TilesCrs::Wkt {
-        wkt: projjson(spatial_reference)?,
+        wkt: projjson(spatial_reference, spatial_reference_cache)?,
     })
 }
 
 /// The PROJJSON definition of a spatial reference, with its authority and code as `id`.
 fn projjson(
     spatial_reference: SpatialReference,
-) -> OgcApiResult<serde_json::Map<String, serde_json::Value>> {
-    let unknown_projjson =
-        |source: Box<dyn ErrorSource>| OgcApiError::UnknownSpatialReferenceInfo {
-            source,
+    spatial_reference_cache: &SpatialReferenceCache,
+) -> OgcApiResult<ProjJsonObject> {
+    let mut projjson = spatial_reference_cache
+        .projjson(spatial_reference.into())
+        .map_err(|source| OgcApiError::UnknownSpatialReferenceInfo {
+            source: Box::new(source),
             from: spatial_reference.into(),
             info: "PROJJSON".into(),
-        };
-
-    // PROJ knows, e.g., `ESRI:102033` by its code; others only by Geo Engine's PROJ string
-    let gdal_spatial_ref = match SpatialRef::from_definition(&spatial_reference.srs_string()) {
-        Ok(gdal_spatial_ref) => gdal_spatial_ref,
-        Err(_) => SpatialRef::try_from(spatial_reference)
-            .map_err(|source| unknown_projjson(Box::new(source)))?,
-    };
-
-    let mut projjson: serde_json::Map<String, serde_json::Value> = gdal_spatial_ref
-        .to_projjson()
-        .map_err(|source| unknown_projjson(Box::new(source)))
-        .and_then(|projjson| {
-            serde_json::from_str(&projjson).map_err(|source| unknown_projjson(Box::new(source)))
         })?;
 
     // a definition from a PROJ string has no `id`; PROJJSON allows either `id` or a list `ids`
@@ -386,9 +375,12 @@ mod tests {
 
     #[test]
     fn it_converts_spatial_reference_option_to_tiles_crs() {
+        let cache = SpatialReferenceCache::default();
+
         // EPSG as a simple CRS
         let crs = tiles_crs_from_spatial_reference_option(
             SpatialReferenceOption::SpatialReference(SpatialReference::epsg_4326()),
+            &cache,
         )
         .unwrap();
         assert_eq!(crs, TilesCrs::Simple(Crs::from_epsg(4326)));
@@ -404,6 +396,7 @@ mod tests {
         ] {
             let crs = tiles_crs_from_spatial_reference_option(
                 SpatialReferenceOption::SpatialReference(SpatialReference::new(authority, code)),
+                &cache,
             )
             .unwrap();
             let TilesCrs::Wkt { wkt } = &crs else {
@@ -423,15 +416,19 @@ mod tests {
 
         // PROJ knows IAU codes only as `IAU_2015`, not as `IAU2000`
         assert!(matches!(
-            tiles_crs_from_spatial_reference_option(SpatialReferenceOption::SpatialReference(
-                SpatialReference::new(SpatialReferenceAuthority::Iau2000, 49_900)
-            )),
+            tiles_crs_from_spatial_reference_option(
+                SpatialReferenceOption::SpatialReference(SpatialReference::new(
+                    SpatialReferenceAuthority::Iau2000,
+                    49_900
+                )),
+                &cache,
+            ),
             Err(OgcApiError::UnknownSpatialReferenceInfo { .. })
         ));
 
         // missing spatial reference
         assert!(matches!(
-            tiles_crs_from_spatial_reference_option(SpatialReferenceOption::Unreferenced),
+            tiles_crs_from_spatial_reference_option(SpatialReferenceOption::Unreferenced, &cache),
             Err(OgcApiError::MissingSpatialReference)
         ));
     }
