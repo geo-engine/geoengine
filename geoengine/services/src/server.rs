@@ -335,7 +335,17 @@ where
         // like actix, which decompressed request bodies with `gzip`, `br` or `zstd` encoding
         .layer(tower_http::decompression::RequestDecompressionLayer::new())
         .layer(axum::middleware::map_response(render_404_405))
-        .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(
+            // only the span with the request log of `request_span`, as with actix; the default
+            // events would log every 5xx response a second time, at ERROR level
+            tower_http::trace::TraceLayer::new_for_http()
+                .make_span_with(request_span)
+                .on_request(())
+                .on_response(())
+                .on_body_chunk(())
+                .on_eos(())
+                .on_failure(()),
+        )
         .layer(axum::middleware::from_fn(output_request_id))
 }
 
