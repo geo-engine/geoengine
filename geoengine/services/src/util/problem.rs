@@ -161,7 +161,7 @@ impl Problem {
     /// - `type` and `title` from the name of the level that decides the classification of the
     ///   error, i.e. the first level below the levels that only wrap their source,
     /// - `detail` and `causes` from the levels whose messages may be shown to API users
-    ///   ([`ErrorReport::public`]),
+    ///   ([`ErrorReport::public`]), without a last cause that only repeats the title,
     /// - `retryable` from the transience of the error.
     ///
     /// An [`ErrorKind::Internal`] error is neutral: a fixed type, title and detail, without
@@ -193,16 +193,21 @@ impl Problem {
             .messages()
             .iter()
             .map(|message| readable_message(message));
-        let (detail, causes) = match messages.next() {
+        let (detail, mut causes): (String, Vec<String>) = match messages.next() {
             Some(detail) => (detail, messages.collect()),
             None => (neutral_detail(kind).to_string(), Vec::new()),
         };
+        let title = sentence(name);
+        // a deciding level without a display text of its own reads like the title
+        if causes.last() == Some(&title) {
+            causes.pop();
+        }
 
         Self {
             kind,
             status: status_of_kind(kind),
             name: name.to_string(),
-            title: sentence(name),
+            title,
             detail,
             causes,
             retryable,
@@ -648,6 +653,19 @@ mod tests {
 
         assert!(details.retryable);
         assert_eq!(details.status, 500);
+    }
+
+    #[test]
+    fn it_does_not_repeat_the_title_as_the_last_cause() {
+        let error = OuterError::LoadBand {
+            source: InnerError::UnnamedVariant,
+        };
+
+        let details = Problem::from_error(&error).details(Uuid::nil());
+
+        assert_eq!(details.title, "Unnamed variant");
+        assert_eq!(details.detail, "Could not load the band");
+        assert_eq!(details.causes, Vec::<String>::new());
     }
 
     #[test]
