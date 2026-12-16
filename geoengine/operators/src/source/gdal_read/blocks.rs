@@ -32,7 +32,7 @@ use crate::cache::new_raster_cache::{
 };
 use crate::engine::QueryContext;
 use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError, MdArrayRead, MdAxisMapping,
+    GdalReadAdvise, GdalReadWindow, IpcProcessError, MdArrayRead,
 };
 use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_needed};
 use crate::source::gdal_worker_process::{
@@ -111,37 +111,13 @@ pub enum UnitRead {
     F64(UnitResult<f64>),
 }
 
-/// One z-slice of an MD array, the 2D raster an MD read reads from.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct MdSlice {
-    /// the MD group of the array, `None` for the root group
-    pub group: Option<String>,
-    pub array_name: String,
-    /// file-local
-    pub z_index: usize,
-    /// role of each array dimension, in source order
-    pub axis_mapping: Vec<MdAxisMapping>,
-}
-
-impl MdSlice {
-    /// The worker read of every `step`-th row and column of this slice.
-    pub fn read(&self, step: NonZeroUsize) -> MdArrayRead {
-        MdArrayRead {
-            group: self.group.clone(),
-            array_name: self.array_name.clone(),
-            z_index: self.z_index,
-            axis_mapping: self.axis_mapping.clone(),
-            step,
-        }
-    }
-}
-
 /// What a unit is read from: a level of a raster band or a z-slice of an MD array.
 #[derive(Clone)]
 enum UnitSource {
     /// a level this many times coarser than the full resolution
     Level(NonZeroUsize),
-    Md(Arc<MdSlice>),
+    /// read at full resolution: its `step` is 1
+    Md(Arc<MdArrayRead>),
 }
 
 /// The units of one file: the file's id and what in it they are read from.
@@ -363,7 +339,7 @@ impl BlockIo {
     pub(crate) async fn read_md<T>(
         &self,
         params: &GdalDatasetParameters,
-        slice: &Arc<MdSlice>,
+        slice: &Arc<MdArrayRead>,
         window: GdalReadAdvise,
         picked: Option<&Picked>,
         read_advise: GdalReadAdvise,
@@ -606,7 +582,7 @@ impl BlockIo {
             }
             UnitSource::Md(slice) => {
                 self.reader
-                    .read_md_slice_data::<T>(params, read_advise, slice.read(NonZeroUsize::MIN))
+                    .read_md_slice_data::<T>(params, read_advise, Arc::unwrap_or_clone(slice))
                     .await?
             }
         };
@@ -892,7 +868,7 @@ fn grid_error(
 }
 
 /// The id of an MD slice in the cache: its file and the slice.
-fn md_file_id(params: &GdalDatasetParameters, slice: &MdSlice) -> Arc<str> {
+fn md_file_id(params: &GdalDatasetParameters, slice: &MdArrayRead) -> Arc<str> {
     format!(
         "{}{}",
         file_id(params),
