@@ -23,7 +23,7 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
     Allow a new license or git source only if it is compatible, and ignore an advisory only with a `reason`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
-  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only), `test-error` (both error crates, with the compile-fail tests of the derive).
+  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only), `test-error` (`error` with the compile-fail tests of the derive, plus the lib tests of `macros`).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
@@ -60,7 +60,7 @@ If port 3030 is taken, also set `GEOENGINE__WEB__BIND_ADDRESS=127.0.0.1:3031` (t
 
 Core layering: `server` depends on `services`, which depends on `operators`, which depends on `datatypes`; lower crates never depend on higher ones.
 `server` only holds the `geoengine-server` and `geoengine-cli` binaries, their integration tests and the build-info `build.rs`, so a new commit does not recompile `services`.
-Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services`), `crs-constants` (used by `datatypes`) and `error` with `error-macros` (used by `datatypes`, `expression`, `operators`, `services` and `server`).
+Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services` and `error`), `crs-constants` (used by `datatypes`) and `error` (used by `datatypes`, `expression`, `operators`, `services` and `server`).
 
 - **`datatypes`**: primitives (time intervals, bounding boxes, spatial references), feature collections (Arrow-backed), raster tiles/grids, plots.
 - **`operators`**: the processing engine.
@@ -88,10 +88,10 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   - `contexts/`: `PostgresContext`/session handling and `migrations/`.
   - `datasets/` (internal datasets, uploads, `external/` data providers), `layers/` (layer collections, provider registry), `processing_graphs/`, `projects/`, `permissions/`, `users/` (incl. OIDC), `quota/`, `tasks/`, `machine_learning/`.
 - **`macros`** (`geoengine-macros`): `#[ge_context::test]` spins up a DB-backed app/context for service tests, with options like `user = "admin"`, `test_execution = "serial"`, `tiling_spec = …`.
-  Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types.
+  Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types, and the derive of `ClassifiedError` (`classified_error/`), which is used through `error`.
 - **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
-- **`error`** (`geoengine-error`): the lowest crate, without dependencies on other Geo Engine crates.
-  It holds the classification of errors (`ClassifiedError`, `ErrorKind`, …), `ErrorReport` and `ErrorSource`, and re-exports the derive of `ClassifiedError` from **`error-macros`** (`geoengine-error-macros`).
+- **`error`** (`geoengine-error`): the lowest crate, depending only on `macros` among the Geo Engine crates.
+  It holds the classification of errors (`ClassifiedError`, `ErrorKind`, …), `ErrorReport` and `ErrorSource`, and re-exports the derive of `ClassifiedError` from `macros`.
 
 ## Processing internals
 

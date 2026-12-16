@@ -1,8 +1,9 @@
 //! The errors of Geo Engine: their classification, independent of how they are reported (HTTP,
 //! logs, tasks), and their reports for logs and humans.
 //!
-//! This crate is the lowest crate of the workspace and depends on no other Geo Engine crate, so
-//! that every crate can classify its errors.
+//! This crate is the lowest crate of the workspace, so that every crate can classify its errors.
+//! It depends on no other Geo Engine crate but `geoengine-macros`, which holds the derive of
+//! [`ClassifiedError`].
 //!
 //! # Classification
 //!
@@ -132,7 +133,7 @@ mod kind;
 mod report;
 mod source;
 
-pub use geoengine_error_macros::ClassifiedError;
+pub use geoengine_macros::ClassifiedError;
 pub use kind::{
     AsClassifiedError, Classification, ClassifiedBox, ClassifiedError, ClassifiedErrorSource,
     ErrorKind, ErrorLevel, Transience, Visibility, recover_classified,

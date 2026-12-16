@@ -3,7 +3,6 @@ members = [
     "crs-constants",
     "datatypes",
     "error",
-    "error-macros",
     "expression",
     "macros",
     "operators",

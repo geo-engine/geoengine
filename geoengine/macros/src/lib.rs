@@ -1,6 +1,7 @@
 use proc_macro2::TokenStream;
 
 mod api_operator;
+mod classified_error;
 mod testing;
 mod typetag;
 mod util;
@@ -75,6 +76,19 @@ pub fn api_operator(
         Ok(ts) => ts.into(),
         Err(e) => token_stream_with_error(item.into(), e).into(),
     }
+}
+
+/// Derives `geoengine_error::ClassifiedError` from a `#[classify(...)]` attribute on every
+/// variant of an enum, or on a struct.
+///
+/// Use it through `geoengine-error`, which re-exports it next to the trait.
+/// See the documentation of `geoengine_error` for the forms of the attribute.
+#[proc_macro_derive(ClassifiedError, attributes(classify))]
+pub fn derive_classified_error(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    classified_error::derive(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 fn token_stream_with_error(mut tokens: TokenStream, error: syn::Error) -> TokenStream {

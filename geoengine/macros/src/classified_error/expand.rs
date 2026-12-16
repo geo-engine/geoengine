@@ -1,7 +1,7 @@
 //! Generation of the `impl ClassifiedError` from the parsed attributes.
 
-use crate::attribute::{Attributes, ClassificationSpec, Classify, Modifier, Recovery, Relation};
-use crate::rules::{SnafuAttributes, source_field};
+use super::attribute::{Attributes, ClassificationSpec, Classify, Modifier, Recovery, Relation};
+use super::rules::{SnafuAttributes, source_field};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{Data, DeriveInput, Fields, Ident, spanned::Spanned};
