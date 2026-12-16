@@ -72,7 +72,7 @@
 //!
 //! | On the type | Meaning |
 //! | --- | --- |
-//! | `#[classified_error]` | context selectors are `pub(crate)` and named like their variant, without suffix; the one of a struct keeps `snafu`'s default name (`ParseError` has `ParseSnafu`) |
+//! | `#[classified_error]` | context selectors are `pub(crate)` and named like their variant, without suffix; the one of a struct has the suffix `Context` (`ParseError` has `ParseContext`) |
 //! | `#[classified_error(visibility = pub)]` | another visibility of the context selectors |
 //! | `#[classified_error(module)]`, `#[classified_error(module = name)]` | the context selectors of an enum are in a module of their own, named after the enum (`snafu`'s default) or `name` |
 //! | `#[classified_error(debug = false)]` | no derive of `Debug`, for a type with a hand-written `Debug` |
