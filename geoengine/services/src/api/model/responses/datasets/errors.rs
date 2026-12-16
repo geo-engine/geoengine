@@ -33,6 +33,8 @@ pub enum CreateDatasetError {
         source: error::Error,
     },
     UnknownVolume,
+    #[snafu(display("An MD dataset must declare at least one variable"))]
+    MdDatasetWithoutVariables,
 }
 
 impl ResponseError for CreateDatasetError {

@@ -9286,7 +9286,8 @@
             "items": {
               "$ref": "#/components/schemas/MdVariable"
             },
-            "description": "The variables of the dataset; the index of a variable is its output band."
+            "description": "The variables of the dataset; the index of a variable is its output band.",
+            "minItems": 1
           },
           "wrap": {
             "type": "boolean",

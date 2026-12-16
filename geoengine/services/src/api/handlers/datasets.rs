@@ -2076,6 +2076,9 @@ async fn create_dataset_handler<C: ApplicationContext>(
     create: web::Json<CreateDataset>,
 ) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
     let create = create.into_inner();
+    if let MetaDataDefinition::GdalMdMetaData(md) = &create.definition.meta_data {
+        ensure!(!md.variables.is_empty(), MdDatasetWithoutVariables);
+    }
     match create {
         CreateDataset {
             data_path: DataPath::Volume(upload),
@@ -6763,6 +6766,18 @@ mod tests {
         display_name: &str,
         meta_data: geoengine_operators::source::GdalMdMetaData,
     ) -> Result<DatasetName> {
+        let res = send_md_dataset(app_ctx, session_id, display_name, meta_data).await?;
+        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        Ok(dataset_name)
+    }
+
+    /// Posts `meta_data` as an MD dataset on the `test_data` volume and returns the response.
+    async fn send_md_dataset(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        display_name: &str,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<actix_web::dev::ServiceResponse> {
         let create = CreateDataset {
             data_path: DataPath::Volume(VolumeName("test_data".to_string())),
             definition: DatasetDefinition {
@@ -6784,9 +6799,7 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
             .set_payload(serde_json::to_string(&create)?);
-        let res = send_test_request(req, app_ctx.clone()).await;
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
-        Ok(dataset_name)
+        Ok(send_test_request(req, app_ctx.clone()).await)
     }
 
     /// Posts `tiles` to the MD dataset `dataset_name`.
@@ -7027,6 +7040,27 @@ mod tests {
             400,
             "CannotLoadDatasetForAddingMdTiles",
             "Cannot load dataset for adding MD tiles",
+        )
+        .await;
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_an_md_dataset_without_variables(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (mut meta_data, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        meta_data.variables.clear();
+
+        let session = admin_login(&app_ctx).await;
+        let res = send_md_dataset(&app_ctx, session.id(), "md empty", meta_data).await?;
+
+        crate::api::model::responses::ErrorResponse::assert(
+            res,
+            400,
+            "MdDatasetWithoutVariables",
+            "An MD dataset must declare at least one variable",
         )
         .await;
 
