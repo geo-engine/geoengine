@@ -7,9 +7,7 @@
 
 use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
-use crate::source::level_source::{
-    HeaderCache, HeaderReader, LevelRead, LevelReadError, ReadHeader,
-};
+use crate::source::level_source::{HeaderReader, LevelRead, LevelReadError, ReadHeader};
 use crate::source::native_read::{NativeRasterReader, Target};
 use crate::source::read_status::ReadStatusListener;
 use gdal::raster::GdalType;
@@ -18,30 +16,25 @@ use num::FromPrimitive;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-/// The sources of block reads, and what they share: the server's cache of the headers they
-/// read, and who hears of the rate limited reads of the query.
+/// The sources of block reads, and who hears of the rate limited reads of the query.
 #[derive(Clone)]
 pub struct LevelSources {
     gdal: GdalPoolReader,
     pub(super) native: Option<Arc<NativeRasterReader>>,
-    headers: Arc<HeaderCache>,
     listener: Arc<dyn ReadStatusListener>,
 }
 
 impl LevelSources {
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
-    /// `headers` is the server's cache of file headers, `listener` hears of the rate limited
-    /// reads; both serve every source.
+    /// `listener` hears of the rate limited reads of both.
     pub fn new(
         gdal: GdalPoolReader,
         native: Option<Arc<NativeRasterReader>>,
-        headers: Arc<HeaderCache>,
         listener: Arc<dyn ReadStatusListener>,
     ) -> Self {
         Self {
             gdal,
             native,
-            headers,
             listener,
         }
     }
@@ -49,11 +42,6 @@ impl LevelSources {
     /// See [`GdalPoolReader::has_workers`].
     pub fn has_workers(&self) -> bool {
         self.gdal.has_workers()
-    }
-
-    /// The cache of headers by file, whoever read them.
-    pub fn headers(&self) -> &HeaderCache {
-        &self.headers
     }
 
     /// The native reader and `file` as it reads it, or why it does not read `file`.

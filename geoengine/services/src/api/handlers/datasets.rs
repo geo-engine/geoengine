@@ -270,7 +270,6 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
                 .get_gdal_worker(),
         ),
         io.native.clone(),
-        io.headers.clone(),
         noop_read_status_listener(),
     );
     for tile in &tiles {
@@ -6034,7 +6033,6 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             )),
             settings.reader(&Default::default()),
-            std::sync::Arc::default(),
             noop_read_status_listener(),
         );
         let mut tile = create_ndvi_tiles().remove(0);
@@ -6098,7 +6096,6 @@ mod tests {
             LevelSources::new(
                 GdalPoolReader::from(GdalPoolDispatcher::new(pool)),
                 settings.reader(&Default::default()),
-                std::sync::Arc::default(),
                 noop_read_status_listener(),
             )
         };

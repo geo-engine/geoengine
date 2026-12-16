@@ -66,6 +66,8 @@ pub struct BlockIo {
     cache: Arc<NewRasterCacheEnum>,
     /// who reads the files: the GDAL workers, or the native reader for the files it reads
     pub(super) sources: LevelSources,
+    /// the server's cache of the headers of files, whoever read them
+    headers: Arc<HeaderCache>,
     min_ttl: CacheTtlSeconds,
     /// read only remote files through blocks, see [`BlockReadMode::Auto`]
     remote_only: bool,
@@ -121,7 +123,8 @@ impl BlockIo {
         let listener = gdal.read_status_listener().clone();
         Self {
             cache,
-            sources: LevelSources::new(gdal, None, Arc::default(), listener),
+            sources: LevelSources::new(gdal, None, listener),
+            headers: Arc::default(),
             min_ttl,
             remote_only: false,
         }
@@ -129,7 +132,7 @@ impl BlockIo {
 
     /// The cache of the headers of the files it reads.
     pub fn headers(&self) -> &HeaderCache {
-        self.sources.headers()
+        &self.headers
     }
 
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
@@ -153,12 +156,12 @@ impl BlockIo {
         let sources = LevelSources::new(
             GdalPoolReader::from(ctx.get_gdal_worker()),
             io.native.clone(),
-            io.headers.clone(),
             ctx.read_status_listener(),
         );
         Some(Self {
             cache,
             sources,
+            headers: io.headers.clone(),
             min_ttl,
             remote_only: mode == BlockReadMode::Auto,
         })
@@ -189,7 +192,7 @@ impl BlockIo {
         file: &Arc<str>,
         cache_hint: CacheHint,
     ) -> Result<Option<Header>, LevelReadError> {
-        if let Some(header) = self.sources.headers().get(file) {
+        if let Some(header) = self.headers.get(file) {
             return Ok(Some(Header {
                 header,
                 newly_cached: false,
@@ -200,7 +203,7 @@ impl BlockIo {
         let Some(header) = self.sources.raster_info(params).await? else {
             return Ok(None);
         };
-        let newly_cached = self.sources.headers().put(
+        let newly_cached = self.headers.put(
             file.clone(),
             header.clone(),
             block_cache_hint(cache_hint, self.min_ttl),
@@ -290,7 +293,7 @@ impl BlockIo {
                     "refused by the native reader, read with the GDAL workers"
                 );
                 // another read of the file may have read it already
-                let headers = self.sources.headers();
+                let headers = &self.headers;
                 let header = match headers.gdal_header(&file) {
                     Some(header) => header,
                     None => {
