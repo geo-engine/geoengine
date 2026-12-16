@@ -67,7 +67,8 @@ use tracing::field::Empty;
 pub enum NativeFormat {
     /// cloud-optimized `GeoTIFF`: files with the extension `tif` or `tiff`
     Tif,
-    /// JPEG 2000 in the layout of Sentinel-2: files with the extension `jp2`
+    /// JPEG 2000 in the layout of Sentinel-2: files with the extension `jp2`, and codestreams
+    /// with `j2k` or `j2c`
     Jp2,
 }
 
@@ -76,7 +77,7 @@ impl NativeFormat {
     fn of_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
             "tif" | "tiff" => Some(Self::Tif),
-            "jp2" => Some(Self::Jp2),
+            "jp2" | "j2k" | "j2c" => Some(Self::Jp2),
             _ => None,
         }
     }
@@ -1579,6 +1580,18 @@ mod tests {
                 assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "{what}");
                 assert_eq!(native_tile.properties, gdal_tile.properties, "{what}");
             }
+        }
+    }
+
+    /// JPEG 2000 codestreams without boxes are named `.j2k` or `.j2c`; the GDAL corpus of the
+    /// reader compares them with GDAL.
+    #[test]
+    fn it_takes_codestreams_for_jpeg_2000() {
+        for extension in ["jp2", "j2k", "J2C"] {
+            assert_eq!(
+                NativeFormat::of_extension(extension),
+                Some(NativeFormat::Jp2)
+            );
         }
     }
 
