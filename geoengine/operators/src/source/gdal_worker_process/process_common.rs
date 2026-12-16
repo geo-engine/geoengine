@@ -757,6 +757,13 @@ pub enum IpcProcessError {
     #[snafu(display("Unhandled worker exception: {msg}"))]
     IpcOther { msg: String },
 
+    #[snafu(display("Cannot open MD group '{group}' of array '{array}'"))]
+    OpenMdGroup {
+        group: String,
+        array: String,
+        source: Box<IpcProcessError>,
+    },
+
     #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
     MissingOverviewLevel { file: String, factor: NonZeroUsize },
 
