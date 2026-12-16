@@ -10,10 +10,10 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { instanceOfMdAxisMappingOneOf, MdAxisMappingOneOfFromJSONTyped, MdAxisMappingOneOfToJSON, } from './MdAxisMappingOneOf';
-import { instanceOfMdAxisMappingOneOf1, MdAxisMappingOneOf1FromJSONTyped, MdAxisMappingOneOf1ToJSON, } from './MdAxisMappingOneOf1';
-import { instanceOfMdAxisMappingOneOf2, MdAxisMappingOneOf2FromJSONTyped, MdAxisMappingOneOf2ToJSON, } from './MdAxisMappingOneOf2';
-import { instanceOfMdAxisMappingOneOf3, MdAxisMappingOneOf3FromJSONTyped, MdAxisMappingOneOf3ToJSON, } from './MdAxisMappingOneOf3';
+import { instanceOfMdAxisMappingFixed, MdAxisMappingFixedFromJSONTyped, MdAxisMappingFixedToJSON, } from './MdAxisMappingFixed';
+import { instanceOfMdAxisMappingTime, MdAxisMappingTimeFromJSONTyped, MdAxisMappingTimeToJSON, } from './MdAxisMappingTime';
+import { instanceOfMdAxisMappingX, MdAxisMappingXFromJSONTyped, MdAxisMappingXToJSON, } from './MdAxisMappingX';
+import { instanceOfMdAxisMappingY, MdAxisMappingYFromJSONTyped, MdAxisMappingYToJSON, } from './MdAxisMappingY';
 export function MdAxisMappingFromJSON(json) {
     return MdAxisMappingFromJSONTyped(json, false);
 }
@@ -24,17 +24,17 @@ export function MdAxisMappingFromJSONTyped(json, ignoreDiscriminator) {
     if (typeof json !== 'object') {
         return json;
     }
-    if (instanceOfMdAxisMappingOneOf(json)) {
-        return MdAxisMappingOneOfFromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingFixed(json)) {
+        return MdAxisMappingFixedFromJSONTyped(json, true);
     }
-    if (instanceOfMdAxisMappingOneOf1(json)) {
-        return MdAxisMappingOneOf1FromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingTime(json)) {
+        return MdAxisMappingTimeFromJSONTyped(json, true);
     }
-    if (instanceOfMdAxisMappingOneOf2(json)) {
-        return MdAxisMappingOneOf2FromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingX(json)) {
+        return MdAxisMappingXFromJSONTyped(json, true);
     }
-    if (instanceOfMdAxisMappingOneOf3(json)) {
-        return MdAxisMappingOneOf3FromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingY(json)) {
+        return MdAxisMappingYFromJSONTyped(json, true);
     }
     return {};
 }
@@ -48,17 +48,17 @@ export function MdAxisMappingToJSONTyped(value, ignoreDiscriminator = false) {
     if (typeof value !== 'object') {
         return value;
     }
-    if (instanceOfMdAxisMappingOneOf(value)) {
-        return MdAxisMappingOneOfToJSON(value);
+    if (instanceOfMdAxisMappingFixed(value)) {
+        return MdAxisMappingFixedToJSON(value);
     }
-    if (instanceOfMdAxisMappingOneOf1(value)) {
-        return MdAxisMappingOneOf1ToJSON(value);
+    if (instanceOfMdAxisMappingTime(value)) {
+        return MdAxisMappingTimeToJSON(value);
     }
-    if (instanceOfMdAxisMappingOneOf2(value)) {
-        return MdAxisMappingOneOf2ToJSON(value);
+    if (instanceOfMdAxisMappingX(value)) {
+        return MdAxisMappingXToJSON(value);
     }
-    if (instanceOfMdAxisMappingOneOf3(value)) {
-        return MdAxisMappingOneOf3ToJSON(value);
+    if (instanceOfMdAxisMappingY(value)) {
+        return MdAxisMappingYToJSON(value);
     }
     return {};
 }

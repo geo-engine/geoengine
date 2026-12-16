@@ -8,16 +8,16 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { MdAxisMappingOneOf } from './MdAxisMappingOneOf';
-import type { MdAxisMappingOneOf1 } from './MdAxisMappingOneOf1';
-import type { MdAxisMappingOneOf2 } from './MdAxisMappingOneOf2';
-import type { MdAxisMappingOneOf3 } from './MdAxisMappingOneOf3';
+import type { MdAxisMappingFixed } from './MdAxisMappingFixed';
+import type { MdAxisMappingTime } from './MdAxisMappingTime';
+import type { MdAxisMappingX } from './MdAxisMappingX';
+import type { MdAxisMappingY } from './MdAxisMappingY';
 /**
  * @type MdAxisMapping
  * The role of one source-array dimension in an MD raster read.
  * @export
  */
-export type MdAxisMapping = MdAxisMappingOneOf | MdAxisMappingOneOf1 | MdAxisMappingOneOf2 | MdAxisMappingOneOf3;
+export type MdAxisMapping = MdAxisMappingFixed | MdAxisMappingTime | MdAxisMappingX | MdAxisMappingY;
 export declare function MdAxisMappingFromJSON(json: any): MdAxisMapping;
 export declare function MdAxisMappingFromJSONTyped(json: any, ignoreDiscriminator: boolean): MdAxisMapping;
 export declare function MdAxisMappingToJSON(json: any): any;

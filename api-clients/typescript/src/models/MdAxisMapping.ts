@@ -12,41 +12,41 @@
  */
 
 import { parseDate, parseDateTime, serializeDate, serializeDateTime } from '../runtime';
-import type { MdAxisMappingOneOf } from './MdAxisMappingOneOf';
+import type { MdAxisMappingFixed } from './MdAxisMappingFixed';
 import {
-    instanceOfMdAxisMappingOneOf,
-    MdAxisMappingOneOfFromJSON,
-    MdAxisMappingOneOfFromJSONTyped,
-    MdAxisMappingOneOfToJSON,
-} from './MdAxisMappingOneOf';
-import type { MdAxisMappingOneOf1 } from './MdAxisMappingOneOf1';
+    instanceOfMdAxisMappingFixed,
+    MdAxisMappingFixedFromJSON,
+    MdAxisMappingFixedFromJSONTyped,
+    MdAxisMappingFixedToJSON,
+} from './MdAxisMappingFixed';
+import type { MdAxisMappingTime } from './MdAxisMappingTime';
 import {
-    instanceOfMdAxisMappingOneOf1,
-    MdAxisMappingOneOf1FromJSON,
-    MdAxisMappingOneOf1FromJSONTyped,
-    MdAxisMappingOneOf1ToJSON,
-} from './MdAxisMappingOneOf1';
-import type { MdAxisMappingOneOf2 } from './MdAxisMappingOneOf2';
+    instanceOfMdAxisMappingTime,
+    MdAxisMappingTimeFromJSON,
+    MdAxisMappingTimeFromJSONTyped,
+    MdAxisMappingTimeToJSON,
+} from './MdAxisMappingTime';
+import type { MdAxisMappingX } from './MdAxisMappingX';
 import {
-    instanceOfMdAxisMappingOneOf2,
-    MdAxisMappingOneOf2FromJSON,
-    MdAxisMappingOneOf2FromJSONTyped,
-    MdAxisMappingOneOf2ToJSON,
-} from './MdAxisMappingOneOf2';
-import type { MdAxisMappingOneOf3 } from './MdAxisMappingOneOf3';
+    instanceOfMdAxisMappingX,
+    MdAxisMappingXFromJSON,
+    MdAxisMappingXFromJSONTyped,
+    MdAxisMappingXToJSON,
+} from './MdAxisMappingX';
+import type { MdAxisMappingY } from './MdAxisMappingY';
 import {
-    instanceOfMdAxisMappingOneOf3,
-    MdAxisMappingOneOf3FromJSON,
-    MdAxisMappingOneOf3FromJSONTyped,
-    MdAxisMappingOneOf3ToJSON,
-} from './MdAxisMappingOneOf3';
+    instanceOfMdAxisMappingY,
+    MdAxisMappingYFromJSON,
+    MdAxisMappingYFromJSONTyped,
+    MdAxisMappingYToJSON,
+} from './MdAxisMappingY';
 
 /**
  * @type MdAxisMapping
  * The role of one source-array dimension in an MD raster read.
  * @export
  */
-export type MdAxisMapping = MdAxisMappingOneOf | MdAxisMappingOneOf1 | MdAxisMappingOneOf2 | MdAxisMappingOneOf3;
+export type MdAxisMapping = MdAxisMappingFixed | MdAxisMappingTime | MdAxisMappingX | MdAxisMappingY;
 
 export function MdAxisMappingFromJSON(json: any): MdAxisMapping {
     return MdAxisMappingFromJSONTyped(json, false);
@@ -59,17 +59,17 @@ export function MdAxisMappingFromJSONTyped(json: any, ignoreDiscriminator: boole
     if (typeof json !== 'object') {
         return json;
     }
-    if (instanceOfMdAxisMappingOneOf(json)) {
-        return MdAxisMappingOneOfFromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingFixed(json)) {
+        return MdAxisMappingFixedFromJSONTyped(json, true);
     }
-    if (instanceOfMdAxisMappingOneOf1(json)) {
-        return MdAxisMappingOneOf1FromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingTime(json)) {
+        return MdAxisMappingTimeFromJSONTyped(json, true);
     }
-    if (instanceOfMdAxisMappingOneOf2(json)) {
-        return MdAxisMappingOneOf2FromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingX(json)) {
+        return MdAxisMappingXFromJSONTyped(json, true);
     }
-    if (instanceOfMdAxisMappingOneOf3(json)) {
-        return MdAxisMappingOneOf3FromJSONTyped(json, true);
+    if (instanceOfMdAxisMappingY(json)) {
+        return MdAxisMappingYFromJSONTyped(json, true);
     }
     return {} as any;
 }
@@ -85,17 +85,17 @@ export function MdAxisMappingToJSONTyped(value?: MdAxisMapping | null, ignoreDis
     if (typeof value !== 'object') {
         return value;
     }
-    if (instanceOfMdAxisMappingOneOf(value)) {
-        return MdAxisMappingOneOfToJSON(value as MdAxisMappingOneOf);
+    if (instanceOfMdAxisMappingFixed(value)) {
+        return MdAxisMappingFixedToJSON(value as MdAxisMappingFixed);
     }
-    if (instanceOfMdAxisMappingOneOf1(value)) {
-        return MdAxisMappingOneOf1ToJSON(value as MdAxisMappingOneOf1);
+    if (instanceOfMdAxisMappingTime(value)) {
+        return MdAxisMappingTimeToJSON(value as MdAxisMappingTime);
     }
-    if (instanceOfMdAxisMappingOneOf2(value)) {
-        return MdAxisMappingOneOf2ToJSON(value as MdAxisMappingOneOf2);
+    if (instanceOfMdAxisMappingX(value)) {
+        return MdAxisMappingXToJSON(value as MdAxisMappingX);
     }
-    if (instanceOfMdAxisMappingOneOf3(value)) {
-        return MdAxisMappingOneOf3ToJSON(value as MdAxisMappingOneOf3);
+    if (instanceOfMdAxisMappingY(value)) {
+        return MdAxisMappingYToJSON(value as MdAxisMappingY);
     }
     return {};
 }
