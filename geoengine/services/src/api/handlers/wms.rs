@@ -1386,7 +1386,7 @@ mod tests {
         let problem: ProblemDetails = actix_web::test::read_body_json(res).await;
         assert_eq!(
             problem.r#type,
-            "https://geoengine.io/errors/unknown-srs-string"
+            "https://geoengine.io/errors/#unknown-srs-string"
         );
         assert_eq!(problem.status, 400);
         assert_eq!(

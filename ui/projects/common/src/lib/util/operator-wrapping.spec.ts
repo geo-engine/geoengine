@@ -103,7 +103,7 @@ describe('OperatorWrapping', () => {
 
     it('reads the failed operator of a response of the backend', async () => {
         const problem: ProblemDetails = {
-            type: 'https://geoengine.io/errors/column-does-not-exist',
+            type: 'https://geoengine.io/errors/#column-does-not-exist',
             title: 'Bad Request',
             status: 400,
             detail: 'Column does not exist',

@@ -40,7 +40,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         problem["operator"] = NESTED_OPERATOR
         exception = GeoEngineException.from_http_response(400, ge_json(problem), reason="Bad Request")
 
-        self.assertEqual(exception.type, "https://geoengine.io/errors/unknown-band")
+        self.assertEqual(exception.type, "https://geoengine.io/errors/#unknown-band")
         self.assertEqual(exception.name, "unknown-band")
         self.assertEqual(exception.title, "Unknown band")
         self.assertEqual(exception.status, 400)
@@ -61,7 +61,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         )
         self.assertEqual(
             repr(exception),
-            "GeoEngineException(type='https://geoengine.io/errors/unknown-band', status=400, title='Unknown band', "
+            "GeoEngineException(type='https://geoengine.io/errors/#unknown-band', status=400, title='Unknown band', "
             "detail='Operator error', causes=[\"Unknown band 'nir'\"], operator_name='GdalSource', "
             "operator_input=None, operator_path=[0, 0], operator_ancestors=[OperatorLevel(name='RasterTypeConversion', "
             f"input=None), OperatorLevel(name='Expression', input=None)], request_id='{REQUEST_ID}')",
@@ -143,7 +143,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
                     404,
                     "unknown-dataset-name",
                     "Unknown dataset name",
-                    "Dataset name 'foo' does not exist or is not accessible",
+                    "Dataset with name 'foo' does not exist or is not accessible",
                 )
             ),
         )
@@ -153,7 +153,8 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.status, 404)
         self.assertEqual(
             str(exception),
-            f"Unknown dataset name: Dataset name 'foo' does not exist or is not accessible\nRequest id: {REQUEST_ID}",
+            "Unknown dataset name: Dataset with name 'foo' does not exist or is not accessible\n"
+            f"Request id: {REQUEST_ID}",
         )
 
     def test_api_exception_string(self):
@@ -255,7 +256,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
                     404,
                     "unknown-dataset-name",
                     "Unknown dataset name",
-                    "Dataset name 'foo' does not exist or is not accessible",
+                    "Dataset with name 'foo' does not exist or is not accessible",
                 ),
             )
             m.get(

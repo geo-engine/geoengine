@@ -30,7 +30,7 @@ class ProblemDetails(BaseModel):
     """
     An error response of the API: a problem details object of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), sent with the content type `application/problem+json`.  Only messages that may be shown to API users reach `detail` and `causes`; the full cause chain of the error is in the server log, under the `requestId`.
     """ # noqa: E501
-    type: StrictStr = Field(description="A URI that identifies the type of the problem, e.g. `https://geoengine.io/errors/unknown-dataset-name`.")
+    type: StrictStr = Field(description="A URI that identifies the type of the problem, e.g. `https://geoengine.io/errors/#unknown-dataset-name`.")
     title: StrictStr = Field(description="A short summary of the type of the problem.")
     status: Annotated[int, Field(strict=True, ge=0)] = Field(description="The HTTP status code of the response.")
     detail: StrictStr = Field(description="What went wrong in this occurrence of the problem.")

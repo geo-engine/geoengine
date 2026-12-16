@@ -513,7 +513,7 @@ mod tests {
             assert_eq!(details.status, 413);
             assert_eq!(
                 details.r#type,
-                "https://geoengine.io/errors/payload-too-large"
+                "https://geoengine.io/errors/#payload-too-large"
             );
             assert_eq!(details.detail, detail);
         }
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
             problem.details(uuid::Uuid::nil()).r#type,
-            "https://geoengine.io/errors/unreadable-payload"
+            "https://geoengine.io/errors/#unreadable-payload"
         );
     }
 

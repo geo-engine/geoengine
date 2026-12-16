@@ -1668,7 +1668,7 @@ mod tests {
             response,
             404,
             "unknown-dataset-name",
-            "Dataset name 'example' does not exist or is not accessible",
+            "Dataset with name 'example' does not exist or is not accessible",
         )
         .await;
 
@@ -1710,7 +1710,7 @@ mod tests {
             response,
             404,
             "unknown-dataset-name",
-            "Dataset name 'example' does not exist or is not accessible",
+            "Dataset with name 'example' does not exist or is not accessible",
         )
         .await;
     }

@@ -1369,6 +1369,9 @@ where
     }
 
     async fn update_dataset(&self, dataset: DatasetId, update: UpdateDataset) -> Result<()> {
+        // as in `add_dataset`, so that a rename cannot take or probe a name of another user
+        self.check_dataset_namespace(&update.name)?;
+
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;
@@ -1387,7 +1390,12 @@ where
                 &update.tags,
             ],
         )
-        .await?;
+        .await
+        .map_unique_violation("datasets", "name", || {
+            error::Error::DatasetNameAlreadyExists {
+                dataset_name: update.name.to_string(),
+            }
+        })?;
 
         tx.commit().await?;
 
@@ -1954,6 +1962,70 @@ mod tests {
         db_a.load_loading_info(&dataset_id).await.unwrap();
         let _: Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>> =
             db_a.meta_data(&DataId::from(dataset_id)).await.unwrap();
+    }
+
+    #[ge_context::test]
+    async fn it_answers_a_rename_to_a_name_in_use_with_a_conflict(app_ctx: PostgresContext<NoTls>) {
+        use geoengine_error::{ClassifiedError, ErrorKind};
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let db = app_ctx.session_context(session.clone()).db();
+
+        let rename = |name: DatasetName| UpdateDataset {
+            name,
+            display_name: "Ogr Test".to_owned(),
+            description: "desc".to_owned(),
+            tags: vec![],
+        };
+
+        let first = add_single_dataset(&db, &session).await;
+        let name_in_use = DatasetName::new(Some(session.user.id.to_string()), "renamed");
+        db.update_dataset(first.id, rename(name_in_use.clone()))
+            .await
+            .unwrap();
+
+        let second = add_single_dataset(&db, &session).await;
+        let error = db
+            .update_dataset(second.id, rename(name_in_use.clone()))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, Error::DatasetNameAlreadyExists { dataset_name } if *dataset_name == name_in_use.to_string()),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+    }
+
+    #[ge_context::test]
+    async fn it_does_not_rename_a_dataset_into_the_namespace_of_another_user(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session_a = app_ctx.create_anonymous_session().await.unwrap();
+        let session_b = app_ctx.create_anonymous_session().await.unwrap();
+        let db_a = app_ctx.session_context(session_a.clone()).db();
+        let db_b = app_ctx.session_context(session_b.clone()).db();
+
+        let dataset_a = add_single_dataset(&db_a, &session_a).await;
+        let dataset_b = add_single_dataset(&db_b, &session_b).await;
+
+        let error = db_a
+            .update_dataset(
+                dataset_a.id,
+                UpdateDataset {
+                    name: dataset_b.name,
+                    display_name: "Ogr Test".to_owned(),
+                    description: "desc".to_owned(),
+                    tags: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, Error::InvalidDatasetIdNamespace),
+            "{error:?}"
+        );
     }
 
     async fn add_single_dataset(db: &PostgresDb<NoTls>, session: &UserSession) -> DatasetIdAndName {

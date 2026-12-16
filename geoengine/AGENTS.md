@@ -175,7 +175,7 @@ These rules apply to new code; existing errors are migrated step by step.
   ```rust
   #[classified_error]
   pub enum DatasetError {
-      #[error(not_found, "Dataset name '{name}' does not exist or is not accessible")]
+      #[error(not_found, "Dataset with name '{name}' does not exist or is not accessible")]
       UnknownDatasetName { name: String },
 
       #[error(wrapping, "Cannot load the dataset")]
@@ -187,7 +187,7 @@ These rules apply to new code; existing errors are migrated step by step.
   ```
 
   Context selectors are `pub(crate)` and named like their variant, without a suffix (`UnknownDatasetName { name }.fail()`); `#[classified_error(visibility = pub, module = name, debug = false)]` change that.
-  The selector of a struct error keeps `snafu`'s default name (`ParseError` has `ParseSnafu`), since without a suffix it could be named like the struct.
+  The selector of a struct error has the suffix `Context` (`ParseError` has `ParseContext`, `Canceled` has `CanceledContext`), since without a suffix it could be named like the struct.
   Write no `#[derive(Snafu)]`, `#[snafu(...)]` or `#[classify(...)]` in application code: `#[error(transparent)]`, `no_context` in `#[error(...)]` and `#[source]`, `#[source(false)]`, `#[source(from(T, f))]` on fields replace the `snafu` attributes.
   Only a type that implements `Display` and `Error` by hand, without `snafu`, derives `ClassifiedError` directly with `#[classify(...)]`.
   The forms of the classification are a kind (`invalid_input`, `not_found`, `unauthenticated`, `permission_denied`, `conflict`, `external`, `internal`, `cancelled`) with modifiers (`transient`, `internal_message`, `public_message`, `transience = path`), `wrapping` for variants that delegate to their source (`label` if their display text only names the category of the source, e.g. `Expression error` or `Cannot parse expression`, so that API responses leave it out and only the log shows it), `caused_by` and `embedding` for variants with a kind of their own over a classified source, `recover(Type, …)` or `recover_with = path` for boxed sources (with `fallback(...)` for `wrapping` and `label`), and the escape hatch `with = path` for a classification that depends on the source at run time.

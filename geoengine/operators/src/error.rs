@@ -190,7 +190,10 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    #[error(not_found, "Dataset name '{name}' does not exist or is not accessible")]
+    #[error(
+        not_found,
+        "Dataset with name '{name}' does not exist or is not accessible"
+    )]
     UnknownDatasetName { name: NamedData },
 
     #[error(wrapping, "Cannot resolve dataset name '{name}': {source}")]
@@ -783,7 +786,7 @@ mod classification_tests {
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(
             ErrorReport::public(&error).messages(),
-            ["Dataset name 'ndvi' does not exist or is not accessible"]
+            ["Dataset with name 'ndvi' does not exist or is not accessible"]
         );
     }
 

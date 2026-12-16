@@ -228,6 +228,8 @@ pub enum PermissionDbError {
         "Cannot grant Owner permission, because there can only be one owner."
     )]
     CannotGrantOwnerPermission,
+    #[error(not_found, "Role with id {role_id} does not exist.")]
+    RoleIdDoesNotExist { role_id: RoleId },
     #[error(invalid_input, "Resource Id {resource_id} is not a valid Uuid.")]
     ResourceIdIsNotAValidUuid { resource_id: String },
     #[error(internal, "An unexpected database error occurred.")]

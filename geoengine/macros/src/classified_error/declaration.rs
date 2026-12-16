@@ -169,8 +169,10 @@ impl TypeArguments {
     }
 
     /// The `snafu` attribute of the type. The context selectors of an enum are named like their
-    /// variants; the one of a struct keeps `snafu`'s default name (`ParseError` has `ParseSnafu`),
-    /// since without a suffix it could be named like the struct.
+    /// variants; the one of a struct gets the suffix `Context` (`ParseError` has `ParseContext`),
+    /// since without a suffix it could be named like the struct. `snafu` drops a trailing `Error`
+    /// of the name before it appends the suffix, so the suffix `Error` would name the selector
+    /// like the struct again.
     fn snafu(&self, data: &Data) -> syn::Result<TokenStream> {
         let visibility = match &self.visibility {
             Some(visibility) => quote!(#visibility),
@@ -183,7 +185,7 @@ impl TypeArguments {
                     "`module` is for enums; a struct has one context selector",
                 ));
             }
-            return Ok(quote!(#[snafu(visibility(#visibility))]));
+            return Ok(quote!(#[snafu(visibility(#visibility), context(suffix(Context)))]));
         }
         let module = self.module.as_ref().map(|module| match module {
             Module::Default(key) => quote!(, #key),
@@ -607,7 +609,7 @@ enum Error {
         assert_str_eq!(
             translated,
             r#"#[derive(::snafu::Snafu, ::geoengine_error::ClassifiedError)]
-#[snafu(visibility(pub))]
+#[snafu(visibility(pub), context(suffix(Context)))]
 #[classify(strict)]
 #[classify(internal, public_message)]
 #[snafu(display("Something internal happened"))]

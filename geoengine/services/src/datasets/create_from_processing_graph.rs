@@ -267,14 +267,10 @@ pub async fn schedule_raster_dataset_from_processing_graph_task<C: SessionContex
     if let Some(dataset_name) = &info.name {
         let db = ctx.db();
 
-        // try to resolve the dataset name to an id
-        let potential_id_result = db.resolve_dataset_name_to_id(dataset_name).await?;
-
         // handle the case where the dataset name is already taken
-        if let Some(dataset_id) = potential_id_result {
+        if db.resolve_dataset_name_to_id(dataset_name).await?.is_some() {
             return Err(error::Error::DatasetNameAlreadyExists {
                 dataset_name: dataset_name.to_string(),
-                dataset_id: dataset_id.into(),
             });
         }
     }

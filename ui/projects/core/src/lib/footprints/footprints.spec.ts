@@ -167,7 +167,7 @@ describe('footprints', () => {
                 new ResponseError(
                     new Response(
                         JSON.stringify({
-                            type: `https://geoengine.io/errors/${code}`,
+                            type: `https://geoengine.io/errors/#${code}`,
                             title: code,
                             status: 400,
                             detail: '',

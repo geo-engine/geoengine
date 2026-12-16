@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// ProblemDetails : An error response of the API: a problem details object of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), sent with the content type `application/problem+json`.  Only messages that may be shown to API users reach `detail` and `causes`; the full cause chain of the error is in the server log, under the `requestId`.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProblemDetails {
-    /// A URI that identifies the type of the problem, e.g. `https://geoengine.io/errors/unknown-dataset-name`.
+    /// A URI that identifies the type of the problem, e.g. `https://geoengine.io/errors/#unknown-dataset-name`.
     #[serde(rename = "type")]
     pub r#type: String,
     /// A short summary of the type of the problem.

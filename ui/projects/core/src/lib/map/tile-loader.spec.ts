@@ -110,7 +110,7 @@ const unavailableResponse: MockResponse = {
 /** The problem details body of the backend */
 const problemDetails = (status: number, code: string, detail: string, retryable: boolean, requestId = 'request-1'): string =>
     JSON.stringify({
-        type: `https://geoengine.io/errors/${code}`,
+        type: `https://geoengine.io/errors/#${code}`,
         title: code,
         status,
         detail,
