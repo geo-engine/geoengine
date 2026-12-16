@@ -2937,6 +2937,7 @@ dependencies = [
  "gdal",
  "http 1.6.0",
  "httptest",
+ "j2k-native",
  "lzma-rust2 0.20.1",
  "moka",
  "object_store",
@@ -2945,6 +2946,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
  "weezl 0.2.1",
  "zstd",
@@ -4000,6 +4002,40 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "j2k-codec-math"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36edb466964327dd7b6a881ae7994b20ee61725e3a53c40442d69a4b1b6d1e4a"
+dependencies = [
+ "j2k-types",
+]
+
+[[package]]
+name = "j2k-native"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d23bb5194ac84ec02422820fe929aedb44ce98e44a16fcfd6b722db29e2ece4c"
+dependencies = [
+ "bytemuck",
+ "j2k-codec-math",
+ "j2k-profile",
+ "j2k-types",
+ "libm",
+]
+
+[[package]]
+name = "j2k-profile"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63c53b14c571b23ae00f40a1e8aba3922ade5ffc136c585c4462f7b2baddaa41"
+
+[[package]]
+name = "j2k-types"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75b49d7aa2b189e6a6a721dd745ae1e527f0d7b249a65534b64d378ec04d92ed"
 
 [[package]]
 name = "jiff"

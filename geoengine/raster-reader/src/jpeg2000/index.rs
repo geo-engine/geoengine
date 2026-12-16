@@ -26,6 +26,9 @@ const COD: u16 = 0xFF52;
 const COC: u16 = 0xFF53;
 const TLM: u16 = 0xFF55;
 const PLT: u16 = 0xFF58;
+const QCD: u16 = 0xFF5C;
+const QCC: u16 = 0xFF5D;
+const RGN: u16 = 0xFF5E;
 const POC: u16 = 0xFF5F;
 const PPM: u16 = 0xFF60;
 const PPT: u16 = 0xFF61;
@@ -76,6 +79,8 @@ pub struct MainHeader {
     pub whole_tiles: bool,
     /// decomposition levels; a decode can drop up to this many resolutions
     pub levels: u8,
+    /// how all components are coded (the main header has no COC, which is refused)
+    pub coding: Coding,
     /// `(PPx, PPy)` per resolution, coarsest first
     pub precincts: Vec<(u8, u8)>,
     /// `(tile, length)` of every tile-part in file order, from TLM markers
@@ -97,7 +102,7 @@ impl MainHeader {
 
     /// The area of `tile` in the reference grid: `(x0, y0, x1, y1)`, empty for a tile beyond
     /// the grid.
-    fn tile_area(&self, tile: u32) -> (u64, u64, u64, u64) {
+    pub(crate) fn tile_area(&self, tile: u32) -> (u64, u64, u64, u64) {
         let columns = self.tiles().0;
         let (tx, ty) = (u64::from(tile % columns), u64::from(tile / columns));
         let (xt, yt) = (u64::from(self.tile.0), u64::from(self.tile.1));
@@ -155,6 +160,33 @@ pub struct TilePart {
     /// whether it states a coding style or progression of the tile's own, so that a read needs
     /// all of the tile
     pub own_coding: bool,
+    /// the wavelet of the tile's own coding style (COD), if it states one
+    pub wavelet: Option<Wavelet>,
+    /// whether it states quantization steps (QCD, QCC)
+    pub quantized: bool,
+    /// whether it states a region of interest (RGN)
+    pub roi: bool,
+}
+
+/// What of a tile's coding decoders may decode differently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Coding {
+    pub wavelet: Wavelet,
+    /// Whether a QCD or QCC states quantization steps. The 5/3 wavelet takes none: `OpenJPEG`
+    /// ignores stated ones then, other decoders scale by them.
+    pub quantized: bool,
+    /// whether an RGN marker states a region of interest
+    pub roi: bool,
+}
+
+/// The wavelet transform of a coding style (the transform byte of COD).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wavelet {
+    /// the reversible 5/3 filter, of integers
+    Reversible,
+    /// the irreversible 9/7 filter, of floating point numbers, whose results decoders round
+    /// differently
+    Irreversible,
 }
 
 impl TilePart {
@@ -309,6 +341,7 @@ pub fn main_header(
         let mut cod = None;
         let mut tlm = Vec::new();
         let mut changes_progression = false;
+        let (mut quantized, mut roi) = (false, false);
         let mut segments = Vec::new();
         loop {
             if position - start > MAX_HEADER_BYTES {
@@ -337,6 +370,8 @@ pub fn main_header(
                         "a component's own coding style (COC)",
                     ));
                 }
+                QCD | QCC => quantized |= quantization_style(&b, marker, body)? != 0,
+                RGN => roi = true,
                 POC => changes_progression = true,
                 PPM => return Err(unsupported(location, "packed packet headers (PPM)")),
                 _ => {}
@@ -382,6 +417,11 @@ pub fn main_header(
             layers: cod.layers,
             whole_tiles,
             levels: cod.levels,
+            coding: Coding {
+                wavelet: cod.wavelet,
+                quantized,
+                roi,
+            },
             precincts: cod.precincts,
             tile_parts,
             segments,
@@ -413,6 +453,10 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
     };
     if components == 0 {
         return Err(b.invalid("no components"));
+    }
+    // so that the component index of COC, QCC and RGN markers is one byte
+    if components > 256 {
+        return Err(unsupported(b.location, "more than 256 components"));
     }
     let first = sampling[0];
     // besides the others, one unsigned 1-bit component, as a mask of RGB images often is
@@ -485,6 +529,7 @@ struct Cod {
     eph: bool,
     layers: u16,
     levels: u8,
+    wavelet: Wavelet,
     /// `(PPx, PPy)` per resolution, coarsest first
     precincts: Vec<(u8, u8)>,
 }
@@ -511,12 +556,36 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
     if body.len() < 10 {
         return Err(b.invalid("a short COD marker"));
     }
-    let (scod, order, layers, levels) = (
+    let (scod, order, layers, mct, levels, style, transform) = (
         body[0],
         body[1],
         u16::from_be_bytes([body[2], body[3]]),
+        body[4],
         body[5],
+        body[8],
+        body[9],
     );
+    // Values that decoders do not all check: one read other pixels from such a header without
+    // an error. Bit 6 of the code-block style is HT (Part 15), bit 7 only valid with it.
+    if mct > 1 {
+        return Err(b.invalid(&format!("a multiple component transform {mct}")));
+    }
+    if style & 0x40 != 0 {
+        return Err(unsupported(b.location, "HT code-blocks (HTJ2K)"));
+    }
+    if style & 0x80 != 0 {
+        return Err(b.invalid("a reserved code-block style bit"));
+    }
+    let wavelet = match transform {
+        0 => Wavelet::Irreversible,
+        1 => Wavelet::Reversible,
+        other => {
+            return Err(unsupported(
+                b.location,
+                &format!("wavelet transform {other}"),
+            ));
+        }
+    };
     if order > CPRL {
         return Err(unsupported(
             b.location,
@@ -543,8 +612,19 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
         eph: scod & 4 != 0,
         layers,
         levels,
+        wavelet,
         precincts,
     })
+}
+
+/// The quantization style of a QCD or QCC body (`Sqcd`, `Sqcc`): 0 none, else steps are
+/// stated. A QCC starts with a component index of one byte, as SIZ allows at most 256
+/// components here.
+fn quantization_style(b: &Window, marker: u16, body: &[u8]) -> Result<u8, Stop> {
+    let at = usize::from(marker == QCC);
+    body.get(at)
+        .map(|style| style & 0x1F)
+        .ok_or_else(|| b.invalid("a short quantization marker"))
 }
 
 /// `(tile, length)` of every tile-part, from the TLM marker bodies in index order.
@@ -625,6 +705,8 @@ pub fn tile_part(
         let (tile, length, index, count) = sot(&b, start, eoc)?;
         let mut packets = Vec::new();
         let mut own_coding = false;
+        let mut wavelet = None;
+        let (mut quantized, mut roi) = (false, false);
         let mut position = start + 12;
         loop {
             if position - start > MAX_HEADER_BYTES || position - start >= u64::from(length) {
@@ -641,6 +723,9 @@ pub fn tile_part(
                     packets,
                     data: position + 2,
                     own_coding,
+                    wavelet,
+                    quantized,
+                    roi,
                 });
             }
             let segment = u64::from(u16::from_be_bytes(b.be(position + 2)?));
@@ -662,7 +747,16 @@ pub fn tile_part(
                         }
                     }
                 }
-                COD | POC => own_coding = true,
+                COD => {
+                    own_coding = true;
+                    wavelet = Some(parse_cod(&b, b.get(position + 4, segment - 2)?)?.wavelet);
+                }
+                QCD | QCC => {
+                    let body = b.get(position + 4, segment - 2)?;
+                    quantized |= quantization_style(&b, marker, body)? != 0;
+                }
+                RGN => roi = true,
+                POC => own_coding = true,
                 COC => {
                     return Err(unsupported(
                         location,
@@ -675,6 +769,51 @@ pub fn tile_part(
             position += 2 + segment;
         }
     })())
+}
+
+/// Checks a cut-out as a decoder gets it: its headers are those the reader reads, and it holds a
+/// tile-part of `tile`, without which a decoder may give a tile of one value and no error. Returns
+/// its main header and how the tile is coded: the 9/7 wavelet if a coding style of it uses that.
+pub fn check_cut_out(location: &str, codestream: &[u8], tile: u32) -> Result<(MainHeader, Coding)> {
+    let invalid = |message: String| Error::Invalid {
+        location: location.to_string(),
+        message: format!("JPEG 2000: {message}"),
+    };
+    let short = || invalid("a cut-out that ends inside a header".to_string());
+    // the reader checked the tile size against its limits; the main header uses no other
+    let limits = HeaderLimits {
+        max_block_pixels: u64::MAX,
+        max_decoded_bytes_per_read: u64::MAX,
+        max_header_values: u64::MAX,
+    };
+    let Parse::Done(header) = main_header(location, codestream, 0, 0, limits)? else {
+        return Err(short());
+    };
+    let (columns, rows) = header.tiles();
+    if u64::from(tile) >= u64::from(columns) * u64::from(rows) {
+        return Err(invalid(format!("no tile {tile}")));
+    }
+    let eoc = (codestream.len() as u64).saturating_sub(2);
+    let (mut coding, mut found) = (header.coding, false);
+    let mut at = header.first_tile_part;
+    while at < eoc {
+        let Parse::Done(part) = tile_part(location, codestream, 0, at, eoc)? else {
+            return Err(short());
+        };
+        found |= u32::from(part.tile) == tile;
+        if part.wavelet == Some(Wavelet::Irreversible) {
+            coding.wavelet = Wavelet::Irreversible;
+        }
+        coding.quantized |= part.quantized;
+        coding.roi |= part.roi;
+        at += u64::from(part.length);
+    }
+    if !found {
+        return Err(invalid(format!(
+            "a cut-out without a tile-part of tile {tile}"
+        )));
+    }
+    Ok((header, coding))
 }
 
 /// A tile-part for a cut-out: its header, how many of its bytes the cut-out takes, and its bytes
@@ -835,6 +974,43 @@ mod tests {
                 HeaderLimits::default()
             ))
         );
+    }
+
+    /// Header values that decoders do not all check: refused for every decoder, HT code-blocks
+    /// left to GDAL. The wavelet is the file's.
+    #[test]
+    fn it_refuses_coding_styles_it_does_not_read() {
+        let file = written(false);
+        let start = done(codestream("t.jp2", &file, file.len() as u64)).start;
+        let header = |file: &[u8]| main_header("t.jp2", file, 0, start, HeaderLimits::default());
+        assert_eq!(done(header(&file)).coding.wavelet, Wavelet::Reversible);
+        let cod = header_segment(&file, start, COD);
+        let changed = |at: usize, value: u8| {
+            let mut file = file.clone();
+            file[cod + at] = value;
+            header(&file)
+        };
+        // SPcod: the code-block style, 4 + 8, and the transform, 4 + 9; SGcod's MCT, 4 + 4
+        assert!(matches!(
+            changed(4 + 8, 0x40),
+            Err(Error::Unsupported { .. })
+        ));
+        assert!(matches!(changed(4 + 8, 0x80), Err(Error::Invalid { .. })));
+        assert!(matches!(changed(4 + 4, 2), Err(Error::Invalid { .. })));
+        assert!(matches!(changed(4 + 9, 2), Err(Error::Unsupported { .. })));
+        assert_eq!(
+            done(changed(4 + 9, 0)).coding.wavelet,
+            Wavelet::Irreversible
+        );
+    }
+
+    /// The offset of the first marker segment `marker` of the main header at `start`.
+    fn header_segment(file: &[u8], start: u64, marker: u16) -> usize {
+        let mut at = usize::try_from(start).unwrap() + 2;
+        while u16::from_be_bytes([file[at], file[at + 1]]) != marker {
+            at += 2 + usize::from(u16::from_be_bytes([file[at + 2], file[at + 3]]));
+        }
+        at
     }
 
     #[test]

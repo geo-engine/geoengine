@@ -821,11 +821,11 @@ pub fn read_alone() -> Vec<(String, String)> {
 /// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
 /// connections per host, decode threads in all and threads per JPEG 2000 decode;
 /// `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG or JPEG
-/// 2000 read fetches.
+/// 2000 read fetches; `GEOENGINE_BENCH_JP2_DECODER=j2k-native` decodes JPEG 2000 with `j2k-native`.
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
-        ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
-        NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
+        ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
+        NativeRasterReader, NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
     };
     const MIB: u64 = 1024 * 1024;
     let config = NativeReaderConfig {
@@ -877,6 +877,12 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             cog_decoded_blocks_bytes: env_number("GEOENGINE_BENCH_COG_DECODED_MB", 64) * MIB,
         },
         jp2_decoding: Jp2Decoding {
+            decoder: if std::env::var("GEOENGINE_BENCH_JP2_DECODER").as_deref() == Ok("j2k-native")
+            {
+                Jp2Decoder::J2kNative
+            } else {
+                Jp2Decoder::OpenJpeg
+            },
             threads: std::num::NonZeroU16::new(env_number("GEOENGINE_BENCH_JP2_THREADS", 4) as u16)
                 .unwrap(),
             trusted_hosts: vec!["*".to_string()],

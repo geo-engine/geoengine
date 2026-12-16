@@ -224,7 +224,7 @@ async fn decode_block(
     location: &str,
 ) -> Result<TypedArray> {
     decode
-        .run(1, move || {
+        .run("cog", 1, move || {
             tile.decode(&decoders).map(|array| array.into_inner().0)
         })
         .await
@@ -391,7 +391,7 @@ pub(super) async fn fetch_and_decode_band(
         let decoders = decoders.clone();
         async move {
             let decoded = decode
-                .run(1, move || {
+                .run("cog", 1, move || {
                     let unsupported =
                         |what| AsyncTiffError::General(format!("a block of a band with {what}"));
                     let decoder = (*decoders)

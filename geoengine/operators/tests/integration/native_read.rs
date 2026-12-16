@@ -9,8 +9,8 @@ use geoengine_operators::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
 use geoengine_operators::source::native_read::{
-    ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
-    NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
+    ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
+    NativeRasterReader, NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
 };
 use geoengine_raster_reader::test_server::RangeServer;
 use std::num::{NonZeroU16, NonZeroUsize};
@@ -77,6 +77,7 @@ fn config() -> NativeReaderConfig {
             cog_decoded_blocks_bytes: 64 << 20,
         },
         jp2_decoding: Jp2Decoding {
+            decoder: Jp2Decoder::OpenJpeg,
             threads: NonZeroU16::MIN,
             trusted_hosts: Vec::new(),
         },

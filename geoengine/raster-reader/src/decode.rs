@@ -27,16 +27,17 @@ impl DecodePool {
         }
     }
 
-    /// Runs `decode`, which uses `threads` threads, once that many are free. `None` if it
-    /// panicked. A decode that was started runs to its end and keeps its threads until then, also
+    /// Runs `decode` of the decoder named `decoder`, which uses `threads` threads, once that many
+    /// are free. `None` if it panicked. A decode that was started runs to its end and keeps its threads until then, also
     /// if the caller is dropped.
     pub async fn run<T: Send + 'static>(
         &self,
+        decoder: &'static str,
         threads: u32,
         decode: impl FnOnce() -> T + Send + 'static,
     ) -> Option<T> {
         // a span of the read it decodes for, with the time it waited for free threads
-        let span = tracing::debug_span!("raster_reader_decode", threads, wait_ms = Empty);
+        let span = tracing::debug_span!("raster_reader_decode", decoder, threads, wait_ms = Empty);
         let waiting = std::time::Instant::now();
         // a decode that wants more threads than the pool has takes all of them
         let permit = self
@@ -69,7 +70,7 @@ mod tests {
             // every third decode uses two threads
             let threads = if i % 3 == 0 { 2 } else { 1 };
             let (running, most) = (running.clone(), most.clone());
-            pool.run(threads, move || {
+            pool.run("test", threads, move || {
                 let now = running.fetch_add(threads, Ordering::SeqCst) + threads;
                 most.fetch_max(now, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(20));
@@ -81,6 +82,6 @@ mod tests {
         assert_eq!(most.load(Ordering::SeqCst), 4);
 
         // more threads than the pool has: all of them, not a deadlock
-        assert_eq!(pool.run(64, || 7).await, Some(7));
+        assert_eq!(pool.run("test", 64, || 7).await, Some(7));
     }
 }

@@ -274,16 +274,21 @@ impl RasterFile for Jp2 {
     /// [`Error::Unsupported`] also for a store without a tile decoder. The positions of the
     /// file's tiles are kept with its header as reads find them.
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
-        ensure!(
-            store.jp2_decoder.is_some(),
-            UnsupportedSnafu {
+        let Some(decoder) = &store.jp2_decoder else {
+            return UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
             }
-        );
+            .fail();
+        };
         let source = &store.source;
         let file = source.open(location, store.jp2s.fetch).await?;
         let version = file.version().to_string();
-        let parse = Self::parse(source, file, store.limits);
+        let parse = async {
+            let jp2 = Self::parse(source, file, store.limits).await?;
+            // a refusal by the main header's coding style, before any tile is read
+            decoder.supports(&jp2.file.location().to_string(), jp2.main.coding)?;
+            Ok(jp2)
+        };
         store.jp2s.header(location, version, parse).await
     }
 
@@ -437,7 +442,7 @@ impl Jp2 {
             let cut = cut?;
             let decoded = store
                 .decode
-                .run(decoder.threads(), move || {
+                .run(decoder.name(), decoder.threads(), move || {
                     decoder.decode(&location_owned, &cut, tile, u32::from(reduce))
                 })
                 .await

@@ -14,6 +14,9 @@
 //! After a change that is meant to move files, write the list anew and review its diff:
 //! `GDAL_CORPUS_BLESS=1 cargo test -p geoengine-raster-reader --lib gdal_corpus`
 //!
+//! The test runs once per JPEG 2000 decoder: `expected.tsv` is the list with `OpenJPEG`,
+//! `expected_j2k_native.tsv` with `j2k-native`, which refuses files of the 9/7 wavelet.
+//!
 //! Which files GDAL itself reads depends on its version and build, so a file that is `no-gdal`
 //! in the list or in the run is not compared.
 
@@ -23,7 +26,9 @@ use crate::jpeg2000::gml::GEOJP2;
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{location, values};
 use crate::test_server::RangeServer;
-use crate::{Cog, Error, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{
+    Cog, Error, J2kNative, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig, TileDecoder,
+};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
@@ -49,7 +54,7 @@ enum Outcome {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Format {
+pub(crate) enum Format {
     Cog,
     Jp2,
 }
@@ -70,7 +75,7 @@ impl Format {
 }
 
 /// The TIFF and JPEG 2000 files of `dir` and its subdirectories, whatever their names.
-fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
+pub(crate) fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
     let mut found = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -89,7 +94,7 @@ fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
 
 /// Chunks of 16 KiB, so that headers and blocks take several chunks; reads up to 16 MiB, so
 /// that the test stays quick: files with larger blocks count as refused.
-fn store() -> RasterStore {
+fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
             chunk_size: 16 * 1024,
@@ -109,7 +114,7 @@ fn store() -> RasterStore {
         },
         ..RasterStoreConfig::default()
     })
-    .with_jp2_decoder(Arc::new(OpenJpeg::default()))
+    .with_jp2_decoder(decoder)
 }
 
 /// The file at `path` as GDAL opens it, with the driver and options of block reads, and alone:
@@ -375,10 +380,19 @@ impl Outcome {
 const NO_GDAL: &str = "no-gdal";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
-#[allow(clippy::print_stdout, reason = "the test reports what it found")]
 async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
+    corpus(Arc::new(OpenJpeg::default()), "expected.tsv").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
+async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them_with_j2k_native() {
+    corpus(Arc::new(J2kNative), "expected_j2k_native.tsv").await;
+}
+
+#[allow(clippy::print_stdout, reason = "the test reports what it found")]
+async fn corpus(decoder: Arc<dyn TileDecoder>, list: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
-    let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
+    let (files_dir, list) = (dir.join("files"), dir.join(list));
     let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
     let copies_dir = tempfile::tempdir().unwrap();
     write_without_geojp2(&files_dir, copies_dir.path());
@@ -401,7 +415,7 @@ async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     let mut problems = Vec::new();
     for remote in [true, false] {
         let how = if remote { "over HTTP" } else { "from the disk" };
-        let outcomes = run(&files_dir, &server, &copies, remote).await;
+        let outcomes = run(&files_dir, &server, &copies, remote, decoder.clone()).await;
         let count = |kind: &str| {
             let is_kind = |o: &Outcome| o.expectation().is_some_and(|(k, _)| k == kind);
             outcomes.iter().filter(|(_, o)| is_kind(o)).count()
@@ -502,8 +516,9 @@ async fn run(
     server: &Arc<RangeServer>,
     copies: &Copies,
     remote: bool,
+    decoder: Arc<dyn TileDecoder>,
 ) -> Vec<(String, Outcome)> {
-    let store = Arc::new(store());
+    let store = Arc::new(store(decoder));
     let compared = files(files_dir).into_iter().map(|(path, format)| {
         let name = path.strip_prefix(files_dir).unwrap().to_str().unwrap();
         let name = name.to_string();

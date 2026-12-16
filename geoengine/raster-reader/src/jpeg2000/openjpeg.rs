@@ -93,6 +93,9 @@ impl TileDecoder for OpenJpeg {
     fn threads(&self) -> u32 {
         u32::from(self.threads.get())
     }
+    fn name(&self) -> &'static str {
+        "openjpeg"
+    }
 }
 
 enum Failure {
