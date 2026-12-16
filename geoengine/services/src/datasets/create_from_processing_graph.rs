@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use geoengine_datatypes::dataset::DatasetId;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::{BandSelection, CacheTtlSeconds, TimeInterval};
-use geoengine_datatypes::raster::{BoundedGrid, GridShape2D, GridSize, SpatialGridDefinition};
+use geoengine_datatypes::raster::{BoundedGrid, GridSize, SpatialGridDefinition};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
 use geoengine_operators::call_on_generic_raster_processor;
@@ -344,12 +344,8 @@ async fn create_dataset<C: SessionContext>(
     // the file's geo transform has its origin at the file's upper left corner, so use 0-based
     // bounds. The files cover the query snapped to whole tiles, and so does the dataset, as
     // adding its tiles would grow a smaller extent to theirs anyway.
-    let file_shape = GridShape2D::new_2d(
-        written.grid_bounds.axis_size_y(),
-        written.grid_bounds.axis_size_x(),
-    );
     let file_grid =
-        SpatialGridDefinition::new(written.geo_transform.into(), file_shape.bounding_box());
+        SpatialGridDefinition::new(written.geo_transform.into(), written.shape.bounding_box());
     let dataset_spatial_grid =
         geoengine_operators::engine::SpatialGridDescriptor::new_source(file_grid);
 
@@ -383,23 +379,19 @@ async fn create_dataset<C: SessionContext>(
     let spatial_partition = file_grid.spatial_partition();
 
     let mut tiles = Vec::new();
-    for (time, paths) in &written.files {
-        for (band, path) in paths.iter().enumerate() {
-            let file_path = path
-                .strip_prefix(out_dir)
-                .map_err(|_| error::Error::PathIsNotAFile)?
-                .to_owned();
+    for (time, names) in &written.files {
+        for (band, name) in names.iter().enumerate() {
             tiles.push(AddDatasetTile {
                 time: (*time).into(),
                 spatial_partition: spatial_partition.into(),
                 band: band as u32,
                 z_index: 0,
                 params: GdalDatasetParameters {
-                    file_path,
+                    file_path: name.into(),
                     rasterband_channel: 1,
                     geo_transform: written.geo_transform,
-                    width: written.grid_bounds.axis_size_x(),
-                    height: written.grid_bounds.axis_size_y(),
+                    width: written.shape.axis_size_x(),
+                    height: written.shape.axis_size_y(),
                     file_not_found_handling: FileNotFoundHandling::Error,
                     no_data_value: None, // the files have internal masks
                     properties_mapping: None,
