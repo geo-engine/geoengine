@@ -6629,12 +6629,12 @@ mod tests {
         );
 
         (
-            geoengine_operators::source::GdalMdMetaData::new(
+            geoengine_operators::source::GdalMdMetaData {
                 result_descriptor,
                 variables,
-                false,
-                None,
-            ),
+                wrap: false,
+                cache_ttl: None,
+            },
             tiles,
         )
     }
@@ -7264,7 +7264,9 @@ mod tests {
 
         assert_eq!(loading_info.time_steps().len(), 1);
         assert_eq!(
-            loading_info.variables()[2].axis_mapping,
+            loading_info
+                .variable_of(&loading_info.files()[0])
+                .axis_mapping,
             vec![
                 geoengine_operators::source::MdAxisMapping::Fixed { index: 2 },
                 geoengine_operators::source::MdAxisMapping::Y,
@@ -7599,18 +7601,18 @@ mod tests {
             .unwrap(),
         );
 
-        let meta_data = geoengine_operators::source::GdalMdMetaData::new(
+        let meta_data = geoengine_operators::source::GdalMdMetaData {
             result_descriptor,
-            vec![geoengine_operators::source::MdVariable {
+            variables: vec![geoengine_operators::source::MdVariable {
                 name: "temperature".to_owned(),
                 axis_mapping: vec![MdAxisMapping::Time, MdAxisMapping::Y, MdAxisMapping::X]
                     .into_iter()
                     .map(Into::into)
                     .collect(),
             }],
-            true,
-            None,
-        );
+            wrap: true,
+            cache_ttl: None,
+        };
 
         (meta_data, tile)
     }

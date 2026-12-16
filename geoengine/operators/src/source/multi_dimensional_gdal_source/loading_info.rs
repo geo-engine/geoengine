@@ -26,23 +26,6 @@ pub struct GdalMdMetaData {
     pub cache_ttl: Option<CacheTtlSeconds>,
 }
 
-impl GdalMdMetaData {
-    #[must_use]
-    pub fn new(
-        result_descriptor: RasterResultDescriptor,
-        variables: Vec<MdVariable>,
-        wrap: bool,
-        cache_ttl: Option<CacheTtlSeconds>,
-    ) -> Self {
-        Self {
-            result_descriptor,
-            variables,
-            wrap,
-            cache_ttl,
-        }
-    }
-}
-
 /// One variable of an MD dataset: a named array and the role of each of its dimensions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,11 +174,6 @@ impl MdLoadingInfo {
     #[must_use]
     pub fn time_steps(&self) -> &[TimeInterval] {
         &self.time_steps
-    }
-
-    #[must_use]
-    pub fn variables(&self) -> &[MdVariable] {
-        &self.variables
     }
 
     /// The variable a file holds; `new` checked that every file's index is in range.
