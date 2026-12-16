@@ -9,7 +9,7 @@ use crate::projects::{
 };
 use crate::util::extractors::{ValidatedJson, ValidatedQuery};
 use actix_web::{FromRequest, HttpResponse, ResponseError, web};
-use geoengine_datatypes::util::helpers::ge_report;
+use geoengine_datatypes::error::ErrorReport;
 use snafu::ResultExt;
 use snafu::prelude::*;
 use std::fmt;
@@ -91,7 +91,7 @@ impl ResponseError for ProjectHandlerError {
 
 impl fmt::Debug for ProjectHandlerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 

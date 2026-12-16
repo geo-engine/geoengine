@@ -121,6 +121,7 @@ criterion = { workspace = true }
 csv = { workspace = true }
 geoengine-inference-worker = { path = "../inference-worker", features = ["test-util"] }
 httptest = { workspace = true }
+indoc = { workspace = true }
 pretty_assertions = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
