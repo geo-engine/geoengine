@@ -26,15 +26,15 @@ where
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(Router::new(),
-        // uploads have no size limit, as with actix
+        // uploads have no size limit; files are streamed to disk, not held in memory
         POST "/upload" -> upload_handler::<C>.layer(DefaultBodyLimit::disable()),
         GET "/uploads/{upload_id}/files" -> list_upload_files_handler,
         GET "/uploads/{upload_id}/files/{file_name}/layers" -> list_upload_file_layers_handler,
     )
 }
 
-/// The multipart body of `request`. A `Content-Type` that is not multipart is reported with the
-/// messages of actix.
+/// The multipart body of `request`. A `Content-Type` that is not multipart is reported with our
+/// own messages, which are part of the API.
 async fn multipart_body(request: Request) -> Result<Multipart> {
     let reason = match request.headers().get(header::CONTENT_TYPE) {
         None => Some("Could not find Content-Type header"),
@@ -263,7 +263,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_rejects_bodies_that_are_not_multipart_like_actix(app_ctx: PostgresContext<NoTls>) {
+    async fn it_rejects_bodies_that_are_not_multipart(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         for (content_type, reason) in [

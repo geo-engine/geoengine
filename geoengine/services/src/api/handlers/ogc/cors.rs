@@ -46,8 +46,7 @@ fn apply_cors_headers(
 
 /// CORS middleware for handling preflight requests and applying CORS headers to OGC responses.
 ///
-/// A missing OGC configuration is answered with its error, an invalid header value with `400`,
-/// as actix did.
+/// A missing OGC configuration is answered with its error, an invalid header value with `400`.
 pub async fn cors_middleware(request: Request, next: Next) -> Response {
     let cors_config = match config::get_config_element::<config::Ogc>() {
         Ok(config) => config.cors,

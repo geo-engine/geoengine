@@ -86,8 +86,8 @@ where
     )
 }
 
-/// Answers a request that is no websocket handshake. Like actix, this happens after the query
-/// started, so the query reports its errors first.
+/// Answers a request that is no websocket handshake. This happens after the query started, so
+/// the query reports its errors first.
 fn websocket_upgrade(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
     stream_task: WebsocketStreamTask,

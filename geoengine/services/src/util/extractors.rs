@@ -149,7 +149,6 @@ fn validate<T: Validate>(value: T) -> Result<T, ErrorRejection> {
 }
 
 fn parse_query<T: DeserializeOwned>(parts: &Parts) -> Result<T, ErrorRejection> {
-    // actix used `serde_urlencoded` as well, so the error messages stay the same
     serde_urlencoded::from_str(parts.uri.query().unwrap_or_default()).map_err(|err| {
         ErrorRejection::bad_request(
             "UnableToParseQueryString",
@@ -173,8 +172,8 @@ impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Query<T> {
     }
 }
 
-/// A path extractor that answers a path that does not deserialize with `404`, like actix did.
-/// The 404 rendering turns it into the `NotFound` JSON.
+/// A path extractor that answers a path that does not deserialize with `404`, since no resource
+/// exists under it. The 404 rendering turns it into the `NotFound` JSON.
 pub struct Path<T>(pub T);
 
 impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T> {
@@ -188,10 +187,10 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
     }
 }
 
-/// The maximum size of a JSON body, actix' default
+/// The maximum size of a JSON body (2 MiB), unless a route sets its own [`JsonLimit`]
 const JSON_LIMIT: usize = 2_097_152;
 
-/// A maximum size of JSON bodies other than [`JSON_LIMIT`] for the routes of a router, set as
+/// A maximum size of JSON bodies other than the default of 2 MiB for the routes of a router, set as
 /// `router.layer(axum::Extension(JsonLimit(bytes)))`.
 #[derive(Debug, Clone, Copy)]
 pub struct JsonLimit(pub usize);
@@ -273,7 +272,7 @@ impl<T: DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for Json
     }
 }
 
-/// `Option<Json<T>>` is `None` for a missing or invalid body, like actix' `Option<web::Json<T>>`.
+/// `Option<Json<T>>` is `None` for a missing or invalid body.
 impl<T: DeserializeOwned, S: Send + Sync> axum::extract::OptionalFromRequest<S> for Json<T> {
     type Rejection = std::convert::Infallible;
 
@@ -372,7 +371,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_answers_json_errors_like_actix() {
+    async fn it_answers_json_errors_with_stable_messages() {
         assert_eq!(
             rejection::<Payload>(json_request("text/plain", r#"{"value":1}"#)).await,
             (
@@ -456,7 +455,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_extracts_an_optional_json_body_like_actix() {
+    async fn it_extracts_an_optional_json_body() {
         async fn optional(request: axum::extract::Request) -> Option<u32> {
             let Ok(json) =
                 <Option<Json<Payload>> as FromRequest<()>>::from_request(request, &()).await;

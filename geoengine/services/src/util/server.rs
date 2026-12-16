@@ -143,8 +143,8 @@ pub async fn not_found_handler() -> axum::http::StatusCode {
     axum::http::StatusCode::NOT_FOUND
 }
 
-/// The JSON bodies of 404 and 405 responses. Like actix' `ErrorHandlers` did, they replace the
-/// body of **every** 404/405 response, including ones a handler created itself.
+/// The JSON bodies of 404 and 405 responses. They replace the body of **every** 404/405
+/// response, including ones a handler created itself, so clients always get the same JSON.
 pub async fn render_404_405(response: axum::response::Response) -> axum::response::Response {
     use axum::http::{StatusCode, header};
     use axum::response::IntoResponse;

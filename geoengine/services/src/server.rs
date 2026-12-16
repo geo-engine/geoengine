@@ -27,12 +27,12 @@ use utoipa::OpenApi;
 /// Logged once the server accepts requests; `check-successful-startup` waits for it.
 pub const STARTUP_MESSAGE: &str = "✅ Server accepts requests";
 
-/// How long requests may delay the shutdown, as long as actix waited. Websockets are not waited
-/// for: hyper hands upgraded connections over and no longer tracks them.
+/// How long open requests may delay a graceful shutdown. Websockets are not waited for: hyper
+/// hands upgraded connections over and no longer tracks them.
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a client may take to send a request head, also the next one on an idle keep-alive
-/// connection, as actix' `client_request_timeout` and `keep_alive` did.
+/// connection, so slow or idle clients cannot hold connections open.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Errors of the web server.
@@ -104,7 +104,8 @@ async fn bind_and_serve(app: axum::Router, address: SocketAddr) -> Result<(), We
     Ok(())
 }
 
-/// How the server shuts down, like actix: gracefully on SIGTERM, immediately on SIGINT.
+/// How the server shuts down: gracefully on SIGTERM (e.g. from a container runtime), immediately
+/// on SIGINT (Ctrl+C).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shutdown {
     /// Lets open requests finish for at most [`GRACEFUL_SHUTDOWN_TIMEOUT`].
@@ -161,7 +162,8 @@ async fn accept(
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                // like actix, so small writes are not delayed until the client acknowledges
+                // so small writes, e.g. short JSON responses, are not delayed until the client
+                // acknowledges the previous ones (Nagle's algorithm)
                 if let Err(error) = stream.set_nodelay(true) {
                     tracing::debug!(%error, "Could not set TCP_NODELAY");
                 }
@@ -337,7 +339,7 @@ where
     };
 
     routes
-        // actix answered `HEAD` only where a route has its own handler for it
+        // `HEAD` only where a route has its own, cheap handler for it, see `reject_head_requests`
         .route_layer(axum::middleware::from_fn(reject_head_requests))
         .merge(handlers::ogc::init_ogc_routes::<C>())
 }
@@ -355,12 +357,12 @@ where
 
     api.fallback(not_found_handler)
         .with_state(state)
-        // like actix, which decompressed request bodies with `gzip`, `br` or `zstd` encoding
+        // accepts request bodies with `gzip`, `br` or `zstd` encoding
         .layer(tower_http::decompression::RequestDecompressionLayer::new())
         .layer(axum::middleware::map_response(render_404_405))
         .layer(
-            // only the span with the request log of `request_span`, as with actix; the default
-            // events would log every 5xx response a second time, at ERROR level
+            // only the span with the request log of `request_span`; the default events would log
+            // every 5xx response a second time, at ERROR level
             tower_http::trace::TraceLayer::new_for_http()
                 .make_span_with(request_span)
                 .on_request(())
@@ -481,7 +483,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use tokio_postgres::NoTls;
 
-    /// An error case of [`it_answers_errors_like_actix`]: a request and the response actix gave.
+    /// An error case of [`it_keeps_the_error_responses_stable`]: a request and its response.
     struct ErrorCase {
         name: &'static str,
         request: TestRequest,
@@ -489,10 +491,10 @@ mod tests {
         body: &'static str,
     }
 
-    /// Error responses are byte for byte the same as the ones of actix, recorded while both
-    /// frameworks answered the same routes.
+    /// Status and body of error responses are part of the API: clients rely on the `error` codes
+    /// and messages, so they must not change by accident.
     #[ge_context::test]
-    async fn it_answers_errors_like_actix(app_ctx: PostgresContext<NoTls>) {
+    async fn it_keeps_the_error_responses_stable(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let auth = (header::AUTHORIZATION, Bearer::new(session.id().to_string()));
 
@@ -726,7 +728,7 @@ mod tests {
         start.elapsed()
     }
 
-    /// Slow or idle clients cannot keep connections open, as with actix.
+    /// Slow or idle clients cannot keep connections open.
     #[tokio::test(flavor = "multi_thread")]
     async fn it_closes_connections_without_a_request_head_in_time() {
         use tokio::io::AsyncWriteExt;
@@ -747,7 +749,7 @@ mod tests {
         }
     }
 
-    /// SIGTERM lets open requests finish, SIGINT stops at once, as with actix.
+    /// SIGTERM lets open requests finish, SIGINT stops at once.
     #[tokio::test(flavor = "multi_thread")]
     async fn it_waits_for_open_requests_only_on_a_graceful_shutdown() {
         use super::Shutdown;

@@ -797,7 +797,7 @@ pub async fn read_body_json_as<T: serde::de::DeserializeOwned>(res: TestResponse
     serde_json::from_slice(&res.into_bytes().await).expect("the body should be valid JSON")
 }
 
-/// A request of the tests, built like `actix_web::test::TestRequest` was.
+/// A request of the tests, built step by step and sent with [`send_test_request`].
 #[derive(Debug, Clone)]
 pub struct TestRequest {
     method: axum::http::Method,

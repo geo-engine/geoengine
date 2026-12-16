@@ -45,7 +45,7 @@ where
         GET "/tileMatrixSets/" -> tms::tile_matrix_sets::<C>,
         GET "/tileMatrixSets/{tileMatrixSetId}" -> tms::tile_matrix_set::<C>,
     )
-    // actix answered `HEAD` only on the landing page
+    // `HEAD` only on the landing page, which has its own, cheap handler; see `reject_head_requests`
     .route_layer(middleware::from_fn(reject_head_requests));
 
     routes!(get_routes, prefix = "/ogc/{dataConnectorId}/{layerId}",
@@ -53,7 +53,7 @@ where
         HEAD "/" -> common::landing_page_head::<C>,
         GET "" -> common::landing_page::<C>,
         GET "/" -> common::landing_page::<C>,
-        // like the actix scope, the middleware also covers paths without a route
+        // so the CORS middleware also covers paths without a route
         ANY "/{*rest}" -> not_found_handler,
     )
     .layer(middleware::from_fn(cors::cors_middleware))

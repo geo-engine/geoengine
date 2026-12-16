@@ -29,7 +29,7 @@ use tracing_subscriber::{
     registry::LookupSpan,
 };
 
-/// Wait for blocking tasks at shutdown, as long as actix waited for its workers by default
+/// How long the shutdown waits for blocking tasks, so a hanging one cannot keep the process alive
 const RUNTIME_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Errors that end the server process.
