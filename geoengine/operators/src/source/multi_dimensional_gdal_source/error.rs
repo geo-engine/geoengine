@@ -2,12 +2,10 @@ use crate::source::gdal_worker_process::GdalProcessPoolError;
 use snafu::Snafu;
 
 #[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[snafu(visibility(pub(crate)), context(suffix(false)))]
 pub enum MultiDimensionalGdalSourceError {
-    #[snafu(display("Error in the MD GdalSource reading process: {source}"))]
-    #[snafu(context(false))]
-    GdalProcessPoolError { source: GdalProcessPoolError },
+    #[snafu(display("Cannot read an MD tile from the GDAL worker processes"))]
+    ReadTile { source: GdalProcessPoolError },
 
     #[snafu(display(
         "Stored MD time axis is inconsistent: the time descriptor does not describe the stored time steps"
