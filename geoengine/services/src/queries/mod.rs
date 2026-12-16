@@ -42,14 +42,50 @@ where
     let work = Box::pin(work);
 
     async move {
+        let mut cancellation_log = CancellationLog::armed();
         let task = spawn_query_task(runtime, async move { Ok(work.await) });
 
         let result = tokio::select! {
             result = task => result,
-            () = cancel => Err(geoengine_operators::error::Error::QueryCanceled),
+            () = cancel => {
+                tracing::debug!("Query canceled");
+                Err(geoengine_operators::error::Error::QueryCanceled)
+            }
         };
+        cancellation_log.disarm();
 
         result.map_err(Error::from)?
+    }
+}
+
+/// Logs `Query canceled` if the query is dropped before it finished, e.g. because the client went
+/// away and hyper dropped the handler. Dropping the query aborts its task, so nobody awaits an
+/// error that could be logged.
+/// The line is logged in the span of the request, which is no longer entered when the handler is
+/// dropped, so it carries the request id.
+struct CancellationLog {
+    armed: bool,
+    span: tracing::Span,
+}
+
+impl CancellationLog {
+    fn armed() -> Self {
+        Self {
+            armed: true,
+            span: tracing::Span::current(),
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancellationLog {
+    fn drop(&mut self) {
+        if self.armed {
+            self.span.in_scope(|| tracing::debug!("Query canceled"));
+        }
     }
 }
 
