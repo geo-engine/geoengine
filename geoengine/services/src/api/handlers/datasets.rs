@@ -460,7 +460,7 @@ pub struct AddDatasetMdTile {
     pub z_index: i64,
     pub array_name: String,
     /// "/"-separated path to the MD group below the root group; `None` = root group
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_group: Option<String>,
     pub time_descriptor: crate::api::model::operators::TimeDescriptor,
     /// One interval per z slice, always required.
