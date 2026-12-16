@@ -9,6 +9,7 @@ import {LayoutService} from '../../../layout.service';
 import {MapState} from '../../../map/map-state';
 import {PANELS} from '../../../panel/panels';
 import {BasemapService, ShownBasemap, shownBasemap} from '../../basemap.service';
+import {attributionText} from '../basemap-attribution/attribution';
 import {BasemapAttributionComponent} from '../basemap-attribution/basemap-attribution.component';
 
 /**
@@ -36,15 +37,18 @@ export class BasemapListElementComponent {
         return srsString ? shownBasemap(name, basemap, srsString, this.config.MAP.VALID_CRS) : {name, basemap};
     });
 
+    /** The text of the attribution, without the HTML that it may contain */
+    readonly attribution = computed<string>(() => attributionText(this.basemap().basemap.ATTRIBUTION));
+
     /** The full attribution, which the row shortens to one line, and why the map shows the fallback, if it does */
-    readonly tooltip = computed(() => {
-        const {basemap, unavailableName} = this.basemap();
+    readonly tooltip = computed<string>(() => {
+        const {unavailableName} = this.basemap();
         if (!unavailableName) {
-            return basemap.ATTRIBUTION;
+            return this.attribution();
         }
 
         const srsString = this.mapState.spatialReference()?.srsString;
-        return `${unavailableName} is not available in ${srsString}. ${basemap.ATTRIBUTION}`;
+        return `${unavailableName} is not available in ${srsString}. ${this.attribution()}`;
     });
 
     changeBasemap(): void {
