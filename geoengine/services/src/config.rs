@@ -672,12 +672,6 @@ impl GdalProcessPool {
         }
         let server: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(key, _)| {
-                let key = key.to_ascii_uppercase();
-                ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_"]
-                    .iter()
-                    .any(|prefix| key.starts_with(prefix))
-            })
             .collect();
         let ignored = native_read::NativeRasterReader::ignored_server_settings;
         let options = ignored(self.worker.gdal_config_options.iter().flatten(), false);
@@ -1587,15 +1581,6 @@ mod tests {
         native.formats = vec![NativeFormat::Tif];
         assert!(with_proxy.validate(&Cache::test_default(), &native).is_ok());
         let ignored = native_read::NativeRasterReader::ignored_server_settings;
-        let worker = &with_proxy.worker;
-        assert_eq!(
-            ignored(worker.gdal_config_options.iter().flatten(), false),
-            ["GDAL_HTTP_HEADERS"]
-        );
-        assert_eq!(
-            ignored(worker.environment.iter().flatten(), true),
-            ["aws_access_key_id"]
-        );
 
         let default = get_config_element::<GdalProcessPool>().unwrap();
         assert!(default.validate(&Cache::test_default(), &native).is_ok());

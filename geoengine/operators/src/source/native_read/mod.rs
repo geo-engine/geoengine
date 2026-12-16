@@ -159,16 +159,29 @@ impl std::fmt::Debug for NativeRasterReader {
 impl NativeRasterReader {
     /// The names of those of the server's GDAL settings with which GDAL may reach or read files
     /// otherwise than this reader: of the workers' GDAL config options those it does not follow,
-    /// of the `environment`, which it never reads, all; harmless ones aside. Proxy settings are
-    /// not named: the HTTP client takes the proxy variables of the environment.
+    /// of the `environment`, which it never reads, those GDAL reads as config options; harmless
+    /// ones aside. The standard proxy variables (`https_proxy`, ...) have no such name: the HTTP
+    /// client follows them as GDAL does.
     pub fn ignored_server_settings<'a>(
         settings: impl IntoIterator<Item = (&'a String, &'a String)>,
         environment: bool,
     ) -> Vec<&'a str> {
+        let read_by_gdal = |key: &str| {
+            let key = key.to_ascii_uppercase();
+            ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_"]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+        };
         settings
             .into_iter()
-            .filter(|(key, value)| !harmless(key, value) && (environment || !followed(key)))
-            .filter(|(key, _)| !key.to_ascii_uppercase().contains("PROXY"))
+            .filter(|(key, value)| {
+                let ignored = if environment {
+                    read_by_gdal(key)
+                } else {
+                    !followed(key)
+                };
+                ignored && !harmless(key, value)
+            })
             .map(|(key, _)| key.as_str())
             .collect()
     }
@@ -2855,10 +2868,22 @@ mod tests {
                 environment,
             )
         };
-        assert_eq!(ignored(false), ["gdal_http_headers"], "worker options");
+        assert_eq!(
+            ignored(false),
+            [
+                "GDAL_HTTP_PROXY",
+                "https_proxy",
+                "gdal_http_headers",
+                "LD_LIBRARY_PATH",
+                "RUST_LOG",
+                "TMPDIR"
+            ],
+            "worker options"
+        );
         assert_eq!(
             ignored(true),
             [
+                "GDAL_HTTP_PROXY",
                 "gdal_http_headers",
                 "AWS_REGION",
                 "GTIFF_HONOUR_NEGATIVE_SCALEY",

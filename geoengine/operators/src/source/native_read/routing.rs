@@ -321,22 +321,11 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
     (key == "GDAL_HTTP_NETRC" && value.eq_ignore_ascii_case("NO"))
         || key.starts_with("CPL_VSIL_CURL_")
         || key.starts_with("OPJ_")
-        // environment variables of the workers that are no GDAL config options
-        || matches!(
-            key,
-            "LD_LIBRARY_PATH"
-                | "OPENBLAS_NUM_THREADS"
-                | "OMP_NUM_THREADS"
-                | "RUST_LOG"
-                | "TMPDIR"
-                | "GDAL_DATA"
-                | "PROJ_DATA"
-                | "PROJ_LIB"
-        )
         || key.starts_with("VSI_CACHE")
         || matches!(
             key,
-            "GDAL_INGESTED_BYTES_AT_OPEN"
+            "GDAL_DATA"
+                | "GDAL_INGESTED_BYTES_AT_OPEN"
                 | "GDAL_NUM_THREADS"
                 | "GDAL_CACHEMAX"
                 | "GDAL_PAM_ENABLED"
