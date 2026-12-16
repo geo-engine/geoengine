@@ -342,6 +342,7 @@ impl ByteSource {
             let first_request = FirstRequest {
                 store: self.stores.store(location, self.config.retries, &host)?,
                 host,
+                connections: self.connections(location),
                 location: location.clone(),
                 open_bytes: fetch.open_bytes,
                 budget: self.bytes_in_flight.clone(),
@@ -668,6 +669,7 @@ impl ByteSource {
                 budget: self.bytes_in_flight.clone(),
                 budget_kib: self.budget_kib,
                 host,
+                connections: self.connections(file.location()),
                 chunks: self.chunks.clone(),
                 in_flight: self.in_flight.clone(),
                 id,
@@ -717,25 +719,20 @@ impl ByteSource {
 
     /// The host of `location`: its endpoint as its credentials reach it, or as all do.
     fn host(&self, location: &Location) -> Arc<Host> {
-        let endpoint = location.host();
-        // looked up with every request, so that it stays while its hosts are in use
-        let connections = self.connections.get_with_by_ref(&endpoint, || {
-            Arc::new(Semaphore::new(self.config.connections_per_host.get()))
-        });
         let credentials = match self.config.pace_per {
             PacePer::Credentials => location.credential_id().to_owned(),
             PacePer::Endpoint => String::new(),
         };
-        let key = (endpoint, credentials);
-        let new_host = || Arc::new(Host::new(connections.clone(), self.config.retries));
-        let host = self.hosts.get_with_by_ref(&key, new_host);
-        if host.takes_connections_of(&connections) {
-            return host;
-        }
-        // its connections were forgotten and made anew: the host goes with them, so that the
-        // endpoint's hosts share one connection limit again
-        self.hosts.invalidate(&key);
-        self.hosts.get_with(key, new_host)
+        self.hosts.get_with((location.host(), credentials), || {
+            Arc::new(Host::new(self.config.retries))
+        })
+    }
+
+    /// The connections of the endpoint of `location`, which all its hosts share.
+    fn connections(&self, location: &Location) -> Arc<Semaphore> {
+        self.connections.get_with(location.host(), || {
+            Arc::new(Semaphore::new(self.config.connections_per_host.get()))
+        })
     }
 
     /// The rate limits of the host of `location` from now on (HTTP 429 or 503 answers to
@@ -773,6 +770,8 @@ impl ByteSource {
 struct FirstRequest {
     store: Arc<dyn ObjectStore>,
     host: Arc<Host>,
+    /// those of the host's endpoint
+    connections: Arc<Semaphore>,
     location: Location,
     open_bytes: u64,
     budget: Arc<Semaphore>,
@@ -796,7 +795,12 @@ impl FirstRequest {
         let (version, bytes) = async {
             let waiting = Instant::now();
             // an open always has a reader and no deadline
-            let connection = self.host.connection(|| true, None).await.ok().flatten();
+            let connection = self
+                .host
+                .connection(&self.connections, || true, None)
+                .await
+                .ok()
+                .flatten();
             let request = || async {
                 let (range, options) = (0..open_bytes, GetOptions::default());
                 let budget = (&self.budget, self.budget_kib);
@@ -813,7 +817,9 @@ impl FirstRequest {
                 .await?;
                 Ok::<_, Error>((Arc::new(version_of(&meta)), bytes))
             };
-            self.host.send(connection, || true, request).await
+            self.host
+                .send(&self.connections, connection, || true, request)
+                .await
         }
         .instrument(span)
         .await?;

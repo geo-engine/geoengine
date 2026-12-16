@@ -227,7 +227,6 @@ mod tests {
     /// made anew is built again for the new host.
     #[test]
     fn it_builds_a_store_again_for_a_new_host() {
-        use tokio::sync::Semaphore;
         let location = Location::parse(
             "http://127.0.0.1:1/a.bin",
             crate::bytes::StoreOptions {
@@ -242,7 +241,7 @@ mod tests {
             rate_limit_timeout: Duration::from_secs(1),
             rate_limit_pause: Duration::from_millis(1),
         };
-        let host = || Arc::new(Host::new(Arc::new(Semaphore::new(1)), retries));
+        let host = || Arc::new(Host::new(retries));
         let (one, two) = (host(), host());
         let stores = StoreRegistry::new(Duration::from_secs(60));
         let first = stores.store(&location, retries, &one).unwrap();

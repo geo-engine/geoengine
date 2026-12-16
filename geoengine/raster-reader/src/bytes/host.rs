@@ -56,8 +56,6 @@ pub struct RateLimited {
 /// A host of requests: an endpoint as one access key, or all, reach it.
 #[derive(Debug)]
 pub(super) struct Host {
-    /// those of the endpoint, shared with its other hosts
-    connections: Arc<Semaphore>,
     retries: Retries,
     pub(super) rate_limit: watch::Sender<Option<RateLimited>>,
     /// Plain data, locked only to change it and never across an `.await`.
@@ -172,10 +170,8 @@ pub(super) enum NoTurn {
 }
 
 impl Host {
-    /// A host whose requests take `connections`, those of its endpoint.
-    pub fn new(connections: Arc<Semaphore>, retries: Retries) -> Self {
+    pub fn new(retries: Retries) -> Self {
         Self {
-            connections,
             retries,
             rate_limit: watch::Sender::new(None),
             pace: Mutex::default(),
@@ -183,26 +179,23 @@ impl Host {
         }
     }
 
-    /// Whether its requests take `connections`.
-    pub fn takes_connections_of(&self, connections: &Arc<Semaphore>) -> bool {
-        Arc::ptr_eq(&self.connections, connections)
-    }
-
     fn pace(&self) -> MutexGuard<'_, Pace> {
         // the pace is plain data that each change leaves whole
         self.pace.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A connection to the host, once it is this request's turn and a connection is free. A paced
+    /// One of `connections`, those of the host's endpoint, once it is this request's turn and one
+    /// is free. A paced
     /// host sends one request per interval. `wanted` is asked before a turn is taken, so a
     /// request that nobody waits for takes none; one whose turn would come after `deadline`
     /// takes none either.
     pub async fn connection(
         &self,
+        connections: &Arc<Semaphore>,
         wanted: impl Fn() -> bool,
         deadline: Option<Instant>,
     ) -> Result<Option<OwnedSemaphorePermit>, NoTurn> {
-        let connection = self.connections.clone().acquire_owned().await.ok();
+        let connection = connections.clone().acquire_owned().await.ok();
         if self.pace().interval.is_none() {
             return Ok(connection);
         }
@@ -231,7 +224,7 @@ impl Host {
         }
         // with the connection under the gate, the turn is when the request is sent; requests
         // in flight never wait for the gate, so they free the connections
-        let free = self.connections.clone().acquire_owned();
+        let free = connections.clone().acquire_owned();
         let connection = match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, free)
                 .await
@@ -261,10 +254,12 @@ impl Host {
         self.pace().limited(now, now, &self.retries);
     }
 
-    /// Sends `request`, which holds `connection`, and sends it again in its turn as long as the
-    /// host rate limits it, the retries allow and `wanted` says that somebody waits for it.
+    /// Sends `request`, which holds `connection`, one of `connections`, and sends it again in its
+    /// turn as long as the host rate limits it, the retries allow and `wanted` says that somebody
+    /// waits for it.
     pub async fn send<T, F>(
         &self,
+        connections: &Arc<Semaphore>,
         mut connection: Option<OwnedSemaphorePermit>,
         wanted: impl Fn() -> bool,
         mut request: impl FnMut() -> F,
@@ -299,7 +294,7 @@ impl Host {
                 at: std::time::Instant::now(),
                 retry_in,
             }));
-            match self.connection(&wanted, Some(deadline)).await {
+            match self.connection(connections, &wanted, Some(deadline)).await {
                 Ok(again) => connection = again,
                 // its turn would come too late, or nobody waits for it any more
                 Err(_) => return result,
@@ -324,7 +319,7 @@ mod tests {
 
     /// A host with a first pause of `pause_ms`, paced as after a rate limit.
     fn paced(pause_ms: u64) -> Arc<Host> {
-        let host = Host::new(Arc::new(Semaphore::new(8)), retries(pause_ms));
+        let host = Host::new(retries(pause_ms));
         host.limit_for_tests();
         Arc::new(host)
     }
@@ -332,11 +327,12 @@ mod tests {
     /// When each of `requests` got its connection, from the start of the test.
     fn connections(host: &Arc<Host>, requests: usize) -> Vec<tokio::task::JoinHandle<Duration>> {
         let started = Instant::now();
+        let free = Arc::new(Semaphore::new(8));
         (0..requests)
             .map(|_| {
-                let host = host.clone();
+                let (host, free) = (host.clone(), free.clone());
                 tokio::spawn(async move {
-                    let connection = host.connection(|| true, None).await;
+                    let connection = host.connection(&free, || true, None).await;
                     assert!(matches!(connection, Ok(Some(_))));
                     started.elapsed()
                 })
@@ -389,14 +385,18 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn it_takes_no_turn_for_a_request_nobody_waits_for() {
         let host = paced(200);
+        let free = Arc::new(Semaphore::new(8));
         for _ in 0..5 {
             assert_eq!(
-                host.connection(|| false, None).await.err(),
+                host.connection(&free, || false, None).await.err(),
                 Some(NoTurn::Unwanted)
             );
         }
         let started = Instant::now();
-        assert!(matches!(host.connection(|| true, None).await, Ok(Some(_))));
+        assert!(matches!(
+            host.connection(&free, || true, None).await,
+            Ok(Some(_))
+        ));
         assert_eq!(started.elapsed(), Duration::from_millis(200));
     }
 
@@ -430,11 +430,12 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn it_paces_a_host_that_says_to_wait_no_time() {
-        let host = Host::new(Arc::new(Semaphore::new(8)), retries(100));
+        let host = Host::new(retries(100));
         let mut sent = 0;
         let started = Instant::now();
         let result: Result<()> = host
             .send(
+                &Arc::new(Semaphore::new(8)),
                 None,
                 || true,
                 || {
@@ -469,7 +470,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let started = Instant::now();
         let deadline = started + Duration::from_millis(100);
-        let connection = host.connection(|| true, Some(deadline)).await;
+        let free = Arc::new(Semaphore::new(8));
+        let connection = host.connection(&free, || true, Some(deadline)).await;
         assert_eq!(connection.err(), Some(NoTurn::Deadline));
         assert!(started.elapsed() <= Duration::from_millis(100));
     }

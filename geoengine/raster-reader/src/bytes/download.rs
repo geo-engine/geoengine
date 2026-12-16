@@ -139,6 +139,8 @@ pub(super) struct DownloadJob {
     /// all permits of `budget`: a request asks for at most these
     pub budget_kib: u32,
     pub host: Arc<Host>,
+    /// those of the host's endpoint
+    pub connections: Arc<Semaphore>,
     pub chunks: moka::future::Cache<ChunkKey, Bytes>,
     pub in_flight: Arc<Downloads>,
     pub id: u64,
@@ -178,7 +180,7 @@ impl DownloadJob {
                     false
                 })
         };
-        let connection = self.host.connection(&wanted, None).await;
+        let connection = self.host.connection(&self.connections, &wanted, None).await;
         // with the connection, the request is fixed: it leaves the waiting downloads
         let claimed = connection.as_ref().ok().and_then(|_| {
             self.in_flight
@@ -224,7 +226,10 @@ impl DownloadJob {
             )
         };
         // the budget is given back once the chunks are in the cache
-        let (_, bytes, _budget) = self.host.send(connection, &wanted, request).await?;
+        let (_, bytes, _budget) = self
+            .host
+            .send(&self.connections, connection, &wanted, request)
+            .await?;
 
         for index in keys {
             let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());
