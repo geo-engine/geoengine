@@ -209,7 +209,7 @@ impl MetaDataDefinition {
             | MetaDataDefinition::GdalMetadataNetCdfCf(_)
             | MetaDataDefinition::GdalMetaDataList(_) => "GdalSource",
             MetaDataDefinition::GdalMultiBand(_) => "MultiBandGdalSource",
-            MetaDataDefinition::GdalMdMetaData(_) => "MdGdalSource",
+            MetaDataDefinition::GdalMdMetaData(_) => "MultiDimensionalGdalSource",
         }
     }
 
@@ -340,7 +340,7 @@ pub trait DatasetStore {
     async fn add_dataset_tiles(&self, dataset: DatasetId, tiles: Vec<AddDatasetTile>)
     -> Result<()>;
 
-    /// Adds MD array files to an `MdGdalSource` dataset. One row per file, covering all of
+    /// Adds MD array files to an `MultiDimensionalGdalSource` dataset. One row per file, covering all of
     /// that file's z slices.
     async fn add_md_dataset_tiles(
         &self,

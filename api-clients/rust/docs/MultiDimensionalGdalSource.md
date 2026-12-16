@@ -1,10 +1,10 @@
-# MdGdalSource
+# MultiDimensionalGdalSource
 
 ## Properties
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**r#type** | **Type** |  (enum: MdGdalSource) | 
+**r#type** | **Type** |  (enum: MultiDimensionalGdalSource) | 
 **params** | [**models::GdalSourceParameters**](GdalSourceParameters.md) |  | 
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)

@@ -13,7 +13,7 @@ import type { TimeInterval } from './TimeInterval';
 import type { GdalDatasetParameters } from './GdalDatasetParameters';
 import type { SpatialPartition2D } from './SpatialPartition2D';
 /**
- * One MD array file of an `MdGdalSource` dataset, covering all of that file's z slices.
+ * One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
  * @export
  * @interface AddDatasetMdTile
  */

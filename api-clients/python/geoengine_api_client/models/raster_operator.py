@@ -18,13 +18,13 @@ import pprint
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError, field_validator
 from typing import Any, List, Optional
 from geoengine_api_client.models.gdal_source import GdalSource
-from geoengine_api_client.models.md_gdal_source import MdGdalSource
 from geoengine_api_client.models.multi_band_gdal_source import MultiBandGdalSource
+from geoengine_api_client.models.multi_dimensional_gdal_source import MultiDimensionalGdalSource
 from pydantic import StrictStr, Field
 from typing import Union, List, Set, Optional, Dict
 from typing_extensions import Literal, Self
 
-RASTEROPERATOR_ONE_OF_SCHEMAS = ["BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MdGdalSource", "MultiBandGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "Radiance", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reflectance", "Reprojection", "Temperature", "TemporalRasterAggregation", "TimeShift", "Warp"]
+RASTEROPERATOR_ONE_OF_SCHEMAS = ["BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MultiBandGdalSource", "MultiDimensionalGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "Radiance", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reflectance", "Reprojection", "Temperature", "TemporalRasterAggregation", "TimeShift", "Warp"]
 
 class RasterOperator(BaseModel):
     """
@@ -44,8 +44,8 @@ class RasterOperator(BaseModel):
     oneof_schema_6_validator: Optional[GdalSource] = None
     # data type: Interpolation
     oneof_schema_7_validator: Optional[Interpolation] = None
-    # data type: MdGdalSource
-    oneof_schema_8_validator: Optional[MdGdalSource] = None
+    # data type: MultiDimensionalGdalSource
+    oneof_schema_8_validator: Optional[MultiDimensionalGdalSource] = None
     # data type: MultiBandGdalSource
     oneof_schema_9_validator: Optional[MultiBandGdalSource] = None
     # data type: NeighborhoodAggregate
@@ -76,8 +76,8 @@ class RasterOperator(BaseModel):
     oneof_schema_22_validator: Optional[TimeShift] = None
     # data type: Warp
     oneof_schema_23_validator: Optional[Warp] = None
-    actual_instance: Optional[Union[BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp]] = None
-    one_of_schemas: Set[str] = { "BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MdGdalSource", "MultiBandGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "Radiance", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reflectance", "Reprojection", "Temperature", "TemporalRasterAggregation", "TimeShift", "Warp" }
+    actual_instance: Optional[Union[BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp]] = None
+    one_of_schemas: Set[str] = { "BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MultiBandGdalSource", "MultiDimensionalGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "Radiance", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reflectance", "Reprojection", "Temperature", "TemporalRasterAggregation", "TimeShift", "Warp" }
 
     model_config = ConfigDict(
         validate_assignment=True,
@@ -138,9 +138,9 @@ class RasterOperator(BaseModel):
             error_messages.append(f"Error! Input type `{type(v)}` is not `Interpolation`")
         else:
             match += 1
-        # validate data type: MdGdalSource
-        if not isinstance(v, MdGdalSource):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `MdGdalSource`")
+        # validate data type: MultiDimensionalGdalSource
+        if not isinstance(v, MultiDimensionalGdalSource):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `MultiDimensionalGdalSource`")
         else:
             match += 1
         # validate data type: MultiBandGdalSource
@@ -220,10 +220,10 @@ class RasterOperator(BaseModel):
             match += 1
         if match > 1:
             # more than 1 match
-            raise ValueError("Multiple matches found when setting `actual_instance` in RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
+            raise ValueError("Multiple matches found when setting `actual_instance` in RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
         elif match == 0:
             # no match
-            raise ValueError("No match found when setting `actual_instance` in RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when setting `actual_instance` in RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
         else:
             return v
 
@@ -279,14 +279,14 @@ class RasterOperator(BaseModel):
             instance.actual_instance = Interpolation.from_json(json_str)
             return instance
 
-        # check if data type is `MdGdalSource`
-        if _data_type == "MdGdalSource":
-            instance.actual_instance = MdGdalSource.from_json(json_str)
-            return instance
-
         # check if data type is `MultiBandGdalSource`
         if _data_type == "MultiBandGdalSource":
             instance.actual_instance = MultiBandGdalSource.from_json(json_str)
+            return instance
+
+        # check if data type is `MultiDimensionalGdalSource`
+        if _data_type == "MultiDimensionalGdalSource":
+            instance.actual_instance = MultiDimensionalGdalSource.from_json(json_str)
             return instance
 
         # check if data type is `NeighborhoodAggregate`
@@ -401,9 +401,9 @@ class RasterOperator(BaseModel):
             match += 1
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
-        # deserialize data into MdGdalSource
+        # deserialize data into MultiDimensionalGdalSource
         try:
-            instance.actual_instance = MdGdalSource.from_json(json_str)
+            instance.actual_instance = MultiDimensionalGdalSource.from_json(json_str)
             match += 1
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
@@ -500,10 +500,10 @@ class RasterOperator(BaseModel):
 
         if match > 1:
             # more than 1 match
-            raise ValueError("Multiple matches found when deserializing the JSON string into RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
+            raise ValueError("Multiple matches found when deserializing the JSON string into RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
         elif match == 0:
             # no match
-            raise ValueError("No match found when deserializing the JSON string into RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when deserializing the JSON string into RasterOperator with oneOf schemas: BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp. Details: " + ", ".join(error_messages))
         else:
             return instance
 
@@ -517,7 +517,7 @@ class RasterOperator(BaseModel):
         else:
             return json.dumps(self.actual_instance)
 
-    def to_dict(self) -> Optional[Union[Dict[str, Any], BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp]]:
+    def to_dict(self) -> Optional[Union[Dict[str, Any], BandFilter, BandNeighborhoodAggregate, BandwiseExpression, Downsampling, Expression, GdalSource, Interpolation, MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate, Onnx, PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion, Rasterization, Reflectance, Reprojection, Temperature, TemporalRasterAggregation, TimeShift, Warp]]:
         """Returns the dict representation of the actual instance"""
         if self.actual_instance is None:
             return None

@@ -4,14 +4,14 @@ use crate::api::model::processing_graphs::{
     BandwiseExpressionParameters, Downsampling, DownsamplingMethod, DownsamplingParameters,
     DownsamplingResolution, Expression, ExpressionParameters, GdalSource, GdalSourceParameters,
     Interpolation, InterpolationMethod, InterpolationParameters, InterpolationResolution,
-    MdGdalSource, MultiBandGdalSource, NeighborhoodAggregate, NeighborhoodAggregateParameters,
-    NeighborhoodKernel, Onnx, OnnxParameters, PolygonRasterization, PolygonRasterizationParameters,
-    Radiance, RadianceParameters, RasterOperator, RasterScaling, RasterScalingParameters,
-    RasterStacker, RasterStackerParameters, RasterTypeConversion, RasterTypeConversionParameters,
-    Rasterization, RasterizationParameters, Reflectance, ReflectanceParameters, RenameBands,
-    Temperature, TemperatureParameters, TemporalRasterAggregation,
-    TemporalRasterAggregationParameters, TimeShift, TimeShiftParameters, Warp,
-    WarpDownsamplingMethod, WarpParameters, WarpUpsamplingMethod,
+    MultiBandGdalSource, MultiDimensionalGdalSource, NeighborhoodAggregate,
+    NeighborhoodAggregateParameters, NeighborhoodKernel, Onnx, OnnxParameters,
+    PolygonRasterization, PolygonRasterizationParameters, Radiance, RadianceParameters,
+    RasterOperator, RasterScaling, RasterScalingParameters, RasterStacker, RasterStackerParameters,
+    RasterTypeConversion, RasterTypeConversionParameters, Rasterization, RasterizationParameters,
+    Reflectance, ReflectanceParameters, RenameBands, Temperature, TemperatureParameters,
+    TemporalRasterAggregation, TemporalRasterAggregationParameters, TimeShift, TimeShiftParameters,
+    Warp, WarpDownsamplingMethod, WarpParameters, WarpUpsamplingMethod,
     processing::{
         Aggregation, AggregationCount, AggregationFirst, AggregationLast, AggregationMax,
         AggregationMean, AggregationMin, AggregationPercentileEstimate, AggregationSum,
@@ -54,8 +54,8 @@ use geoengine_operators::{
         WarpUpsampling as OperatorsWarpUpsampling,
     },
     source::{
-        GdalSource as OperatorsGdalSource, MdGdalSource as OperatorsMdGdalSource,
-        MultiBandGdalSource as OperatorsMultiBandGdalSource,
+        GdalSource as OperatorsGdalSource, MultiBandGdalSource as OperatorsMultiBandGdalSource,
+        MultiDimensionalGdalSource as OperatorsMultiDimensionalGdalSource,
     },
 };
 
@@ -108,10 +108,10 @@ impl TryFrom<&OperatorsMultiBandGdalSource> for MultiBandGdalSource {
     }
 }
 
-impl TryFrom<&OperatorsMdGdalSource> for MdGdalSource {
+impl TryFrom<&OperatorsMultiDimensionalGdalSource> for MultiDimensionalGdalSource {
     type Error = anyhow::Error;
 
-    fn try_from(value: &OperatorsMdGdalSource) -> Result<Self, Self::Error> {
+    fn try_from(value: &OperatorsMultiDimensionalGdalSource) -> Result<Self, Self::Error> {
         ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
         Ok(Self {
             r#type: Default::default(),

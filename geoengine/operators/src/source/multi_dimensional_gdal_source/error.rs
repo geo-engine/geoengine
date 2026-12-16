@@ -4,7 +4,7 @@ use snafu::Snafu;
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
-pub enum MdGdalSourceError {
+pub enum MultiDimensionalGdalSourceError {
     #[snafu(display("Error in the MD GdalSource reading process: {source}"))]
     #[snafu(context(false))]
     GdalProcessPoolError { source: GdalProcessPoolError },

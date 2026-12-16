@@ -163,10 +163,10 @@ def from_operator_dict(cls, operator_dict: dict[str,
 
 Returns an operator from a dictionary.
 
-## MdGdalSource Objects
+## MultiDimensionalGdalSource Objects
 
 ```python
-class MdGdalSource(RasterOperator)
+class MultiDimensionalGdalSource(RasterOperator)
 ```
 
 A multidimensional GDAL source operator for n-dimensional netCDF/Zarr arrays.
@@ -186,7 +186,8 @@ Creates a new multidimensional GDAL source operator.
 
 ```python
 @classmethod
-def from_operator_dict(cls, operator_dict: dict[str, Any]) -> MdGdalSource
+def from_operator_dict(
+        cls, operator_dict: dict[str, Any]) -> MultiDimensionalGdalSource
 ```
 
 Returns an operator from a dictionary.

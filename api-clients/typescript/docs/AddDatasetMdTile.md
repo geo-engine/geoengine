@@ -1,7 +1,7 @@
 
 # AddDatasetMdTile
 
-One MD array file of an `MdGdalSource` dataset, covering all of that file\'s z slices.
+One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file\'s z slices.
 
 ## Properties
 

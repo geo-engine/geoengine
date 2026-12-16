@@ -13,7 +13,9 @@ use crate::source::gdal_read::{BlockIo, ensure_overview_level_exists, overview_s
 use crate::source::gdal_worker_process::{
     GdalReaderMode, ReaderState, overview_level_spatial_grid,
 };
-use crate::source::md_gdal_source::reader::{MdTileRequest, load_md_tile_from_files_async};
+use crate::source::multi_dimensional_gdal_source::reader::{
+    MdTileRequest, load_md_tile_from_files_async,
+};
 use crate::util::Result;
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -37,7 +39,7 @@ mod loading_info;
 mod presentation;
 mod reader;
 
-pub use error::MdGdalSourceError;
+pub use error::MultiDimensionalGdalSourceError;
 pub use loading_info::{
     GdalMdMetaData, MdDatasetFile, MdFileTimes, MdLoadingInfo, MdLoadingInfoQueryRectangle,
     MdVariable,
@@ -47,7 +49,7 @@ pub use presentation::MdPresentation;
 /// Parameters for the MD GDAL Source Operator.
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MdGdalSourceParameters {
+pub struct MultiDimensionalGdalSourceParameters {
     pub data: NamedData,
     /// How many times coarser than the native resolution the data is read, `None` or `1` for the
     /// native resolution. An MD array has no overviews: each pixel of a level is the pixel of the
@@ -56,7 +58,7 @@ pub struct MdGdalSourceParameters {
     pub overview_level: Option<NonZeroU32>,
 }
 
-impl MdGdalSourceParameters {
+impl MultiDimensionalGdalSourceParameters {
     #[must_use]
     pub fn new(data: NamedData) -> Self {
         Self {
@@ -66,7 +68,7 @@ impl MdGdalSourceParameters {
     }
 }
 
-impl OperatorData for MdGdalSourceParameters {
+impl OperatorData for MultiDimensionalGdalSourceParameters {
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>) {
         data_names.push(self.data.clone());
     }
@@ -77,9 +79,9 @@ type MdMetaData =
 
 /// A `RasterOperator` that reads n-dimensional GDAL arrays (netCDF/Zarr) and emits one 2D
 /// raster tile per z-slice.
-pub type MdGdalSource = SourceOperator<MdGdalSourceParameters>;
+pub type MultiDimensionalGdalSource = SourceOperator<MultiDimensionalGdalSourceParameters>;
 
-pub struct MdGdalSourceProcessor<T>
+pub struct MultiDimensionalGdalSourceProcessor<T>
 where
     T: Pixel,
 {
@@ -88,7 +90,7 @@ where
     pub meta_data: MdMetaData,
     pub default_cache_ttl: CacheTtlSeconds,
     /// the grid of the full resolution if the source reads a coarser level, see
-    /// [`MdGdalSourceParameters::overview_level`]
+    /// [`MultiDimensionalGdalSourceParameters::overview_level`]
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
     /// how many times coarser than the full resolution the tiles are, 1 at the full resolution
     pub level_factor: NonZeroUsize,
@@ -96,7 +98,7 @@ where
 }
 
 #[async_trait]
-impl<P> QueryProcessor for MdGdalSourceProcessor<P>
+impl<P> QueryProcessor for MultiDimensionalGdalSourceProcessor<P>
 where
     P: Pixel + gdal::raster::GdalType + FromPrimitive + SupportedRasterDataType,
 {
@@ -112,7 +114,7 @@ where
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<BoxStream<Result<Self::Output>>> {
         tracing::debug!(
-            "Querying MdGdalSourceProcessor<{:?}> with: {:?}.",
+            "Querying MultiDimensionalGdalSourceProcessor<{:?}> with: {:?}.",
             P::TYPE,
             &query
         );
@@ -248,7 +250,7 @@ where
 }
 
 #[async_trait]
-impl<P> RasterQueryProcessor for MdGdalSourceProcessor<P>
+impl<P> RasterQueryProcessor for MultiDimensionalGdalSourceProcessor<P>
 where
     P: Pixel + gdal::raster::GdalType + FromPrimitive + SupportedRasterDataType,
 {
@@ -291,12 +293,12 @@ where
     }
 }
 
-impl OperatorName for MdGdalSource {
-    const TYPE_NAME: &'static str = "MdGdalSource";
+impl OperatorName for MultiDimensionalGdalSource {
+    const TYPE_NAME: &'static str = "MultiDimensionalGdalSource";
 }
 
 #[async_trait]
-impl RasterOperator for MdGdalSource {
+impl RasterOperator for MultiDimensionalGdalSource {
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -305,8 +307,11 @@ impl RasterOperator for MdGdalSource {
         let data_id = context.resolve_named_data(&self.params.data).await?;
         let meta_data: MdMetaData = context.meta_data(&data_id).await?;
 
-        tracing::debug!("Initializing MdGdalSource for {:?}.", &self.params.data);
-        tracing::debug!("MdGdalSource path: {:?}", path);
+        tracing::debug!(
+            "Initializing MultiDimensionalGdalSource for {:?}.",
+            &self.params.data
+        );
+        tracing::debug!("MultiDimensionalGdalSource path: {:?}", path);
 
         let meta_data_result_descriptor = meta_data.result_descriptor().await?;
         let overview_level = self.params.overview_level.unwrap_or(NonZeroU32::MIN);
@@ -334,7 +339,7 @@ impl RasterOperator for MdGdalSource {
                 None => (meta_data_result_descriptor, None),
             };
 
-        let op = InitializedMdGdalSourceOperator {
+        let op = InitializedMultiDimensionalGdalSourceOperator {
             name: op_name,
             path,
             data_name: self.params.data,
@@ -350,11 +355,11 @@ impl RasterOperator for MdGdalSource {
         Ok(op.boxed())
     }
 
-    span_fn!(MdGdalSource);
+    span_fn!(MultiDimensionalGdalSource);
 }
 
 /// An initialized source operator for an MD GDAL array.
-pub struct InitializedMdGdalSourceOperator {
+pub struct InitializedMultiDimensionalGdalSourceOperator {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
     data_name: NamedData,
@@ -363,7 +368,7 @@ pub struct InitializedMdGdalSourceOperator {
     pub tiling_specification: TilingSpecification,
     /// Fallback TTL for tiles of a dataset that does not carry its own.
     pub default_cache_ttl: CacheTtlSeconds,
-    /// the level read, 1 for the full resolution, see [`MdGdalSourceParameters::overview_level`]
+    /// the level read, 1 for the full resolution, see [`MultiDimensionalGdalSourceParameters::overview_level`]
     pub overview_level: NonZeroU32,
     /// the grid of the full resolution if a coarser level is read
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
@@ -371,7 +376,7 @@ pub struct InitializedMdGdalSourceOperator {
     pub max_overview_level: Option<NonZeroU32>,
 }
 
-impl InitializedRasterOperator for InitializedMdGdalSourceOperator {
+impl InitializedRasterOperator for InitializedMultiDimensionalGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
     }
@@ -379,7 +384,7 @@ impl InitializedRasterOperator for InitializedMdGdalSourceOperator {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         Ok(call_generic_raster_processor!(
             self.result_descriptor().data_type,
-            MdGdalSourceProcessor {
+            MultiDimensionalGdalSourceProcessor {
                 produced_result_descriptor: self.produced_result_descriptor.clone(),
                 tiling_specification: self.tiling_specification,
                 meta_data: self.meta_data.clone(),
@@ -398,7 +403,7 @@ impl InitializedRasterOperator for InitializedMdGdalSourceOperator {
     }
 
     fn name(&self) -> &'static str {
-        MdGdalSource::TYPE_NAME
+        MultiDimensionalGdalSource::TYPE_NAME
     }
 
     fn path(&self) -> ProcessingGraphOperatorPath {
@@ -441,8 +446,8 @@ impl InitializedRasterOperator for InitializedMdGdalSourceOperator {
             target_resolution,
             self.max_overview_level,
             |overview_level| {
-                MdGdalSource {
-                    params: MdGdalSourceParameters {
+                MultiDimensionalGdalSource {
+                    params: MultiDimensionalGdalSourceParameters {
                         data: self.data_name.clone(),
                         overview_level: Some(overview_level),
                     },
@@ -477,7 +482,7 @@ mod tests {
     ///
     /// Nothing here is read from the file: MD metadata is always stated, so a read-path test
     /// builds it by hand - the same construction that
-    /// `python/examples/md_gdal_source_dataset.ipynb` performs. Every constant is
+    /// `python/examples/multi_dimensional_gdal_source_dataset.ipynb` performs. Every constant is
     /// transcribed from the fixture manifest in `test_data/md/generate_md_fixtures.py`,
     /// which stays the single source of truth.
     #[derive(Clone)]
@@ -796,8 +801,8 @@ mod tests {
         attributes: BandSelection,
         overview_level: Option<NonZeroU32>,
     ) -> Vec<RasterTile2D<f32>> {
-        let op: MdGdalSource = SourceOperator {
-            params: MdGdalSourceParameters {
+        let op: MultiDimensionalGdalSource = SourceOperator {
+            params: MultiDimensionalGdalSourceParameters {
                 data: name.clone(),
                 overview_level,
             },
@@ -1066,8 +1071,8 @@ mod tests {
             ),
         );
 
-        let source = |overview_level| MdGdalSource {
-            params: MdGdalSourceParameters {
+        let source = |overview_level| MultiDimensionalGdalSource {
+            params: MultiDimensionalGdalSourceParameters {
                 data: name.clone(),
                 overview_level: NonZeroU32::new(overview_level),
             },
@@ -1084,7 +1089,7 @@ mod tests {
             .unwrap()
             .optimize(geoengine_datatypes::primitives::SpatialResolution::new_unchecked(1.0, 1.0))
             .unwrap();
-        let TypedRasterOperator::MdGdalSource(optimized) = optimized else {
+        let TypedRasterOperator::MultiDimensionalGdalSource(optimized) = optimized else {
             panic!("the optimized operator should be an MD GDAL source, was {optimized:?}");
         };
         assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
@@ -1832,10 +1837,11 @@ mod tests {
 
     #[test]
     fn params_serde_round_trips() {
-        let params: MdGdalSourceParameters = serde_json::from_str(r#"{"data": "ns:ds"}"#).unwrap();
+        let params: MultiDimensionalGdalSourceParameters =
+            serde_json::from_str(r#"{"data": "ns:ds"}"#).unwrap();
         assert_eq!(
             params,
-            MdGdalSourceParameters::new(NamedData::with_namespaced_name("ns", "ds"))
+            MultiDimensionalGdalSourceParameters::new(NamedData::with_namespaced_name("ns", "ds"))
         );
         assert!(serde_json::to_value(params).is_ok());
     }

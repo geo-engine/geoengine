@@ -185,7 +185,7 @@ pub enum AddDatasetMdTilesError {
     CannotLoadDatasetForAddingMdTiles { source: error::Error },
     #[snafu(display("Cannot add MD tiles to dataset: {source}"))]
     CannotAddMdTilesToDataset { source: error::Error },
-    #[snafu(display("Cannot add MD tiles to dataset that is not an MdGdalSource"))]
+    #[snafu(display("Cannot add MD tiles to dataset that is not an MultiDimensionalGdalSource"))]
     DatasetIsNotMdGdal,
     #[snafu(display("Dataset is missing a data path"))]
     MdDatasetIsMissingDataPath,

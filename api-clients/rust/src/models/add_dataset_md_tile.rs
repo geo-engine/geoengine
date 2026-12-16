@@ -10,7 +10,7 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// AddDatasetMdTile : One MD array file of an `MdGdalSource` dataset, covering all of that file's z slices.
+/// AddDatasetMdTile : One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AddDatasetMdTile {
     /// the raw footprint, in the file's own longitudes (0..360 is not shifted)
@@ -36,7 +36,7 @@ pub struct AddDatasetMdTile {
 }
 
 impl AddDatasetMdTile {
-    /// One MD array file of an `MdGdalSource` dataset, covering all of that file's z slices.
+    /// One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
     pub fn new(spatial_partition: models::SpatialPartition2D, band: i32, z_index: i64, array_name: String, time_descriptor: models::TimeDescriptor, time_steps: Vec<models::TimeInterval>, params: models::GdalDatasetParameters) -> AddDatasetMdTile {
         AddDatasetMdTile {
             spatial_partition: Box::new(spatial_partition),

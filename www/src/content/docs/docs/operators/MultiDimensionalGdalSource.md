@@ -2,7 +2,7 @@
 title: Multidimensional GDAL Source
 ---
 
-The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
+The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
 through GDAL, emitting one 2D raster tile per z slice.
 
 ## Errors
@@ -20,7 +20,7 @@ part of the dataset, an error is thrown.
 
 ```json
 {
-    "type": "MdGdalSource",
+    "type": "MultiDimensionalGdalSource",
     "params": {
         "data": "era5-timeseries"
     }

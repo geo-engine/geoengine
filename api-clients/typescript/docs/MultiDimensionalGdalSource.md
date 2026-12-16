@@ -1,7 +1,7 @@
 
-# MdGdalSource
+# MultiDimensionalGdalSource
 
-The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays through GDAL, emitting one 2D raster tile per z slice.  ## Errors  If the given dataset does not exist, is not readable, or the requested bands are not part of the dataset, an error is thrown. 
+The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays through GDAL, emitting one 2D raster tile per z slice.  ## Errors  If the given dataset does not exist, is not readable, or the requested bands are not part of the dataset, an error is thrown. 
 
 ## Properties
 
@@ -13,13 +13,13 @@ Name | Type
 ## Example
 
 ```typescript
-import type { MdGdalSource } from '@geoengine/api-client'
+import type { MultiDimensionalGdalSource } from '@geoengine/api-client'
 
 // TODO: Update the object below with actual values
 const example = {
   "type": null,
   "params": null,
-} satisfies MdGdalSource
+} satisfies MultiDimensionalGdalSource
 
 console.log(example)
 
@@ -28,7 +28,7 @@ const exampleJSON: string = JSON.stringify(example)
 console.log(exampleJSON)
 
 // Parse the JSON string back to an object
-const exampleParsed = JSON.parse(exampleJSON) as MdGdalSource
+const exampleParsed = JSON.parse(exampleJSON) as MultiDimensionalGdalSource
 console.log(exampleParsed)
 ```
 

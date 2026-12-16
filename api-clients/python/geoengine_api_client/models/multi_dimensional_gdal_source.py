@@ -24,9 +24,9 @@ from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
 
-class MdGdalSource(BaseModel):
+class MultiDimensionalGdalSource(BaseModel):
     """
-    The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays through GDAL, emitting one 2D raster tile per z slice.  ## Errors  If the given dataset does not exist, is not readable, or the requested bands are not part of the dataset, an error is thrown. 
+    The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays through GDAL, emitting one 2D raster tile per z slice.  ## Errors  If the given dataset does not exist, is not readable, or the requested bands are not part of the dataset, an error is thrown. 
     """ # noqa: E501
     type: StrictStr
     params: GdalSourceParameters
@@ -35,8 +35,8 @@ class MdGdalSource(BaseModel):
     @field_validator('type')
     def type_validate_enum(cls, value):
         """Validates the enum"""
-        if value not in set(['MdGdalSource']):
-            raise ValueError("must be one of enum values ('MdGdalSource')")
+        if value not in set(['MultiDimensionalGdalSource']):
+            raise ValueError("must be one of enum values ('MultiDimensionalGdalSource')")
         return value
 
     model_config = ConfigDict(
@@ -57,7 +57,7 @@ class MdGdalSource(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of MdGdalSource from a JSON string"""
+        """Create an instance of MultiDimensionalGdalSource from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -85,7 +85,7 @@ class MdGdalSource(BaseModel):
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of MdGdalSource from a dict"""
+        """Create an instance of MultiDimensionalGdalSource from a dict"""
         if obj is None:
             return None
 

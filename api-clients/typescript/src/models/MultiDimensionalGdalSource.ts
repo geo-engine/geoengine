@@ -21,7 +21,7 @@ import {
 } from './GdalSourceParameters';
 
 /**
- * The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
+ * The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
  * through GDAL, emitting one 2D raster tile per z slice.
  * 
  * ## Errors
@@ -30,13 +30,13 @@ import {
  * part of the dataset, an error is thrown.
  * 
  * @export
- * @interface MdGdalSource
+ * @interface MultiDimensionalGdalSource
  */
-export interface MdGdalSource {
+export interface MultiDimensionalGdalSource {
     /**
      * 
      */
-    type: MdGdalSourceTypeEnum;
+    type: MultiDimensionalGdalSourceTypeEnum;
     /**
      * 
      */
@@ -47,28 +47,28 @@ export interface MdGdalSource {
 /**
  * @export
  */
-export const MdGdalSourceTypeEnum = {
-    MdGdalSource: 'MdGdalSource',
+export const MultiDimensionalGdalSourceTypeEnum = {
+    MultiDimensionalGdalSource: 'MultiDimensionalGdalSource',
 } as const;
-export type MdGdalSourceTypeEnum = typeof MdGdalSourceTypeEnum[keyof typeof MdGdalSourceTypeEnum];
+export type MultiDimensionalGdalSourceTypeEnum = typeof MultiDimensionalGdalSourceTypeEnum[keyof typeof MultiDimensionalGdalSourceTypeEnum];
 
 
 /**
- * Check if a given object implements the MdGdalSource interface.
+ * Check if a given object implements the MultiDimensionalGdalSource interface.
  */
-export function instanceOfMdGdalSource(value: object): value is MdGdalSource {
+export function instanceOfMultiDimensionalGdalSource(value: object): value is MultiDimensionalGdalSource {
     if (!('type' in value) || value['type'] === undefined) return false;
-    if (value['type'] !== 'MdGdalSource') return false;
+    if (value['type'] !== 'MultiDimensionalGdalSource') return false;
     
     if (!('params' in value) || value['params'] === undefined) return false;
     return true;
 }
 
-export function MdGdalSourceFromJSON(json: any): MdGdalSource {
-    return MdGdalSourceFromJSONTyped(json, false);
+export function MultiDimensionalGdalSourceFromJSON(json: any): MultiDimensionalGdalSource {
+    return MultiDimensionalGdalSourceFromJSONTyped(json, false);
 }
 
-export function MdGdalSourceFromJSONTyped(json: any, ignoreDiscriminator: boolean): MdGdalSource {
+export function MultiDimensionalGdalSourceFromJSONTyped(json: any, ignoreDiscriminator: boolean): MultiDimensionalGdalSource {
     if (json == null) {
         return json;
     }
@@ -79,11 +79,11 @@ export function MdGdalSourceFromJSONTyped(json: any, ignoreDiscriminator: boolea
     };
 }
 
-export function MdGdalSourceToJSON(json: any): MdGdalSource {
-    return MdGdalSourceToJSONTyped(json, false);
+export function MultiDimensionalGdalSourceToJSON(json: any): MultiDimensionalGdalSource {
+    return MultiDimensionalGdalSourceToJSONTyped(json, false);
 }
 
-export function MdGdalSourceToJSONTyped(value?: MdGdalSource | null, ignoreDiscriminator: boolean = false): any {
+export function MultiDimensionalGdalSourceToJSONTyped(value?: MultiDimensionalGdalSource | null, ignoreDiscriminator: boolean = false): any {
     if (value == null) {
         return value;
     }

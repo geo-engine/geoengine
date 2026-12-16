@@ -4,7 +4,7 @@ use geoengine_datatypes::{
     util::{NonZeroFiniteF64, PositiveFiniteF64},
 };
 
-use super::error::MdGdalSourceError;
+use super::error::MultiDimensionalGdalSourceError;
 use crate::source::gdal_worker_process::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalReaderMode,
     process_common::{GdalReadAdvise, GdalReadWindow},
@@ -36,13 +36,17 @@ impl MdPresentation {
     ///
     /// # Errors
     /// Returns `UnpresentableGrid` if a wrapped grid is not 360° wide or has an odd width.
-    pub fn validate(self, raw: &GdalDatasetParameters) -> Result<(), MdGdalSourceError> {
+    pub fn validate(
+        self,
+        raw: &GdalDatasetParameters,
+    ) -> Result<(), MultiDimensionalGdalSourceError> {
         if self == Self::Raw {
             return Ok(());
         }
         let gt = raw.geo_transform;
         let px = f64::from(gt.x_pixel_size).abs();
-        let unpresentable = |message: String| MdGdalSourceError::UnpresentableGrid { message };
+        let unpresentable =
+            |message: String| MultiDimensionalGdalSourceError::UnpresentableGrid { message };
 
         if !raw.width.is_multiple_of(2) {
             return Err(unpresentable(format!(

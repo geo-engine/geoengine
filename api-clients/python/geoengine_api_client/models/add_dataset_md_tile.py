@@ -30,7 +30,7 @@ from pydantic_core import to_jsonable_python
 
 class AddDatasetMdTile(BaseModel):
     """
-    One MD array file of an `MdGdalSource` dataset, covering all of that file's z slices.
+    One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
     """ # noqa: E501
     spatial_partition: SpatialPartition2D = Field(description="the raw footprint, in the file's own longitudes (0..360 is not shifted)")
     band: Annotated[int, Field(strict=True, ge=0)]

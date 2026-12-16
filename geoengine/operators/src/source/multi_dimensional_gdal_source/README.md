@@ -1,4 +1,4 @@
-# `MdGdalSource` — scope and `MdAxisMapping`
+# `MultiDimensionalGdalSource` — scope and `MdAxisMapping`
 
 A raster source for **multidimensional GDAL arrays** (NetCDF / Zarr / HDF5): climate-model and
 satellite products whose data is an n-dimensional array, usually `(time, y, x)` or
@@ -24,7 +24,7 @@ So the time axis has to be **read dimension-wise** instead of through band numbe
 
 In scope:
 
-- The `MdGdalSource` raster operator, with dataset metadata `GdalMdMetaData` and one
+- The `MultiDimensionalGdalSource` raster operator, with dataset metadata `GdalMdMetaData` and one
   `AddDatasetMdTile` row per file.
 - An explicit, per-variable **`MdAxisMapping`**: one entry per source dimension, saying which
   dimension is x, which is y, which is time, and which is pinned.
@@ -142,7 +142,7 @@ One `AddDatasetMdTile` **per file**:
 
 Stored in `dataset_md_tiles`, keyed by
 `(dataset_id, time, bbox, band, z_index, array_name)`. Registered through
-`POST /dataset` (`sourceOperator: "MdGdalSource"`, `metaData.type: "GdalMdMetaData"`) followed by
+`POST /dataset` (`sourceOperator: "MultiDimensionalGdalSource"`, `metaData.type: "GdalMdMetaData"`) followed by
 `POST /dataset/{name}/md-tiles` with the array of rows.
 
 ## Validation (registration is the trust boundary)
