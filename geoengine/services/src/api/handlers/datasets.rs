@@ -780,9 +780,8 @@ fn check_md_tile_against_array(
 }
 
 /// Validates the declared parts of one MD tile at the trust boundary, without opening it: the
-/// path must be valid, the band and its variable must exist, the time axis must be consistent,
-/// ordered and hole-free, and the raw grid must match the dataset's and be presentable with
-/// `wrap`. Returns the resolved path. The array itself is checked by
+/// path must be valid, the band and its variable must exist, the time steps must be
+/// consecutive, and the raw grid must match the dataset's and be presentable with `wrap`. Returns the resolved path. The array itself is checked by
 /// [`check_md_tile_against_array`].
 fn validate_md_tile(
     tile: &AddDatasetMdTile,
@@ -856,16 +855,8 @@ fn validate_md_tile(
         })?;
 
     let times = tile.md_times();
-    ensure!(
-        times
-            .windows(2)
-            .all(|pair| pair[0].start() <= pair[1].start()),
-        MdTileTimeAxisUnordered {
-            file_path: file_path.clone(),
-        }
-    );
 
-    // a file's slices must be consecutive: the reader maps a global z index onto a slice by
+    // a file's slices must be consecutive, which also orders them: the reader maps a global z index onto a slice by
     // offset (`gz - z_start + local_offset`), so a hole in the file's own steps would shift every
     // slice after it and silently read the wrong data. The dataset axis fills the hole with an
     // empty step, which no file's offset accounts for.
@@ -878,20 +869,14 @@ fn validate_md_tile(
         }
     );
 
-    let variable = variables.get(tile.band as usize).ok_or_else(|| {
-        AddDatasetMdTilesError::MdTileAxisMappingInvalid {
+    // a dataset from `add_from_directory` did not pass `create_dataset_handler`
+    ensure!(
+        (tile.band as usize) < variables.len(),
+        MdTileAxisMappingInvalid {
             details: format!("dataset has no variable for band {}", tile.band),
-            file_path: file_path.clone(),
+            file_path,
         }
-    })?;
-    // roles need no array, so they are checked even for external rows, whose file is never
-    // opened here. A wrong role would otherwise only fail at query time.
-    geoengine_operators::source::validate_md_axis_roles(&variable.axis_mapping).map_err(
-        |details| AddDatasetMdTilesError::MdTileAxisMappingInvalid {
-            details,
-            file_path: file_path.clone(),
-        },
-    )?;
+    );
 
     Ok(absolute_path)
 }
@@ -2065,6 +2050,26 @@ async fn create_dataset_handler<C: ApplicationContext>(
     let create = create.into_inner();
     if let MetaDataDefinition::GdalMdMetaData(md) = &create.definition.meta_data {
         ensure!(!md.variables.is_empty(), MdDatasetWithoutVariables);
+        ensure!(
+            md.variables.len() == md.result_descriptor.bands.count(),
+            MdVariableCountMismatch {
+                variables: md.variables.len(),
+                bands: md.result_descriptor.bands.count(),
+            }
+        );
+        for variable in &md.variables {
+            let axis_mapping: Vec<geoengine_operators::source::MdAxisMapping> = variable
+                .axis_mapping
+                .iter()
+                .map(|&axis| axis.into())
+                .collect();
+            geoengine_operators::source::validate_md_axis_roles(&axis_mapping).map_err(
+                |details| CreateDatasetError::MdVariableAxisMappingInvalid {
+                    variable: variable.name.clone(),
+                    details,
+                },
+            )?;
+        }
     }
     match create {
         CreateDataset {
@@ -7517,7 +7522,7 @@ mod tests {
     /// External data is never opened while a row is validated, so the declared axis is the
     /// only thing that can be wrong about such a row. Out-of-order steps derive an inverted
     /// file extent and a hole shifts every later slice - both have to be rejected on every
-    /// data path, not just the ones where a file can be opened.
+    /// data path, not just the ones where a file can be opened. Both are not consecutive.
     #[test]
     fn it_rejects_a_bad_axis_on_external_rows() {
         let (md, tiles) = md_dataset_meta(
@@ -7531,7 +7536,7 @@ mod tests {
         tile.time_steps.reverse();
         assert!(matches!(
             validate_external_md_tile(&tile, md.wrap, &md),
-            Err(AddDatasetMdTilesError::MdTileTimeAxisUnordered { .. }),
+            Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
 
         // ordered, but with a hole: the reader maps a global z index onto a slice by offset,

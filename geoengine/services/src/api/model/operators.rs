@@ -185,6 +185,11 @@ impl RasterBandDescriptors {
 
         Ok(Self(bands))
     }
+
+    /// The number of bands.
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
 }
 
 impl<'de> Deserialize<'de> for RasterBandDescriptors {

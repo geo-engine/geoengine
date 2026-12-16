@@ -35,6 +35,18 @@ pub enum CreateDatasetError {
     UnknownVolume,
     #[snafu(display("An MD dataset must declare at least one variable"))]
     MdDatasetWithoutVariables,
+    #[snafu(display(
+        "An MD dataset needs one variable per band, found {variables} variables for {bands} bands"
+    ))]
+    MdVariableCountMismatch {
+        variables: usize,
+        bands: usize,
+    },
+    #[snafu(display("MD variable '{variable}' has an invalid axis mapping: {details}"))]
+    MdVariableAxisMappingInvalid {
+        variable: String,
+        details: String,
+    },
 }
 
 impl ResponseError for CreateDatasetError {
@@ -262,8 +274,6 @@ pub enum AddDatasetMdTilesError {
         "MD tile '{file_path}' declares no time steps; one interval per z slice is required"
     ))]
     MdTileMissingTimeSteps { file_path: String },
-    #[snafu(display("MD tile '{file_path}' declares time steps that do not run in time order"))]
-    MdTileTimeAxisUnordered { file_path: String },
     #[snafu(display(
         "MD tile '{file_path}' declares time steps with a gap; a file's slices must be \
          consecutive, since the reader maps a requested time step to a slice by offset"
