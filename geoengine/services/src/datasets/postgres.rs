@@ -1369,6 +1369,9 @@ where
     }
 
     async fn update_dataset(&self, dataset: DatasetId, update: UpdateDataset) -> Result<()> {
+        // as in `add_dataset`, so that a rename cannot take or probe a name of another user
+        self.check_dataset_namespace(&update.name)?;
+
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;
@@ -1992,6 +1995,37 @@ mod tests {
             "{error:?}"
         );
         assert_eq!(error.kind(), ErrorKind::Conflict);
+    }
+
+    #[ge_context::test]
+    async fn it_does_not_rename_a_dataset_into_the_namespace_of_another_user(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session_a = app_ctx.create_anonymous_session().await.unwrap();
+        let session_b = app_ctx.create_anonymous_session().await.unwrap();
+        let db_a = app_ctx.session_context(session_a.clone()).db();
+        let db_b = app_ctx.session_context(session_b.clone()).db();
+
+        let dataset_a = add_single_dataset(&db_a, &session_a).await;
+        let dataset_b = add_single_dataset(&db_b, &session_b).await;
+
+        let error = db_a
+            .update_dataset(
+                dataset_a.id,
+                UpdateDataset {
+                    name: dataset_b.name,
+                    display_name: "Ogr Test".to_owned(),
+                    description: "desc".to_owned(),
+                    tags: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, Error::InvalidDatasetIdNamespace),
+            "{error:?}"
+        );
     }
 
     async fn add_single_dataset(db: &PostgresDb<NoTls>, session: &UserSession) -> DatasetIdAndName {
