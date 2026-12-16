@@ -46,6 +46,7 @@ use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridSize, Pixel, RasterDataType, RasterProperties,
 };
+use geoengine_datatypes::util::test::TestDefault;
 use geoengine_raster_reader::{
     Block, Cog, Error as ReaderError, Header, J2kNative, Jp2, Location, RasterFile, RasterStore,
     RateLimited, ReadStats, to_usize,
@@ -816,31 +817,11 @@ fn alpha_mask_allowed(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cache::new_raster_cache::NewRasterCacheEnum;
-    use crate::cache::new_raster_cache::SupportedRasterDataType;
-    use crate::source::gdal_read::{BlockIo, TilePlan, assemble_tile};
-    use crate::source::gdal_worker_process::{
-        GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolAccess,
-        GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
-    };
-    use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
-    use geoengine_datatypes::raster::{
-        GeoTransform, GridOrEmpty2D, RasterPropertiesKey, RasterTile2D, TileInformation, TileSize,
-    };
-    use geoengine_datatypes::raster::{GridOrEmpty, RasterPropertiesEntryType};
-    use geoengine_datatypes::test_data;
-    use geoengine_datatypes::util::NonZeroFiniteF64;
-    use geoengine_datatypes::util::helpers::equals_or_both_nan;
-    use geoengine_raster_reader::StoreOptions;
-    use geoengine_raster_reader::test_server::RangeServer;
-    use std::sync::Arc;
-
-    fn config() -> NativeReaderConfig {
+impl TestDefault for NativeReaderConfig {
+    /// Small sizes and short pauses, every format on and every host trusted.
+    fn test_default() -> Self {
         const MIB: u64 = 1024 * 1024;
-        NativeReaderConfig {
+        Self {
             formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
             store: RasterStoreConfig {
                 bytes: ByteSourceConfig {
@@ -848,7 +829,7 @@ mod tests {
                     merge_gap: 64 * 1024,
                     max_request_size: 16 * MIB,
                     cache_size: 100 * MIB,
-                    connections_per_host: NonZeroUsize::new(8).unwrap(),
+                    connections_per_host: NonZeroUsize::new(8).expect("not zero"),
                     pace_per: PacePer::Credentials,
                     max_bytes_in_flight: 256 * MIB,
                     max_bytes_per_read: 256 * MIB,
@@ -881,7 +862,7 @@ mod tests {
             },
             jp2_decoding: Jp2Decoding {
                 decoder: Jp2Decoder::OpenJpeg,
-                threads: NonZeroU16::new(2).unwrap(),
+                threads: NonZeroU16::new(2).expect("not zero"),
                 trusted_hosts: vec!["*".to_string()],
             },
             fallback_ttl: Duration::from_secs(60),
@@ -896,9 +877,32 @@ mod tests {
             },
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::new_raster_cache::NewRasterCacheEnum;
+    use crate::cache::new_raster_cache::SupportedRasterDataType;
+    use crate::source::gdal_read::{BlockIo, TilePlan, assemble_tile};
+    use crate::source::gdal_worker_process::{
+        GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolAccess,
+        GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
+    };
+    use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
+    use geoengine_datatypes::raster::{
+        GeoTransform, GridOrEmpty2D, RasterPropertiesKey, RasterTile2D, TileInformation, TileSize,
+    };
+    use geoengine_datatypes::raster::{GridOrEmpty, RasterPropertiesEntryType};
+    use geoengine_datatypes::test_data;
+    use geoengine_datatypes::util::NonZeroFiniteF64;
+    use geoengine_datatypes::util::helpers::equals_or_both_nan;
+    use geoengine_raster_reader::StoreOptions;
+    use geoengine_raster_reader::test_server::RangeServer;
+    use std::sync::Arc;
 
     fn native() -> Arc<NativeRasterReader> {
-        Arc::new(NativeRasterReader::new(&config()))
+        Arc::new(NativeRasterReader::new(&NativeReaderConfig::test_default()))
     }
 
     /// Reads that turn a file down at the same time remember it once, and only that one logs.
@@ -1346,7 +1350,7 @@ mod tests {
         assert!(native().target(&params).is_err());
         let local = Arc::new(NativeRasterReader::new(&NativeReaderConfig {
             local_files: true,
-            ..config()
+            ..NativeReaderConfig::test_default()
         }));
         assert!(local.target(&params).is_ok());
 
@@ -1702,7 +1706,7 @@ mod tests {
         let directory: std::path::PathBuf = test_data!("raster").into();
         let limited = RangeServer::start_rate_limited(directory.clone(), Duration::ZERO, limit);
         let unlimited = RangeServer::start(directory, Duration::ZERO);
-        let mut config = config();
+        let mut config = NativeReaderConfig::test_default();
         // without the store's own retries, so that each rate limit reaches the reader
         config.store.bytes.retries.max = 0;
         let native = Arc::new(NativeRasterReader::new(&config));
@@ -1767,7 +1771,7 @@ mod tests {
         };
         let server =
             RangeServer::start_rate_limited(test_data!("raster").into(), Duration::ZERO, limit);
-        let mut config = config();
+        let mut config = NativeReaderConfig::test_default();
         config.store.bytes.retries.max = 0;
         config.store.bytes.retries.rate_limit_pause = Duration::from_secs(5);
         let native = NativeRasterReader::new(&config);
@@ -2029,7 +2033,7 @@ mod tests {
             "cloud_optimized_geotiff_from_stream_compressed.tiff",
             (600, 600),
         );
-        let mut config = config();
+        let mut config = NativeReaderConfig::test_default();
         // one block of 512 by 512 bytes, not the four of the whole file
         config.store.limits.max_decoded_bytes_per_read = 300_000;
         let native = NativeRasterReader::new(&config);
@@ -2170,7 +2174,7 @@ mod tests {
             initial_delay: Duration::from_secs(3600),
             max_delay: None,
             max_duration: None,
-            ..config().retry
+            ..NativeReaderConfig::test_default().retry
         }
     }
 
@@ -2181,7 +2185,10 @@ mod tests {
         let (_dir, server, params) = noise_file(3);
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
-        let blocks = block_io(&gdal_worker, Some(without_store_retries(config())));
+        let blocks = block_io(
+            &gdal_worker,
+            Some(without_store_retries(NativeReaderConfig::test_default())),
+        );
 
         // the header, then a unit whose blocks were not fetched with it
         for (at, failed) in [([0, 0], 2), ([2, 2], 4)] {
@@ -2206,7 +2213,10 @@ mod tests {
         let (_dir, server, params) = noise_file(1);
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
-        let blocks = block_io(&gdal_worker, Some(without_store_retries(config())));
+        let blocks = block_io(
+            &gdal_worker,
+            Some(without_store_retries(NativeReaderConfig::test_default())),
+        );
 
         server.fail_next_gets(3);
         let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
@@ -2227,7 +2237,7 @@ mod tests {
     #[tokio::test]
     async fn it_fails_a_read_over_the_limit_at_once() {
         let (_dir, _server, params) = noise_file(3);
-        let mut config = config();
+        let mut config = NativeReaderConfig::test_default();
         // more than opening the file fetches, less than a unit
         config.store.bytes.max_bytes_per_read = 100 * 1024;
         config.retry = retries_after_an_hour();
@@ -2264,7 +2274,7 @@ mod tests {
         };
         let server = RangeServer::start_with_window(dir.path().into(), Duration::ZERO, window);
         params.file_path = server.url("a.tif").into();
-        let mut config = config();
+        let mut config = NativeReaderConfig::test_default();
         config.store.bytes.retries.rate_limit_timeout = Duration::from_millis(200);
         config.retry = retries_after_an_hour();
         let native = without_store_retries(config);
@@ -2290,7 +2300,7 @@ mod tests {
         let (_dir, server, mut params) = noise_file(3);
         params.file_path = server.url("missing.tif").into();
         params.file_not_found_handling = FileNotFoundHandling::Error;
-        let mut config = config();
+        let mut config = NativeReaderConfig::test_default();
         config.retry = retries_after_an_hour();
         let native = without_store_retries(config);
         let target = native.target(&params).unwrap();
@@ -2328,7 +2338,7 @@ mod tests {
         assert!(dir.path().join("a.tif.ovr").exists());
         let local = Arc::new(NativeRasterReader::new(&NativeReaderConfig {
             local_files: true,
-            ..config()
+            ..NativeReaderConfig::test_default()
         }));
         let alone = at(path.to_str().unwrap(), (600, 600));
         let mut looking = alone.clone();
@@ -2364,7 +2374,7 @@ mod tests {
         params.gdal_config_options = Some(vec![(READDIR_ON_OPEN.to_string(), "FALSE".to_string())]);
         let local = Arc::new(NativeRasterReader::new(&NativeReaderConfig {
             local_files: true,
-            ..config()
+            ..NativeReaderConfig::test_default()
         }));
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
@@ -2469,7 +2479,7 @@ mod tests {
             gate,
         };
         let native = Arc::new(NativeRasterReader::with_jp2_decoder(
-            &config(),
+            &NativeReaderConfig::test_default(),
             Arc::new(decoder),
         ));
         (dir, server, params, native)
@@ -2911,9 +2921,9 @@ mod tests {
             NativeRasterReader::new(&NativeReaderConfig {
                 jp2_decoding: Jp2Decoding {
                     trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
-                    ..config().jp2_decoding
+                    ..NativeReaderConfig::test_default().jp2_decoding
                 },
-                ..config()
+                ..NativeReaderConfig::test_default()
             })
         };
         let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
@@ -3003,9 +3013,9 @@ mod tests {
             let mut reader = NativeRasterReader::new(&NativeReaderConfig {
                 jp2_decoding: Jp2Decoding {
                     decoder: Jp2Decoder::J2kNative,
-                    ..config().jp2_decoding
+                    ..NativeReaderConfig::test_default().jp2_decoding
                 },
-                ..config()
+                ..NativeReaderConfig::test_default()
             });
             reader.local_files = local_files;
             reader
