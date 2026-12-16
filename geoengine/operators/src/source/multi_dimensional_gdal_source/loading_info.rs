@@ -18,6 +18,8 @@ pub struct GdalMdMetaData {
     pub result_descriptor: RasterResultDescriptor,
     /// The variables of the dataset; the index of a variable is its Geo Engine output band.
     pub variables: Vec<MdVariable>,
+    /// Whether the stored 0..360° longitudes are presented as −180..180°, see
+    /// [`MdPresentation::Wrap180`](super::MdPresentation::Wrap180).
     pub wrap: bool,
     /// Dataset-level TTL fallback used when no tile-level TTL is provided, mirroring
     /// `GdalMultiBand::cache_ttl`.
