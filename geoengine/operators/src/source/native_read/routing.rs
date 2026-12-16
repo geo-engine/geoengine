@@ -151,11 +151,9 @@ impl NativeRasterReader {
                     "an S3 bucket without a region or endpoint in the options",
                 ));
             }
-            // as a host name, a bucket with dots fails the TLS check; GDAL then asks by path
+            // as a host name, a bucket with dots fails the TLS check, so GDAL asks by path then
             let bucket = rest.split('/').next().unwrap_or_default();
-            if options.virtual_hosting && bucket.contains('.') {
-                return Err(left("an S3 bucket with dots in its name"));
-            }
+            options.virtual_hosting.get_or_insert(!bucket.contains('.'));
         }
         let mut location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
@@ -205,7 +203,8 @@ impl NativeRasterReader {
 pub(super) struct S3Options {
     pub(super) endpoint: Option<String>,
     pub(super) https: bool,
-    pub(super) virtual_hosting: bool,
+    /// `None`: GDAL's default, which depends on the bucket
+    pub(super) virtual_hosting: Option<bool>,
     pub(super) no_sign_request: bool,
     pub(super) region: Option<String>,
     pub(super) default_region: Option<String>,
@@ -220,7 +219,7 @@ impl Default for S3Options {
         Self {
             endpoint: None,
             https: true,
-            virtual_hosting: true,
+            virtual_hosting: None,
             no_sign_request: false,
             region: None,
             default_region: None,
@@ -238,7 +237,7 @@ impl S3Options {
         match key.to_ascii_uppercase().as_str() {
             "AWS_S3_ENDPOINT" => self.endpoint = Some(value.to_string()),
             "AWS_HTTPS" => self.https = cpl_test_bool(value),
-            "AWS_VIRTUAL_HOSTING" => self.virtual_hosting = cpl_test_bool(value),
+            "AWS_VIRTUAL_HOSTING" => self.virtual_hosting = Some(cpl_test_bool(value)),
             "AWS_NO_SIGN_REQUEST" => self.no_sign_request = cpl_test_bool(value),
             "AWS_REGION" => self.region = Some(value.to_string()),
             "AWS_DEFAULT_REGION" => self.default_region = Some(value.to_string()),
@@ -286,7 +285,7 @@ impl S3Options {
             secret_access_key: self.secret_access_key.clone(),
             session_token: self.session_token.clone(),
             skip_signature: self.no_sign_request,
-            virtual_hosted_style: self.virtual_hosting,
+            virtual_hosted_style: self.virtual_hosting.unwrap_or(true),
             allow_http: http,
         }
     }

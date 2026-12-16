@@ -3186,19 +3186,32 @@ mod tests {
                 .target_or_reason(&keys("/vsis3/bucket/a.tif", &region))
                 .is_ok()
         );
+        let by_path = |virtual_hosted_style| {
+            let options = StoreOptions {
+                region: Some("eu-central-1".to_string()),
+                skip_signature: true,
+                virtual_hosted_style,
+                ..StoreOptions::default()
+            };
+            Location::parse("s3://data.example.org/a.tif", options)
+                .unwrap()
+                .alone()
+        };
+        let dotted = keys("/vsis3/data.example.org/a.tif", &region);
+        let (location, _) = native.target_or_reason(&dotted).ok().unwrap();
         assert_eq!(
-            why(&keys("/vsis3/data.example.org/a.tif", &region)),
-            (true, "an S3 bucket with dots in its name")
+            location,
+            by_path(false),
+            "GDAL asks by path for a bucket with dots"
         );
-        let path_style = [
-            ("AWS_REGION", "eu-central-1"),
-            ("AWS_VIRTUAL_HOSTING", "FALSE"),
-        ];
-        assert!(
-            native
-                .target_or_reason(&keys("/vsis3/data.example.org/a.tif", &path_style))
-                .is_ok()
-        );
+        let mut virtual_hosting = dotted;
+        virtual_hosting
+            .gdal_config_options
+            .as_mut()
+            .unwrap()
+            .push(("AWS_VIRTUAL_HOSTING".to_string(), "TRUE".to_string()));
+        let (location, _) = native.target_or_reason(&virtual_hosting).ok().unwrap();
+        assert_eq!(location, by_path(true), "unless the options say otherwise");
 
         let local = GdalDatasetParameters {
             properties_mapping: None,
