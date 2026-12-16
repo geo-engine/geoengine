@@ -2,9 +2,10 @@
 
 use super::{WriterBegin, WriterRequest, WriterResponse};
 use crate::source::gdal_worker_process::process_common::IpcProcessError;
+use bytemuck::Pod;
 use gdal::{
     Dataset, DriverManager,
-    raster::{Buffer, RasterCreationOptions},
+    raster::{Buffer, GdalType, RasterCreationOptions},
     spatial_ref::SpatialRef,
 };
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
@@ -12,60 +13,10 @@ use geoengine_datatypes::util::gdal::ResamplingMethod;
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use std::path::PathBuf;
 
-/// Calls `$body` with `$t` bound to the Rust pixel type of `$data_type`.
-macro_rules! with_pixel_type {
-    ($data_type:expr, $t:ident => $body:expr) => {
-        match $data_type {
-            RasterDataType::U8 => {
-                type $t = u8;
-                $body
-            }
-            RasterDataType::U16 => {
-                type $t = u16;
-                $body
-            }
-            RasterDataType::U32 => {
-                type $t = u32;
-                $body
-            }
-            RasterDataType::U64 => {
-                type $t = u64;
-                $body
-            }
-            RasterDataType::I8 => {
-                type $t = i8;
-                $body
-            }
-            RasterDataType::I16 => {
-                type $t = i16;
-                $body
-            }
-            RasterDataType::I32 => {
-                type $t = i32;
-                $body
-            }
-            RasterDataType::I64 => {
-                type $t = i64;
-                $body
-            }
-            RasterDataType::F32 => {
-                type $t = f32;
-                $body
-            }
-            RasterDataType::F64 => {
-                type $t = f64;
-                $body
-            }
-        }
-    };
-}
-
 /// Serves one writer session: receives requests until `Finish` or an error and sends one reply.
 /// On error, the files may remain; the caller owns the output directory.
 pub fn run_writer(receiver: &IpcReceiver<WriterRequest>, sender: &IpcSender<WriterResponse>) {
-    let mut writer = Writer::default();
-
-    let result = writer.serve(receiver);
+    let result = serve(receiver);
 
     if let Err(error) = &result {
         tracing::error!(?error, "gdal writer failed");
@@ -84,82 +35,83 @@ struct OpenFile {
     path: PathBuf,
 }
 
-#[derive(Default)]
-struct Writer {
-    begin: Option<WriterBegin>,
-    /// the files of the current time step, one per band
-    current: Vec<OpenFile>,
+fn serve(receiver: &IpcReceiver<WriterRequest>) -> Result<(), IpcProcessError> {
+    let WriterRequest::Begin(begin) = receiver.recv()? else {
+        return Err(protocol_error("request before begin"));
+    };
+    // a mask in a separate .msk file would not be copied along with the dataset
+    gdal::config::set_config_option("GDAL_TIFF_INTERNAL_MASK", "YES")?;
+
+    match begin.data_type {
+        RasterDataType::U8 => serve_pixels::<u8>(&begin, receiver),
+        RasterDataType::U16 => serve_pixels::<u16>(&begin, receiver),
+        RasterDataType::U32 => serve_pixels::<u32>(&begin, receiver),
+        RasterDataType::U64 => serve_pixels::<u64>(&begin, receiver),
+        RasterDataType::I8 => serve_pixels::<i8>(&begin, receiver),
+        RasterDataType::I16 => serve_pixels::<i16>(&begin, receiver),
+        RasterDataType::I32 => serve_pixels::<i32>(&begin, receiver),
+        RasterDataType::I64 => serve_pixels::<i64>(&begin, receiver),
+        RasterDataType::F32 => serve_pixels::<f32>(&begin, receiver),
+        RasterDataType::F64 => serve_pixels::<f64>(&begin, receiver),
+    }
 }
 
-impl Writer {
-    fn serve(&mut self, receiver: &IpcReceiver<WriterRequest>) -> Result<(), IpcProcessError> {
-        loop {
-            match receiver.recv()? {
-                WriterRequest::Begin(begin) => {
-                    // a mask in a separate .msk file would not be copied along with the dataset
-                    gdal::config::set_config_option("GDAL_TIFF_INTERNAL_MASK", "YES")?;
-                    self.begin = Some(begin);
+fn serve_pixels<T: GdalType + Pod>(
+    begin: &WriterBegin,
+    receiver: &IpcReceiver<WriterRequest>,
+) -> Result<(), IpcProcessError> {
+    // the files of the current time step, one per band
+    let mut current: Vec<OpenFile> = Vec::new();
+    loop {
+        match receiver.recv()? {
+            WriterRequest::Begin(_) => return Err(protocol_error("second begin")),
+            WriterRequest::NextTimeStep { paths } => {
+                finish_files(std::mem::take(&mut current), begin)?;
+                if paths.len() != begin.band_resampling.len() {
+                    return Err(protocol_error("one path per band expected"));
                 }
-                WriterRequest::NextTimeStep { paths } => {
-                    self.finish_current()?;
-                    let begin = self.begin()?;
-                    if paths.len() != begin.band_resampling.len() {
-                        return Err(protocol_error("one path per band expected"));
-                    }
-                    for path in paths {
-                        let file = create_file(self.begin()?, path)?;
-                        self.current.push(file);
-                    }
-                }
-                WriterRequest::Tile {
-                    band,
-                    x_offset,
-                    y_offset,
-                    width,
-                    height,
-                    data,
-                    mask,
-                } => {
-                    let begin = self.begin()?;
-                    let file = self
-                        .current
-                        .get(band)
-                        .ok_or_else(|| protocol_error("tile without file"))?;
-                    let window = (x_offset as isize, y_offset as isize);
-                    let mut raster_band = file.dataset.rasterband(1)?;
-                    with_pixel_type!(begin.data_type, T => {
-                        let pixels: Vec<T> = bytemuck::pod_collect_to_vec(&data);
-                        let mut buffer = Buffer::new((width, height), pixels);
-                        raster_band.write(window, (width, height), &mut buffer)?;
-                    });
-                    // unwritten mask blocks read as invalid, so valid tiles need their mask, too
-                    let mask = mask.unwrap_or_else(|| vec![255; width * height]);
-                    let mut mask_buffer = Buffer::new((width, height), mask);
-                    raster_band.open_mask_band()?.write(
-                        window,
-                        (width, height),
-                        &mut mask_buffer,
-                    )?;
-                }
-                WriterRequest::Finish => return self.finish_current(),
+                current = paths
+                    .into_iter()
+                    .map(|path| create_file::<T>(begin, path))
+                    .collect::<Result<_, _>>()?;
             }
+            WriterRequest::Tile {
+                band,
+                x_offset,
+                y_offset,
+                width,
+                height,
+                data,
+                mask,
+            } => {
+                let file = current
+                    .get(band)
+                    .ok_or_else(|| protocol_error("tile without file"))?;
+                let window = (x_offset as isize, y_offset as isize);
+                let mut raster_band = file.dataset.rasterband(1)?;
+                let pixels: Vec<T> = bytemuck::pod_collect_to_vec(&data);
+                raster_band.write(
+                    window,
+                    (width, height),
+                    &mut Buffer::new((width, height), pixels),
+                )?;
+                // unwritten mask blocks read as invalid, so valid tiles need their mask, too
+                let mask = mask.unwrap_or_else(|| vec![255; width * height]);
+                let mut mask_buffer = Buffer::new((width, height), mask);
+                raster_band
+                    .open_mask_band()?
+                    .write(window, (width, height), &mut mask_buffer)?;
+            }
+            WriterRequest::Finish => return finish_files(current, begin),
         }
     }
+}
 
-    fn begin(&self) -> Result<&WriterBegin, IpcProcessError> {
-        self.begin
-            .as_ref()
-            .ok_or_else(|| protocol_error("request before begin"))
+fn finish_files(files: Vec<OpenFile>, begin: &WriterBegin) -> Result<(), IpcProcessError> {
+    for (file, resampling) in files.into_iter().zip(&begin.band_resampling) {
+        finish_file(file, begin, *resampling)?;
     }
-
-    fn finish_current(&mut self) -> Result<(), IpcProcessError> {
-        let files = std::mem::take(&mut self.current);
-        let begin = self.begin()?;
-        for (file, resampling) in files.into_iter().zip(&begin.band_resampling) {
-            finish_file(file, begin, *resampling)?;
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 fn protocol_error(msg: &str) -> IpcProcessError {
@@ -192,7 +144,10 @@ fn predictor(data_type: RasterDataType) -> &'static str {
     }
 }
 
-fn create_file(begin: &WriterBegin, path: PathBuf) -> Result<OpenFile, IpcProcessError> {
+fn create_file<T: GdalType>(
+    begin: &WriterBegin,
+    path: PathBuf,
+) -> Result<OpenFile, IpcProcessError> {
     let write_path = if begin.options.as_cog {
         path.with_extension("tmp.tif")
     } else {
@@ -210,14 +165,13 @@ fn create_file(begin: &WriterBegin, path: PathBuf) -> Result<OpenFile, IpcProces
     );
 
     let driver = DriverManager::get_driver_by_name("GTiff")?;
-    let mut dataset = with_pixel_type!(begin.data_type, T => driver
-        .create_with_band_type_with_options::<T, _>(
-            &write_path,
-            begin.width,
-            begin.height,
-            1,
-            &options,
-        )?);
+    let mut dataset = driver.create_with_band_type_with_options::<T, _>(
+        &write_path,
+        begin.width,
+        begin.height,
+        1,
+        &options,
+    )?;
 
     dataset.set_geo_transform(&GeoTransform::from(begin.geo_transform).into())?;
     let spatial_ref = SpatialRef::try_from(begin.spatial_reference).map_err(|error| {
