@@ -151,3 +151,19 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 - Serde JSON uses `#[serde(rename_all = "camelCase")]`.
 - Public items get `///` docs.
   Update `README.md` when adding developer-facing setup steps.
+
+### Errors
+
+These rules apply to new code; existing errors are migrated step by step.
+
+- Add no `From` impl and no `#[snafu(context(false))]` for errors from foreign crates.
+  Add context with `.context(...)` at the call site, naming the action and the affected values (path, address, id).
+- Every variant has a `display` text that describes only its own level.
+  It must not embed `{source}`, since the report assembles the chain.
+- Do not turn an underlying cause into a `reason: String` variant; keep it as `source`.
+- Errors belong to the module or operator where they arise; the crate-level enums only bundle them.
+- Log errors at the boundary (request, task, startup), not additionally along the way.
+- Every error is an enum variant, also in API handlers.
+  `anyhow` is only for the CLI, `build.rs` and tests.
+- Render errors for logs and humans with `ErrorReport` from `geoengine_datatypes::error`.
+  It walks the `source()` chain and prints one level per line, or all levels in one line with `single_line()`.

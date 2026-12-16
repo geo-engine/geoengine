@@ -14,13 +14,13 @@ use async_trait::async_trait;
 use futures::stream::{BoxStream, FusedStream};
 use futures::{Stream, StreamExt, TryStreamExt, ready};
 use geoengine_datatypes::collections::{FeatureCollection, FeatureCollectionInfos};
+use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::primitives::{
     BandSelection, Geometry, QueryAttributeSelection, QueryRectangle, RasterQueryRectangle,
     VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
-use geoengine_datatypes::util::helpers::ge_report;
 use pin_project::{pin_project, pinned_drop};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -373,13 +373,13 @@ where
                     .stream_event_sender
                     .send(SourceStreamEvent::Element(element.clone()));
                 if let Err(e) = r {
-                    tracing::warn!("could not send tile to cache: {}", ge_report(e));
+                    tracing::warn!("could not send tile to cache: {}", ErrorReport::new(&e));
                 }
             } else {
                 // ignore the result. The receiver shold never drop prematurely, but if it does we don't want to crash
                 let r = this.stream_event_sender.send(SourceStreamEvent::Abort);
                 if let Err(e) = r {
-                    tracing::warn!("could not send abort to cache: {}", ge_report(e));
+                    tracing::warn!("could not send abort to cache: {}", ErrorReport::new(&e));
                 }
             }
         } else {
@@ -387,13 +387,13 @@ where
                 // ignore the result. The receiver shold never drop prematurely, but if it does we don't want to crash
                 let r = this.stream_event_sender.send(SourceStreamEvent::Abort);
                 if let Err(e) = r {
-                    tracing::warn!("could not send abort to cache: {}", ge_report(e));
+                    tracing::warn!("could not send abort to cache: {}", ErrorReport::new(&e));
                 }
             } else {
                 // ignore the result. The receiver shold never drop prematurely, but if it does we don't want to crash
                 let r = this.stream_event_sender.send(SourceStreamEvent::Finished);
                 if let Err(e) = r {
-                    tracing::warn!("could not send finished to cache: {}", ge_report(e));
+                    tracing::warn!("could not send finished to cache: {}", ErrorReport::new(&e));
                 }
                 tracing::debug!("stream finished, mark cache entry as finished.");
             }

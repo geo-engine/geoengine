@@ -121,6 +121,7 @@ nix = { version = "0.32", features = ["socket"] }
 criterion = { workspace = true }
 csv = { workspace = true }
 httptest = { workspace = true }
+indoc = { workspace = true }
 pretty_assertions = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
