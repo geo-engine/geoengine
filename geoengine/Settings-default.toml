@@ -88,7 +88,8 @@ remembered_files = 4096
 # whether it also reads local files (plain paths, not GDAL's /vsizip/ and the like) of the listed
 # formats. Block reads send it local files only with `[cache] block_reads = "on"`; with "auto",
 # local files are read in windows by GDAL. Local files are read from the disk, without the cache
-# of downloaded bytes.
+# of downloaded bytes, and alone: one with files next to it that GDAL may read with it
+# (overviews, masks, .aux.xml, world files) is read with GDAL.
 local_files = false
 
 # the cache of downloaded bytes, shared by all reads

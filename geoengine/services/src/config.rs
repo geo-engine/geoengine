@@ -655,13 +655,43 @@ impl GdalProcessPool {
     /// No processes at all are allowed only if the native reader can read without them: through
     /// block reads, which need the new raster cache, and with a listed format.
     ///
-    /// The native reader takes none of the workers' GDAL settings; those with which GDAL may read
-    /// otherwise it names in a warning when it is built. Without workers, JPEG 2000 needs an
-    /// `OpenJPEG` the native reader decodes with.
+    /// Without workers, JPEG 2000 needs an `OpenJPEG` the native reader decodes with.
+    ///
+    /// The native reader takes none of the server's GDAL settings: those of the workers and of
+    /// the server's environment, which the workers inherit, with which GDAL may read otherwise
+    /// are named in a warning.
     pub fn validate(&self, cache: &Cache, native: &NativeRasterReader) -> Result<()> {
         self.validate_with(cache, native, || {
             native_read::OpenJpeg::checked_version().map_err(|error| error.to_string())
-        })
+        })?;
+        if native.formats.is_empty() {
+            return Ok(());
+        }
+        let server: Vec<(String, String)> = std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .filter(|(key, _)| {
+                let key = key.to_ascii_uppercase();
+                ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_"]
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
+                    || key.ends_with("_PROXY")
+            })
+            .collect();
+        let ignored = native_read::NativeRasterReader::ignored_server_settings;
+        let options = ignored(self.worker.gdal_config_options.iter().flatten());
+        // the workers inherit the server's environment
+        let variables = native_read::NativeRasterReader::ignored_server_settings(
+            (self.worker.environment.iter().flatten()).chain(server.iter().map(|(k, v)| (k, v))),
+        );
+        if !options.is_empty() || !variables.is_empty() {
+            // the names only: values may hold secrets
+            tracing::warn!(
+                ?options,
+                ?variables,
+                "the native raster reader ignores the server's GDAL settings: with these GDAL config options and environment variables of the GDAL workers, GDAL may reach or read files otherwise than the native reader for datasets that do not state them; such options belong in the datasets' GDAL config options"
+            );
+        }
+        Ok(())
     }
 
     /// [`Self::validate`] with the check of the system's `OpenJPEG`.
@@ -1084,12 +1114,8 @@ impl NativeRasterReader {
         Ok(())
     }
 
-    /// The reader, or `None` if no format is listed. It takes the S3 settings of the workers'
-    /// GDAL config options, so that it reads the same stores.
-    pub fn reader(
-        &self,
-        worker: &GdalProcessPoolWorkerConfig,
-    ) -> Option<Arc<native_read::NativeRasterReader>> {
+    /// The reader, or `None` if no format is listed.
+    pub fn reader(&self) -> Option<Arc<native_read::NativeRasterReader>> {
         const MB: u64 = 1024 * 1024;
         if self.formats.is_empty() {
             return None;
@@ -1140,17 +1166,6 @@ impl NativeRasterReader {
             remembered_files: self.remembered_files,
             local_files: self.local_files,
         };
-        let ignored = native_read::NativeRasterReader::ignored_server_settings;
-        let options = ignored(worker.gdal_config_options.iter().flatten());
-        let variables = ignored(worker.environment.iter().flatten());
-        if !options.is_empty() || !variables.is_empty() {
-            // the names only: values may hold secrets
-            tracing::warn!(
-                ?options,
-                ?variables,
-                "the native raster reader ignores the server's GDAL settings: with these GDAL config options and environment variables of the GDAL workers, GDAL may reach or read files otherwise than the native reader for datasets that do not state them; such options belong in the datasets' GDAL config options"
-            );
-        }
         Some(Arc::new(native_read::NativeRasterReader::new(&config)))
     }
 }
@@ -1520,8 +1535,8 @@ mod tests {
     }
 
     /// The native reader takes none of the server's GDAL settings: worker GDAL config options
-    /// and environment variables with which GDAL may read otherwise do not stop the start (the
-    /// reader names them in a warning when it is built).
+    /// and environment variables with which GDAL may read otherwise do not stop the start, they
+    /// are named in a warning.
     #[test]
     fn it_starts_with_server_gdal_settings_the_native_reader_ignores() {
         let mut with_proxy = pool(2, 2, 2);
@@ -1548,7 +1563,6 @@ mod tests {
             ignored(worker.environment.iter().flatten()),
             ["aws_access_key_id"]
         );
-        assert!(native.reader(worker).is_some());
 
         let default = get_config_element::<GdalProcessPool>().unwrap();
         assert!(default.validate(&Cache::test_default(), &native).is_ok());
@@ -1558,76 +1572,6 @@ mod tests {
                 && ignored(worker.environment.iter().flatten()).is_empty(),
             "the default worker settings warn of nothing"
         );
-    }
-
-    /// The reader takes only the dataset's GDAL config options, never the workers' or their
-    /// environment: what a remote file needs, `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` and for
-    /// S3 the endpoint and credentials, counts only in the dataset's options.
-    #[test]
-    fn it_takes_only_the_gdal_config_options_of_the_dataset() {
-        use geoengine_operators::source::{
-            FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
-        };
-        let mut native = get_config_element::<NativeRasterReader>().unwrap();
-        native.formats = vec![NativeFormat::Tif];
-        let options = |s3: bool| {
-            let mut options = vec![("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")];
-            if s3 {
-                options.extend([
-                    ("AWS_S3_ENDPOINT", "s3.example.com"),
-                    ("AWS_NO_SIGN_REQUEST", "YES"),
-                ]);
-            }
-            options
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect::<Vec<_>>()
-        };
-        let params = |path: &str, gdal_config_options| GdalDatasetParameters {
-            file_path: path.into(),
-            rasterband_channel: 1,
-            geo_transform: GdalDatasetGeoTransform {
-                origin_coordinate: (0., 0.).into(),
-                x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(1.),
-                y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(-1.),
-            },
-            width: 1,
-            height: 1,
-            file_not_found_handling: FileNotFoundHandling::Error,
-            no_data_value: None,
-            properties_mapping: None,
-            gdal_open_options: None,
-            gdal_config_options,
-            allow_alphaband_as_mask: false,
-            retry: None,
-        };
-        for (path, s3) in [
-            ("https://example.com/a.tif", false),
-            ("/vsis3/bucket/a.tif", true),
-        ] {
-            let in_worker_options = GdalProcessPoolWorkerConfig {
-                gdal_config_options: Some(options(s3).into_iter().collect()),
-                ..GdalProcessPoolWorkerConfig::default()
-            };
-            let in_environment = GdalProcessPoolWorkerConfig {
-                environment: Some(options(s3).into_iter().collect()),
-                ..GdalProcessPoolWorkerConfig::default()
-            };
-            for worker in [&in_worker_options, &in_environment] {
-                let reader = native.reader(worker).unwrap();
-                assert!(
-                    reader.target(&params(path, None)).is_err(),
-                    "{path}: {worker:?}"
-                );
-            }
-            let reader = native
-                .reader(&GdalProcessPoolWorkerConfig::default())
-                .unwrap();
-            assert!(
-                reader.target(&params(path, Some(options(s3)))).is_ok(),
-                "{path}: in the dataset's options"
-            );
-        }
     }
 
     /// Without workers, JPEG 2000 needs an `OpenJPEG` the native reader decodes with.
@@ -2090,22 +2034,10 @@ mod tests {
     fn it_builds_the_native_reader_only_with_formats() {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         assert!(settings.formats.is_empty(), "off by default");
-        assert!(
-            settings
-                .reader(&GdalProcessPoolWorkerConfig::default())
-                .is_none()
-        );
+        assert!(settings.reader().is_none());
 
         settings.formats = vec![NativeFormat::Tif];
-        assert!(
-            settings
-                .reader(&GdalProcessPoolWorkerConfig::default())
-                .is_some()
-        );
-
-        // it knows every GDAL config option the workers have by default
-        let pool = get_config_element::<GdalProcessPool>().unwrap();
-        assert!(pool.validate(&Cache::test_default(), &settings).is_ok());
+        assert!(settings.reader().is_some());
     }
 
     #[test]

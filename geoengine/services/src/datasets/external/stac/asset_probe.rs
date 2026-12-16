@@ -287,7 +287,7 @@ mod tests {
     /// in a `GeoJP2` box is read by the workers.
     #[tokio::test]
     async fn it_probes_cogs_and_jpeg_2000_without_workers_where_it_reads_the_georeference() {
-        use crate::config::{GdalProcessPoolWorkerConfig, NativeRasterReader, get_config_element};
+        use crate::config::{NativeRasterReader, get_config_element};
         use crate::util::tests::gdal_process_pool_without_workers;
         use geoengine_operators::source::native_read::NativeFormat;
 
@@ -318,7 +318,7 @@ mod tests {
         settings.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
         settings.local_files = true;
         settings.jp2.trusted_hosts = vec!["local".to_string()];
-        let native = settings.reader(&GdalProcessPoolWorkerConfig::default());
+        let native = settings.reader();
 
         let gml = ["GMLJP2=YES", "GeoJP2=NO"];
         for (file_path, epsg, native_workers) in [

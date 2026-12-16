@@ -161,7 +161,7 @@ where
             headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
                 cache_config.header_cache_entries,
             )),
-            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+            native: native_raster_reader.reader(),
             raster_cache: cache_config.new_raster_cache(),
         };
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
@@ -246,7 +246,7 @@ where
             headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
                 cache_config.header_cache_entries,
             )),
-            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+            native: native_raster_reader.reader(),
             raster_cache: cache_config.new_raster_cache(),
         };
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
@@ -346,7 +346,7 @@ where
             headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
                 cache_config.header_cache_entries,
             )),
-            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+            native: native_raster_reader.reader(),
             raster_cache: cache_config.new_raster_cache(),
         };
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
