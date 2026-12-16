@@ -25,7 +25,7 @@ use tokio::runtime::Handle;
 use utoipa::OpenApi;
 
 /// Logged once the server accepts requests; `check-successful-startup` waits for it.
-pub const STARTUP_MESSAGE: &str = "Server accepts requests";
+pub const STARTUP_MESSAGE: &str = "✅ Server accepts requests";
 
 /// How long requests may delay the shutdown, as long as actix waited. Websockets are not waited
 /// for: hyper hands upgraded connections over and no longer tracks them.
