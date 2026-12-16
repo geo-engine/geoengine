@@ -757,6 +757,13 @@ pub enum IpcProcessError {
     #[snafu(display("Unhandled worker exception: {msg}"))]
     IpcOther { msg: String },
 
+    #[snafu(display("Cannot open MD group '{group}' of array '{array}'"))]
+    OpenMdGroup {
+        group: String,
+        array: String,
+        source: Box<IpcProcessError>,
+    },
+
     #[snafu(display("The GDAL worker exited before connecting: {status}"))]
     WorkerExitedBeforeConnecting { status: String },
 

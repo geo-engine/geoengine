@@ -1374,8 +1374,10 @@ fn with_md_array<R>(
     for segment in md_group_segments(group) {
         group_h = group_h
             .open_group(segment, CslStringList::new())
-            .map_err(|e| IpcProcessError::IpcOther {
-                msg: format!("cannot open MD group '{segment}' of array '{array_name}': {e}"),
+            .map_err(|e| IpcProcessError::OpenMdGroup {
+                group: segment.to_owned(),
+                array: array_name.to_owned(),
+                source: Box::new(IpcProcessError::from(e)),
             })?;
     }
     let md_array = group_h.open_md_array(array_name, CslStringList::new())?;
