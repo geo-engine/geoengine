@@ -14,6 +14,7 @@ use crate::{
             add_datasets_from_directory, add_layer_collections_from_directory,
             add_layers_from_directory, add_providers_from_directory,
         },
+        external::DataConnectorSession,
         provider_registry::DataConnectorRegistry,
     },
     machine_learning::error::MachineLearningError,
@@ -21,7 +22,7 @@ use crate::{
     queries::read_status::{ProcessingGraphReadStatus, ReadStatusRegistry},
     quota::{ComputationId, QuotaTrackingFactory, initialize_quota_tracking},
     tasks::{SimpleTaskManagerContext, TypedTaskManagerBackend, UserTaskManager},
-    users::{OidcManager, UserAuth, UserSession},
+    users::{OidcManager, UserAuth, UserId, UserSession, oidc_access_token_of_session},
 };
 use async_trait::async_trait;
 use bb8_postgres::{
@@ -37,12 +38,13 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
     engine::{ChunkByteSize, GdalReadAhead},
-    machine_learning::onnx_util::OrtEnvironment,
+    machine_learning::inference::InferenceEnvironment,
     meta::quota::QuotaChecker,
     processing::ExpressionEnvironment,
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
     util::create_rayon_thread_pool,
 };
+use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
 use std::{path::PathBuf, sync::Arc};
@@ -78,7 +80,7 @@ where
     gdal_process_pool: Arc<GdalProcessPool>,
     /// the rate limited reads of the queries of all sessions, see [`ReadStatusRegistry`]
     read_status_registry: Arc<ReadStatusRegistry>,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
     expression_environment: ExpressionEnvironment,
     gdal_read_ahead: GdalReadAhead,
     /// see [`geoengine_operators::engine::ExecutionContext::warp_mode_max_memory_per_tile`]
@@ -99,7 +101,7 @@ pub struct ContextSpec<Tls> {
     pub quota_config: Quota,
     pub oidc_manager: OidcManager,
     pub gdal_process_pool_config: crate::config::GdalProcessPool,
-    pub ort_environment: OrtEnvironment,
+    pub inference_environment: InferenceEnvironment,
     pub expression_environment: ExpressionEnvironment,
 }
 
@@ -110,6 +112,17 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    /// Uses another inference worker, e.g. a test worker for tests that run models.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_inference_environment(
+        mut self,
+        inference_environment: InferenceEnvironment,
+    ) -> Self {
+        self.inference_environment = inference_environment;
+        self
+    }
+
     /// The most boxes a footprint keeps for one time step, from `[query_context]`.
     fn footprint_boxes_per_step_limit() -> Result<usize> {
         Ok(get_config_element::<crate::config::QueryContext>()?.footprint_boxes_per_step_limit)
@@ -136,7 +149,7 @@ where
             quota_config,
             oidc_manager,
             gdal_process_pool_config,
-            ort_environment,
+            inference_environment,
             expression_environment,
         }: ContextSpec<Tls>,
     ) -> Result<Self> {
@@ -162,6 +175,7 @@ where
             provider_registry.clone(),
             stac_request_registry.clone(),
             gdal_process_pool.clone(),
+            OidcManager::default(),
         );
         let quota = initialize_quota_tracking(
             quota_config.mode,
@@ -197,7 +211,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -217,7 +231,7 @@ where
         cache_config: Cache,
         quota_config: Quota,
         gdal_process_pool_config: crate::config::GdalProcessPool,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
@@ -243,6 +257,7 @@ where
             provider_registry.clone(),
             stac_request_registry.clone(),
             gdal_process_pool.clone(),
+            OidcManager::default(),
         );
         let quota = initialize_quota_tracking(
             quota_config.mode,
@@ -281,7 +296,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -310,7 +325,7 @@ where
         cache_config: Cache,
         quota_config: Quota,
         gdal_process_pool_config: crate::config::GdalProcessPool,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
@@ -336,6 +351,7 @@ where
             provider_registry.clone(),
             stac_request_registry.clone(),
             gdal_process_pool.clone(),
+            OidcManager::default(),
         );
         let quota = initialize_quota_tracking(
             quota_config.mode,
@@ -374,7 +390,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -603,6 +619,7 @@ where
             self.context.provider_registry.clone(),
             self.context.stac_request_registry.clone(),
             self.context.gdal_process_pool.clone(),
+            self.context.oidc_manager.clone(),
         )
     }
 
@@ -656,7 +673,7 @@ where
             self.context.gdal_process_pool.clone(),
             self.context.new_raster_cache.clone(),
             self.context.default_cache_ttl,
-            self.context.ort_environment.clone(),
+            self.context.inference_environment.clone(),
             self.context.expression_environment.clone(),
             self.context.warp_mode_max_memory_per_tile,
             self.context.reprojection_approximation_error,
@@ -702,6 +719,7 @@ where
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
+    pub(crate) oidc_manager: OidcManager,
 }
 
 impl<Tls> PostgresDb<Tls>
@@ -717,6 +735,7 @@ where
         provider_registry: Arc<DataConnectorRegistry>,
         stac_request_registry: StacRequestRegistry,
         gdal_process_pool: Arc<GdalProcessPool>,
+        oidc_manager: OidcManager,
     ) -> Self {
         Self {
             conn_pool,
@@ -724,6 +743,7 @@ where
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
+            oidc_manager,
         }
     }
 
@@ -766,6 +786,27 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+}
+
+#[async_trait]
+impl<Tls> DataConnectorSession for PostgresDb<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    fn session_id(&self) -> SessionId {
+        self.session.id
+    }
+
+    fn user_id(&self) -> UserId {
+        self.session.user.id
+    }
+
+    async fn oidc_access_token(&self) -> Result<Option<AccessToken>> {
+        oidc_access_token_of_session(&self.conn_pool, &self.oidc_manager, self.session.id).await
+    }
 }
 
 #[cfg(test)]
@@ -5396,6 +5437,37 @@ mod tests {
     #[ge_context::test(oidc_db = "oidc_only_refresh")]
     async fn it_handles_oidc_tokens_without_encryption(app_ctx: PostgresContext<NoTls>) {
         it_handles_oidc_tokens(app_ctx).await;
+    }
+
+    #[ge_context::test(oidc_db = "oidc_only_refresh")]
+    async fn it_refreshes_oidc_tokens_of_concurrent_requests_once(app_ctx: PostgresContext<NoTls>) {
+        let external_user_claims = UserClaims {
+            external_id: SubjectIdentifier::new("Foo bar Id".into()),
+            email: "foo@bar.de".into(),
+            real_name: "Foo Bar".into(),
+        };
+        let tokens = OidcTokens {
+            access: AccessToken::new("FIRST_ACCESS_TOKEN".into()),
+            refresh: Some(RefreshToken::new("FIRST_REFRESH_TOKEN".into())),
+            expires_in: Duration::seconds(1),
+        };
+
+        let session_id = app_ctx
+            .login_external(external_user_claims, tokens)
+            .await
+            .unwrap()
+            .id;
+
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+        // the mock identity provider answers only one refresh
+        let (first, second) = tokio::join!(
+            app_ctx.get_access_token(session_id),
+            app_ctx.get_access_token(session_id)
+        );
+
+        assert_eq!(first.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+        assert_eq!(second.unwrap().secret(), "SECOND_ACCESS_TOKEN");
     }
 
     pub fn oidc_only_refresh_with_encryption() -> (Server, impl Fn() -> OidcManager) {

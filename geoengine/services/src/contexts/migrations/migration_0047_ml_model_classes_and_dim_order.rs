@@ -1,6 +1,6 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
-    contexts::migrations::migration_0045_stac_time_bounds::Migration0045StacTimeBounds,
+    contexts::migrations::migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
     error::Result,
 };
 use async_trait::async_trait;
@@ -10,21 +10,21 @@ use tokio_postgres::Transaction;
 /// which the model file does not contain, and the order of its input dimensions, so that models with
 /// the bands first (as `PyTorch` exports them) can run. Existing models keep a unitless output and the
 /// bands last, as before.
-pub struct Migration0046MlModelClassesAndDimOrder;
+pub struct Migration0047MlModelClassesAndDimOrder;
 
 #[async_trait]
-impl Migration for Migration0046MlModelClassesAndDimOrder {
+impl Migration for Migration0047MlModelClassesAndDimOrder {
     fn prev_version(&self) -> Option<DatabaseVersion> {
-        Some(Migration0045StacTimeBounds.version())
+        Some(Migration0046WildliveCacheAuthScope.version())
     }
 
     fn version(&self) -> DatabaseVersion {
-        "0046_ml_model_classes_and_dim_order".into()
+        "0047_ml_model_classes_and_dim_order".into()
     }
 
     async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
         tx.batch_execute(include_str!(
-            "migration_0046_ml_model_classes_and_dim_order.sql"
+            "migration_0047_ml_model_classes_and_dim_order.sql"
         ))
         .await?;
         Ok(())
@@ -65,18 +65,18 @@ mod tests {
             &mut conn,
             &migrations_by_range(
                 &Migration0016MergeProviders.version(),
-                &Migration0045StacTimeBounds.version(),
+                &Migration0046WildliveCacheAuthScope.version(),
             ),
         )
         .await
         .unwrap();
 
-        conn.batch_execute(include_str!("migration_0046_test_data.sql"))
+        conn.batch_execute(include_str!("migration_0047_test_data.sql"))
             .await
             .unwrap();
 
         let tx = conn.transaction().await.unwrap();
-        Migration0046MlModelClassesAndDimOrder
+        Migration0047MlModelClassesAndDimOrder
             .migrate(&tx)
             .await
             .unwrap();

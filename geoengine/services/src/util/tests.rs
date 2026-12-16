@@ -80,7 +80,7 @@ use geoengine_operators::{
             create_ndvi_meta_data, create_ndvi_meta_data_with_cache_ttl, create_ports_meta_data,
         },
         input::RasterOrVectorOperator,
-        test::{test_expression_environment, test_ort_environment},
+        test::{test_expression_environment, test_inference_environment},
     },
 };
 use rand::Rng;
@@ -1620,7 +1620,7 @@ where
                         quota_config,
                         oidc_manager: oidc_db(),
                         gdal_process_pool_config,
-                        ort_environment: test_ort_environment(),
+                        inference_environment: test_inference_environment(),
                         expression_environment: test_expression_environment(),
                     })
                     .await

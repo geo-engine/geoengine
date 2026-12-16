@@ -187,6 +187,40 @@ jobs:
       - name: SQLFluff
         run: just backend lint-sql
 
+  # Checks the dependencies with cargo-deny (`geoengine/deny.toml`). It only reads the manifests and the lock file, so
+  # it builds nothing.
+  geoengine-dependencies:
+    name: "geoengine / dependencies"
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
+
+    runs-on: ubuntu-26.04
+    container: quay.io/geoengine/devcontainer:latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Init rustup toolchain
+        working-directory: geoengine
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # licenses, sources and bans only change with the dependencies of the pull request
+      - name: Check licenses, sources, bans
+        run: just backend lint-deny licenses sources bans
+      # a new advisory appears without any change of the pull request, so it must not block unrelated pull requests;
+      # the daily `security-audit` workflow fails for it instead
+      - name: Check security advisories
+        # run even if the check above failed, to report both
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: just backend lint-deny advisories
+
   # Builds the debug binaries once and shares them with the jobs that only run them (OGC validation, Python,
   # generated code). Always runs, since the generated code is checked on every pull request.
   geoengine-build:
@@ -217,7 +251,7 @@ jobs:
         # strip the debug info to keep the artifact small, and tar it, since artifacts lose the executable bit
         run: |
           mkdir -p "$RUNNER_TEMP/geoengine-binaries"
-          for bin in geoengine-server geoengine-cli gdalsource-process; do
+          for bin in geoengine-server geoengine-cli gdalsource-process geoengine-inference-worker; do
             strip --strip-debug -o "$RUNNER_TEMP/geoengine-binaries/$bin" "geoengine/target/debug/$bin"
           done
           tar -cf "$RUNNER_TEMP/geoengine-binaries.tar" -C "$RUNNER_TEMP/geoengine-binaries" .
@@ -819,6 +853,7 @@ jobs:
       - light-gate
       - geoengine-test
       - geoengine-lint
+      - geoengine-dependencies
       - geoengine-build
       - geoengine-build-release
       - geoengine-ogc-validation

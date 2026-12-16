@@ -1,0 +1,47 @@
+# Checks the backend dependencies daily for new security advisories of the RustSec advisory database.
+# In pull requests this check does not block (see `geoengine-dependencies` in `ci.yml`), since new advisories appear
+# without any change of the code; a failed run of this workflow notifies the maintainers instead.
+
+name: Security Audit
+
+on:
+  # run every day at 5:00 AM
+  schedule:
+    - cron: "0 5 * * *"
+  # check right away when the dependencies on `main` change
+  push:
+    branches: [main]
+    paths:
+      - "geoengine/Cargo.lock"
+      - "geoengine/deny.toml"
+      - ".github/workflows/security-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # retry transient network failures when downloading dependencies
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  advisories:
+    name: "geoengine / dependencies (security advisories)"
+
+    runs-on: ubuntu-26.04
+    container: quay.io/geoengine/devcontainer:latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Init rustup toolchain
+        working-directory: geoengine
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Check security advisories
+        run: just backend lint-deny advisories
