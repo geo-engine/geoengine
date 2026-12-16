@@ -369,7 +369,7 @@ fn create_search_query(full_info: bool) -> String {
                 JOIN (SELECT DISTINCT layer FROM collection_layers JOIN parents ON (collection = id)) cl ON (id = cl.layer)
             WHERE ul.user_id = $4 AND name ILIKE $5
         )) items
-        ORDER BY {}name COLLATE \"C\" ASC
+        ORDER BY {}name ASC
         LIMIT $2
         OFFSET $3;",
         if full_info {
@@ -484,7 +484,7 @@ where
                 JOIN collection_layers cl ON (layer_id = cl.layer)
             WHERE ul.user_id = $4 AND cl.collection = $1
         )) items
-        ORDER BY is_layer ASC, name COLLATE \"C\" ASC
+        ORDER BY is_layer ASC, name ASC
         LIMIT $2 
         OFFSET $3;            
         ",
@@ -926,7 +926,7 @@ where
                     JOIN layer_providers l ON (p.provider_id = l.id)
                 WHERE
                     p.user_id = $3
-                ORDER BY priority desc, name COLLATE \"C\" ASC
+                ORDER BY priority desc, name ASC
                 LIMIT $1
                 OFFSET $2;
                 ",

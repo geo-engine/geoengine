@@ -2413,9 +2413,9 @@ mod tests {
         );
     }
 
-    /// The order does not depend on the collation of the database, e.g. `en_US.utf8` ignores case
+    /// The order follows the collation of the database.
     #[ge_context::test]
-    async fn it_lists_collections_in_byte_order(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_collections_in_en_us_order(app_ctx: PostgresContext<NoTls>) {
         let session = admin_login(&app_ctx).await;
         let layer_db = app_ctx.session_context(session).db();
         let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
@@ -2451,7 +2451,7 @@ mod tests {
                 CollectionItem::Layer(l) => l.name,
             })
             .collect::<Vec<_>>();
-        assert_eq!(names, ["NDVI", "Natural", "Unsorted"]);
+        assert_eq!(names, ["Natural", "NDVI", "Unsorted"]);
     }
 
     #[allow(clippy::too_many_lines)]
