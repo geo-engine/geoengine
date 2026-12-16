@@ -794,9 +794,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0) as u64)
     }
@@ -827,9 +827,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0))
     }

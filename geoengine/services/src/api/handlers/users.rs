@@ -2042,6 +2042,42 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_answers_the_quota_of_an_unknown_user_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let admin_session = admin_login(&app_ctx).await;
+        let unknown_user = UserId(uuid::Uuid::new_v4());
+
+        let req = test::TestRequest::get()
+            .uri(&format!("/quotas/{unknown_user}"))
+            .append_header((
+                header::AUTHORIZATION,
+                format!("Bearer {}", admin_session.id),
+            ));
+        let res = send_test_request(req, app_ctx.clone()).await;
+
+        ProblemDetails::assert(
+            res,
+            404,
+            "user-does-not-exist",
+            &format!("User with id {unknown_user} does not exist."),
+        )
+        .await;
+
+        // the handler stops at the available quota, so check the used quota directly
+        let error = app_ctx
+            .session_context(admin_session)
+            .db()
+            .quota_used_by_user(&unknown_user)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, error::Error::UserDoesNotExist { user_id } if *user_id == unknown_user),
+            "{error:?}"
+        );
+    }
+
+    #[ge_context::test]
     async fn it_updates_quota(app_ctx: PostgresContext<NoTls>) {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),

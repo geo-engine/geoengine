@@ -401,8 +401,8 @@ pub enum Error {
     #[error(permission_denied, "User registration is disabled")]
     UserRegistrationDisabled,
 
-    #[error(not_found)]
-    UserDoesNotExist,
+    #[error(not_found, "User with id {user_id} does not exist.")]
+    UserDoesNotExist { user_id: crate::users::UserId },
     #[error(not_found)]
     RoleDoesNotExist,
     #[error(conflict)]
