@@ -2,10 +2,9 @@ use crate::{
     dataset::{SYSTEM_NAMESPACE, is_invalid_name_char},
     raster::{GridShape2D, GridSize},
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize, de::Visitor};
-use snafu::Snafu;
 use std::{fmt::Display, str::FromStr};
 use strum::IntoStaticStr;
 
@@ -17,19 +16,14 @@ pub struct MlModelName {
     pub name: String,
 }
 
-#[derive(Snafu, IntoStaticStr, Debug, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
+#[derive(IntoStaticStr)]
 pub enum MlModelNameError {
-    #[snafu(display("MlModelName is empty"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "MlModelName is empty")]
     IsEmpty,
-    #[snafu(display("invalid character '{invalid_char}' in named model"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "invalid character '{invalid_char}' in named model")]
     InvalidCharacter { invalid_char: String },
-    #[snafu(display("ml model name must consist of at most two parts"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "ml model name must consist of at most two parts")]
     TooManyParts,
 }
 

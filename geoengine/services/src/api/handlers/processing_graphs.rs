@@ -47,14 +47,14 @@ use geoengine_datatypes::{
     error::BoxedResultExt,
     primitives::{BoundingBox2D, ColumnSelection, SpatialPartition2D, VectorQueryRectangle},
 };
-use geoengine_error::ClassifiedError;
 use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     call_on_typed_operator,
     engine::{ExecutionContext, OperatorData, ProcessingGraphOperatorPath},
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::HashMap,
     io::{Cursor, Write},
@@ -874,27 +874,34 @@ async fn vector_stream_websocket<C: ApplicationContext>(
     Ok(response)
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(module(error), context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(module = error)]
 pub enum ProcessingGraphApiError {
-    #[snafu(display("Adding data to output ZIP file failed"))]
-    #[classify(internal)]
+    #[error(internal, "Adding data to output ZIP file failed")]
     CannotAddDataToZipFile {
         item: &'static str,
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("Finishing to output ZIP file failed"))]
-    #[classify(internal)]
+    #[error(internal, "Finishing to output ZIP file failed")]
     CannotFinishZipFile { source: Box<dyn ErrorSource> },
-    #[snafu(display("You can only query a raster stream for a raster processing graph"))]
-    #[classify(invalid_input, caused_by, recover(geoengine_operators::error::Error))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_operators::error::Error),
+        "You can only query a raster stream for a raster processing graph"
+    )]
     ProcessingGraphMustBeOfTypeRaster { source: Box<dyn ErrorSource> },
-    #[snafu(display("You can only query a vector stream for a vector processing graph"))]
-    #[classify(invalid_input, caused_by, recover(geoengine_operators::error::Error))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_operators::error::Error),
+        "You can only query a vector stream for a vector processing graph"
+    )]
     ProcessingGraphMustBeOfTypeVector { source: Box<dyn ErrorSource> },
-    #[snafu(display("Unsupported operator type in processing graph: {source}"))]
-    #[classify(invalid_input, internal_message)]
+    #[error(
+        invalid_input,
+        internal_message,
+        "Unsupported operator type in processing graph: {source}"
+    )]
     EngineTypeConversion { source: anyhow::Error },
 }
 

@@ -1,9 +1,8 @@
 use futures::stream::BoxStream;
 use futures::{Future, FutureExt, StreamExt, future::BoxFuture};
 use geoengine_datatypes::primitives::QueryRectangle;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use rayon::ThreadPool;
-use snafu::Snafu;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -105,21 +104,18 @@ fn join_error(error: JoinError) -> error::Error {
 }
 
 /// Why a task did not deliver its result.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)), context(suffix(false)))]
+#[classified_error(strict)]
 pub enum SpawnedTaskError {
     /// The task panicked. `message` is the panic message if the panic payload is a string.
-    #[snafu(display(
+    #[error(
+        internal,
         "The task panicked{}",
         message.as_ref().map_or_default(|message| format!(": {message}"))
-    ))]
-    #[classify(internal)]
+    )]
     TaskPanicked { message: Option<String> },
 
     /// The task was aborted, or the runtime shut down before the task finished.
-    #[snafu(display("The task was cancelled"))]
-    #[classify(cancelled)]
+    #[error(cancelled, "The task was cancelled")]
     TaskCancelled,
 }
 
@@ -272,6 +268,7 @@ mod tests {
     use geoengine_datatypes::primitives::{BandSelection, Coordinate2D, TimeInterval};
     use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType};
     use geoengine_datatypes::util::test::TestDefault;
+    use geoengine_error::ClassifiedError;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 

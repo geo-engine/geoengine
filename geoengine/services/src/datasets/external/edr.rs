@@ -24,7 +24,7 @@ use geoengine_datatypes::raster::{
     SpatialGridDefinition,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterBandDescriptors, RasterOperator, RasterResultDescriptor,
     SpatialGridDescriptor, StaticMetaData, TypedOperator, VectorColumnInfo, VectorOperator,
@@ -1253,23 +1253,22 @@ fn time_interval_from_strings(
     Ok(TimeInterval::new_unchecked(start, end))
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum EdrProviderError {
-    #[classify(external)]
+    #[error(external)]
     MissingSpatialExtent,
-    #[classify(external)]
+    #[error(external)]
     MissingTemporalExtent,
-    #[classify(external)]
+    #[error(external)]
     NoSupportedOutputFormat,
-    #[classify(internal)]
+    #[error(internal)]
     NoVectorSpecConfigured,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
     use geoengine_error::ErrorKind;
 
     #[test]

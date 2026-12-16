@@ -20,10 +20,10 @@ use geoengine_datatypes::raster::{
     GridOrEmpty, Pixel, RasterTile2D, TileInformation, TilingSpecification,
     UpdateIndexedElementsParallel,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -56,15 +56,17 @@ pub enum DownsamplingMethod {
     // Mean,
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum DownsamplingError {
-    #[snafu(display("The fraction used to downsample must be >= 1, was {f}."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The fraction used to downsample must be >= 1, was {f}."
+    )]
     FractionMustBeOneOrLarger { f: f64 },
-    #[snafu(display("The output resolution must be higher than the input resolution."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The output resolution must be higher than the input resolution."
+    )]
     OutputMustBeLowerResolutionThanInput {
         input: SpatialResolution,
         output: SpatialResolution,

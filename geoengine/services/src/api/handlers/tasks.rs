@@ -328,28 +328,24 @@ mod tests {
 
     struct FailingTaskWithFailingCleanup;
 
-    #[derive(Debug, snafu::Snafu, geoengine_error::ClassifiedError)]
+    #[geoengine_error::classified_error]
     enum FailingTaskWithFailingCleanupError {
-        #[snafu(display("The input of the task is invalid"))]
-        #[classify(invalid_input, caused_by)]
+        #[error(invalid_input, caused_by, "The input of the task is invalid")]
         Run { source: FailingTaskCause },
 
-        #[snafu(display("Could not remove /srv/geoengine/secret"))]
-        #[classify(internal)]
+        #[error(internal, "Could not remove /srv/geoengine/secret")]
         CleanUp,
     }
 
-    #[derive(Debug, snafu::Snafu, geoengine_error::ClassifiedError)]
+    #[geoengine_error::classified_error]
     enum FailingTaskCause {
-        #[snafu(display("Expression error"))]
-        #[classify(label)]
+        #[error(label, "Expression error")]
         Expression { source: FailingTaskExpressionError },
     }
 
-    #[derive(Debug, snafu::Snafu, geoengine_error::ClassifiedError)]
+    #[geoengine_error::classified_error]
     enum FailingTaskExpressionError {
-        #[snafu(display("The variable `B` is not defined"))]
-        #[classify(invalid_input)]
+        #[error(invalid_input, "The variable `B` is not defined")]
         UndefinedVariable,
     }
 

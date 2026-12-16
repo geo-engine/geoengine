@@ -11,17 +11,15 @@ use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
 use geoengine_error::{
     Classification, ClassifiedBox, ClassifiedError, ClassifiedErrorSource, ErrorLevel, ErrorSource,
-    recover_classified,
+    classified_error, recover_classified,
 };
 use itertools::join;
-use snafu::prelude::*;
 use std::ops::Range;
 use std::path::PathBuf;
 use strum::IntoStaticStr;
 
-#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
+#[derive(IntoStaticStr)]
 pub enum Error {
     /// The error of an operator of a processing graph, with the operator, its path and the
     /// phase in which it failed: only the innermost operator in which the error occurred adds
@@ -30,8 +28,7 @@ pub enum Error {
     /// Its text says where the error occurred, not what happened, so it is a label: API
     /// responses carry the operator as a member of their own (`operator`) and start with the
     /// error itself, while the log keeps the text.
-    #[snafu(display("{context}"))]
-    #[classify(label)]
+    #[error(label, "{context}")]
     OperatorFailed {
         context: crate::engine::OperatorContext,
         source: Box<Error>,
@@ -43,306 +40,307 @@ pub enum Error {
     ///
     /// Its text only names where the error occurred, so it is a label, like
     /// [`Error::OperatorFailed`].
-    #[snafu(display("Error of the execution context outside of the operators"))]
-    #[classify(label)]
+    #[error(label, "Error of the execution context outside of the operators")]
     ExecutionContextFailed { source: Box<Error> },
 
-    #[classify(internal)]
+    #[error(internal)]
     UnsupportedRasterValue,
 
-    #[classify(internal)]
+    #[error(internal)]
     InvalidMeteosatSatellite,
 
-    #[classify(internal)]
+    #[error(internal)]
     InvalidUTCTimestamp,
 
-    #[snafu(display("InvalidChannel Error (requested channel: {})", channel))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "InvalidChannel Error (requested channel: {})", channel)]
     InvalidChannel { channel: usize },
 
-    #[snafu(display("InvalidMeasurement Error; expected {}, found: {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "InvalidMeasurement Error; expected {}, found: {}",
+        expected,
+        found
+    )]
     InvalidMeasurement { expected: String, found: String },
 
-    #[snafu(display("CsvSource Error: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "CsvSource Error: {}", source)]
     CsvSourceReader { source: csv::Error },
 
-    #[snafu(display("CsvSource Error: {}", details))]
-    #[classify(internal)]
+    #[error(internal, "CsvSource Error: {}", details)]
     CsvSource { details: String },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     DataType {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(internal)]
+    #[error(internal)]
     QueryProcessor,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "InvalidSpatialReferenceError: expected \"{}\" found \"{}\"",
         expected,
         found
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidSpatialReference {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         found: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     AllSourcesMustHaveSameSpatialReference,
 
-    #[snafu(display("InvalidOperatorSpec: {}", reason))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "InvalidOperatorSpec: {}", reason)]
     InvalidOperatorSpec { reason: String },
 
     // TODO: use something more general than `Range`, e.g. `dyn RangeBounds` that can, however not be made into an object
-    #[snafu(display("InvalidNumberOfRasterInputsError: expected \"[{} .. {}]\" found \"{}\"", expected.start, expected.end, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "InvalidNumberOfRasterInputsError: expected \"[{} .. {}]\" found \"{}\"",
+        expected.start,
+        expected.end,
+        found
+    )]
     InvalidNumberOfRasterInputs {
         expected: Range<usize>,
         found: usize,
     },
 
-    #[snafu(display("InvalidNumberOfVectorInputsError: expected \"[{} .. {}]\" found \"{}\"", expected.start, expected.end, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "InvalidNumberOfVectorInputsError: expected \"[{} .. {}]\" found \"{}\"",
+        expected.start,
+        expected.end,
+        found
+    )]
     InvalidNumberOfVectorInputs {
         expected: Range<usize>,
         found: usize,
     },
 
-    #[snafu(display("InvalidNumberOfVectorInputsError: expected \"[{} .. {}]\" found \"{}\"", expected.start, expected.end, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "InvalidNumberOfVectorInputsError: expected \"[{} .. {}]\" found \"{}\"",
+        expected.start,
+        expected.end,
+        found
+    )]
     InvalidNumberOfInputs {
         expected: Range<usize>,
         found: usize,
     },
 
-    #[snafu(display("Column {} does not exist", column))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Column {} does not exist", column)]
     ColumnDoesNotExist { column: String },
 
-    #[snafu(display("GdalError: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "GdalError: {}", source)]
     Gdal { source: gdal::errors::GdalError },
 
-    #[snafu(display("IOError: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "IOError: {}", source)]
     Io { source: std::io::Error },
 
-    #[snafu(display("SerdeJsonError: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "SerdeJsonError: {}", source)]
     SerdeJson { source: serde_json::Error },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidExpression,
 
-    #[snafu(display(
-        "The expression operator only supports inputs with up to 8 bands. Found {found} bands.",
-    ))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The expression operator only supports inputs with up to 8 bands. Found {found} bands."
+    )]
     InvalidNumberOfExpressionInputBands { found: usize },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidNumberOfRasterStackerInputs,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidNoDataValueValueForOutputDataType,
 
-    #[snafu(display("Invalid type: expected {} found {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Invalid type: expected {} found {}", expected, found)]
     InvalidType { expected: String, found: String },
 
-    #[snafu(display("Invalid operator type: expected {} found {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid operator type: expected {} found {}",
+        expected,
+        found
+    )]
     InvalidOperatorType { expected: String, found: String },
 
-    #[snafu(display("Invalid vector type: expected {} found {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid vector type: expected {} found {}",
+        expected,
+        found
+    )]
     InvalidVectorType { expected: String, found: String },
 
-    #[snafu(display("Invalid number: {}", source))]
-    #[classify(invalid_input, internal_message)]
+    #[error(invalid_input, internal_message, "Invalid number: {}", source)]
     InvalidNumber { source: typed_floats::InvalidNumber },
 
-    #[snafu(display("Column types do not match: {:?} - {:?}", left, right))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Column types do not match: {:?} - {:?}", left, right)]
     ColumnTypeMismatch {
         left: FeatureDataType,
         right: FeatureDataType,
     },
 
-    #[snafu(display("Dataset '{name}' is unknown: {source}"))]
-    #[classify(not_found, internal_message)]
+    #[error(not_found, internal_message, "Dataset '{name}' is unknown: {source}")]
     UnknownDataset {
         name: String,
         source: std::io::Error,
     },
 
-    #[snafu(display("Dataset name '{name}' does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(not_found, "Dataset name '{name}' does not exist or is not accessible")]
     UnknownDatasetName { name: NamedData },
 
-    #[snafu(display("Cannot resolve dataset name '{name}': {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot resolve dataset name '{name}': {source}")]
     CannotResolveDatasetName {
         name: NamedData,
         source: Box<dyn ClassifiedErrorSource>,
     },
 
-    #[snafu(display("Dataset spec '{name}' is invalid: {source}"))]
-    #[classify(internal)]
+    #[error(internal, "Dataset spec '{name}' is invalid: {source}")]
     InvalidDatasetSpec {
         name: String,
         source: serde_json::Error,
     },
 
-    #[classify(not_found)]
+    #[error(not_found)]
     UnknownMlModelName { name: MlModelName },
 
-    #[classify(wrapping)]
+    #[error(wrapping)]
     CannotResolveMlModelName {
         name: MlModelName,
         source: Box<dyn ClassifiedErrorSource>,
     },
-    #[classify(wrapping)]
+    #[error(wrapping)]
     LoadingMlMetadataFailed {
         source: Box<dyn ClassifiedErrorSource>,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TimeIntervalColumnNameMissing,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TimeIntervalDurationMissing,
 
-    #[snafu(display("Unable to parse time: {source}"))]
-    #[classify(
+    #[error(
         internal,
         embedding,
-        recover(geoengine_datatypes::primitives::DateTimeError)
+        recover(geoengine_datatypes::primitives::DateTimeError),
+        "Unable to parse time: {source}"
     )]
     TimeParse { source: Box<dyn ErrorSource> },
 
-    #[classify(internal)]
+    #[error(internal)]
     TimeInstanceNotDisplayable,
 
-    #[snafu(display("Time string placeholder '{name}' is invalid"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Time string placeholder '{name}' is invalid")]
     InvalidTimeStringPlaceholder { name: String },
 
-    #[snafu(display("Problem with dataset metadata"))]
-    #[classify(with = boxed_source_classification)]
+    #[error(with = boxed_source_classification, "Problem with dataset metadata")]
     DatasetMetaData {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     Arrow { source: arrow::error::ArrowError },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Dataset '{data}' has no overview level {overview_level}, but it declares the levels 2 to {max_overview_level}"
-    ))]
-    #[classify(internal)]
+    )]
     OverviewLevelNotAvailable {
         data: String,
         overview_level: u32,
         max_overview_level: u32,
     },
 
-    #[snafu(display("There is no data with id '{id:?}'"))]
-    #[classify(not_found)]
+    #[error(not_found, "There is no data with id '{id:?}'")]
     NoDataWithGivenId { id: DataId },
 
-    #[classify(internal)]
+    #[error(internal)]
     RasterRootPathNotConfigured, // TODO: remove when GdalSource uses LoadingInfo
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidDataId,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidMetaDataType,
-    #[classify(not_found)]
+    #[error(not_found)]
     UnknownDataId,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DataIdTypeMissMatch,
 
-    #[snafu(display("The dataset does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(not_found, "The dataset does not exist or is not accessible")]
     UnknownDatasetId,
 
     // Error during loading of meta data. The source error typically comes from the services crate
-    #[snafu(display("Could not load meta data: {}", source))]
-    #[classify(with = boxed_source_classification)]
+    #[error(with = boxed_source_classification, "Could not load meta data: {}", source)]
     MetaData {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
 
     // TODO: this error should not be propagated to user
-    #[snafu(display("Could not open gdal dataset for file path {:?}", file_path))]
-    #[classify(internal)]
+    #[error(internal, "Could not open gdal dataset for file path {:?}", file_path)]
     CouldNotOpenGdalDataset { file_path: String },
 
-    #[classify(internal)]
+    #[error(internal)]
     FilePathNotRepresentableAsString,
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     SpawnedTask {
         source: crate::util::SpawnedTaskError,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     OgrSourceColumnsSpecMissing,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     EmptyInput,
 
-    #[classify(internal)]
+    #[error(internal)]
     OgrFieldValueIsNotDateTime,
-    #[classify(internal)]
+    #[error(internal)]
     OgrFieldValueIsNotString,
-    #[classify(internal)]
+    #[error(internal)]
     OgrFieldValueIsNotValidForTimestamp,
-    #[snafu(display("Expected {expected} but got the value {field_value:?}"))]
-    #[classify(internal)]
+    #[error(internal, "Expected {expected} but got the value {field_value:?}")]
     OgrColumnFieldTypeMismatch {
         expected: String,
         field_value: gdal::vector::FieldValue,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     FeatureDataValueMustNotBeNull,
-    #[classify(internal)]
+    #[error(internal)]
     InvalidFeatureDataType,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidRasterDataType,
 
-    #[snafu(display("No candidate source resolutions were produced."))]
-    #[classify(internal)]
+    #[error(internal, "No candidate source resolutions were produced.")]
     NoSourceResolution,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     WindowSizeMustNotBeZero,
 
-    #[classify(internal)]
+    #[error(internal)]
     NotYetImplemented,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Warp supports the downsampling method `mode` only for integer inputs, not for {data_type:?}"
-    ))]
-    #[classify(invalid_input)]
+    )]
     WarpModeRequiresIntegerInput {
         data_type: geoengine_datatypes::raster::RasterDataType,
     },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Warp with the downsampling method `mode` could keep up to {estimated_mb} MB per output \
          tile for a footprint of {footprint_pixels} {data_type:?} input pixels per output pixel, more \
          than the limit of {budget_mb} MB (`[query_context] warp_mode_max_memory_per_tile_mb`). Add \
          overviews to the input or choose a finer output resolution."
-    ))]
-    #[classify(invalid_input)]
+    )]
     WarpModeExceedsMemoryBudget {
         estimated_mb: u64,
         budget_mb: u64,
@@ -350,319 +348,306 @@ pub enum Error {
         data_type: geoengine_datatypes::raster::RasterDataType,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TemporalRasterAggregationLastValidRequiresNoData,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TemporalRasterAggregationFirstValidRequiresNoData,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TemporalRasterAggregationMeanRequiresNoData,
 
-    #[classify(internal)]
+    #[error(internal)]
     NoSpatialBoundsAvailable,
 
-    #[classify(internal)]
+    #[error(internal)]
     ChannelSend,
-    #[snafu(display("LoadingInfoError: {}", source))]
-    #[classify(with = boxed_source_classification)]
+    #[error(with = boxed_source_classification, "LoadingInfoError: {}", source)]
     LoadingInfo {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
 
-    #[snafu(display("CreatingProcessorFailed: {}", source))]
-    #[classify(wrapping)]
+    #[error(wrapping, "CreatingProcessorFailed: {}", source)]
     CreatingProcessorFailed {
         source: Box<dyn ClassifiedErrorSource>,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     NotImplemented,
 
-    #[snafu(display("Exceeded the tile limit {limit}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Exceeded the tile limit {limit}")]
     TileLimitExceeded { limit: usize },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     FeatureDataNotAggregatable,
 
-    #[classify(internal)]
+    #[error(internal)]
     FeatureDataLengthMismatch,
 
-    #[classify(internal)]
+    #[error(internal)]
     OgrSqlQuery,
 
-    #[classify(internal)]
+    #[error(internal)]
     GdalRasterDataTypeNotSupported,
 
-    #[classify(internal)]
+    #[error(internal)]
     DynamicGdalSourceSpecHasEmptyTimePlaceholders,
 
-    #[snafu(display("Input `{}` must be greater than zero at `{}`", name, scope))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Input `{}` must be greater than zero at `{}`",
+        name,
+        scope
+    )]
     InputMustBeGreaterThanZero {
         scope: &'static str,
         name: &'static str,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DuplicateOutputColumns,
 
-    #[snafu(display("Column name conflict: {} already exists", name))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Column name conflict: {} already exists", name)]
     ColumnNameConflict { name: String },
 
-    #[snafu(display("Input column `{:}` is missing", name))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Input column `{:}` is missing", name)]
     MissingInputColumn { name: String },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Raster data sets with a different origin than upper left are currently not supported"
-    ))]
-    #[classify(internal)]
+    )]
     GeoTransformOrigin,
 
-    #[snafu(display("Statistics error: {}", source))]
-    #[classify(label)]
+    #[error(label, "Statistics error: {}", source)]
     Statistics {
         source: crate::util::statistics::StatisticsError,
     },
 
-    #[snafu(display("Expression error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "Expression error: {source}")]
     ExpressionOperator {
         source: crate::processing::RasterExpressionError,
     },
 
-    #[snafu(context(false), display("VectorExpression error: {}", source))]
-    #[classify(label)]
+    #[error(label, no_context, "VectorExpression error: {}", source)]
     VectorExpressionOperator {
         source: crate::processing::VectorExpressionError,
     },
 
-    #[snafu(display("TimeProjection error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "TimeProjection error: {source}")]
     TimeProjectionOperator {
         source: crate::processing::TimeProjectionError,
     },
-    #[snafu(display("BandFilter error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "BandFilter error: {source}")]
     BandFilterOperator {
         source: crate::processing::BandFilterError,
     },
-    #[snafu(display("MockRasterSource error: {}", source))]
-    #[classify(label)]
+    #[error(label, "MockRasterSource error: {}", source)]
     MockRasterSource {
         source: crate::mock::MockRasterSourceError,
     },
-    #[snafu(display("Interpolation error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "Interpolation error: {source}")]
     InterpolationOperator {
         source: crate::processing::InterpolationError,
     },
-    #[snafu(context(false))]
-    #[classify(label)]
+    #[error(label, no_context)]
     DownsampleOperator {
         source: crate::processing::DownsamplingError,
     },
-    #[snafu(display("TimeShift error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "TimeShift error: {source}")]
     TimeShift {
         source: crate::processing::TimeShiftError,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     AlphaBandAsMaskNotAllowed,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     SpatialReferenceMustNotBeUnreferenced,
 
-    #[snafu(display("RasterKernel error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "RasterKernel error: {source}")]
     RasterKernel {
         source: crate::processing::NeighborhoodAggregateError,
     },
 
-    #[snafu(display("GdalSource error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "GdalSource error: {source}")]
     GdalSource {
         source: crate::source::GdalSourceError,
     },
 
-    #[snafu(display("MultiBandGdalSource error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "MultiBandGdalSource error: {source}")]
     MultiBandGdalSource {
         source: crate::source::MultiBandGdalSourceError,
     },
 
-    #[classify(cancelled)]
+    #[error(cancelled)]
     QueryCanceled,
 
-    #[classify(internal)]
+    #[error(internal)]
     AbortTriggerAlreadyUsed,
 
-    #[snafu(display("The sub path '{}' escapes the base path '{}'", sub_path.display(), base.display()))]
-    #[classify(invalid_input, internal_message)]
+    #[error(
+        invalid_input,
+        internal_message,
+        "The sub path '{}' escapes the base path '{}'",
+        sub_path.display(),
+        base.display()
+    )]
     SubPathMustNotEscapeBasePath { base: PathBuf, sub_path: PathBuf },
 
-    #[snafu(display("Invalid data provider configuration: {reason}"))]
-    #[classify(internal)]
+    #[error(internal, "Invalid data provider configuration: {reason}")]
     InvalidDataProviderConfig { reason: String },
 
-    #[snafu(context(false), display("PieChart error: {}", source))]
-    #[classify(label)]
+    #[error(label, no_context, "PieChart error: {}", source)]
     PieChart { source: crate::plot::PieChartError },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "InvalidNumberOfTimeStepsError: expected \"{}\" found \"{}\"",
         expected,
         found
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidNumberOfTimeSteps { expected: usize, found: usize },
 
-    #[classify(with = boxed_source_classification)]
+    #[error(with = boxed_source_classification)]
     QueryingProcessorFailed {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
 
     // TODO: wrap this somehow, because it's pro
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     PermissionDenied,
 
-    #[snafu(context(false))]
-    #[snafu(display("LineSimplification error: {}", source))]
-    #[classify(label)]
+    #[error(label, no_context, "LineSimplification error: {}", source)]
     LineSimplification {
         source: crate::processing::LineSimplificationError,
     },
 
-    #[snafu(context(false), display("PngCreation error: {source}"))]
-    #[classify(label)]
+    #[error(label, no_context, "PngCreation error: {source}")]
     PngCreation {
         source: crate::util::raster_stream_to_png::PngCreationError,
     },
 
-    #[snafu(context(false))]
-    #[snafu(display("Cache can't produce the promissed result error: {source}"))]
-    #[classify(with = boxed_source_classification)]
+    #[error(
+        with = boxed_source_classification,
+        no_context,
+        "Cache can't produce the promissed result error: {source}"
+    )]
     CacheCantProduceResult {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
 
-    #[snafu(display("Cache error: {source}"))]
-    #[classify(label)]
+    #[error(label, "Cache error: {source}")]
     Cache {
         source: crate::cache::error::CacheError,
     },
 
-    #[snafu(display("RasterResults are incompatible error: {a:?} vs {b:?}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "RasterResults are incompatible error: {a:?} vs {b:?}")]
     CantMergeSpatialGridDescriptor {
         a: SpatialGridDescriptor,
         b: SpatialGridDescriptor,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Input stream {stream_index} is not temporally aligned. Expected {expected:?}, found {found:?}."
-    ))]
-    #[classify(internal)]
+    )]
     InputStreamsMustBeTemporallyAligned {
         stream_index: usize,
         expected: TimeInterval,
         found: TimeInterval,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     AtLeastOneStreamRequired,
 
-    #[snafu(display("Operation {operation:?} does not support queries with multiple bands."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Operation {operation:?} does not support queries with multiple bands."
+    )]
     OperationDoesNotSupportMultiBandQueriesYet { operation: &'static str },
 
-    #[snafu(display("Invalid band count. Expected {}, found {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid band count. Expected {}, found {}",
+        expected,
+        found
+    )]
     InvalidBandCount { expected: u32, found: u32 },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The raster inputs must have the same spatial reference and datatype, but they have the SRS's [{}] and datatypes {:?}.",
         join(spatial_references, ", "),
         datatypes
-    ))]
-    #[classify(invalid_input)]
+    )]
     RasterInputsMustHaveSameSpatialReferenceAndDatatype {
         datatypes: Vec<RasterDataType>,
         spatial_references: Vec<SpatialReferenceOption>,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     GdalSourceDoesNotSupportQueryingOtherBandsThanTheFirstOneYet,
 
-    #[snafu(display("Raster band names must be unique. Found {duplicate_key} more than once.",))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Raster band names must be unique. Found {duplicate_key} more than once."
+    )]
     RasterBandNamesMustBeUnique { duplicate_key: String },
-    #[snafu(display("Raster band names must not be empty"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Raster band names must not be empty")]
     RasterBandNameMustNotBeEmpty,
-    #[snafu(display("Raster band names must not be longer than 256 bytes"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Raster band names must not be longer than 256 bytes")]
     RasterBandNameTooLong,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     AtLeastOneRasterBandDescriptorRequired,
 
-    #[snafu(display("Band {band_idx} does not exist."))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Band {band_idx} does not exist.")]
     BandDoesNotExist { band_idx: u32 },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The GeoTIFF band order {band_order:?} must contain each band of the band selection {band_selection:?} exactly once."
-    ))]
-    #[classify(invalid_input)]
+    )]
     GeoTiffBandOrderMustMatchBandSelection {
         band_order: Vec<u32>,
         band_selection: Vec<u32>,
     },
-    #[snafu(display("MachineLearning error: {}", source))]
-    #[classify(
+    #[error(
         label,
         recover(crate::machine_learning::MachineLearningError),
-        fallback(internal)
+        fallback(internal),
+        "MachineLearning error: {}",
+        source
     )]
     MachineLearning {
         // TODO: make `source: MachineLearningError`, once pro features is removed
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("MustNotHappen: {message}, this is a bug"))]
-    #[classify(internal)]
+    #[error(internal, "MustNotHappen: {message}, this is a bug")]
     MustNotHappen { message: String },
 
-    #[classify(internal)]
+    #[error(internal)]
     ReprojectionFailed,
 
-    #[snafu(display("PostgresError: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "PostgresError: {}", source)]
     Postgres { source: tokio_postgres::Error },
 
-    #[snafu(display("Bb8PostgresError: {}", source))]
-    #[classify(with = bb8_classification)]
+    #[error(with = bb8_classification, "Bb8PostgresError: {}", source)]
     Bb8Postgres {
         source: bb8::RunError<tokio_postgres::Error>,
     },
-    #[snafu(context(false), display("BandNeighborhoodAggregate: {source}"))]
-    #[classify(label)]
+    #[error(label, no_context, "BandNeighborhoodAggregate: {source}")]
     BandNeighborhoodAggregate {
         source: BandNeighborhoodAggregateError,
     },
-    #[snafu(display("Error during processing graph optimization: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Error during processing graph optimization: {source}")]
     Optimization { source: OptimizationError },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Footprint query needs {searches} catalog searches, the limit is {limit}. Query a smaller area or time range."
-    ))]
-    #[classify(invalid_input)]
+    )]
     FootprintQueryTooLarge { searches: usize, limit: usize },
 
-    #[snafu(display("Error in the SimpleRasterStacker: {source}"))]
-    #[classify(label)]
+    #[error(label, "Error in the SimpleRasterStacker: {source}")]
     SimpleRasterStacker { source: SimpleRasterStackerError },
 }
 
@@ -694,7 +679,7 @@ fn recover_boxed_source<'e>(
 /// a database pool error like [`Error::Bb8Postgres`], and an internal error otherwise.
 #[allow(
     clippy::borrowed_box,
-    reason = "`#[classify(with = ...)]` passes the boxed field by reference"
+    reason = "`with = ...` in `#[error(...)]` passes the boxed field by reference"
 )]
 fn boxed_source_classification(
     source: &Box<dyn std::error::Error + Send + Sync>,

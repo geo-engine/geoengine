@@ -9,10 +9,9 @@ use crate::projects::{
 };
 use crate::util::extractors::{ValidatedJson, ValidatedQuery};
 use actix_web::{FromRequest, HttpResponse, web};
-use geoengine_error::ClassifiedError;
 use geoengine_error::ErrorReport;
+use geoengine_error::classified_error;
 use snafu::ResultExt;
-use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
 
@@ -42,29 +41,22 @@ where
         );
 }
 
-#[derive(Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, debug = false)]
+#[derive(IntoStaticStr)]
 pub enum ProjectHandlerError {
-    #[snafu(display("Could not create project: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not create project: {source}")]
     CreateProject { source: ProjectDbError },
-    #[snafu(display("Could not list projects: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not list projects: {source}")]
     ListProjects { source: ProjectDbError },
-    #[snafu(display("Could not update project: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not update project: {source}")]
     UpdateProject { source: ProjectDbError },
-    #[snafu(display("Could not delete project: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not delete project: {source}")]
     DeleteProject { source: ProjectDbError },
-    #[snafu(display("Could not load project version: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not load project version: {source}")]
     LoadProjectVersion { source: ProjectDbError },
-    #[snafu(display("Could not load latest project version: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not load latest project version: {source}")]
     LoadLatestProjectVersion { source: ProjectDbError },
-    #[snafu(display("Could not list project versions: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Could not list project versions: {source}")]
     ListProjectVersions { source: ProjectDbError },
 }
 

@@ -4,7 +4,7 @@ use crate::{
         MlModel, MlModelDb, MlModelId, MlModelIdAndName, MlModelListOptions,
         error::{
             MachineLearningError,
-            error::{Bb8MachineLearningError, PostgresMachineLearningError},
+            error::{Bb8, Postgres},
         },
     },
     permissions::Permission,
@@ -30,11 +30,7 @@ where
         &self,
         options: &MlModelListOptions,
     ) -> Result<Vec<MlModel>, MachineLearningError> {
-        let conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let rows = conn
             .query(
@@ -64,7 +60,7 @@ where
                 ],
             )
             .await
-            .context(PostgresMachineLearningError)?;
+            .context(Postgres)?;
 
         let models = rows
             .into_iter()
@@ -82,11 +78,7 @@ where
     }
 
     async fn load_model(&self, name: &MlModelName) -> Result<MlModel, MachineLearningError> {
-        let conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let Some(row) = conn
             .query_opt(
@@ -105,7 +97,7 @@ where
                 &[&self.session.user.id, name],
             )
             .await
-            .context(PostgresMachineLearningError)?
+            .context(Postgres)?
         else {
             return Err(MachineLearningError::ModelNotFound { name: name.clone() });
         };
@@ -123,17 +115,9 @@ where
     async fn add_model(&self, model: MlModel) -> Result<MlModelIdAndName, MachineLearningError> {
         self.check_ml_model_namespace(&model.name)?;
 
-        let mut conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresMachineLearningError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         let id = MlModelId::new();
 
@@ -169,13 +153,13 @@ where
                 "INSERT INTO permissions (role_id, permission, ml_model_id) VALUES ($1, $2, $3);",
             )
             .await
-            .context(PostgresMachineLearningError)?;
+            .context(Postgres)?;
 
         tx.execute(&stmt, &[&self.session.user.id, &Permission::Owner, &id])
             .await
-            .context(PostgresMachineLearningError)?;
+            .context(Postgres)?;
 
-        tx.commit().await.context(PostgresMachineLearningError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(MlModelIdAndName {
             id,
@@ -187,11 +171,7 @@ where
         &self,
         model_name: &MlModelName,
     ) -> Result<Option<MlModelId>, MachineLearningError> {
-        let conn = self
-            .conn_pool
-            .get()
-            .await
-            .context(Bb8MachineLearningError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let stmt = conn
             .prepare(
