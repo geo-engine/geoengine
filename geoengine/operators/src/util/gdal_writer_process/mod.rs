@@ -244,13 +244,13 @@ where
     let (tx, mut rx) = tokio::sync::mpsc::channel::<WriterRequest>(2 * bands.len());
 
     // one blocking thread forwards the requests, so the async runtime never blocks on IPC
-    let bridge = spawn_blocking(move || {
+    let bridge = spawn_blocking(move || -> WriterResponse {
         while let Some(request) = rx.blocking_recv() {
             if sender.send(request).is_err() {
                 break; // the writer stopped; its reply says why
             }
         }
-        receiver.recv()
+        receiver.recv()?
     });
 
     // per band, as `ToGeoTiffProgress` counts the tiles of the stream
@@ -319,7 +319,6 @@ where
                 bridge
                     .await
                     .context(error::TokioJoin)?
-                    .map_err(|e| Error::GdalWriterProcess { source: e.into() })?
                     .context(error::GdalWriterProcess)?;
 
                 progress_consumer
