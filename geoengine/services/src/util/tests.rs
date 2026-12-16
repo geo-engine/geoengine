@@ -805,9 +805,6 @@ pub fn create_actix_test_app(
         .wrap(middleware::NormalizePath::trim())
         .wrap(TracingLogger::default())
         .configure(configure_extractors)
-        .configure(
-            handlers::processing_graphs::init_processing_graph_routes::<PostgresContext<NoTls>>,
-        )
         .configure(handlers::ogc::init_ogc_routes::<PostgresContext<NoTls>>)
         .service(dummy_handler)
 }
@@ -1210,6 +1207,54 @@ impl TestResponse {
     pub fn error(&self) -> Option<()> {
         None
     }
+}
+
+/// Serves `app` on a free local port, for tests that need a real connection, e.g. websockets.
+///
+/// # Panics
+///
+/// If no local port can be bound.
+pub async fn spawn_test_server<S>(app: S) -> std::net::SocketAddr
+where
+    S: tower::Service<
+            axum::extract::Request,
+            Response = axum::response::Response,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send,
+{
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = axum::ServiceExt::<axum::extract::Request>::into_make_service(app);
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    address
+}
+
+/// Opens a websocket to `path` of a server of [`spawn_test_server`], authenticated by `session_id`.
+///
+/// # Panics
+///
+/// If the handshake fails.
+#[cfg(test)]
+pub async fn connect_test_websocket(
+    address: std::net::SocketAddr,
+    path: &str,
+    session_id: impl std::fmt::Display,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let mut request = format!("ws://{address}{path}")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        axum::http::header::AUTHORIZATION,
+        format!("Bearer {session_id}").parse().unwrap(),
+    );
+    let (socket, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+    assert_eq!(response.status(), 101);
+    socket
 }
 
 /// Helper struct that removes all specified uploads on drop

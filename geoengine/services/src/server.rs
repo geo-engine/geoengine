@@ -63,7 +63,6 @@ where
     let server = HttpServer::new(move || {
         let mut api = web::scope(&web_config.api_prefix)
             .configure(configure_extractors)
-            .configure(handlers::processing_graphs::init_processing_graph_routes::<C>)
             .configure(handlers::ogc::init_ogc_routes::<C>)
             .route(
                 "/available",
@@ -154,7 +153,7 @@ where
         .merge(handlers::permissions::init_permissions_routes::<C>())
         .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
         .merge(handlers::tasks::init_task_routes::<C>())
-        .merge(crate::axum_spike::ws::init_ws_routes::<C>())
+        .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
         .route(
             "/available",
             axum::routing::get(crate::axum_spike::general::available_handler),

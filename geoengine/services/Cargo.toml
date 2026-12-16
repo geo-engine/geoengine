@@ -41,7 +41,6 @@ actix-http = { workspace = true }
 actix-rt = { workspace = true }
 actix-web = { workspace = true }
 actix-web-httpauth = { workspace = true }
-actix-ws = { workspace = true }
 aes-gcm = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

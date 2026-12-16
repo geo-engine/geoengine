@@ -98,7 +98,6 @@ actix-http = { version = "3.22", features = ["ws"] }
 actix-rt = "2.16"
 actix-web = "4.21"
 actix-web-httpauth = "0.8"
-actix-ws = "0.4"
 aes-gcm = "0.11.1"
 anyhow = "1.0"
 approx = "0.7"
