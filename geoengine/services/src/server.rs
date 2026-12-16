@@ -113,9 +113,9 @@ async fn graceful_shutdown_timeout(mut shutdown_started: tokio::sync::watch::Rec
     tokio::time::sleep(GRACEFUL_SHUTDOWN_TIMEOUT).await;
 }
 
-/// A file of the Swagger UI, the index for an empty `file`. Unlike the axum integration of
-/// `utoipa-swagger-ui`, this does not redirect `/swagger-ui` to an absolute path that misses the
-/// API prefix.
+/// A file of the Swagger UI, the index for an empty `file`. The axum integration of
+/// `utoipa-swagger-ui` is not used, since it redirects `/swagger-ui` to an absolute path that
+/// misses the API prefix.
 fn swagger_ui_file(
     file: &str,
     config: Arc<utoipa_swagger_ui::Config<'static>>,
@@ -162,6 +162,11 @@ where
         .route(
             "/api-docs/ebv/openapi.json",
             axum::routing::get(move || std::future::ready(axum::Json(ebv_api_doc))),
+        )
+        .route(
+            "/swagger-ui",
+            // relative, so the redirect keeps the API prefix, also behind a proxy
+            axum::routing::get(|| std::future::ready(axum::response::Redirect::to("swagger-ui/"))),
         )
         .route(
             "/swagger-ui/",
@@ -466,6 +471,33 @@ mod tests {
     async fn it_renders_404_for_unknown_routes(app_ctx: PostgresContext<NoTls>) {
         let res = send_test_request(TestRequest::get().uri("/doesNotExist"), app_ctx).await;
         ErrorResponse::assert(res, 404, "NotFound", "Not Found").await;
+    }
+
+    #[tokio::test]
+    async fn it_redirects_to_the_swagger_ui_under_the_api_prefix() {
+        use tower::ServiceExt;
+
+        let app = super::app(
+            "/api",
+            super::api_docs_routes(),
+            crate::util::server::AppState {
+                app_ctx: (),
+                server_info: crate::util::tests::TEST_SERVER_INFO,
+            },
+        );
+        let get = |uri: &str| {
+            axum::http::Request::get(uri)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+
+        let redirect = app.clone().oneshot(get("/api/swagger-ui")).await.unwrap();
+        assert_eq!(redirect.status(), 303);
+        assert_eq!(redirect.headers()[header::LOCATION], "swagger-ui/");
+
+        let index = app.oneshot(get("/api/swagger-ui/")).await.unwrap();
+        assert_eq!(index.status(), 200);
+        assert_eq!(index.headers()[header::CONTENT_TYPE], "text/html");
     }
 
     /// Reports how long the handler ran when it is dropped.
