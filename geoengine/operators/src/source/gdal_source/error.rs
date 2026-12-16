@@ -72,7 +72,7 @@ impl From<GdalProcessPoolError> for GdalSourceError {
     }
 }
 
-/// An error of the workers stays the one it was before block reads had sources.
+/// An error of the workers keeps its own variant; one of another source is a read error.
 impl From<LevelReadError> for GdalSourceError {
     fn from(source: LevelReadError) -> Self {
         match source {

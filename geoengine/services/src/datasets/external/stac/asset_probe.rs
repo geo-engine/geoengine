@@ -414,7 +414,7 @@ mod tests {
             epsilon = 1e-12
         );
 
-        // the second probe comes from the pool's header cache
+        // the second probe comes from the header cache
         let cached = prober
             .probe(
                 file_path,

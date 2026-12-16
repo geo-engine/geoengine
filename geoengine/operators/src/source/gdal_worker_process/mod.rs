@@ -23,7 +23,6 @@ pub use process_pool::{
 };
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};
-// defined in `source::read_status`, whoever reads; under these names for their earlier callers
 pub use crate::source::read_status::{
     NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles,
     ThrottleEvent, noop_read_status_listener,
