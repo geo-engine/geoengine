@@ -6,15 +6,27 @@
 
 use super::gml::Georeference;
 
-/// The georeference of `tiff`, the content of the first `GeoJP2` box; `None` if it has neither a
-/// CRS nor a geo transform.
-pub(super) fn georeference(tiff: &[u8]) -> Result<Option<Georeference>, &'static str> {
+/// What the first `GeoJP2` box tells.
+#[derive(Debug, PartialEq)]
+pub(super) enum GeoJp2 {
+    Georeference(Georeference),
+    /// neither a CRS nor a geo transform
+    Nothing,
+    /// tiepoints but no pixel scale, which GDAL reads as ground control points
+    ControlPoints,
+}
+
+/// The georeference of `tiff`, the content of the first `GeoJP2` box.
+pub(super) fn georeference(tiff: &[u8]) -> Result<GeoJp2, &'static str> {
     let tags = tags(tiff).ok_or("a GeoJP2 box that is not read here")?;
-    let Some(geo_transform) = tags.geo_transform()? else {
+    if tags.pixel_scale.len() < 2 && tags.tiepoints.len() >= 6 {
+        return Ok(GeoJp2::ControlPoints);
+    }
+    let Some(geo_transform) = tags.geo_transform() else {
         return if tags.has_crs() {
             Err("a GeoJP2 CRS without a geo transform")
         } else {
-            Ok(None)
+            Ok(GeoJp2::Nothing)
         };
     };
     let epsg = if tags.has_crs() {
@@ -22,14 +34,11 @@ pub(super) fn georeference(tiff: &[u8]) -> Result<Option<Georeference>, &'static
     } else {
         None
     };
-    Ok(Some(Georeference {
+    Ok(GeoJp2::Georeference(Georeference {
         geo_transform,
         epsg,
     }))
 }
-
-/// The error of a box with tiepoints but no pixel scale, which GDAL reads as ground control points.
-pub(super) const GROUND_CONTROL_POINTS: &str = "ground control points";
 
 /// The `GeoTIFF` tags of the first image of a TIFF.
 #[derive(Default)]
@@ -144,7 +153,7 @@ impl Tags {
     /// driver: the Y scale is always negative, and only a tiepoint is shifted for
     /// `PixelIsPoint`. `None` for none or the identity.
     #[allow(clippy::float_cmp, reason = "GDAL compares with the identity exactly")]
-    fn geo_transform(&self) -> Result<Option<[f64; 6]>, &'static str> {
+    fn geo_transform(&self) -> Option<[f64; 6]> {
         let tiepoint = self.tiepoints.get(..6);
         let transform = if let &[sx, sy, ..] = &self.pixel_scale[..] {
             let height = -sy.abs();
@@ -158,15 +167,13 @@ impl Tags {
             } else {
                 [0.0, sx, 0.0, 0.0, 0.0, height]
             }
-        } else if tiepoint.is_some() {
-            return Err(GROUND_CONTROL_POINTS);
         } else if let &[a, b, _, d, e, f, _, h, ..] = &self.transformation[..]
             && self.transformation.len() == 16
         {
             [d, a, b, h, e, f]
         } else {
-            return Ok(None);
+            return None;
         };
-        Ok((transform != [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]).then_some(transform))
+        (transform != [0.0, 1.0, 0.0, 0.0, 0.0, 1.0]).then_some(transform)
     }
 }

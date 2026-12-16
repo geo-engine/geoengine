@@ -938,8 +938,7 @@ async fn read(
 /// The georeference in the boxes `head` before and `tail` after the codestream, of which more than
 /// `MAX_TAIL_BYTES` were not read if `long_tail`; logs a georeference that is there but not read.
 fn georeference(location: &str, head: &[u8], tail: &[u8], long_tail: bool) -> Option<Georeference> {
-    let mut skipped = Vec::new();
-    let (georeference, unread) = match gml::georeference(head, tail, &mut skipped) {
+    let (georeference, unread) = match gml::georeference(location, head, tail) {
         Ok(None) if long_tail => (None, Some("more than 1 MiB of boxes after its codestream")),
         Ok(georeference) => (georeference, None),
         Err(unread) => (None, Some(unread)),
@@ -949,13 +948,6 @@ fn georeference(location: &str, head: &[u8], tail: &[u8], long_tail: bool) -> Op
             location,
             unread,
             "the native reader reads this JPEG 2000 file without a georeference"
-        );
-    }
-    if !skipped.is_empty() {
-        tracing::debug!(
-            location,
-            ?skipped,
-            "georeferences the native reader does not read"
         );
     }
     georeference
