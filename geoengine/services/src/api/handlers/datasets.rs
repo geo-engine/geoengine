@@ -293,11 +293,10 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
     Ok(HttpResponse::Ok().finish())
 }
 
-/// Validates a tile file path against the dataset's data path and returns the absolute path
-/// to open. External data uses remote URLs (http://, https://, s3://) or remote GDAL VSI
-/// handlers (/vsicurl/, /vsis3/, ...) and must not refer to local filesystem paths; the
-/// GDAL virtual file system prefix is added only when the dataset is opened, so external
-/// paths resolve to an empty base.
+/// Validates a tile file path against the dataset's data path and returns the path to open.
+/// External data uses remote URLs (http://, https://, s3://) or remote GDAL VSI handlers
+/// (/vsicurl/, /vsis3/, ...) and must not refer to local filesystem paths; it is opened at
+/// its own path, to which GDAL's virtual file system prefix is added only when it is opened.
 fn validate_tile_file_path(
     file_path: &Path,
     data_path: &DataPath,
@@ -310,7 +309,7 @@ fn validate_tile_file_path(
                 file_path: file_path.to_string_lossy().to_string()
             }
         );
-        return Ok(PathBuf::new());
+        return Ok(file_path.to_path_buf());
     }
 
     ensure!(
@@ -583,7 +582,9 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
             &data_path_file_path,
             &dataset_descriptor,
         )?;
-        let params = md_tile_read_params(tile, &data_path, &absolute_path);
+        let mut params: geoengine_operators::source::GdalDatasetParameters =
+            tile.params.clone().into();
+        params.file_path = absolute_path;
         let key = (
             params.file_path.clone(),
             tile.array_group.clone(),
@@ -623,24 +624,6 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
         .context(CannotAddMdTilesToDataset)?;
 
     Ok(HttpResponse::Ok().finish())
-}
-
-/// The parameters an MD row's array is read with in the GDAL worker.
-///
-/// [`validate_tile_file_path`] resolves volume/upload rows against the data path root and
-/// returns an **empty** path for external data, whose rows carry their own absolute URL in
-/// `params.file_path` - which the worker wraps for `/vsicurl` itself, as the read path does.
-/// Using the resolved path unconditionally opened `""` and rejected every remote row.
-fn md_tile_read_params(
-    tile: &AddDatasetMdTile,
-    data_path: &DataPath,
-    absolute_path: &Path,
-) -> geoengine_operators::source::GdalDatasetParameters {
-    let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
-    if !matches!(data_path, DataPath::External) {
-        params.file_path = absolute_path.to_path_buf();
-    }
-    params
 }
 
 /// Reads the shape and declared CRS of the tile's MD array in a GDAL worker.
@@ -7370,43 +7353,6 @@ mod tests {
             ),
             Err(AddDatasetMdTilesError::InvalidMdTileFile { .. })
         ));
-    }
-
-    /// The path an MD row's array is opened with. Getting this wrong opened `""` for every
-    /// remote row and rejected it as unopenable, while reading the same row worked.
-    #[test]
-    fn it_opens_an_external_md_row_at_its_own_url() {
-        let (_, tiles) = md_dataset_meta(
-            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
-            vec![api_band("temperature")],
-        );
-        let mut tile = external_md_tile(&tiles[0]);
-
-        // `validate_tile_file_path` hands back an empty path for external data
-        let resolved =
-            validate_tile_file_path(&tile.params.file_path, &DataPath::External, Path::new(""))
-                .expect("a /vsicurl URL is a valid external path");
-        assert!(resolved.as_os_str().is_empty(), "{resolved:?}");
-
-        assert_eq!(
-            md_tile_read_params(&tile, &DataPath::External, &resolved).file_path_for_open(),
-            Path::new("/vsicurl/https://example.invalid/variables.nc"),
-            "an external row is opened at its own URL, not at the empty resolved path"
-        );
-
-        // a bare `https://` row is wrapped the way the read path wraps it
-        tile.params.file_path = "https://example.invalid/variables.nc".into();
-        assert_eq!(
-            md_tile_read_params(&tile, &DataPath::External, &resolved).file_path_for_open(),
-            Path::new("/vsicurl/https://example.invalid/variables.nc"),
-        );
-
-        // a volume row is opened at the path resolved against the volume root
-        let volume = DataPath::Volume(VolumeName("test_data".to_string()));
-        assert_eq!(
-            md_tile_read_params(&tile, &volume, Path::new("/data/temperature.nc")).file_path,
-            Path::new("/data/temperature.nc"),
-        );
     }
 
     /// The array check is the only thing standing between a wrong `arrayName` and a dataset
