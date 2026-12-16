@@ -5,7 +5,7 @@ All URIs are relative to *https://geoengine.io/api*
 | Method | HTTP request | Description |
 |------------- | ------------- | -------------|
 | [**addDatasetTilesHandler**](DatasetsApi.md#adddatasettileshandler) | **POST** /dataset/{dataset}/tiles | Add a tile to a gdal dataset. |
-| [**addMdDatasetTilesHandler**](DatasetsApi.md#addmddatasettileshandler) | **POST** /dataset/{dataset}/md-tiles | Adds MD array files to an &#x60;MdGdalSource&#x60; dataset. |
+| [**addMdDatasetTilesHandler**](DatasetsApi.md#addmddatasettileshandler) | **POST** /dataset/{dataset}/md-tiles | Adds MD array files to an &#x60;MultiDimensionalGdalSource&#x60; dataset. |
 | [**autoCreateDatasetHandler**](DatasetsApi.md#autocreatedatasethandler) | **POST** /dataset/auto | Creates a new dataset using previously uploaded files. The format of the files will be automatically detected when possible. |
 | [**createDatasetHandler**](DatasetsApi.md#createdatasethandler) | **POST** /dataset | Creates a new dataset referencing files. Users can reference previously uploaded files. Admins can reference files from a volume. |
 | [**deleteDatasetHandler**](DatasetsApi.md#deletedatasethandler) | **DELETE** /dataset/{dataset} | Delete a dataset |
@@ -98,7 +98,7 @@ example().catch(console.error);
 
 > addMdDatasetTilesHandler(dataset, addDatasetMdTile)
 
-Adds MD array files to an &#x60;MdGdalSource&#x60; dataset.
+Adds MD array files to an &#x60;MultiDimensionalGdalSource&#x60; dataset.
 
 One row per file, covering all of that file\&#39;s z slices. The per-slice times live in &#x60;timeDescriptor&#x60; plus &#x60;timeSteps&#x60;, and the file\&#39;s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 

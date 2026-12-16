@@ -732,10 +732,10 @@ def add_md_dataset_tiles(
     tiles: list[geoengine_api_client.AddDatasetMdTile],
     timeout: int = 600,
 ) -> None:
-    """Add MD array files to an existing `MdGdalSource` dataset.
+    """Add MD array files to an existing `MultiDimensionalGdalSource` dataset.
 
     One row per file and variable, covering all of that file's z slices - see
-    `python/examples/md_gdal_source_dataset.ipynb` for how a row is built by hand. A row's
+    `python/examples/multi_dimensional_gdal_source_dataset.ipynb` for how a row is built by hand. A row's
     `band` selects the variable it belongs to.
 
     How an array's dimensions are read is not set per row: each variable of the dataset's

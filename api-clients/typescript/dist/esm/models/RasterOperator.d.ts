@@ -15,8 +15,8 @@ import type { Downsampling } from './Downsampling';
 import type { Expression } from './Expression';
 import type { GdalSource } from './GdalSource';
 import type { Interpolation } from './Interpolation';
-import type { MdGdalSource } from './MdGdalSource';
 import type { MultiBandGdalSource } from './MultiBandGdalSource';
+import type { MultiDimensionalGdalSource } from './MultiDimensionalGdalSource';
 import type { NeighborhoodAggregate } from './NeighborhoodAggregate';
 import type { Onnx } from './Onnx';
 import type { PolygonRasterization } from './PolygonRasterization';
@@ -51,10 +51,10 @@ export type RasterOperator = {
 } & GdalSource | {
     type: 'Interpolation';
 } & Interpolation | {
-    type: 'MdGdalSource';
-} & MdGdalSource | {
     type: 'MultiBandGdalSource';
 } & MultiBandGdalSource | {
+    type: 'MultiDimensionalGdalSource';
+} & MultiDimensionalGdalSource | {
     type: 'NeighborhoodAggregate';
 } & NeighborhoodAggregate | {
     type: 'Onnx';

@@ -4,8 +4,9 @@ use geoengine_operators::{
     engine::{OperatorName, RasterOperator, TypedOperator, VectorOperator},
     mock::{MockDatasetDataSource, MockDatasetDataSourceParams},
     source::{
-        GdalSource, GdalSourceParameters, MdGdalSource, MdGdalSourceParameters,
-        MultiBandGdalSource, MultiBandGdalSourceParameters, OgrSource, OgrSourceParameters,
+        GdalSource, GdalSourceParameters, MultiBandGdalSource, MultiBandGdalSourceParameters,
+        MultiDimensionalGdalSource, MultiDimensionalGdalSourceParameters, OgrSource,
+        OgrSourceParameters,
     },
 };
 
@@ -42,9 +43,9 @@ pub fn source_operator_from_dataset(
             }
             .typed(),
         ),
-        MdGdalSource::TYPE_NAME => TypedOperator::Raster(
-            MdGdalSource {
-                params: MdGdalSourceParameters::new(name.clone()),
+        MultiDimensionalGdalSource::TYPE_NAME => TypedOperator::Raster(
+            MultiDimensionalGdalSource {
+                params: MultiDimensionalGdalSourceParameters::new(name.clone()),
             }
             .typed(),
         ),

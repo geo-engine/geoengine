@@ -11,10 +11,10 @@ use geoengine_operators::{
     source::{
         AttributeFilter as OperatorsAttributeFilter, GdalSource as OperatorsGdalSource,
         GdalSourceParameters as OperatorsGdalSourceParameters,
-        MdGdalSource as OperatorsMdGdalSource,
-        MdGdalSourceParameters as OperatorsMdGdalSourceParameters,
         MultiBandGdalSource as OperatorsMultiBandGdalSource,
         MultiBandGdalSourceParameters as OperatorsMultiBandGdalSourceParameters,
+        MultiDimensionalGdalSource as OperatorsMultiDimensionalGdalSource,
+        MultiDimensionalGdalSourceParameters as OperatorsMultiDimensionalGdalSourceParameters,
         OgrSource as OperatorsOgrSource,
     },
 };
@@ -89,7 +89,7 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
     }
 }
 
-/// The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
+/// The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
 /// through GDAL, emitting one 2D raster tile per z slice.
 ///
 /// ## Errors
@@ -100,22 +100,22 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
 #[api_operator(
     title = "Multidimensional GDAL Source",
     examples(json!({
-        "type": "MdGdalSource",
+        "type": "MultiDimensionalGdalSource",
         "params": {
             "data": "era5-timeseries"
         }
     }))
 )]
-pub struct MdGdalSource {
+pub struct MultiDimensionalGdalSource {
     pub params: GdalSourceParameters,
 }
 
-impl TryFrom<MdGdalSource> for OperatorsMdGdalSource {
+impl TryFrom<MultiDimensionalGdalSource> for OperatorsMultiDimensionalGdalSource {
     type Error = anyhow::Error;
 
-    fn try_from(value: MdGdalSource) -> Result<Self, Self::Error> {
-        Ok(OperatorsMdGdalSource {
-            params: OperatorsMdGdalSourceParameters {
+    fn try_from(value: MultiDimensionalGdalSource) -> Result<Self, Self::Error> {
+        Ok(OperatorsMultiDimensionalGdalSource {
+            params: OperatorsMultiDimensionalGdalSourceParameters {
                 data: value.params.data.into(),
                 overview_level: None,
             },

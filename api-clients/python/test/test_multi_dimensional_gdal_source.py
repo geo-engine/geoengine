@@ -14,10 +14,10 @@
 
 import unittest
 
-from geoengine_api_client.models.md_gdal_source import MdGdalSource
+from geoengine_api_client.models.multi_dimensional_gdal_source import MultiDimensionalGdalSource
 
-class TestMdGdalSource(unittest.TestCase):
-    """MdGdalSource unit test stubs"""
+class TestMultiDimensionalGdalSource(unittest.TestCase):
+    """MultiDimensionalGdalSource unit test stubs"""
 
     def setUp(self):
         pass
@@ -25,30 +25,30 @@ class TestMdGdalSource(unittest.TestCase):
     def tearDown(self):
         pass
 
-    def make_instance(self, include_optional) -> MdGdalSource:
-        """Test MdGdalSource
+    def make_instance(self, include_optional) -> MultiDimensionalGdalSource:
+        """Test MultiDimensionalGdalSource
             include_optional is a boolean, when False only required
             params are included, when True both required and
             optional params are included """
-        # uncomment below to create an instance of `MdGdalSource`
+        # uncomment below to create an instance of `MultiDimensionalGdalSource`
         """
-        model = MdGdalSource()
+        model = MultiDimensionalGdalSource()
         if include_optional:
-            return MdGdalSource(
-                type = 'MdGdalSource',
+            return MultiDimensionalGdalSource(
+                type = 'MultiDimensionalGdalSource',
                 params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
                     data = '', )
             )
         else:
-            return MdGdalSource(
-                type = 'MdGdalSource',
+            return MultiDimensionalGdalSource(
+                type = 'MultiDimensionalGdalSource',
                 params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
                     data = '', ),
         )
         """
 
-    def testMdGdalSource(self):
-        """Test MdGdalSource"""
+    def testMultiDimensionalGdalSource(self):
+        """Test MultiDimensionalGdalSource"""
         # inst_req_only = self.make_instance(include_optional=False)
         # inst_req_and_optional = self.make_instance(include_optional=True)
 

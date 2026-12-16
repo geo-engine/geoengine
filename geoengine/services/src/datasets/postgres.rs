@@ -1620,7 +1620,7 @@ fn md_time_axis(times: &[MdFileTimes], query_time: TimeInterval) -> Result<Vec<T
     // on a shared axis; `md_files_from_rows` would place files onto the wrong steps
     if let Some(steps) = intervals.windows(2).find(|w| w[1].start() < w[0].end()) {
         return Err(geoengine_operators::error::Error::from(
-            geoengine_operators::source::MdGdalSourceError::OverlappingTimeSteps {
+            geoengine_operators::source::MultiDimensionalGdalSourceError::OverlappingTimeSteps {
                 first: steps[0],
                 second: steps[1],
             },

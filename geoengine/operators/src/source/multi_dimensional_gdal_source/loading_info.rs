@@ -4,12 +4,12 @@ use geoengine_datatypes::primitives::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::error::MdGdalSourceError;
+use super::error::MultiDimensionalGdalSourceError;
 use super::reader::MdTileRequest;
 use crate::engine::{RasterResultDescriptor, TimeDescriptor};
 use crate::source::gdal_worker_process::{GdalDatasetParameters, MdAxisMapping};
 
-/// The dataset-level metadata of an `MdGdalSource`, mirroring `GdalMultiBand`: everything
+/// The dataset-level metadata of an `MultiDimensionalGdalSource`, mirroring `GdalMultiBand`: everything
 /// per-file lives in `dataset_md_tiles`, so this only carries the result descriptor and the
 /// properties that are constant across all files.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -120,13 +120,13 @@ impl MdFileTimes {
     pub fn from_columns(
         descriptor: TimeDescriptor,
         steps: Vec<TimeInterval>,
-    ) -> Result<Self, MdGdalSourceError> {
+    ) -> Result<Self, MultiDimensionalGdalSourceError> {
         let times = Self { descriptor, steps };
         if !times.is_consistent() {
-            return Err(MdGdalSourceError::InconsistentTimeAxis);
+            return Err(MultiDimensionalGdalSourceError::InconsistentTimeAxis);
         }
         if !times.is_ordered() {
-            return Err(MdGdalSourceError::UnorderedTimeAxis);
+            return Err(MultiDimensionalGdalSourceError::UnorderedTimeAxis);
         }
         Ok(times)
     }
@@ -247,7 +247,7 @@ pub struct MdLoadingInfoQueryRectangle {
     pub fetch_files: bool,
 }
 
-/// The loading information of a `MdGdalSource`: a set of MD arrays that are
+/// The loading information of a `MultiDimensionalGdalSource`: a set of MD arrays that are
 /// concatenated along the z axis (in time order).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,13 +275,13 @@ impl MdLoadingInfo {
         variables: Vec<MdVariable>,
         cache_ttl: Option<CacheTtlSeconds>,
         wrap: bool,
-    ) -> Result<Self, MdGdalSourceError> {
+    ) -> Result<Self, MultiDimensionalGdalSourceError> {
         for (i, variable) in variables.iter().enumerate() {
             if variables[..i]
                 .iter()
                 .any(|other| other.name == variable.name)
             {
-                return Err(MdGdalSourceError::DuplicateVariableName {
+                return Err(MultiDimensionalGdalSourceError::DuplicateVariableName {
                     name: variable.name.clone(),
                 });
             }
@@ -290,7 +290,7 @@ impl MdLoadingInfo {
             .iter()
             .find(|f| f.output_band as usize >= variables.len())
         {
-            return Err(MdGdalSourceError::UnknownVariable {
+            return Err(MultiDimensionalGdalSourceError::UnknownVariable {
                 index: file.output_band,
                 count: variables.len(),
             });
@@ -301,7 +301,7 @@ impl MdLoadingInfo {
         let time_axes: std::collections::HashSet<Option<MdAxisMapping>> =
             variables.iter().map(MdVariable::z_axis).collect();
         if time_axes.len() > 1 {
-            return Err(MdGdalSourceError::MixedZAxisKinds);
+            return Err(MultiDimensionalGdalSourceError::MixedZAxisKinds);
         }
 
         debug_assert!(!time_steps.is_empty(), "time_steps must not be empty");
@@ -489,7 +489,7 @@ mod tests {
             TimeDescriptor::new(Some(interval(0, 2 * 86_400_000)), TimeDimension::Irregular);
         assert!(matches!(
             MdFileTimes::from_columns(wrong, regular.steps),
-            Err(MdGdalSourceError::InconsistentTimeAxis)
+            Err(MultiDimensionalGdalSourceError::InconsistentTimeAxis)
         ));
     }
 
@@ -675,7 +675,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(MdGdalSourceError::DuplicateVariableName { name }) if name == "temperature"
+            Err(MultiDimensionalGdalSourceError::DuplicateVariableName { name }) if name == "temperature"
         ));
     }
 
@@ -691,7 +691,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(MdGdalSourceError::UnknownVariable { index: 1, count: 1 })
+            Err(MultiDimensionalGdalSourceError::UnknownVariable { index: 1, count: 1 })
         ));
     }
 
@@ -705,7 +705,10 @@ mod tests {
             false,
         );
 
-        assert!(matches!(result, Err(MdGdalSourceError::MixedZAxisKinds)));
+        assert!(matches!(
+            result,
+            Err(MultiDimensionalGdalSourceError::MixedZAxisKinds)
+        ));
     }
 
     #[test]

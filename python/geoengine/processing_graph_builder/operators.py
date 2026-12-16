@@ -81,8 +81,8 @@ class RasterOperator(Operator):
             return GdalSource.from_operator_dict(operator_dict)
         if operator_dict["type"] == "MultiBandGdalSource":
             return MultiBandGdalSource.from_operator_dict(operator_dict)
-        if operator_dict["type"] == "MdGdalSource":
-            return MdGdalSource.from_operator_dict(operator_dict)
+        if operator_dict["type"] == "MultiDimensionalGdalSource":
+            return MultiDimensionalGdalSource.from_operator_dict(operator_dict)
         if operator_dict["type"] == "RasterScaling":
             return RasterScaling.from_operator_dict(operator_dict)
         if operator_dict["type"] == "RasterTypeConversion":
@@ -195,7 +195,7 @@ class MultiBandGdalSource(RasterOperator):
         return MultiBandGdalSource(cast(str, operator_dict["params"]["data"]))
 
 
-class MdGdalSource(RasterOperator):
+class MultiDimensionalGdalSource(RasterOperator):
     """A multidimensional GDAL source operator for n-dimensional netCDF/Zarr arrays.
 
     The dataset's own time dimension selects which z slices a query returns, so the
@@ -211,18 +211,18 @@ class MdGdalSource(RasterOperator):
         self.dataset = dataset
 
     def name(self) -> str:
-        return "MdGdalSource"
+        return "MultiDimensionalGdalSource"
 
     def to_dict(self) -> dict[str, Any]:
         return {"type": self.name(), "params": {"data": self.dataset}}
 
     @classmethod
-    def from_operator_dict(cls, operator_dict: dict[str, Any]) -> MdGdalSource:
+    def from_operator_dict(cls, operator_dict: dict[str, Any]) -> MultiDimensionalGdalSource:
         """Returns an operator from a dictionary."""
-        if operator_dict["type"] != "MdGdalSource":
+        if operator_dict["type"] != "MultiDimensionalGdalSource":
             raise ValueError("Invalid operator type")
 
-        return MdGdalSource(cast(str, operator_dict["params"]["data"]))
+        return MultiDimensionalGdalSource(cast(str, operator_dict["params"]["data"]))
 
 
 class OgrSource(VectorOperator):

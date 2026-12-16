@@ -412,10 +412,10 @@ def add_md_dataset_tiles(dataset: DatasetName | str,
                          timeout: int = 600) -> None
 ```
 
-Add MD array files to an existing `MdGdalSource` dataset.
+Add MD array files to an existing `MultiDimensionalGdalSource` dataset.
 
 One row per file and variable, covering all of that file&#x27;s z slices - see
-`python/examples/md_gdal_source_dataset.ipynb` for how a row is built by hand. A row&#x27;s
+`python/examples/multi_dimensional_gdal_source_dataset.ipynb` for how a row is built by hand. A row&#x27;s
 `band` selects the variable it belongs to.
 
 How an array&#x27;s dimensions are read is not set per row: each variable of the dataset&#x27;s

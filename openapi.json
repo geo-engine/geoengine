@@ -731,7 +731,7 @@
         "tags": [
           "Datasets"
         ],
-        "summary": "Adds MD array files to an `MdGdalSource` dataset.",
+        "summary": "Adds MD array files to an `MultiDimensionalGdalSource` dataset.",
         "description": "One row per file, covering all of that file's z slices. The per-slice times live in\n`timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them\nwhen the row is stored, so a request cannot describe a row as covering a window it does\nnot.",
         "operationId": "add_md_dataset_tiles_handler",
         "parameters": [
@@ -6428,7 +6428,7 @@
       },
       "AddDatasetMdTile": {
         "type": "object",
-        "description": "One MD array file of an `MdGdalSource` dataset, covering all of that file's z slices.",
+        "description": "One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.",
         "required": [
           "spatial_partition",
           "band",
@@ -10829,34 +10829,6 @@
         ],
         "description": "The role of one source-array dimension in an MD raster read."
       },
-      "MdGdalSource": {
-        "type": "object",
-        "title": "Multidimensional GDAL Source",
-        "description": "The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays\nthrough GDAL, emitting one 2D raster tile per z slice.\n\n## Errors\n\nIf the given dataset does not exist, is not readable, or the requested bands are not\npart of the dataset, an error is thrown.\n",
-        "required": [
-          "type",
-          "params"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "MdGdalSource"
-            ]
-          },
-          "params": {
-            "$ref": "#/components/schemas/GdalSourceParameters"
-          }
-        },
-        "examples": [
-          {
-            "type": "MdGdalSource",
-            "params": {
-              "data": "era5-timeseries"
-            }
-          }
-        ]
-      },
       "MdVariable": {
         "type": "object",
         "description": "One variable of an MD dataset: its name and the role of each of its source dimensions.",
@@ -11415,6 +11387,34 @@
             "description": "The color to use for no data values.\nIf not specified, the no data values will be transparent."
           }
         }
+      },
+      "MultiDimensionalGdalSource": {
+        "type": "object",
+        "title": "Multidimensional GDAL Source",
+        "description": "The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays\nthrough GDAL, emitting one 2D raster tile per z slice.\n\n## Errors\n\nIf the given dataset does not exist, is not readable, or the requested bands are not\npart of the dataset, an error is thrown.\n",
+        "required": [
+          "type",
+          "params"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "MultiDimensionalGdalSource"
+            ]
+          },
+          "params": {
+            "$ref": "#/components/schemas/GdalSourceParameters"
+          }
+        },
+        "examples": [
+          {
+            "type": "MultiDimensionalGdalSource",
+            "params": {
+              "data": "era5-timeseries"
+            }
+          }
+        ]
       },
       "MultiLineString": {
         "type": "object",
@@ -13920,7 +13920,7 @@
             "$ref": "#/components/schemas/Interpolation"
           },
           {
-            "$ref": "#/components/schemas/MdGdalSource"
+            "$ref": "#/components/schemas/MultiDimensionalGdalSource"
           },
           {
             "$ref": "#/components/schemas/MultiBandGdalSource"
@@ -13979,8 +13979,8 @@
             "Expression": "#/components/schemas/Expression",
             "GdalSource": "#/components/schemas/GdalSource",
             "Interpolation": "#/components/schemas/Interpolation",
-            "MdGdalSource": "#/components/schemas/MdGdalSource",
             "MultiBandGdalSource": "#/components/schemas/MultiBandGdalSource",
+            "MultiDimensionalGdalSource": "#/components/schemas/MultiDimensionalGdalSource",
             "NeighborhoodAggregate": "#/components/schemas/NeighborhoodAggregate",
             "Onnx": "#/components/schemas/Onnx",
             "PolygonRasterization": "#/components/schemas/PolygonRasterization",

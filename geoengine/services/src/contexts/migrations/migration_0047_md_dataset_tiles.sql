@@ -1,4 +1,4 @@
--- Persist the per-file data of an `MdGdalSource` the same way
+-- Persist the per-file data of an `MultiDimensionalGdalSource` the same way
 -- `MultiBandGdalSource` persists its tiles: in a table of rows, not inside the
 -- dataset's meta data.
 --

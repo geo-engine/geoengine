@@ -177,7 +177,6 @@ docs/MdAxisMappingOneOf.md
 docs/MdAxisMappingOneOf1.md
 docs/MdAxisMappingOneOf2.md
 docs/MdAxisMappingOneOf3.md
-docs/MdGdalSource.md
 docs/MdVariable.md
 docs/MeanRasterPixelValuesOverTime.md
 docs/MeanRasterPixelValuesOverTimeParameters.md
@@ -200,6 +199,7 @@ docs/MockPointSource.md
 docs/MockPointSourceParameters.md
 docs/MultiBandGdalSource.md
 docs/MultiBandRasterColorizer.md
+docs/MultiDimensionalGdalSource.md
 docs/MultiLineString.md
 docs/MultiPoint.md
 docs/MultiPolygon.md
@@ -683,7 +683,6 @@ geoengine_api_client/models/md_axis_mapping_one_of.py
 geoengine_api_client/models/md_axis_mapping_one_of1.py
 geoengine_api_client/models/md_axis_mapping_one_of2.py
 geoengine_api_client/models/md_axis_mapping_one_of3.py
-geoengine_api_client/models/md_gdal_source.py
 geoengine_api_client/models/md_variable.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time_parameters.py
@@ -706,6 +705,7 @@ geoengine_api_client/models/mock_point_source.py
 geoengine_api_client/models/mock_point_source_parameters.py
 geoengine_api_client/models/multi_band_gdal_source.py
 geoengine_api_client/models/multi_band_raster_colorizer.py
+geoengine_api_client/models/multi_dimensional_gdal_source.py
 geoengine_api_client/models/multi_line_string.py
 geoengine_api_client/models/multi_point.py
 geoengine_api_client/models/multi_polygon.py
@@ -1164,7 +1164,6 @@ test/test_md_axis_mapping_one_of.py
 test/test_md_axis_mapping_one_of1.py
 test/test_md_axis_mapping_one_of2.py
 test/test_md_axis_mapping_one_of3.py
-test/test_md_gdal_source.py
 test/test_md_variable.py
 test/test_mean_raster_pixel_values_over_time.py
 test/test_mean_raster_pixel_values_over_time_parameters.py
@@ -1188,6 +1187,7 @@ test/test_mock_point_source.py
 test/test_mock_point_source_parameters.py
 test/test_multi_band_gdal_source.py
 test/test_multi_band_raster_colorizer.py
+test/test_multi_dimensional_gdal_source.py
 test/test_multi_line_string.py
 test/test_multi_point.py
 test/test_multi_polygon.py

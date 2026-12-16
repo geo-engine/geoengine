@@ -14,25 +14,25 @@ import { GdalSourceParametersFromJSON, GdalSourceParametersToJSON, } from './Gda
 /**
  * @export
  */
-export const MdGdalSourceTypeEnum = {
-    MdGdalSource: 'MdGdalSource',
+export const MultiDimensionalGdalSourceTypeEnum = {
+    MultiDimensionalGdalSource: 'MultiDimensionalGdalSource',
 };
 /**
- * Check if a given object implements the MdGdalSource interface.
+ * Check if a given object implements the MultiDimensionalGdalSource interface.
  */
-export function instanceOfMdGdalSource(value) {
+export function instanceOfMultiDimensionalGdalSource(value) {
     if (!('type' in value) || value['type'] === undefined)
         return false;
-    if (value['type'] !== 'MdGdalSource')
+    if (value['type'] !== 'MultiDimensionalGdalSource')
         return false;
     if (!('params' in value) || value['params'] === undefined)
         return false;
     return true;
 }
-export function MdGdalSourceFromJSON(json) {
-    return MdGdalSourceFromJSONTyped(json, false);
+export function MultiDimensionalGdalSourceFromJSON(json) {
+    return MultiDimensionalGdalSourceFromJSONTyped(json, false);
 }
-export function MdGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
+export function MultiDimensionalGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
     if (json == null) {
         return json;
     }
@@ -41,10 +41,10 @@ export function MdGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
         'params': GdalSourceParametersFromJSON(json['params']),
     };
 }
-export function MdGdalSourceToJSON(json) {
-    return MdGdalSourceToJSONTyped(json, false);
+export function MultiDimensionalGdalSourceToJSON(json) {
+    return MultiDimensionalGdalSourceToJSONTyped(json, false);
 }
-export function MdGdalSourceToJSONTyped(value, ignoreDiscriminator = false) {
+export function MultiDimensionalGdalSourceToJSONTyped(value, ignoreDiscriminator = false) {
     if (value == null) {
         return value;
     }

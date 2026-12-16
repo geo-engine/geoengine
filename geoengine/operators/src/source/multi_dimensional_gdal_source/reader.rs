@@ -21,8 +21,8 @@ use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
 };
-use crate::source::md_gdal_source::{
-    MdDatasetFile, MdGdalSourceError, MdLoadingInfo, MdPresentation,
+use crate::source::multi_dimensional_gdal_source::{
+    MdDatasetFile, MdLoadingInfo, MdPresentation, MultiDimensionalGdalSourceError,
 };
 
 /// One z-slice request: which file, and which file-local z index within it.
@@ -43,7 +43,7 @@ pub struct MdTileRequest {
 /// `MultiBandGdalSource`.
 ///
 /// # Errors
-/// Returns a `MdGdalSourceError` if a read window cannot be computed or a pool read fails.
+/// Returns a `MultiDimensionalGdalSourceError` if a read window cannot be computed or a pool read fails.
 #[allow(clippy::too_many_arguments)]
 pub async fn load_md_tile_from_files_async<
     T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
@@ -58,7 +58,7 @@ pub async fn load_md_tile_from_files_async<
     gdal_worker: &GdalPoolDispatcher,
     blocks: Option<&BlockIo>,
     default_cache_ttl: CacheTtlSeconds,
-) -> Result<RasterTile2D<T>, MdGdalSourceError> {
+) -> Result<RasterTile2D<T>, MultiDimensionalGdalSourceError> {
     let cache_hint = loading_info.cache_hint(default_cache_ttl);
     let blocks = blocks.filter(|blocks| blocks.caches(cache_hint));
     let mut frame: GridOrEmpty<GridBoundingBox2D, T> =
@@ -119,7 +119,8 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
     reader: &'a GdalPoolReader,
     blocks: Option<&'a BlockIo>,
     cache_hint: CacheHint,
-) -> Vec<impl Future<Output = Result<GdalProcessReadResult<T>, MdGdalSourceError>> + 'a> {
+) -> Vec<impl Future<Output = Result<GdalProcessReadResult<T>, MultiDimensionalGdalSourceError>> + 'a>
+{
     let file: &MdDatasetFile = &loading_info.files()[request.file_idx];
     let dataset_params = &file.params;
     let tile_spatial_grid = full_resolution_tile(&tile_information, level_factor);

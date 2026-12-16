@@ -450,7 +450,7 @@ pub struct AddDatasetTile {
     pub params: GdalDatasetParameters,
 }
 
-/// One MD array file of an `MdGdalSource` dataset, covering all of that file's z slices.
+/// One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug, ToSchema)]
 pub struct AddDatasetMdTile {
     /// the raw footprint, in the file's own longitudes (0..360 is not shifted)
@@ -495,7 +495,7 @@ impl AddDatasetMdTile {
     }
 }
 
-/// Adds MD array files to an `MdGdalSource` dataset.
+/// Adds MD array files to an `MultiDimensionalGdalSource` dataset.
 ///
 /// One row per file, covering all of that file's z slices. The per-slice times live in
 /// `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them
@@ -6740,7 +6740,7 @@ mod tests {
                     name: None,
                     display_name: display_name.to_owned(),
                     description: display_name.to_owned(),
-                    source_operator: "MdGdalSource".to_string(),
+                    source_operator: "MultiDimensionalGdalSource".to_string(),
                     symbology: None,
                     provenance: None,
                     tags: None,
@@ -6770,7 +6770,7 @@ mod tests {
                     name: None,
                     display_name: display_name.to_string(),
                     description: display_name.to_string(),
-                    source_operator: "MdGdalSource".to_string(),
+                    source_operator: "MultiDimensionalGdalSource".to_string(),
                     symbology: None,
                     provenance: None,
                     tags: None,
@@ -6838,8 +6838,10 @@ mod tests {
         );
 
         // query the whole series in one go: 4 + 1 gap step + 4 = 9 steps
-        let operator = geoengine_operators::source::MdGdalSource {
-            params: geoengine_operators::source::MdGdalSourceParameters::new(dataset_name.into()),
+        let operator = geoengine_operators::source::MultiDimensionalGdalSource {
+            params: geoengine_operators::source::MultiDimensionalGdalSourceParameters::new(
+                dataset_name.into(),
+            ),
         };
         let execution_context = ctx.execution_context()?;
         let initialized = operator

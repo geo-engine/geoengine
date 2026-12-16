@@ -214,7 +214,6 @@ __all__ = [
     "MdAxisMappingOneOf1",
     "MdAxisMappingOneOf2",
     "MdAxisMappingOneOf3",
-    "MdGdalSource",
     "MdVariable",
     "MeanRasterPixelValuesOverTime",
     "MeanRasterPixelValuesOverTimeParameters",
@@ -237,6 +236,7 @@ __all__ = [
     "MockPointSourceParameters",
     "MultiBandGdalSource",
     "MultiBandRasterColorizer",
+    "MultiDimensionalGdalSource",
     "MultiLineString",
     "MultiPoint",
     "MultiPolygon",
@@ -716,7 +716,6 @@ from geoengine_api_client.models.md_axis_mapping_one_of import MdAxisMappingOneO
 from geoengine_api_client.models.md_axis_mapping_one_of1 import MdAxisMappingOneOf1 as MdAxisMappingOneOf1
 from geoengine_api_client.models.md_axis_mapping_one_of2 import MdAxisMappingOneOf2 as MdAxisMappingOneOf2
 from geoengine_api_client.models.md_axis_mapping_one_of3 import MdAxisMappingOneOf3 as MdAxisMappingOneOf3
-from geoengine_api_client.models.md_gdal_source import MdGdalSource as MdGdalSource
 from geoengine_api_client.models.md_variable import MdVariable as MdVariable
 from geoengine_api_client.models.mean_raster_pixel_values_over_time import MeanRasterPixelValuesOverTime as MeanRasterPixelValuesOverTime
 from geoengine_api_client.models.mean_raster_pixel_values_over_time_parameters import MeanRasterPixelValuesOverTimeParameters as MeanRasterPixelValuesOverTimeParameters
@@ -739,6 +738,7 @@ from geoengine_api_client.models.mock_point_source import MockPointSource as Moc
 from geoengine_api_client.models.mock_point_source_parameters import MockPointSourceParameters as MockPointSourceParameters
 from geoengine_api_client.models.multi_band_gdal_source import MultiBandGdalSource as MultiBandGdalSource
 from geoengine_api_client.models.multi_band_raster_colorizer import MultiBandRasterColorizer as MultiBandRasterColorizer
+from geoengine_api_client.models.multi_dimensional_gdal_source import MultiDimensionalGdalSource as MultiDimensionalGdalSource
 from geoengine_api_client.models.multi_line_string import MultiLineString as MultiLineString
 from geoengine_api_client.models.multi_point import MultiPoint as MultiPoint
 from geoengine_api_client.models.multi_polygon import MultiPolygon as MultiPolygon

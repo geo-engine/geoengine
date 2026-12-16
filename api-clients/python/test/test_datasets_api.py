@@ -36,7 +36,7 @@ class TestDatasetsApi(unittest.TestCase):
     def test_add_md_dataset_tiles_handler(self) -> None:
         """Test case for add_md_dataset_tiles_handler
 
-        Adds MD array files to an `MdGdalSource` dataset.
+        Adds MD array files to an `MultiDimensionalGdalSource` dataset.
         """
         pass
 
