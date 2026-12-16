@@ -355,7 +355,7 @@ mod tests {
             (32632, [399_960.0, 10.0, 2.0, 5_900_040.0, 3.0, -10.0]),
             (3035, [4_000_000.0, 100.0, 7.0, 3_000_000.0, 3.0, -50.0]),
         ] {
-            for boxes in [&[][..], &["GeoJP2=YES"], &["GMLJP2=NO", "GeoJP2=YES"]] {
+            for boxes in [&[][..], &["GeoJP2=NO"], &["GMLJP2=NO", "GeoJP2=YES"]] {
                 let file = write(dir.path(), epsg, geo_transform, boxes);
                 let gdal = Dataset::open(dir.path().join(format!("{epsg}.jp2"))).unwrap();
                 assert_eq!(

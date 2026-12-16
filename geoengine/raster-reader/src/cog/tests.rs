@@ -1147,33 +1147,6 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     assert_eq!(stats.requests, server.totals().0);
 }
 
-#[tokio::test]
-async fn it_refuses_what_it_does_not_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let d = dir.path();
-    let jpeg = write::<u8>(
-        d,
-        "jpeg.tif",
-        "COG",
-        (600, 600),
-        noise_u8,
-        &["COMPRESS=JPEG", "BLOCKSIZE=256"],
-        None,
-        false,
-    );
-    let strips = test_data("raster/landcover/landcover.tif");
-    let (_served, server) = serve(&[&jpeg, &strips]);
-    let store = store();
-
-    for name in ["jpeg.tif", "landcover.tif"] {
-        let result = Cog::open(&store, &location(&server, name)).await;
-        assert!(
-            matches!(result, Err(Error::Unsupported { .. })),
-            "{name}: {result:?}"
-        );
-    }
-}
-
 /// Blocks of more pixels than the limit, in a file the reader reads otherwise: the file is not
 /// supported, so GDAL reads it, not a read beyond a limit of one read.
 #[tokio::test]

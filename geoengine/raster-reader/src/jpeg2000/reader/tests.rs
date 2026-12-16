@@ -142,51 +142,6 @@ async fn it_opens_a_small_file_with_one_request() {
     assert_eq!(server.totals().0, 1);
 }
 
-/// The georeference of a GMLJP2 box, a `GeoJP2` box, or both, is GDAL's.
-#[tokio::test]
-async fn it_reads_the_georeference_of_gmljp2_and_geojp2_boxes() {
-    use gdal::raster::{Buffer, RasterCreationOptions};
-    use gdal::{DriverManager, spatial_ref::SpatialRef};
-    let dir = tempfile::tempdir().unwrap();
-    let mut dataset = DriverManager::get_driver_by_name("MEM")
-        .unwrap()
-        .create_with_band_type::<u8, _>("", 64, 64, 1)
-        .unwrap();
-    let geo_transform = [399_960.0, 10.0, 0.0, 5_900_040.0, 0.0, -10.0];
-    dataset.set_geo_transform(&geo_transform).unwrap();
-    dataset
-        .set_spatial_ref(&SpatialRef::from_epsg(32632).unwrap())
-        .unwrap();
-    let data = Buffer::new((64, 64), vec![7_u8; 64 * 64]);
-    dataset
-        .rasterband(1)
-        .unwrap()
-        .write((0, 0), (64, 64), &mut { data })
-        .unwrap();
-    let driver = DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
-    let names = ["gml.jp2", "geojp2.jp2", "both.jp2"];
-    for (name, boxes) in names.into_iter().zip([
-        ["GMLJP2=YES", "GeoJP2=NO"],
-        ["GMLJP2=NO", "GeoJP2=YES"],
-        ["GMLJP2=YES", "GeoJP2=YES"],
-    ]) {
-        let options = RasterCreationOptions::from_iter(boxes.map(str::to_string));
-        drop(
-            dataset
-                .create_copy(&driver, dir.path().join(name), &options)
-                .unwrap(),
-        );
-    }
-    let paths = names.map(|name| dir.path().join(name));
-    let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
-    let store = store(Arc::new(NoDecoder));
-    for name in names {
-        let file = Jp2::open(&store, &location(&server, name)).await.unwrap();
-        assert_eq!(file.header().geo_transform, Some(geo_transform), "{name}");
-        assert_eq!(file.header().epsg, Some(32632), "{name}");
-    }
-}
-
 #[tokio::test]
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
@@ -755,7 +710,9 @@ mod decoded {
         ];
         let path = write(dir.path(), "precincts.jp2", (700, 520), 1, &options);
         let (_served, server) = serve(&[&path]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        // with several threads per tile, as the server decodes
+        let threads = std::num::NonZeroU16::new(4).unwrap();
+        let store = store(Arc::new(OpenJpeg::with_threads(threads)));
         assert_levels_equal_gdal(&store, &server, &path).await;
     }
 
