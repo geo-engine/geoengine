@@ -201,9 +201,12 @@ fn cog() -> PathBuf {
 
 fn jp2() -> PathBuf {
     generate(
-        "granule.jp2",
+        // the name changed with `GeoJP2`: files written before have the box
+        "granule_gml.jp2",
         "JP2OpenJPEG",
         &[
+            // a GeoJP2 box leaves the file to GDAL; Sentinel-2 has none
+            ("GeoJP2", "NO"),
             ("BLOCKXSIZE", "1024"),
             ("BLOCKYSIZE", "1024"),
             ("TLM", "YES"),
@@ -233,6 +236,8 @@ fn add_dataset(
     let dataset = gdal_open_dataset(file).unwrap();
     let mut params = gdal_parameters_from_dataset(&dataset, 1, file, None, open_options).unwrap();
     params.file_path = vsicurl_path(server, file).into();
+    // the native reader takes the dataset's options only
+    params.gdal_config_options = Some(common::read_alone());
     let mut result_descriptor = raster_descriptor_from_dataset(&dataset, 1).unwrap();
     let max_overview_level = result_descriptor
         .spatial_grid
@@ -295,6 +300,8 @@ fn add_multi_band_dataset(
             )
             .unwrap();
             params.file_path = vsicurl_path(server, file).into();
+            // the native reader takes the dataset's options only
+            params.gdal_config_options = Some(common::read_alone());
             TileFile {
                 time: TimeInterval::default(),
                 spatial_partition,

@@ -1,5 +1,9 @@
 //! Which files the native reader reads, and which it leaves to GDAL: by the file's place and
-//! format and by the GDAL options of its dataset and of the workers.
+//! format and by the GDAL config options of its dataset. The server's GDAL settings (the workers'
+//! GDAL config options and environment) are never taken, only the HTTP client takes the proxy
+//! variables of the environment: what a remote file needs, e.g.
+//! `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` or S3 credentials, its dataset states, or the file
+//! stays with GDAL.
 
 use super::*;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, GdalMetadataMapping};
@@ -69,16 +73,13 @@ pub(super) fn jp2_left_to_gdal(
 pub(super) const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
 impl NativeRasterReader {
-    /// The value of the GDAL config option `name` for the file of `params`: the dataset's, or
-    /// else the workers'.
-    pub(super) fn option<'a>(
-        &'a self,
-        params: &'a GdalDatasetParameters,
-        name: &str,
-    ) -> Option<&'a str> {
-        let of_dataset = params.gdal_config_options.iter().flatten().rev();
-        of_dataset
-            .chain(self.followed.iter().rev())
+    /// The value of the GDAL config option `name` of the dataset of `params`, its last one.
+    pub(super) fn option<'a>(params: &'a GdalDatasetParameters, name: &str) -> Option<&'a str> {
+        params
+            .gdal_config_options
+            .iter()
+            .flatten()
+            .rev()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
@@ -131,7 +132,7 @@ impl NativeRasterReader {
             reason,
             candidate: true,
         };
-        let mut options = self.base.clone();
+        let mut options = S3Options::default();
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !options.apply(key, value) && !harmless(key, value) {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
@@ -159,12 +160,13 @@ impl NativeRasterReader {
         let mut location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
-        let alone = self
-            .option(params, READDIR_ON_OPEN)
+        let alone = Self::option(params, READDIR_ON_OPEN)
             .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
-        if alone {
+        // a local file is always read alone: the workers' GDAL may take its directory as empty or
+        // not, so one with files next to it is the workers' (`without_sidecars`)
+        if alone || local {
             location = location.alone();
-        } else if remote {
+        } else {
             // looking for them costs requests per file, which this reader does not send
             return Err(left(
                 "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone",
@@ -231,7 +233,7 @@ impl Default for S3Options {
 
 impl S3Options {
     /// Takes `key` if it is an S3 setting. Returns whether it was one. Names are compared
-    /// ignoring case, as GDAL does: the server's settings spell the workers' options in lower case.
+    /// ignoring case, as GDAL does.
     pub(super) fn apply(&mut self, key: &str, value: &str) -> bool {
         match key.to_ascii_uppercase().as_str() {
             "AWS_S3_ENDPOINT" => self.endpoint = Some(value.to_string()),
@@ -294,8 +296,6 @@ impl S3Options {
 pub(super) const HONOUR_NEGATIVE_SCALE_Y: &str = "GTIFF_HONOUR_NEGATIVE_SCALEY";
 /// The GDAL config option that says whether GDAL looks for files next to the one it opens.
 pub(super) const READDIR_ON_OPEN: &str = "GDAL_DISABLE_READDIR_ON_OPEN";
-/// The GDAL config options that change what this reader reads, as they do for GDAL.
-pub(super) const FOLLOWED: [&str; 2] = [HONOUR_NEGATIVE_SCALE_Y, READDIR_ON_OPEN];
 
 /// GDAL's `CPLTestBool`: everything but these is true.
 pub(super) fn cpl_test_bool(value: &str) -> bool {
@@ -304,8 +304,8 @@ pub(super) fn cpl_test_bool(value: &str) -> bool {
         .any(|no| value.eq_ignore_ascii_case(no))
 }
 
-/// GDAL config options of datasets that tune GDAL's I/O but do not change the bytes or pixels
-/// it reads, so the native reader may ignore them.
+/// GDAL config options and environment variables that tune GDAL's I/O or the process but do not
+/// change the bytes or pixels GDAL reads, so the native reader may ignore them.
 pub(super) fn harmless(key: &str, value: &str) -> bool {
     let key = key.to_ascii_uppercase();
     let key = key.as_str();
@@ -313,6 +313,18 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
     (key == "GDAL_HTTP_NETRC" && value.eq_ignore_ascii_case("NO"))
         || key.starts_with("CPL_VSIL_CURL_")
         || key.starts_with("OPJ_")
+        // environment variables of the workers that are no GDAL config options
+        || matches!(
+            key,
+            "LD_LIBRARY_PATH"
+                | "OPENBLAS_NUM_THREADS"
+                | "OMP_NUM_THREADS"
+                | "RUST_LOG"
+                | "TMPDIR"
+                | "GDAL_DATA"
+                | "PROJ_DATA"
+                | "PROJ_LIB"
+        )
         || key.starts_with("VSI_CACHE")
         || matches!(
             key,
@@ -323,6 +335,7 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
                 | "GDAL_NUM_THREADS"
                 | "GDAL_CACHEMAX"
                 | "GDAL_PAM_ENABLED"
+                | "GDAL_HTTP_MAX_CONNECTIONS"
                 | "GDAL_HTTP_MAX_RETRY"
                 | "GDAL_HTTP_RETRY_DELAY"
                 | "GDAL_HTTP_TIMEOUT"
@@ -339,20 +352,21 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
 }
 
 /// The header as the workers report it.
-/// GDAL reads files next to a local file as part of it. The reader reads the overviews and masks
-/// of a `GeoTIFF` (`.ovr`, `.msk`), but no others, e.g. with nodata values or the georeference: a
-/// local file with one of them is the workers'.
+/// GDAL may read files next to a local file as part of it (overviews, masks, nodata values, the
+/// georeference), depending on whether the workers take its directory as empty. The reader reads
+/// a local file alone, so one with such a file next to it is the workers'.
 pub(super) async fn without_sidecars(
     params: &GdalDatasetParameters,
     location: &Location,
 ) -> Result<(), LevelReadError> {
     // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have, in
     // lower case; list the directory as GDAL does if files with other names turn up
-    const AFTER_NAME: [&str; 2] = ["aux.xml", "wld"];
+    const AFTER_NAME: [&str; 7] = ["aux.xml", "wld", "ovr", "OVR", "msk", "MSK", "msk.ovr"];
     const FOR_EXTENSION: [&str; 10] = [
         "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
     ];
-    if !location.with_neighbours() {
+    // a local file has no host
+    if !location.host().is_empty() {
         return Ok(());
     }
     let path = params.file_path.clone();

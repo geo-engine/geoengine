@@ -1531,3 +1531,74 @@ async fn it_measures_a_mosaic_view_and_zoom_in() {
         server.totals(),
     );
 }
+
+/// Replaces block (1, 1) of the data or of the mask of `path` by a valid DEFLATE stream of 10
+/// bytes, so that it decodes to fewer samples than its level states.
+fn shorten_block(path: &Path, mask: bool) {
+    use std::io::{Seek, Write};
+    let dataset = Dataset::open(path).unwrap();
+    let band = dataset.rasterband(1).unwrap();
+    let band = if mask {
+        band.open_mask_band().unwrap()
+    } else {
+        band
+    };
+    let tag = |name: &str| -> u64 {
+        band.metadata_item(&format!("{name}_1_1"), "TIFF")
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let (offset, size) = (tag("BLOCK_OFFSET"), tag("BLOCK_SIZE"));
+    let mut short = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    short.write_all(&[7; 10]).unwrap();
+    let short = short.finish().unwrap();
+    assert!((short.len() as u64) < size);
+    drop(dataset);
+    let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.seek(std::io::SeekFrom::Start(offset)).unwrap();
+    file.write_all(&short).unwrap();
+}
+
+/// A block that decodes to fewer samples than its level states fails a read of several blocks,
+/// for the data and for the mask: the missing pixels never stay zeros.
+#[tokio::test]
+async fn it_refuses_a_cog_with_a_short_block_in_a_composed_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let options = ["COMPRESS=DEFLATE", "BLOCKSIZE=256"];
+    let data = write::<u8>(
+        d,
+        "data.tif",
+        "COG",
+        (512, 512),
+        noise_u8,
+        &options,
+        None,
+        true,
+    );
+    let mask = write::<u8>(
+        d,
+        "mask.tif",
+        "COG",
+        (512, 512),
+        noise_u8,
+        &options,
+        None,
+        true,
+    );
+    shorten_block(&data, false);
+    shorten_block(&mask, true);
+    let (_served, server) = serve(&[&data, &mask]);
+    let store = store();
+
+    for name in ["data.tif", "mask.tif"] {
+        let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
+        assert_eq!(cog.header().levels[0].blocks(), (2, 2));
+        let result = cog.read_blocks(&store, 0, 0, 0..2, 0..2).await;
+        assert!(
+            matches!(result, Err(Error::Invalid { .. } | Error::Tiff { .. })),
+            "{name}: {result:?}"
+        );
+    }
+}

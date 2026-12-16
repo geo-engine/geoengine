@@ -137,6 +137,53 @@ async fn it_opens_a_small_file_with_one_request() {
     assert_eq!(server.totals().0, 1);
 }
 
+/// A georeference that is not read here leaves the file to GDAL; one that is read is GDAL's.
+#[tokio::test]
+async fn it_leaves_a_file_with_a_georeference_it_does_not_read_to_gdal() {
+    use gdal::raster::{Buffer, RasterCreationOptions};
+    use gdal::{DriverManager, spatial_ref::SpatialRef};
+    let dir = tempfile::tempdir().unwrap();
+    let mut dataset = DriverManager::get_driver_by_name("MEM")
+        .unwrap()
+        .create_with_band_type::<u8, _>("", 64, 64, 1)
+        .unwrap();
+    let geo_transform = [399_960.0, 10.0, 0.0, 5_900_040.0, 0.0, -10.0];
+    dataset.set_geo_transform(&geo_transform).unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(32632).unwrap())
+        .unwrap();
+    let data = Buffer::new((64, 64), vec![7_u8; 64 * 64]);
+    dataset
+        .rasterband(1)
+        .unwrap()
+        .write((0, 0), (64, 64), &mut { data })
+        .unwrap();
+    let driver = DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
+    for (name, boxes) in [
+        ("gml.jp2", ["GMLJP2=YES", "GeoJP2=NO"]),
+        ("geojp2.jp2", ["GMLJP2=NO", "GeoJP2=YES"]),
+    ] {
+        let options = RasterCreationOptions::from_iter(boxes.map(str::to_string));
+        drop(
+            dataset
+                .create_copy(&driver, dir.path().join(name), &options)
+                .unwrap(),
+        );
+    }
+    let (_served, server) = serve(&[&dir.path().join("gml.jp2"), &dir.path().join("geojp2.jp2")]);
+    let store = store(Arc::new(NoDecoder));
+
+    let gml = Jp2::open(&store, &location(&server, "gml.jp2"))
+        .await
+        .unwrap();
+    assert_eq!(gml.header().geo_transform, Some(geo_transform));
+    assert_eq!(gml.header().epsg, Some(32632));
+    let error = Jp2::open(&store, &location(&server, "geojp2.jp2"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+}
+
 #[tokio::test]
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();

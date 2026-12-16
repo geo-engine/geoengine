@@ -93,6 +93,8 @@ fn add_dataset(
     let mut params =
         gdal_parameters_from_dataset(&dataset, band, &path, None, open_options).unwrap();
     params.file_path = server.vsicurl_path(file).into();
+    // the native reader takes the dataset's options only
+    params.gdal_config_options = Some(common::read_alone());
     let result_descriptor = raster_descriptor_from_dataset(&dataset, band).unwrap();
     env.add_data(
         &format!("file_{}", DatasetId::new()),

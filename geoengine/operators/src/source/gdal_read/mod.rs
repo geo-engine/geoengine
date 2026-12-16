@@ -741,6 +741,8 @@ mod tests {
             .unwrap();
         let mut options = gdal::raster::RasterCreationOptions::new();
         for (name, value) in [
+            // a GeoJP2 box would leave the file to the GDAL workers
+            ("GeoJP2", "NO"),
             ("REVERSIBLE", "YES"),
             ("QUALITY", "100"),
             ("RESOLUTIONS", "5"),

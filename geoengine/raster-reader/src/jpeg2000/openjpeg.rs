@@ -19,12 +19,14 @@ use std::ptr::NonNull;
 /// share no state and may run on any number of threads at once.
 #[derive(Clone, Copy, Debug)]
 pub struct OpenJpeg {
-    threads: u16,
+    threads: NonZeroU16,
 }
 
 impl Default for OpenJpeg {
     fn default() -> Self {
-        Self { threads: 1 }
+        Self {
+            threads: NonZeroU16::MIN,
+        }
     }
 }
 
@@ -32,10 +34,31 @@ impl OpenJpeg {
     /// A decoder that decodes each tile with `threads` threads of its own; a full Sentinel-2
     /// tile takes about 100 ms with one and 30 ms with four.
     pub fn with_threads(threads: NonZeroU16) -> Self {
-        Self {
-            threads: threads.get(),
-        }
+        Self { threads }
     }
+
+    /// The version of the system's `OpenJPEG`, if it is one this decoder works with: 2.2 to 2.x.
+    /// `Unsupported` for any other, which must not decode.
+    pub fn checked_version() -> Result<String> {
+        // SAFETY: `opj_version` takes nothing and returns a static, NUL-terminated string
+        let version = unsafe { CStr::from_ptr(ffi::opj_version()) };
+        let version = version.to_string_lossy().into_owned();
+        if !has_known_layout(&version) {
+            return UnsupportedSnafu {
+                what: format!("OpenJPEG {version}; the decoder needs 2.2 to 2.x"),
+            }
+            .fail();
+        }
+        Ok(version)
+    }
+}
+
+/// Whether `OpenJPEG` of `version` has what is bound here: the layout of `opj_image_t` and
+/// `opj_image_comp_t` (stable since 2.1) and `opj_codec_set_threads` (since 2.2, as Debian's
+/// symbols file of libopenjp2-7 states), before 3.
+fn has_known_layout(version: &str) -> bool {
+    let mut numbers = version.split('.').map(str::parse::<u32>);
+    matches!((numbers.next(), numbers.next()), (Some(Ok(2)), Some(Ok(minor))) if minor >= 2)
 }
 
 impl TileDecoder for OpenJpeg {
@@ -47,7 +70,7 @@ impl TileDecoder for OpenJpeg {
         reduce: u32,
     ) -> Result<DecodedTile> {
         let mut errors = String::new();
-        let decoded = decode(codestream, tile, reduce, self.threads, &mut errors);
+        let decoded = decode(codestream, tile, reduce, self.threads.get(), &mut errors);
         let invalid = |what: &str| {
             InvalidSnafu {
                 location: location.to_string(),
@@ -68,7 +91,7 @@ impl TileDecoder for OpenJpeg {
     }
 
     fn threads(&self) -> u32 {
-        u32::from(self.threads)
+        u32::from(self.threads.get())
     }
 }
 
@@ -281,6 +304,26 @@ mod tests {
     use gdal::raster::GdalType;
     use gdal::{Dataset, DatasetOptions};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn it_accepts_openjpeg_versions_with_the_known_layout() {
+        for (version, known) in [
+            ("2.5.4", true),
+            ("2.2.0", true),
+            ("2.1.2", false),
+            ("2.10.1", true),
+            ("2.0.1", false),
+            ("1.5.2", false),
+            ("3.0.0", false),
+            ("2", false),
+            ("", false),
+            ("x.y", false),
+        ] {
+            assert_eq!(has_known_layout(version), known, "{version}");
+        }
+        // the library the tests link
+        assert!(OpenJpeg::checked_version().is_ok());
+    }
 
     /// The creation options of the test files: tiles of 128 by 128 pixels, three resolutions.
     const TILES: [&str; 3] = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"];
