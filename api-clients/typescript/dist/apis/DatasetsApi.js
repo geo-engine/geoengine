@@ -113,7 +113,7 @@ class DatasetsApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/dataset/{dataset}/md-tiles`;
+            let urlPath = `/dataset/{dataset}/mdTiles`;
             urlPath = urlPath.replace('{dataset}', encodeURIComponent(String(requestParameters['dataset'])));
             return {
                 path: urlPath,

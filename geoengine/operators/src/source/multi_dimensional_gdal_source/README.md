@@ -143,7 +143,7 @@ One `AddDatasetMdTile` **per file**:
 Stored in `dataset_md_tiles`, keyed by
 `(dataset_id, time, bbox, band, z_index, array_name)`. Registered through
 `POST /dataset` (`sourceOperator: "MultiDimensionalGdalSource"`, `metaData.type: "GdalMdMetaData"`) followed by
-`POST /dataset/{name}/md-tiles` with the array of rows.
+`POST /dataset/{name}/mdTiles` with the array of rows.
 
 ## Validation (registration is the trust boundary)
 

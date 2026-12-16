@@ -340,7 +340,7 @@ export class DatasetsApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/dataset/{dataset}/md-tiles`;
+        let urlPath = `/dataset/{dataset}/mdTiles`;
         urlPath = urlPath.replace('{dataset}', encodeURIComponent(String(requestParameters['dataset'])));
 
         return {
