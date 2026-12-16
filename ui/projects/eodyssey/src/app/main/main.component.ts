@@ -398,7 +398,9 @@ export class MainComponent {
         const citation = replaceCitationPlaceholders(this.eodysseyLayerService.appliedDataSource()?.citation ?? '', time ?? new Date());
         const filename = mapImageFilename(time?.toString(), this.layersReverse().at(-1)?.name, 'eodyssey-map');
 
-        await this.mapImage.download(this.mapComponent(), filename, (mapImage) => addCitationToMapImage(mapImage, citation));
+        await this.mapImage.download(this.mapComponent(), filename, (mapImage) =>
+            addCitationToMapImage(mapImage, citation, this.config.BRANDING.LOGO_ALT_URL),
+        );
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */
