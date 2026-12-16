@@ -133,19 +133,14 @@ fn pixels(data: &[u8], n: usize, bits: u8, signed: bool) -> Option<Pixels> {
     })
 }
 
-/// `(x, y, width, height)` of `tile` in the image at `reduce`, as `Image` counts it: from the
-/// image's first sample on the reduced grid (T.800 B.5: `ceil(x / 2^reduce)`).
+/// `(x, y, width, height)` of `tile` in the image at `reduce` (T.800 B.5: `ceil(x / 2^reduce)`).
 fn tile_rect(header: &MainHeader, tile: u32, reduce: u8) -> Option<(u32, u32, u32, u32)> {
     let (x0, y0, x1, y1) = header.tile_area(tile);
     let s = 1_u64 << reduce.min(32);
-    let (ix, iy) = (
-        u64::from(header.origin.0).div_ceil(s),
-        u64::from(header.origin.1).div_ceil(s),
-    );
     let (rx0, ry0) = (x0.div_ceil(s), y0.div_ceil(s));
     Some((
-        u32::try_from(rx0.checked_sub(ix)?).ok()?,
-        u32::try_from(ry0.checked_sub(iy)?).ok()?,
+        u32::try_from(rx0).ok()?,
+        u32::try_from(ry0).ok()?,
         u32::try_from(x1.div_ceil(s).checked_sub(rx0)?).ok()?,
         u32::try_from(y1.div_ceil(s).checked_sub(ry0)?).ok()?,
     ))

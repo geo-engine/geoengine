@@ -895,9 +895,6 @@ fn widen(bits: &Pixels, data_type: DataType, scale: u8) -> Option<Pixels> {
 /// tile is an image over 1024 pixels, or if the image is smaller than its tile. The block of each
 /// level is the tile, cut to the level.
 fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
-    if main.origin != (0, 0) || main.tile_origin != (0, 0) {
-        return unsupported(location, "an image or tile grid that does not start at 0");
-    }
     let (width, height) = (u64::from(main.size.0), u64::from(main.size.1));
     let (tile_width, tile_height) = (u64::from(main.tile.0), u64::from(main.tile.1));
     let one_tile = width <= tile_width && height <= tile_height;

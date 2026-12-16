@@ -57,14 +57,10 @@ pub enum Parse<T> {
 /// The main header of a codestream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MainHeader {
-    /// width and height of the reference grid
+    /// width and height of the image; it and the tile grid start at 0
     pub size: (u32, u32),
-    /// offset of the image in the reference grid
-    pub origin: (u32, u32),
     /// width and height of a tile
     pub tile: (u32, u32),
-    /// offset of the tile grid
-    pub tile_origin: (u32, u32),
     /// components, i.e. bands
     pub components: u16,
     /// of all components but `one_bit`
@@ -95,8 +91,8 @@ impl MainHeader {
     /// Tiles per row and per column.
     pub fn tiles(&self) -> (u32, u32) {
         (
-            (self.size.0 - self.tile_origin.0).div_ceil(self.tile.0),
-            (self.size.1 - self.tile_origin.1).div_ceil(self.tile.1),
+            self.size.0.div_ceil(self.tile.0),
+            self.size.1.div_ceil(self.tile.1),
         )
     }
 
@@ -106,14 +102,12 @@ impl MainHeader {
         let columns = self.tiles().0;
         let (tx, ty) = (u64::from(tile % columns), u64::from(tile / columns));
         let (xt, yt) = (u64::from(self.tile.0), u64::from(self.tile.1));
-        let (xo, yo) = (u64::from(self.tile_origin.0), u64::from(self.tile_origin.1));
-        let x0 = (xo + tx * xt).max(u64::from(self.origin.0));
-        let y0 = (yo + ty * yt).max(u64::from(self.origin.1));
+        let (x0, y0) = (tx * xt, ty * yt);
         (
             x0,
             y0,
-            (xo + (tx + 1) * xt).min(u64::from(self.size.0)).max(x0),
-            (yo + (ty + 1) * yt).min(u64::from(self.size.1)).max(y0),
+            ((tx + 1) * xt).min(u64::from(self.size.0)).max(x0),
+            ((ty + 1) * yt).min(u64::from(self.size.1)).max(y0),
         )
     }
 
@@ -422,9 +416,7 @@ pub fn main_header(
         };
         Ok(MainHeader {
             size: siz.size,
-            origin: siz.origin,
             tile: siz.tile,
-            tile_origin: siz.tile_origin,
             components: siz.components,
             precision: siz.precision,
             one_bit: siz.one_bit,
@@ -447,9 +439,7 @@ pub fn main_header(
 
 struct Siz {
     size: (u32, u32),
-    origin: (u32, u32),
     tile: (u32, u32),
-    tile_origin: (u32, u32),
     components: u16,
     precision: u8,
     signed: bool,
@@ -491,45 +481,32 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
     if sampling.chunks(3).any(|c| c[1..] != [1, 1]) {
         return Err(unsupported(b.location, "subsampled components"));
     }
+    if [n(10), n(14), n(26), n(30)] != [0; 4] {
+        return Err(unsupported(
+            b.location,
+            "an image or tile grid that does not start at 0",
+        ));
+    }
     let siz = Siz {
         size: (n(2), n(6)),
-        origin: (n(10), n(14)),
         tile: (n(18), n(22)),
-        tile_origin: (n(26), n(30)),
         components,
         precision: (first & 0x7F) + 1,
         signed: first & 0x80 != 0,
         one_bit,
     };
-    let valid = siz.tile.0 > 0
-        && siz.tile.1 > 0
-        && siz.origin.0 < siz.size.0
-        && siz.origin.1 < siz.size.1
-        && siz.tile_origin.0 <= siz.origin.0
-        && siz.tile_origin.1 <= siz.origin.1
-        && siz
-            .tile_origin
-            .0
-            .checked_add(siz.tile.0)
-            .is_some_and(|end| end > siz.origin.0)
-        && siz
-            .tile_origin
-            .1
-            .checked_add(siz.tile.1)
-            .is_some_and(|end| end > siz.origin.1);
+    let valid = siz.tile.0 > 0 && siz.tile.1 > 0 && siz.size.0 > 0 && siz.size.1 > 0;
     if !valid {
         return Err(b.invalid("an image or tile grid that SIZ does not allow"));
     }
     // the tile grid's far edges must fit into u32 arithmetic
     let (columns, rows) = (
-        (siz.size.0 - siz.tile_origin.0).div_ceil(siz.tile.0),
-        (siz.size.1 - siz.tile_origin.1).div_ceil(siz.tile.1),
+        siz.size.0.div_ceil(siz.tile.0),
+        siz.size.1.div_ceil(siz.tile.1),
     );
-    let fits = |origin: u32, count: u32, tile: u32| {
-        u32::try_from(u64::from(origin) + u64::from(count) * u64::from(tile)).is_ok()
-    };
-    if !fits(siz.tile_origin.0, columns, siz.tile.0)
-        || !fits(siz.tile_origin.1, rows, siz.tile.1)
+    let fits = |count: u32, tile: u32| u32::try_from(u64::from(count) * u64::from(tile)).is_ok();
+    if !fits(columns, siz.tile.0)
+        || !fits(rows, siz.tile.1)
         || u64::from(columns) * u64::from(rows) > u64::from(u16::MAX) + 1
     {
         return Err(b.invalid("a tile grid larger than the standard allows"));
