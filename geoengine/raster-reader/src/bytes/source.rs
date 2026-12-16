@@ -158,14 +158,6 @@ pub struct ReadBudget {
 }
 
 impl ReadBudget {
-    /// A budget of `bytes`.
-    pub fn new(bytes: u64) -> Self {
-        Self {
-            left: AtomicU64::new(bytes),
-            counted: DashSet::new(),
-        }
-    }
-
     /// Takes the chunks `needed` of `file` of chunks of `chunk_size` that the read has not
     /// counted yet. If they do not fit, the read fails; its other calls may then take them free.
     fn take_chunks(&self, file: &OpenFile, needed: &BTreeSet<u64>, chunk_size: u64) -> Result<()> {
@@ -174,12 +166,7 @@ impl ReadBudget {
             .filter(|&&i| self.counted.insert((file.id.clone(), i)))
             .map(|&i| (i + 1).saturating_mul(chunk_size).min(file.size) - i * chunk_size)
             .fold(0_u64, u64::saturating_add);
-        self.take(bytes)
-    }
-
-    /// Takes `bytes`, or none if fewer are left.
-    fn take(&self, bytes: u64) -> Result<()> {
-        // one atomic step, so that concurrent takers never both pass a check of what is left
+        // one atomic step, so that concurrent calls never both pass a check of what is left
         match self
             .left
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
@@ -191,11 +178,6 @@ impl ReadBudget {
             }
             .fail(),
         }
-    }
-
-    /// The bytes left.
-    pub fn left(&self) -> u64 {
-        self.left.load(Ordering::Relaxed)
     }
 }
 
@@ -328,7 +310,10 @@ impl ByteSource {
 
     /// A budget of [`ByteSourceConfig::max_bytes_per_read`], for one read.
     pub fn budget(&self) -> ReadBudget {
-        ReadBudget::new(self.config.max_bytes_per_read)
+        ReadBudget {
+            left: AtomicU64::new(self.config.max_bytes_per_read),
+            counted: DashSet::new(),
+        }
     }
 
     /// Forgets the cached chunks and file versions. Downloads in flight finish and are kept.

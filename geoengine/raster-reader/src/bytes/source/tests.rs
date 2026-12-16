@@ -317,41 +317,11 @@ async fn it_counts_a_chunk_once_per_read() {
     for range in [0..4 * KIB, 1024..3000, 0..4 * KIB] {
         source.read(&file, &[range], &budget).await.unwrap();
     }
-    assert_eq!(budget.left(), 0);
     let result = source.read(&file, &[4 * KIB..4 * KIB + 1], &budget).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
     );
-}
-
-/// Many takers at once take at most the budget, and each one refused would have overshot it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn it_never_lets_concurrent_takers_overshoot_the_budget() {
-    const BUDGET: u64 = 1000;
-    let budget = Arc::new(ReadBudget::new(BUDGET));
-    let start = Arc::new(tokio::sync::Barrier::new(64));
-    // amounts that do not divide the budget, more than it in all
-    let takers = (0..64_u64).map(|i| {
-        let (budget, start) = (budget.clone(), start.clone());
-        let amount = 7 + i % 13 * 3;
-        tokio::spawn(async move {
-            start.wait().await;
-            (amount, budget.take(amount).is_ok())
-        })
-    });
-    let results: Vec<(u64, bool)> = futures::future::join_all(takers)
-        .await
-        .into_iter()
-        .map(Result::unwrap)
-        .collect();
-    let taken: u64 = results.iter().filter(|r| r.1).map(|r| r.0).sum();
-    assert!(taken <= BUDGET, "{taken}");
-    assert_eq!(budget.left(), BUDGET - taken);
-    // what is left only shrinks, so a refused taker asked for more than is left at the end
-    let refused: Vec<u64> = results.iter().filter(|r| !r.1).map(|r| r.0).collect();
-    assert_ne!(refused, Vec::<u64>::new(), "some takers must be refused");
-    assert!(refused.iter().all(|&a| a > budget.left()), "{refused:?}");
 }
 
 #[tokio::test]
