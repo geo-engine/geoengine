@@ -66,7 +66,7 @@ impl<'a, T> ToResponse<'a> for IdResponse<T> {
     "type": "https://geoengine.io/errors/#unknown-dataset-name",
     "title": "Unknown dataset name",
     "status": 404,
-    "detail": "Dataset name 'ndvi' does not exist or is not accessible",
+    "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
     "retryable": false,
     "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
 }))]

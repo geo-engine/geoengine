@@ -449,8 +449,7 @@ pub struct AddDatasetTile {
                 "type": "https://geoengine.io/errors/#unknown-dataset-name",
                 "title": "Unknown dataset name",
                 "status": 404,
-                "detail": "Cannot load dataset",
-                "causes": ["Dataset name 'ndvi' does not exist or is not accessible"],
+                "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
                 "retryable": false,
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
@@ -509,7 +508,7 @@ pub async fn get_dataset_handler<C: ApplicationContext>(
                 "title": "Unknown dataset name",
                 "status": 404,
                 "detail": "Cannot load dataset for update",
-                "causes": ["Dataset name 'ndvi' does not exist or is not accessible"],
+                "causes": ["Dataset with name 'ndvi' does not exist or is not accessible"],
                 "retryable": false,
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
@@ -1516,7 +1515,7 @@ fn column_map_to_column_vecs(columns: &HashMap<String, ColumnDataType>) -> Colum
                 "type": "https://geoengine.io/errors/#unknown-dataset-name",
                 "title": "Unknown dataset name",
                 "status": 404,
-                "detail": "Dataset name 'ndvi' does not exist or is not accessible",
+                "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
                 "retryable": false,
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
@@ -2768,29 +2767,25 @@ mod tests {
                     .uri(&format!("/dataset/{name}"))
                     .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
                 let res = send_test_request(req, app_ctx).await;
-                let mut problem = crate::api::model::responses::ProblemDetails::assert(
+                let mut problem = crate::api::model::responses::ProblemDetails::read(
                     res,
                     404,
                     "unknown-dataset-name",
-                    "Cannot load dataset",
                 )
                 .await;
                 problem.request_id = uuid::Uuid::nil();
                 // the name is the one of the request
-                problem.causes = problem
-                    .causes
-                    .iter()
-                    .map(|cause| cause.replace(&name, "<name>"))
-                    .collect();
+                problem.detail = problem.detail.replace(&name, "<name>");
                 problem
             }
         };
 
         let inaccessible = problem(dataset_name.to_string()).await;
         assert_eq!(
-            inaccessible.causes,
-            ["Dataset name '<name>' does not exist or is not accessible"]
+            inaccessible.detail,
+            "Dataset with name '<name>' does not exist or is not accessible"
         );
+        assert_eq!(inaccessible.causes, Vec::<String>::new());
         assert_eq!(inaccessible, problem("unknown_dataset".to_string()).await);
 
         // who may read the dataset learns that the permission to delete it is missing

@@ -175,7 +175,7 @@ These rules apply to new code; existing errors are migrated step by step.
   ```rust
   #[classified_error]
   pub enum DatasetError {
-      #[error(not_found, "Dataset name '{name}' does not exist or is not accessible")]
+      #[error(not_found, "Dataset with name '{name}' does not exist or is not accessible")]
       UnknownDatasetName { name: String },
 
       #[error(wrapping, "Cannot load the dataset")]

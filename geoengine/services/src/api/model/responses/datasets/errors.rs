@@ -43,7 +43,7 @@ impl fmt::Debug for CreateDatasetError {
 #[classified_error(debug = false)]
 #[derive(IntoStaticStr)]
 pub enum GetDatasetError {
-    #[error(wrapping)]
+    #[error(label, "Cannot load dataset")]
     CannotLoadDataset { source: error::Error },
 }
 

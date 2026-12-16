@@ -2711,8 +2711,7 @@ mod tests {
                             "type": "https://geoengine.io/errors/#unknown-dataset-name",
                             "title": "Unknown dataset name",
                             "status": 404,
-                            "detail": "Cannot load dataset",
-                            "causes": ["Dataset name 'sentinel-2-l2a_EPSG32632_U16_10' does not exist or is not accessible"],
+                            "detail": "Dataset with name 'sentinel-2-l2a_EPSG32632_U16_10' does not exist or is not accessible",
                             "retryable": false,
                             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                         })
@@ -2860,8 +2859,7 @@ mod tests {
                             "type": "https://geoengine.io/errors/#unknown-dataset-name",
                             "title": "Unknown dataset name",
                             "status": 404,
-                            "detail": "Cannot load dataset",
-                            "causes": ["Dataset name 'sentinel-2-l2a_EPSG32632_U16_10' does not exist or is not accessible"],
+                            "detail": "Dataset with name 'sentinel-2-l2a_EPSG32632_U16_10' does not exist or is not accessible",
                             "retryable": false,
                             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                         })

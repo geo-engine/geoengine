@@ -304,7 +304,7 @@ pub enum Error {
     },
     #[error(
         not_found,
-        "Dataset name '{}' does not exist or is not accessible",
+        "Dataset with name '{}' does not exist or is not accessible",
         dataset_name
     )]
     UnknownDatasetName { dataset_name: String },
@@ -902,7 +902,7 @@ mod classification_tests {
         );
         assert_eq!(
             ErrorReport::public(&error).messages(),
-            ["Dataset name 'ndvi' does not exist or is not accessible"]
+            ["Dataset with name 'ndvi' does not exist or is not accessible"]
         );
     }
 

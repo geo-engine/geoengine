@@ -15,8 +15,7 @@ A request for a dataset that does not exist, e.g., `GET /dataset/unknown_dataset
     "type": "https://geoengine.io/errors/#unknown-dataset-name",
     "title": "Unknown dataset name",
     "status": 404,
-    "detail": "Cannot load dataset",
-    "causes": ["Dataset name 'unknown_dataset' does not exist or is not accessible"],
+    "detail": "Dataset with name 'unknown_dataset' does not exist or is not accessible",
     "retryable": false,
     "requestId": "4a10a711-c2d8-47c8-b84c-ec4a24649522"
 }
