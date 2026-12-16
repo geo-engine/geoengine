@@ -3157,46 +3157,119 @@ mod tests {
         assert_eq!(why(&other), (false, "not a listed format"));
     }
 
-    /// The server's settings name the workers' GDAL options in lower case.
+    /// GDAL's rules for the S3 options, the dataset's before the workers' (which the settings
+    /// name in lower case): a scheme in the endpoint decides over `AWS_HTTPS`, every value but a
+    /// "no" is true, and `AWS_DEFAULT_REGION` goes before `AWS_REGION`.
     #[test]
-    fn it_takes_the_workers_s3_settings_in_any_case() {
-        let mut options = S3Options::default();
-        for (key, value) in [
-            ("aws_https", "NO"),
+    fn it_takes_the_s3_options_as_gdal_does() {
+        let workers = [
+            ("aws_access_key_id", "worker-id"),
+            ("aws_secret_access_key", "worker-secret"),
             ("aws_s3_endpoint", "127.0.0.1:9000"),
-            ("Aws_Virtual_Hosting", "false"),
-        ] {
-            assert!(options.apply(key, value), "{key}");
-        }
-        let store = options.store_options();
-        assert_eq!(store.endpoint.as_deref(), Some("http://127.0.0.1:9000"));
-        assert!(store.allow_http);
-        assert!(!store.virtual_hosted_style);
-        assert!(harmless("cpl_vsil_curl_chunk_size", "65536"));
+            ("Aws_Https", "NO"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+        let native = NativeRasterReader::new(&NativeReaderConfig::test_default())
+            .with_worker_options(workers.iter().map(|(k, v)| (k, v)));
+        let location = |options: &[(&str, &str)]| {
+            let options = [("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")]
+                .iter()
+                .chain(options)
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect();
+            let params = GdalDatasetParameters {
+                gdal_config_options: Some(options),
+                properties_mapping: None,
+                ..at("/vsis3/bucket/a.tif", (1, 1))
+            };
+            native.target_or_reason(&params).ok().unwrap().0
+        };
+        let expected = |options| {
+            Location::parse("s3://bucket/a.tif", options)
+                .unwrap()
+                .alone()
+        };
+        let of_workers = StoreOptions {
+            endpoint: Some("http://127.0.0.1:9000".to_string()),
+            access_key_id: Some("worker-id".to_string()),
+            secret_access_key: Some("worker-secret".to_string()),
+            virtual_hosted_style: true,
+            allow_http: true,
+            ..StoreOptions::default()
+        };
+        assert_eq!(location(&[]), expected(of_workers.clone()));
+        let keys = [
+            ("AWS_ACCESS_KEY_ID", "id"),
+            ("AWS_SECRET_ACCESS_KEY", "secret"),
+        ];
+        let with_keys = StoreOptions {
+            access_key_id: Some("id".to_string()),
+            secret_access_key: Some("secret".to_string()),
+            ..of_workers.clone()
+        };
+        assert_eq!(location(&keys), expected(with_keys), "the dataset's keys");
+
+        let https = StoreOptions {
+            endpoint: Some("https://127.0.0.1:9000".to_string()),
+            allow_http: false,
+            ..of_workers.clone()
+        };
+        assert_eq!(location(&[("AWS_HTTPS", "YES")]), expected(https));
+        let scheme = [
+            ("AWS_HTTPS", "YES"),
+            ("AWS_S3_ENDPOINT", "http://minio:9000"),
+        ];
+        let http = StoreOptions {
+            endpoint: Some("http://minio:9000".to_string()),
+            ..of_workers.clone()
+        };
+        assert_eq!(location(&scheme), expected(http), "the endpoint's scheme");
+        let options = [
+            ("AWS_NO_SIGN_REQUEST", "Y"),
+            ("AWS_VIRTUAL_HOSTING", "off"),
+            ("AWS_DEFAULT_REGION", "eu-1"),
+            ("AWS_REGION", "us-1"),
+        ];
+        let flags = StoreOptions {
+            skip_signature: true,
+            virtual_hosted_style: false,
+            region: Some("eu-1".to_string()),
+            ..of_workers.clone()
+        };
+        assert_eq!(location(&options), expected(flags));
+        let regions = [("AWS_DEFAULT_REGION", ""), ("AWS_REGION", "us-1")];
+        let region = StoreOptions {
+            region: Some("us-1".to_string()),
+            ..of_workers
+        };
+        assert_eq!(location(&regions), expected(region));
     }
 
-    /// GDAL's rules: a scheme in the endpoint decides over `AWS_HTTPS`, every value but a "no" is
-    /// true, and `AWS_DEFAULT_REGION` goes before `AWS_REGION`.
+    /// Credentials never show in `Debug`, which errors and logs may print.
     #[test]
-    fn it_reads_s3_options_as_gdal_does() {
-        let store = |options: &[(&str, &str)]| {
-            let mut s3 = S3Options::default();
-            for (key, value) in options {
-                assert!(s3.apply(key, value), "{key}");
-            }
-            s3.store_options()
+    fn it_does_not_show_credentials() {
+        let workers = [("AWS_SECRET_ACCESS_KEY", "worker-secret")]
+            .map(|(k, v)| (k.to_string(), v.to_string()));
+        let native = NativeRasterReader::new(&NativeReaderConfig::test_default())
+            .with_worker_options(workers.iter().map(|(k, v)| (k, v)));
+        let params = GdalDatasetParameters {
+            gdal_config_options: Some(
+                [
+                    ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
+                    ("AWS_ACCESS_KEY_ID", "the-id"),
+                    ("AWS_SESSION_TOKEN", "the-token"),
+                    ("AWS_REGION", "eu-1"),
+                ]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .to_vec(),
+            ),
+            properties_mapping: None,
+            ..at("/vsis3/bucket/a.tif", (1, 1))
         };
-        let http = store(&[("AWS_S3_ENDPOINT", "http://minio:9000")]);
-        assert_eq!(http.endpoint.as_deref(), Some("http://minio:9000"));
-        assert!(http.allow_http, "although AWS_HTTPS is not NO");
-        let https = store(&[("AWS_S3_ENDPOINT", "https://h"), ("AWS_HTTPS", "NO")]);
-        assert!(!https.allow_http);
-        assert!(store(&[("AWS_NO_SIGN_REQUEST", "Y")]).skip_signature);
-        assert!(!store(&[("AWS_NO_SIGN_REQUEST", "off")]).skip_signature);
-
-        let regions = [("AWS_DEFAULT_REGION", "eu-1"), ("AWS_REGION", "us-1")];
-        assert_eq!(store(&regions).region.as_deref(), Some("eu-1"));
-        let regions = [("AWS_DEFAULT_REGION", ""), ("AWS_REGION", "us-1")];
-        assert_eq!(store(&regions).region.as_deref(), Some("us-1"));
+        let target = native.target(&params).unwrap();
+        let shown = format!("{target:?} {native:?}");
+        for secret in ["worker-secret", "the-id", "the-token"] {
+            assert!(!shown.contains(secret), "{secret}");
+        }
     }
 }

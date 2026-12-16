@@ -128,34 +128,61 @@ impl NativeRasterReader {
             reason,
             candidate: true,
         };
-        let mut options = S3Options::default();
-        for (key, value) in &self.worker_options {
-            options.apply(key, value);
-        }
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !followed(key) && !harmless(key, value) {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
                 return Err(left("a GDAL config option it does not know"));
             }
-            options.apply(key, value);
         }
-        // GDAL would look for credentials in its environment, in files or at the machine's
-        // metadata service. This reader uses only what the options say.
-        if let Some(rest) = url.strip_prefix("s3://") {
-            if !options.states_credentials() {
+        let option = |name| self.option(params, name);
+        let flag = |name, default| option(name).map_or(default, cpl_test_bool);
+        let https = flag("AWS_HTTPS", true);
+        // as in GDAL, a scheme in the endpoint decides, and else `AWS_HTTPS`
+        let endpoint = option("AWS_S3_ENDPOINT").map(|host| {
+            if host.contains("://") {
+                host.to_string()
+            } else if https {
+                format!("https://{host}")
+            } else {
+                format!("http://{host}")
+            }
+        });
+        let bucket =
+            (url.strip_prefix("s3://")).map(|rest| rest.split('/').next().unwrap_or_default());
+        let store = StoreOptions {
+            allow_http: endpoint
+                .as_ref()
+                .map_or(!https, |e| e.starts_with("http://")),
+            endpoint,
+            // as in GDAL, `AWS_DEFAULT_REGION` before `AWS_REGION`
+            region: (option("AWS_DEFAULT_REGION").filter(|region| !region.is_empty()))
+                .or(option("AWS_REGION"))
+                .map(str::to_string),
+            access_key_id: option("AWS_ACCESS_KEY_ID").map(str::to_string),
+            secret_access_key: option("AWS_SECRET_ACCESS_KEY").map(str::to_string),
+            session_token: option("AWS_SESSION_TOKEN").map(str::to_string),
+            skip_signature: flag("AWS_NO_SIGN_REQUEST", false),
+            // as a host name, a bucket with dots fails the TLS check, so GDAL asks by path then
+            virtual_hosted_style: flag(
+                "AWS_VIRTUAL_HOSTING",
+                !bucket.is_some_and(|bucket| bucket.contains('.')),
+            ),
+        };
+        if bucket.is_some() {
+            // GDAL would look for credentials in its environment, in files or at the machine's
+            // metadata service. This reader uses only what the options say.
+            let keys = store.access_key_id.is_some() && store.secret_access_key.is_some();
+            if !store.skip_signature && !keys {
                 return Err(left("S3 credentials that the options do not state"));
             }
             // GDAL follows AWS to a bucket's region, this reader does not
-            if options.endpoint.is_none() && options.region().is_none() {
+            if store.endpoint.is_none() && store.region.is_none() {
                 return Err(left(
                     "an S3 bucket without a region or endpoint in the options",
                 ));
             }
-            // as a host name, a bucket with dots fails the TLS check, so GDAL asks by path then
-            let bucket = rest.split('/').next().unwrap_or_default();
-            options.virtual_hosting.get_or_insert(!bucket.contains('.'));
         }
-        let mut location = Location::parse(&url, options.store_options())
+        let mut location = Location::parse(&url, store)
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
         let alone = self
@@ -198,99 +225,6 @@ impl NativeRasterReader {
     }
 }
 
-/// The S3 settings among GDAL config options.
-#[derive(Clone, Debug)]
-pub(super) struct S3Options {
-    pub(super) endpoint: Option<String>,
-    pub(super) https: bool,
-    /// `None`: GDAL's default, which depends on the bucket
-    pub(super) virtual_hosting: Option<bool>,
-    pub(super) no_sign_request: bool,
-    pub(super) region: Option<String>,
-    pub(super) default_region: Option<String>,
-    pub(super) access_key_id: Option<String>,
-    pub(super) secret_access_key: Option<String>,
-    pub(super) session_token: Option<String>,
-}
-
-impl Default for S3Options {
-    /// GDAL's defaults.
-    fn default() -> Self {
-        Self {
-            endpoint: None,
-            https: true,
-            virtual_hosting: None,
-            no_sign_request: false,
-            region: None,
-            default_region: None,
-            access_key_id: None,
-            secret_access_key: None,
-            session_token: None,
-        }
-    }
-}
-
-impl S3Options {
-    /// Takes `key` if it is an S3 setting. Returns whether it was one. Names are compared
-    /// ignoring case, as GDAL does.
-    pub(super) fn apply(&mut self, key: &str, value: &str) -> bool {
-        match key.to_ascii_uppercase().as_str() {
-            "AWS_S3_ENDPOINT" => self.endpoint = Some(value.to_string()),
-            "AWS_HTTPS" => self.https = cpl_test_bool(value),
-            "AWS_VIRTUAL_HOSTING" => self.virtual_hosting = Some(cpl_test_bool(value)),
-            "AWS_NO_SIGN_REQUEST" => self.no_sign_request = cpl_test_bool(value),
-            "AWS_REGION" => self.region = Some(value.to_string()),
-            "AWS_DEFAULT_REGION" => self.default_region = Some(value.to_string()),
-            "AWS_ACCESS_KEY_ID" => self.access_key_id = Some(value.to_string()),
-            "AWS_SECRET_ACCESS_KEY" => self.secret_access_key = Some(value.to_string()),
-            "AWS_SESSION_TOKEN" => self.session_token = Some(value.to_string()),
-            _ => return false,
-        }
-        true
-    }
-
-    /// Whether the options say how requests are signed: with keys, or not at all.
-    pub(super) fn states_credentials(&self) -> bool {
-        self.no_sign_request || (self.access_key_id.is_some() && self.secret_access_key.is_some())
-    }
-
-    /// The region requests are signed for: as in GDAL, `AWS_DEFAULT_REGION` before `AWS_REGION`.
-    pub(super) fn region(&self) -> Option<&String> {
-        let stated = |region: &&String| !region.is_empty();
-        self.default_region
-            .as_ref()
-            .filter(stated)
-            .or(self.region.as_ref())
-    }
-
-    pub(super) fn store_options(&self) -> StoreOptions {
-        // as in GDAL, a scheme in the endpoint decides, and else `AWS_HTTPS`
-        let endpoint = self.endpoint.as_ref().map(|host| {
-            if host.contains("://") {
-                host.clone()
-            } else if self.https {
-                format!("https://{host}")
-            } else {
-                format!("http://{host}")
-            }
-        });
-        let http = match &endpoint {
-            Some(endpoint) => endpoint.starts_with("http://"),
-            None => !self.https,
-        };
-        StoreOptions {
-            endpoint,
-            region: self.region().cloned(),
-            access_key_id: self.access_key_id.clone(),
-            secret_access_key: self.secret_access_key.clone(),
-            session_token: self.session_token.clone(),
-            skip_signature: self.no_sign_request,
-            virtual_hosted_style: self.virtual_hosting.unwrap_or(true),
-            allow_http: http,
-        }
-    }
-}
-
 /// The GDAL config option by which GDAL reads a TIFF with a negative Y pixel scale as south-up.
 pub(super) const HONOUR_NEGATIVE_SCALE_Y: &str = "GTIFF_HONOUR_NEGATIVE_SCALEY";
 /// The GDAL config option that says whether GDAL looks for files next to the one it opens.
@@ -299,10 +233,21 @@ pub(super) const READDIR_ON_OPEN: &str = "GDAL_DISABLE_READDIR_ON_OPEN";
 /// Whether the reader follows the GDAL config option `key`: the dataset's value, or else the
 /// workers'.
 pub(super) fn followed(key: &str) -> bool {
-    S3Options::default().apply(key, "")
-        || [HONOUR_NEGATIVE_SCALE_Y, READDIR_ON_OPEN]
-            .iter()
-            .any(|name| key.eq_ignore_ascii_case(name))
+    [
+        HONOUR_NEGATIVE_SCALE_Y,
+        READDIR_ON_OPEN,
+        "AWS_S3_ENDPOINT",
+        "AWS_HTTPS",
+        "AWS_VIRTUAL_HOSTING",
+        "AWS_NO_SIGN_REQUEST",
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+    ]
+    .iter()
+    .any(|name| key.eq_ignore_ascii_case(name))
 }
 
 /// GDAL's `CPLTestBool`: everything but these is true.
