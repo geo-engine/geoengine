@@ -843,8 +843,13 @@ fn validate_md_tile(
         geoengine_operators::source::GdalDatasetGeoTransform::from(tile.params.geo_transform),
         tile.params.height,
     );
+    // a wrapped dataset reads its rows in raw windows from the dataset origin, so a file that
+    // starts whole pixels further east would be missed there
+    let same_origin_x = (expected.origin_coordinate().x - file_transform.origin_coordinate().x)
+        .abs()
+        < expected.x_pixel_size().get().abs() / 2.0;
     ensure!(
-        expected.is_compatible_grid(file_transform),
+        expected.is_compatible_grid(file_transform) && (!wrap || same_origin_x),
         MdTileGeoTransformMismatch {
             expected,
             found: file_transform,
@@ -7703,6 +7708,20 @@ mod tests {
         );
 
         (meta_data, tile)
+    }
+
+    /// A wrapped row must start at the dataset origin: the wrap reads from there.
+    #[test]
+    fn it_rejects_a_wrapped_md_row_with_a_shifted_origin() {
+        let (md, mut tile) = wrapped_md_dataset();
+        tile = external_md_tile(&tile);
+        assert!(validate_external_md_tile(&tile, true, &md).is_ok());
+
+        tile.params.geo_transform.origin_coordinate.x += 0.25;
+        assert!(matches!(
+            validate_external_md_tile(&tile, true, &md),
+            Err(AddDatasetMdTilesError::MdTileGeoTransformMismatch { .. })
+        ));
     }
 
     /// A wrapped dataset takes rows in its stored 0..360 grid through the upload handler.
