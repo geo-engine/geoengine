@@ -16,10 +16,10 @@ exports.MdAxisMappingFromJSON = MdAxisMappingFromJSON;
 exports.MdAxisMappingFromJSONTyped = MdAxisMappingFromJSONTyped;
 exports.MdAxisMappingToJSON = MdAxisMappingToJSON;
 exports.MdAxisMappingToJSONTyped = MdAxisMappingToJSONTyped;
-const MdAxisMappingOneOf_1 = require("./MdAxisMappingOneOf");
-const MdAxisMappingOneOf1_1 = require("./MdAxisMappingOneOf1");
-const MdAxisMappingOneOf2_1 = require("./MdAxisMappingOneOf2");
-const MdAxisMappingOneOf3_1 = require("./MdAxisMappingOneOf3");
+const MdAxisMappingFixed_1 = require("./MdAxisMappingFixed");
+const MdAxisMappingTime_1 = require("./MdAxisMappingTime");
+const MdAxisMappingX_1 = require("./MdAxisMappingX");
+const MdAxisMappingY_1 = require("./MdAxisMappingY");
 function MdAxisMappingFromJSON(json) {
     return MdAxisMappingFromJSONTyped(json, false);
 }
@@ -30,17 +30,17 @@ function MdAxisMappingFromJSONTyped(json, ignoreDiscriminator) {
     if (typeof json !== 'object') {
         return json;
     }
-    if ((0, MdAxisMappingOneOf_1.instanceOfMdAxisMappingOneOf)(json)) {
-        return (0, MdAxisMappingOneOf_1.MdAxisMappingOneOfFromJSONTyped)(json, true);
+    if ((0, MdAxisMappingFixed_1.instanceOfMdAxisMappingFixed)(json)) {
+        return (0, MdAxisMappingFixed_1.MdAxisMappingFixedFromJSONTyped)(json, true);
     }
-    if ((0, MdAxisMappingOneOf1_1.instanceOfMdAxisMappingOneOf1)(json)) {
-        return (0, MdAxisMappingOneOf1_1.MdAxisMappingOneOf1FromJSONTyped)(json, true);
+    if ((0, MdAxisMappingTime_1.instanceOfMdAxisMappingTime)(json)) {
+        return (0, MdAxisMappingTime_1.MdAxisMappingTimeFromJSONTyped)(json, true);
     }
-    if ((0, MdAxisMappingOneOf2_1.instanceOfMdAxisMappingOneOf2)(json)) {
-        return (0, MdAxisMappingOneOf2_1.MdAxisMappingOneOf2FromJSONTyped)(json, true);
+    if ((0, MdAxisMappingX_1.instanceOfMdAxisMappingX)(json)) {
+        return (0, MdAxisMappingX_1.MdAxisMappingXFromJSONTyped)(json, true);
     }
-    if ((0, MdAxisMappingOneOf3_1.instanceOfMdAxisMappingOneOf3)(json)) {
-        return (0, MdAxisMappingOneOf3_1.MdAxisMappingOneOf3FromJSONTyped)(json, true);
+    if ((0, MdAxisMappingY_1.instanceOfMdAxisMappingY)(json)) {
+        return (0, MdAxisMappingY_1.MdAxisMappingYFromJSONTyped)(json, true);
     }
     return {};
 }
@@ -54,17 +54,17 @@ function MdAxisMappingToJSONTyped(value, ignoreDiscriminator = false) {
     if (typeof value !== 'object') {
         return value;
     }
-    if ((0, MdAxisMappingOneOf_1.instanceOfMdAxisMappingOneOf)(value)) {
-        return (0, MdAxisMappingOneOf_1.MdAxisMappingOneOfToJSON)(value);
+    if ((0, MdAxisMappingFixed_1.instanceOfMdAxisMappingFixed)(value)) {
+        return (0, MdAxisMappingFixed_1.MdAxisMappingFixedToJSON)(value);
     }
-    if ((0, MdAxisMappingOneOf1_1.instanceOfMdAxisMappingOneOf1)(value)) {
-        return (0, MdAxisMappingOneOf1_1.MdAxisMappingOneOf1ToJSON)(value);
+    if ((0, MdAxisMappingTime_1.instanceOfMdAxisMappingTime)(value)) {
+        return (0, MdAxisMappingTime_1.MdAxisMappingTimeToJSON)(value);
     }
-    if ((0, MdAxisMappingOneOf2_1.instanceOfMdAxisMappingOneOf2)(value)) {
-        return (0, MdAxisMappingOneOf2_1.MdAxisMappingOneOf2ToJSON)(value);
+    if ((0, MdAxisMappingX_1.instanceOfMdAxisMappingX)(value)) {
+        return (0, MdAxisMappingX_1.MdAxisMappingXToJSON)(value);
     }
-    if ((0, MdAxisMappingOneOf3_1.instanceOfMdAxisMappingOneOf3)(value)) {
-        return (0, MdAxisMappingOneOf3_1.MdAxisMappingOneOf3ToJSON)(value);
+    if ((0, MdAxisMappingY_1.instanceOfMdAxisMappingY)(value)) {
+        return (0, MdAxisMappingY_1.MdAxisMappingYToJSON)(value);
     }
     return {};
 }

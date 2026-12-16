@@ -210,10 +210,10 @@ __all__ = [
     "Link",
     "LogarithmicGradient",
     "MdAxisMapping",
-    "MdAxisMappingOneOf",
-    "MdAxisMappingOneOf1",
-    "MdAxisMappingOneOf2",
-    "MdAxisMappingOneOf3",
+    "MdAxisMappingFixed",
+    "MdAxisMappingTime",
+    "MdAxisMappingX",
+    "MdAxisMappingY",
     "MdVariable",
     "MeanRasterPixelValuesOverTime",
     "MeanRasterPixelValuesOverTimeParameters",
@@ -712,10 +712,10 @@ from geoengine_api_client.models.linear_gradient import LinearGradient as Linear
 from geoengine_api_client.models.link import Link as Link
 from geoengine_api_client.models.logarithmic_gradient import LogarithmicGradient as LogarithmicGradient
 from geoengine_api_client.models.md_axis_mapping import MdAxisMapping as MdAxisMapping
-from geoengine_api_client.models.md_axis_mapping_one_of import MdAxisMappingOneOf as MdAxisMappingOneOf
-from geoengine_api_client.models.md_axis_mapping_one_of1 import MdAxisMappingOneOf1 as MdAxisMappingOneOf1
-from geoengine_api_client.models.md_axis_mapping_one_of2 import MdAxisMappingOneOf2 as MdAxisMappingOneOf2
-from geoengine_api_client.models.md_axis_mapping_one_of3 import MdAxisMappingOneOf3 as MdAxisMappingOneOf3
+from geoengine_api_client.models.md_axis_mapping_fixed import MdAxisMappingFixed as MdAxisMappingFixed
+from geoengine_api_client.models.md_axis_mapping_time import MdAxisMappingTime as MdAxisMappingTime
+from geoengine_api_client.models.md_axis_mapping_x import MdAxisMappingX as MdAxisMappingX
+from geoengine_api_client.models.md_axis_mapping_y import MdAxisMappingY as MdAxisMappingY
 from geoengine_api_client.models.md_variable import MdVariable as MdVariable
 from geoengine_api_client.models.mean_raster_pixel_values_over_time import MeanRasterPixelValuesOverTime as MeanRasterPixelValuesOverTime
 from geoengine_api_client.models.mean_raster_pixel_values_over_time_parameters import MeanRasterPixelValuesOverTimeParameters as MeanRasterPixelValuesOverTimeParameters

@@ -10765,6 +10765,7 @@
         "oneOf": [
           {
             "type": "object",
+            "title": "MdAxisMappingX",
             "required": [
               "role"
             ],
@@ -10779,6 +10780,7 @@
           },
           {
             "type": "object",
+            "title": "MdAxisMappingY",
             "required": [
               "role"
             ],
@@ -10793,6 +10795,7 @@
           },
           {
             "type": "object",
+            "title": "MdAxisMappingTime",
             "description": "The z axis as time steps: every slice is one time step of the array.",
             "required": [
               "role"
@@ -10808,6 +10811,7 @@
           },
           {
             "type": "object",
+            "title": "MdAxisMappingFixed",
             "description": "A fixed index into a dimension that is not sliced (a band or level dimension).",
             "required": [
               "index",

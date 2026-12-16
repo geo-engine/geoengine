@@ -17,30 +17,30 @@ import json
 import pprint
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError, field_validator
 from typing import Any, List, Optional
-from geoengine_api_client.models.md_axis_mapping_one_of import MdAxisMappingOneOf
-from geoengine_api_client.models.md_axis_mapping_one_of1 import MdAxisMappingOneOf1
-from geoengine_api_client.models.md_axis_mapping_one_of2 import MdAxisMappingOneOf2
-from geoengine_api_client.models.md_axis_mapping_one_of3 import MdAxisMappingOneOf3
+from geoengine_api_client.models.md_axis_mapping_fixed import MdAxisMappingFixed
+from geoengine_api_client.models.md_axis_mapping_time import MdAxisMappingTime
+from geoengine_api_client.models.md_axis_mapping_x import MdAxisMappingX
+from geoengine_api_client.models.md_axis_mapping_y import MdAxisMappingY
 from pydantic import StrictStr, Field
 from typing import Union, List, Set, Optional, Dict
 from typing_extensions import Literal, Self
 
-MDAXISMAPPING_ONE_OF_SCHEMAS = ["MdAxisMappingOneOf", "MdAxisMappingOneOf1", "MdAxisMappingOneOf2", "MdAxisMappingOneOf3"]
+MDAXISMAPPING_ONE_OF_SCHEMAS = ["MdAxisMappingFixed", "MdAxisMappingTime", "MdAxisMappingX", "MdAxisMappingY"]
 
 class MdAxisMapping(BaseModel):
     """
     The role of one source-array dimension in an MD raster read.
     """
-    # data type: MdAxisMappingOneOf
-    oneof_schema_1_validator: Optional[MdAxisMappingOneOf] = None
-    # data type: MdAxisMappingOneOf1
-    oneof_schema_2_validator: Optional[MdAxisMappingOneOf1] = None
-    # data type: MdAxisMappingOneOf2
-    oneof_schema_3_validator: Optional[MdAxisMappingOneOf2] = None
-    # data type: MdAxisMappingOneOf3
-    oneof_schema_4_validator: Optional[MdAxisMappingOneOf3] = None
-    actual_instance: Optional[Union[MdAxisMappingOneOf, MdAxisMappingOneOf1, MdAxisMappingOneOf2, MdAxisMappingOneOf3]] = None
-    one_of_schemas: Set[str] = { "MdAxisMappingOneOf", "MdAxisMappingOneOf1", "MdAxisMappingOneOf2", "MdAxisMappingOneOf3" }
+    # data type: MdAxisMappingX
+    oneof_schema_1_validator: Optional[MdAxisMappingX] = None
+    # data type: MdAxisMappingY
+    oneof_schema_2_validator: Optional[MdAxisMappingY] = None
+    # data type: MdAxisMappingTime
+    oneof_schema_3_validator: Optional[MdAxisMappingTime] = None
+    # data type: MdAxisMappingFixed
+    oneof_schema_4_validator: Optional[MdAxisMappingFixed] = None
+    actual_instance: Optional[Union[MdAxisMappingFixed, MdAxisMappingTime, MdAxisMappingX, MdAxisMappingY]] = None
+    one_of_schemas: Set[str] = { "MdAxisMappingFixed", "MdAxisMappingTime", "MdAxisMappingX", "MdAxisMappingY" }
 
     model_config = ConfigDict(
         validate_assignment=True,
@@ -63,32 +63,32 @@ class MdAxisMapping(BaseModel):
         instance = MdAxisMapping.model_construct()
         error_messages = []
         match = 0
-        # validate data type: MdAxisMappingOneOf
-        if not isinstance(v, MdAxisMappingOneOf):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingOneOf`")
+        # validate data type: MdAxisMappingX
+        if not isinstance(v, MdAxisMappingX):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingX`")
         else:
             match += 1
-        # validate data type: MdAxisMappingOneOf1
-        if not isinstance(v, MdAxisMappingOneOf1):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingOneOf1`")
+        # validate data type: MdAxisMappingY
+        if not isinstance(v, MdAxisMappingY):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingY`")
         else:
             match += 1
-        # validate data type: MdAxisMappingOneOf2
-        if not isinstance(v, MdAxisMappingOneOf2):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingOneOf2`")
+        # validate data type: MdAxisMappingTime
+        if not isinstance(v, MdAxisMappingTime):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingTime`")
         else:
             match += 1
-        # validate data type: MdAxisMappingOneOf3
-        if not isinstance(v, MdAxisMappingOneOf3):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingOneOf3`")
+        # validate data type: MdAxisMappingFixed
+        if not isinstance(v, MdAxisMappingFixed):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `MdAxisMappingFixed`")
         else:
             match += 1
         if match > 1:
             # more than 1 match
-            raise ValueError("Multiple matches found when setting `actual_instance` in MdAxisMapping with oneOf schemas: MdAxisMappingOneOf, MdAxisMappingOneOf1, MdAxisMappingOneOf2, MdAxisMappingOneOf3. Details: " + ", ".join(error_messages))
+            raise ValueError("Multiple matches found when setting `actual_instance` in MdAxisMapping with oneOf schemas: MdAxisMappingFixed, MdAxisMappingTime, MdAxisMappingX, MdAxisMappingY. Details: " + ", ".join(error_messages))
         elif match == 0:
             # no match
-            raise ValueError("No match found when setting `actual_instance` in MdAxisMapping with oneOf schemas: MdAxisMappingOneOf, MdAxisMappingOneOf1, MdAxisMappingOneOf2, MdAxisMappingOneOf3. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when setting `actual_instance` in MdAxisMapping with oneOf schemas: MdAxisMappingFixed, MdAxisMappingTime, MdAxisMappingX, MdAxisMappingY. Details: " + ", ".join(error_messages))
         else:
             return v
 
@@ -103,37 +103,37 @@ class MdAxisMapping(BaseModel):
         error_messages = []
         match = 0
 
-        # deserialize data into MdAxisMappingOneOf
+        # deserialize data into MdAxisMappingX
         try:
-            instance.actual_instance = MdAxisMappingOneOf.from_json(json_str)
+            instance.actual_instance = MdAxisMappingX.from_json(json_str)
             match += 1
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
-        # deserialize data into MdAxisMappingOneOf1
+        # deserialize data into MdAxisMappingY
         try:
-            instance.actual_instance = MdAxisMappingOneOf1.from_json(json_str)
+            instance.actual_instance = MdAxisMappingY.from_json(json_str)
             match += 1
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
-        # deserialize data into MdAxisMappingOneOf2
+        # deserialize data into MdAxisMappingTime
         try:
-            instance.actual_instance = MdAxisMappingOneOf2.from_json(json_str)
+            instance.actual_instance = MdAxisMappingTime.from_json(json_str)
             match += 1
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
-        # deserialize data into MdAxisMappingOneOf3
+        # deserialize data into MdAxisMappingFixed
         try:
-            instance.actual_instance = MdAxisMappingOneOf3.from_json(json_str)
+            instance.actual_instance = MdAxisMappingFixed.from_json(json_str)
             match += 1
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
 
         if match > 1:
             # more than 1 match
-            raise ValueError("Multiple matches found when deserializing the JSON string into MdAxisMapping with oneOf schemas: MdAxisMappingOneOf, MdAxisMappingOneOf1, MdAxisMappingOneOf2, MdAxisMappingOneOf3. Details: " + ", ".join(error_messages))
+            raise ValueError("Multiple matches found when deserializing the JSON string into MdAxisMapping with oneOf schemas: MdAxisMappingFixed, MdAxisMappingTime, MdAxisMappingX, MdAxisMappingY. Details: " + ", ".join(error_messages))
         elif match == 0:
             # no match
-            raise ValueError("No match found when deserializing the JSON string into MdAxisMapping with oneOf schemas: MdAxisMappingOneOf, MdAxisMappingOneOf1, MdAxisMappingOneOf2, MdAxisMappingOneOf3. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when deserializing the JSON string into MdAxisMapping with oneOf schemas: MdAxisMappingFixed, MdAxisMappingTime, MdAxisMappingX, MdAxisMappingY. Details: " + ", ".join(error_messages))
         else:
             return instance
 
@@ -147,7 +147,7 @@ class MdAxisMapping(BaseModel):
         else:
             return json.dumps(self.actual_instance)
 
-    def to_dict(self) -> Optional[Union[Dict[str, Any], MdAxisMappingOneOf, MdAxisMappingOneOf1, MdAxisMappingOneOf2, MdAxisMappingOneOf3]]:
+    def to_dict(self) -> Optional[Union[Dict[str, Any], MdAxisMappingFixed, MdAxisMappingTime, MdAxisMappingX, MdAxisMappingY]]:
         """Returns the dict representation of the actual instance"""
         if self.actual_instance is None:
             return None

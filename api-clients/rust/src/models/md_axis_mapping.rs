@@ -15,15 +15,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MdAxisMapping {
-    MdAxisMappingOneOf(Box<models::MdAxisMappingOneOf>),
-    MdAxisMappingOneOf1(Box<models::MdAxisMappingOneOf1>),
-    MdAxisMappingOneOf2(Box<models::MdAxisMappingOneOf2>),
-    MdAxisMappingOneOf3(Box<models::MdAxisMappingOneOf3>),
+    MdAxisMappingX(Box<models::MdAxisMappingX>),
+    MdAxisMappingY(Box<models::MdAxisMappingY>),
+    MdAxisMappingTime(Box<models::MdAxisMappingTime>),
+    MdAxisMappingFixed(Box<models::MdAxisMappingFixed>),
 }
 
 impl Default for MdAxisMapping {
     fn default() -> Self {
-        Self::MdAxisMappingOneOf(Default::default())
+        Self::MdAxisMappingX(Default::default())
     }
 }
 /// 

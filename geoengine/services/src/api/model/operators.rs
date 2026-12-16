@@ -1549,14 +1549,16 @@ pub struct MdVariable {
 #[derive(PartialEq, Serialize, Deserialize, Debug, Clone, Copy, ToSchema)]
 #[serde(tag = "role", rename_all = "camelCase")]
 pub enum MdAxisMapping {
+    #[schema(title = "MdAxisMappingX")]
     X,
+    #[schema(title = "MdAxisMappingY")]
     Y,
     /// The z axis as time steps: every slice is one time step of the array.
+    #[schema(title = "MdAxisMappingTime")]
     Time,
     /// A fixed index into a dimension that is not sliced (a band or level dimension).
-    Fixed {
-        index: i64,
-    },
+    #[schema(title = "MdAxisMappingFixed")]
+    Fixed { index: i64 },
 }
 
 impl From<MdAxisMapping> for geoengine_operators::source::MdAxisMapping {
