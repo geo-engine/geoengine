@@ -8,6 +8,7 @@ use crate::permissions::{
     CannotGrantOwnerPermission, CannotRevokeOwnPermission, MustBeAdmin, PermissionDenied,
     ResourceNotFound, Role,
 };
+use crate::util::postgres::postgres_error_is_foreign_key_violation;
 use async_trait::async_trait;
 use snafu::{ResultExt, ensure};
 use tokio_postgres::{
@@ -303,7 +304,13 @@ where
 
         tx.execute(&stmt, &[&role, &permission, &resource.uuid()?])
             .await
-            .context(Postgres)?;
+            .map_err(|source| {
+                if postgres_error_is_foreign_key_violation(&source, "permissions", "role_id") {
+                    PermissionDbError::RoleIdDoesNotExist { role_id: role }
+                } else {
+                    PermissionDbError::Postgres { source }
+                }
+            })?;
 
         Ok(())
     }

@@ -14,7 +14,11 @@ use crate::{
             RoleIdDoesNotExist, UserAuth,
         },
     },
-    util::{Identifier, encryption::MaybeEncryptedBytes, postgres::PostgresErrorExt},
+    util::{
+        Identifier,
+        encryption::MaybeEncryptedBytes,
+        postgres::{PostgresErrorExt, postgres_error_is_foreign_key_violation},
+    },
 };
 use async_trait::async_trait;
 use bb8_postgres::{
@@ -1188,7 +1192,15 @@ where
             &[&user_id, &role_id],
         )
         .await
-        .context(Postgres)?;
+        .map_err(|source| {
+            if postgres_error_is_foreign_key_violation(&source, "user_roles", "role_id") {
+                RoleDbError::RoleIdDoesNotExist { role_id: *role_id }
+            } else if postgres_error_is_foreign_key_violation(&source, "user_roles", "user_id") {
+                RoleDbError::UserIdDoesNotExist { user_id: *user_id }
+            } else {
+                RoleDbError::Postgres { source }
+            }
+        })?;
 
         tx.commit().await.context(Postgres)?;
 

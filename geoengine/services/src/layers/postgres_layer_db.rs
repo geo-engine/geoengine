@@ -27,6 +27,7 @@ use crate::{
         listing::LayerCollectionId,
         storage::INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
     },
+    util::postgres::{PostgresErrorExt, postgres_error_is_foreign_key_violation},
 };
 use async_trait::async_trait;
 use bb8_postgres::PostgresConnectionManager;
@@ -195,7 +196,11 @@ where
             )
             .await?;
 
-        tx.execute(&stmt, &[&collection_id, &layer_id]).await?;
+        tx.execute(&stmt, &[&collection_id, &layer_id])
+            .await
+            .map_foreign_key_violation("collection_layers", "layer", || {
+                crate::error::Error::UnknownLayerId { id: layer.clone() }
+            })?;
 
         tx.commit().await?;
 
@@ -1277,12 +1282,12 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    let collection =
+    let collection_id =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),
         })?;
 
-    let parent =
+    let parent_id =
         Uuid::from_str(&parent.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: parent.0.clone(),
         })?;
@@ -1295,7 +1300,23 @@ where
         )
         .await?;
 
-    conn.execute(&stmt, &[&parent, &collection]).await?;
+    conn.execute(&stmt, &[&parent_id, &collection_id])
+        .await
+        .map_err(|source| {
+            if postgres_error_is_foreign_key_violation(&source, "collection_children", "child") {
+                crate::error::Error::UnknownLayerCollectionId {
+                    id: collection.clone(),
+                }
+            } else if postgres_error_is_foreign_key_violation(
+                &source,
+                "collection_children",
+                "parent",
+            ) {
+                crate::error::Error::UnknownLayerCollectionId { id: parent.clone() }
+            } else {
+                source.into()
+            }
+        })?;
 
     Ok(())
 }

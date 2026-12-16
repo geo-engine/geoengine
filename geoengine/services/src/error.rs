@@ -298,10 +298,7 @@ pub enum Error {
     #[error(conflict)]
     DuplicateDatasetId,
     #[error(conflict, "Dataset name '{}' already exists", dataset_name)]
-    DatasetNameAlreadyExists {
-        dataset_name: String,
-        dataset_id: DatasetId,
-    },
+    DatasetNameAlreadyExists { dataset_name: String },
     #[error(
         not_found,
         "Dataset with name '{}' does not exist or is not accessible",
