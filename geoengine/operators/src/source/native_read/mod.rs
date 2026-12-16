@@ -2994,15 +2994,15 @@ mod tests {
         };
         let reads =
             |r: &NativeRasterReader, p: &GdalDatasetParameters| r.target_or_reason(p).is_ok();
-        let without_options = |path: &str| GdalDatasetParameters {
+        let other = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("https://evil.example/a.jp2", (1, 1))
+        };
+        let file = GdalDatasetParameters {
             gdal_config_options: None,
             properties_mapping: None,
-            ..at(path, (1, 1))
+            ..at("/data/uploads/a.jp2", (1, 1))
         };
-        let (other, file) = (
-            without_options("https://evil.example/a.jp2"),
-            without_options("/data/uploads/a.jp2"),
-        );
         assert!(reads(&rust(false), &other));
         assert!(reads(&rust(true), &file));
         assert!(!reads(&rust(false), &file), "without local_files");
