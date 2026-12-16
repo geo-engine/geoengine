@@ -16,8 +16,10 @@ use std::sync::Arc;
 use tracing::{debug, trace};
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
-use crate::source::gdal_read::{BlockIo, MdSlice, Picked};
-use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
+use crate::source::gdal_read::{BlockIo, Picked};
+use crate::source::gdal_worker_process::process_common::{
+    GdalReadAdvise, GdalReadWindow, MdArrayRead,
+};
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
@@ -151,11 +153,12 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
     }
 
     let blocks = blocks.filter(|blocks| blocks.reads(dataset_params));
-    let slice = Arc::new(MdSlice {
+    let slice = Arc::new(MdArrayRead {
         group: file.group.clone(),
         array_name: file.array_name.clone(),
         z_index: request.local_z,
         axis_mapping: loading_info.variable_of(file).axis_mapping.clone(),
+        step: NonZeroUsize::MIN,
     });
 
     advises
@@ -197,7 +200,10 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
                             gdal_read_widow: window.gdal_read_widow,
                             ..read_advise
                         },
-                        slice.read(level_factor),
+                        MdArrayRead {
+                            step: level_factor,
+                            ..(*slice).clone()
+                        },
                     )
                     .await
                     .context(ReadTile)
