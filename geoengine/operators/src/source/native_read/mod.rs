@@ -120,9 +120,11 @@ pub struct Jp2Decoding {
 }
 
 /// Which decoder decodes JPEG 2000 tiles in the server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Jp2Decoder {
     /// the system's `OpenJPEG`, C code, only for files of trusted hosts
+    #[serde(rename = "openjpeg")]
     OpenJpeg,
     /// `j2k-native`, Rust without unsafe code, for files of every host; it refuses the 9/7
     /// wavelet, whose files GDAL reads

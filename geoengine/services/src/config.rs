@@ -716,7 +716,7 @@ impl GdalProcessPool {
         }
         if self.number_of_processes == 0
             && native.formats.contains(&NativeFormat::Jp2)
-            && native.jp2.decoder == Jp2DecoderSetting::OpenJpeg
+            && native.jp2.decoder == Jp2Decoder::OpenJpeg
             && let Err(error) = openjpeg()
         {
             return invalid(format!(
@@ -1036,7 +1036,7 @@ pub struct NativeReaderJp2 {
     /// the least a miss of a read downloads
     pub fetch_kb: u64,
     /// the decoder of the tiles
-    pub decoder: Jp2DecoderSetting,
+    pub decoder: Jp2Decoder,
     /// threads of one tile decode with `OpenJPEG`
     pub decode_threads: NonZeroU16,
     /// decoded tiles of files of several bands that are kept, so that a tile's bands decode once
@@ -1044,17 +1044,6 @@ pub struct NativeReaderJp2 {
     /// hosts whose files `OpenJPEG` decodes in the server; `*` is every remote host, `local` the
     /// local files
     pub trusted_hosts: Vec<String>,
-}
-
-/// The decoder of JPEG 2000 tiles (`jp2.decoder`).
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
-pub enum Jp2DecoderSetting {
-    /// `OpenJPEG`, C code, for files of trusted hosts
-    #[serde(rename = "openjpeg")]
-    OpenJpeg,
-    /// `j2k-native`, Rust without unsafe code, for files of every host
-    #[serde(rename = "j2k-native")]
-    J2kNative,
 }
 
 impl ConfigElement for NativeRasterReader {
@@ -1171,10 +1160,7 @@ impl NativeRasterReader {
                 cog_decoded_blocks_bytes: self.cog.decoded_cache_mb * MB,
             },
             jp2_decoding: Jp2Decoding {
-                decoder: match self.jp2.decoder {
-                    Jp2DecoderSetting::OpenJpeg => Jp2Decoder::OpenJpeg,
-                    Jp2DecoderSetting::J2kNative => Jp2Decoder::J2kNative,
-                },
+                decoder: self.jp2.decoder,
                 threads: self.jp2.decode_threads,
                 trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
@@ -1693,7 +1679,7 @@ mod tests {
                 .is_ok(),
             "workers"
         );
-        native.jp2.decoder = Jp2DecoderSetting::J2kNative;
+        native.jp2.decoder = Jp2Decoder::J2kNative;
         assert!(
             pool(0, 16, 8)
                 .validate_with(&block_reads, &native, refused)
@@ -1765,9 +1751,9 @@ mod tests {
             |value| native_settings(&[("JP2__DECODER", value)]).map(|reader| reader.jp2.decoder);
         assert_eq!(
             native_settings(&[]).unwrap().jp2.decoder,
-            Jp2DecoderSetting::OpenJpeg
+            Jp2Decoder::OpenJpeg
         );
-        assert_eq!(decoder("j2k-native").unwrap(), Jp2DecoderSetting::J2kNative);
+        assert_eq!(decoder("j2k-native").unwrap(), Jp2Decoder::J2kNative);
         assert!(decoder("grok").is_err());
     }
 
