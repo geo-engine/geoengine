@@ -754,10 +754,7 @@ impl NativeRasterReader {
             ReaderError::Unsupported { .. }
             | ReaderError::Invalid { .. }
             | ReaderError::Tiff { .. }
-            | ReaderError::InvalidLocation { .. }
-            | ReaderError::InvalidUrl { .. }
-            | ReaderError::InvalidPath { .. }
-            | ReaderError::InvalidStore { .. } => {
+            | ReaderError::InvalidLocation { .. } => {
                 self.turn_down(location.clone(), &error).await;
                 Err(LevelReadError::not_read(file, error))
             }

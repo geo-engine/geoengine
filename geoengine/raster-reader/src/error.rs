@@ -47,27 +47,9 @@ pub enum Error {
         source: Arc<async_tiff::error::AsyncTiffError>,
     },
 
+    /// The location cannot be parsed, or its store cannot be set up from its options.
     #[snafu(display("Invalid location {location}: {reason}"))]
     InvalidLocation { location: String, reason: String },
-
-    #[snafu(display("Invalid location {location}: {source}"))]
-    InvalidUrl {
-        location: String,
-        source: url::ParseError,
-    },
-
-    #[snafu(display("Invalid location {location}: {source}"))]
-    InvalidPath {
-        location: String,
-        source: Arc<object_store::path::Error>,
-    },
-
-    /// The store of the location cannot be set up from its options.
-    #[snafu(display("No store for {location}: {source}"))]
-    InvalidStore {
-        location: String,
-        source: Arc<object_store::Error>,
-    },
 }
 
 /// The text of a store's error up to the HTTP status. The answer's body follows the status, and a

@@ -2,12 +2,12 @@
 
 use super::host::Host;
 use super::location::{Location, StoreKey, StoreKind};
-use crate::error::{InvalidLocationSnafu, InvalidStoreSnafu, Result};
+use crate::error::{InvalidLocationSnafu, Result};
 use object_store::client::{
     HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService, ReqwestConnector,
 };
 use object_store::{ClientOptions, ObjectStore, RetryConfig};
-use snafu::{ResultExt, ensure};
+use snafu::ensure;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -144,8 +144,12 @@ fn build_store(
             builder.build().map(|store| Arc::new(store) as _)
         }
     };
-    built.map_err(Arc::new).context(InvalidStoreSnafu {
-        location: location.to_string(),
+    built.map_err(|e| {
+        InvalidLocationSnafu {
+            location: location.to_string(),
+            reason: format!("no store: {e}"),
+        }
+        .build()
     })
 }
 

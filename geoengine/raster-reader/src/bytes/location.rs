@@ -1,8 +1,7 @@
 //! Where a file is: its store, the options to reach it, and its path.
 
-use crate::error::{InvalidLocationSnafu, InvalidPathSnafu, InvalidUrlSnafu, Result};
+use crate::error::{InvalidLocationSnafu, Result};
 use object_store::path::Path;
-use snafu::ResultExt;
 use std::sync::Arc;
 
 /// How to reach the stores of a dataset. Part of every cache key, so datasets with different
@@ -79,63 +78,44 @@ impl Location {
         self.path.extension()
     }
 
-    /// A location from `s3://bucket/key`, `http(s)://host/path`, `file:///path` or an absolute
-    /// local path.
+    /// A location from `s3://bucket/key`, `http(s)://host/path` or an absolute local path.
     ///
     /// # Errors
     /// Fails for other schemes and for URLs without a host or bucket.
     pub fn parse(location: &str, options: StoreOptions) -> Result<Self> {
         // errors are logged, so they name the location without what may be secret
         let shown = without_secrets(location);
-        let invalid = |reason: &str| {
+        let invalid = |reason: &dyn std::fmt::Display| {
             InvalidLocationSnafu {
                 location: shown.clone(),
                 reason: reason.to_string(),
             }
             .build()
         };
-        let path_context = || InvalidPathSnafu {
-            location: shown.clone(),
-        };
         if location.starts_with('/') {
-            let path = Path::from_absolute_path(location)
-                .map_err(Arc::new)
-                .context(path_context())?;
+            let path = Path::from_absolute_path(location).map_err(|e| invalid(&e))?;
             return Ok(Self::new(StoreKind::Local, options, path));
         }
-        let url = url::Url::parse(location).context(InvalidUrlSnafu {
-            location: shown.clone(),
-        })?;
+        let url = url::Url::parse(location).map_err(|e| invalid(&e))?;
         if url.query().is_some() || url.fragment().is_some() {
             // e.g. a signed URL: requests would need the query, which a location does not keep
-            return Err(invalid("a query string or fragment"));
+            return Err(invalid(&"a query string or fragment"));
         }
         if !url.username().is_empty() || url.password().is_some() {
             // a location is logged, and it keeps the URL up to the path
-            return Err(invalid("a user name or password"));
+            return Err(invalid(&"a user name or password"));
         }
         let host = url.host_str().unwrap_or_default();
-        let path = Path::from_url_path(url.path())
-            .map_err(Arc::new)
-            .context(path_context())?;
+        let path = Path::from_url_path(url.path()).map_err(|e| invalid(&e))?;
         let kind = match url.scheme() {
-            "file" => {
-                let file = url
-                    .to_file_path()
-                    .map_err(|()| invalid("not a local path"))?;
-                let path = Path::from_absolute_path(file)
-                    .map_err(Arc::new)
-                    .context(path_context())?;
-                return Ok(Self::new(StoreKind::Local, options, path));
-            }
             "s3" if !host.is_empty() => StoreKind::S3 {
                 bucket: host.to_string(),
             },
             "http" | "https" if !host.is_empty() => StoreKind::Http {
                 base: url[..url::Position::BeforePath].to_string(),
             },
-            "s3" | "http" | "https" => return Err(invalid("no host or bucket")),
-            _ => return Err(invalid("unsupported scheme")),
+            "s3" | "http" | "https" => return Err(invalid(&"no host or bucket")),
+            _ => return Err(invalid(&"unsupported scheme")),
         };
         Ok(Self::new(kind, options, path))
     }
