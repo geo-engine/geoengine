@@ -1,36 +1,23 @@
 use crate::config;
-use actix_web::{
-    Error, HttpResponse,
-    body::{EitherBody, MessageBody, None as NoneBody},
-    dev::{ServiceRequest, ServiceResponse},
-    http::{
-        Method,
-        header::{
-            ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
-            ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue, VARY,
-        },
-    },
-    middleware::Next,
+use axum::extract::Request;
+use axum::http::header::{
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+    ACCESS_CONTROL_REQUEST_METHOD, HeaderMap, HeaderValue, InvalidHeaderValue, ORIGIN, VARY,
 };
+use axum::http::{Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 
-fn ogc_config() -> Result<config::Ogc, Error> {
-    config::get_config_element::<config::Ogc>().map_err(Into::into)
-}
-
-/// Applies CORS headers to the given response based on the OGC configuration.
+/// Applies CORS headers to the given response headers based on the OGC configuration.
 ///
 /// # Errors
 ///
-/// Returns an `Error` if the OGC configuration cannot be retrieved or if any of the header values are invalid.
+/// Returns an error if any of the configured header values are invalid.
 ///
-fn apply_cors_headers<B>(
-    response: &mut ServiceResponse<B>,
+fn apply_cors_headers(
+    headers: &mut HeaderMap,
     config: &config::CorsConfig,
-) -> Result<(), Error>
-where
-    B: MessageBody + 'static,
-{
-    let headers = response.headers_mut();
+) -> Result<(), InvalidHeaderValue> {
     if let Some(allowed_origin) = &config.allow_origin {
         headers.insert(
             ACCESS_CONTROL_ALLOW_ORIGIN,
@@ -59,39 +46,30 @@ where
 
 /// CORS middleware for handling preflight requests and applying CORS headers to OGC responses.
 ///
-/// # Errors
-///
-/// Returns an `Error` if the OGC configuration cannot be retrieved or if any of the header values are invalid.
-///
-pub async fn cors_middleware<B>(
-    req: ServiceRequest,
-    next: Next<B>,
-) -> Result<ServiceResponse<EitherBody<B, NoneBody>>, Error>
-where
-    B: MessageBody + 'static,
-{
-    let Some(cors_config) = ogc_config()?.cors else {
+/// A missing OGC configuration is answered with its error, an invalid header value with `400`,
+/// as actix did.
+pub async fn cors_middleware(request: Request, next: Next) -> Response {
+    let cors_config = match config::get_config_element::<config::Ogc>() {
+        Ok(config) => config.cors,
+        Err(error) => return error.into_response(),
+    };
+    let Some(cors_config) = cors_config else {
         // CORS is disabled: pass through downstream response
-        return Ok(next.call(req).await?.map_into_left_body());
+        return next.run(request).await;
     };
 
-    if is_preflight_request(&req) {
-        let (request, _) = req.into_parts();
-        let mut res = ServiceResponse::new(
-            request,
-            HttpResponse::NoContent().message_body(NoneBody::new())?,
-        );
-        apply_cors_headers(&mut res, &cors_config)?;
-
+    let mut response = if is_preflight_request(&request) {
         // Short-circuit preflight: custom 204 response
-        return Ok(res.map_into_right_body());
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        // CORS-enabled request: pass through downstream response with CORS headers
+        next.run(request).await
+    };
+
+    match apply_cors_headers(response.headers_mut(), &cors_config) {
+        Ok(()) => response,
+        Err(error) => (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
     }
-
-    // CORS-enabled request: pass through downstream response with CORS headers
-    let mut res = next.call(req).await?;
-    apply_cors_headers(&mut res, &cors_config)?;
-
-    Ok(res.map_into_left_body())
 }
 
 /// Checks if the incoming request is a CORS preflight request.
@@ -99,39 +77,42 @@ where
 /// A CORS preflight request is an HTTP OPTIONS request that includes the `Origin` header
 /// and the `Access-Control-Request-Method` header, indicating that the browser is checking
 /// if the actual request is allowed by the server's CORS policy.
-fn is_preflight_request(req: &ServiceRequest) -> bool {
-    req.method() == Method::OPTIONS
-        && req.headers().contains_key(actix_web::http::header::ORIGIN)
-        && req
+fn is_preflight_request(request: &Request) -> bool {
+    request.method() == Method::OPTIONS
+        && request.headers().contains_key(ORIGIN)
+        && request
             .headers()
-            .contains_key(actix_web::http::header::ACCESS_CONTROL_REQUEST_METHOD)
+            .contains_key(ACCESS_CONTROL_REQUEST_METHOD)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use actix_web::{
-        App,
-        http::header,
-        middleware,
-        test::{self, TestRequest},
-        web,
-    };
+    use crate::util::tests::TestRequest;
+    use axum::http::header;
+    use tower::ServiceExt;
 
-    #[actix_web::test]
+    /// An OGC route behind the CORS middleware that answers `status`.
+    async fn send(request: TestRequest, method: Method, status: StatusCode) -> Response {
+        let app = axum::Router::new()
+            .route(
+                "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles",
+                axum::routing::on(
+                    axum::routing::MethodFilter::try_from(method).unwrap(),
+                    move || async move { status },
+                ),
+            )
+            .layer(axum::middleware::from_fn(cors_middleware));
+        app.oneshot(request.into_request()).await.unwrap()
+    }
+
+    #[tokio::test]
     async fn it_sets_cors_headers_for_ogc_requests() {
-        let app = test::init_service(App::new().wrap(middleware::from_fn(cors_middleware)).route(
-            "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles",
-            web::get().to(|| async { HttpResponse::Ok().json(serde_json::json!({"ok": true})) }),
-        ))
-        .await;
-
         let req = TestRequest::get()
             .uri("/ogc/123/456/collections/789/map/tiles")
-            .insert_header((header::ORIGIN, "https://example.com"))
-            .to_request();
+            .insert_header((header::ORIGIN, "https://example.com"));
 
-        let res = test::call_service(&app, req).await;
+        let res = send(req, Method::GET, StatusCode::OK).await;
 
         assert_eq!(
             res.headers()
@@ -159,29 +140,19 @@ mod tests {
         );
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_sets_cors_headers_for_options_preflight_requests() {
-        let app = test::init_service(
-            App::new().wrap(middleware::from_fn(cors_middleware)).route(
-                "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles",
-                web::route()
-                    .method(Method::OPTIONS)
-                    .to(|| async { HttpResponse::NoContent().finish() }),
-            ),
-        )
-        .await;
-
         let req = TestRequest::default()
             .method(Method::OPTIONS)
             .uri("/ogc/123/456/collections/789/map/tiles")
             .insert_header((header::ORIGIN, "https://example.com"))
             .insert_header((header::ACCESS_CONTROL_REQUEST_METHOD, "GET"))
-            .insert_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "Authorization"))
-            .to_request();
+            .insert_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "Authorization"));
 
-        let res = test::call_service(&app, req).await;
+        // the route only answers GET: the middleware answers the preflight itself
+        let res = send(req, Method::GET, StatusCode::OK).await;
 
-        assert_eq!(res.status(), actix_web::http::StatusCode::NO_CONTENT);
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
         assert_eq!(
             res.headers()
                 .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)

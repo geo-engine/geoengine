@@ -3,10 +3,7 @@
 use geoengine_datatypes::util::NonZeroFiniteF64;
 
 use crate::{
-    api::{
-        handlers::{self},
-        model::responses::ErrorResponse,
-    },
+    api::model::responses::ErrorResponse,
     config::{Postgres, Quota, get_config_element},
     contexts::{
         ApplicationContext, ContextSpec, GeoEngineDb, PostgresContext, SessionContext, SessionId,
@@ -805,7 +802,6 @@ pub fn create_actix_test_app(
         .wrap(middleware::NormalizePath::trim())
         .wrap(TracingLogger::default())
         .configure(configure_extractors)
-        .configure(handlers::ogc::init_ogc_routes::<PostgresContext<NoTls>>)
         .service(dummy_handler)
 }
 

@@ -63,7 +63,6 @@ where
     let server = HttpServer::new(move || {
         let mut api = web::scope(&web_config.api_prefix)
             .configure(configure_extractors)
-            .configure(handlers::ogc::init_ogc_routes::<C>)
             .route(
                 "/available",
                 web::get().to(crate::util::server::available_handler),
@@ -162,6 +161,9 @@ where
             "/info",
             axum::routing::get(crate::axum_spike::general::server_info_handler::<C>),
         )
+        // actix answered `HEAD` only where a route has its own handler for it
+        .route_layer(axum::middleware::from_fn(reject_head_requests))
+        .merge(handlers::ogc::init_ogc_routes::<C>())
 }
 
 /// The whole app on axum: the API routes under `api_prefix`, with all middleware.
@@ -170,7 +172,7 @@ where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
-    let api = api_routes::<C>().route_layer(axum::middleware::from_fn(reject_head_requests));
+    let api = api_routes::<C>();
     let api = if api_prefix.is_empty() || api_prefix == "/" {
         api
     } else {
