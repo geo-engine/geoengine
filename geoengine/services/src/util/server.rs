@@ -387,12 +387,6 @@ pub(crate) fn log_server_info(version: &ServerInfo) -> Result<()> {
     Ok(())
 }
 
-#[allow(clippy::unused_async)]
-// async is required for the request handler signature
-pub async fn not_implemented_handler() -> HttpResponse {
-    HttpResponse::NotImplemented().finish()
-}
-
 /// Resolves after `timeout`, or never without one. Pass it as `cancel` to
 /// [`run_query`](crate::queries::run_query): a closed connection needs no extra signal, since the
 /// server drops the handler future and with it the query.
