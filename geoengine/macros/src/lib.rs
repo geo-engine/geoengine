@@ -159,8 +159,8 @@ pub fn classified_error(
 /// # Selectors
 ///
 /// The variant of an action is named after the action, without a suffix, and its selector is
-/// reached through the snafu module of the module's error enum, named `<module>_error`
-/// (`#[snafu(context(suffix(false)), module(project_error))]`), e.g.
+/// reached through the selector module of the module's error enum, named `<module>_error`
+/// (`#[classified_error(module = project_error)]`), e.g.
 /// `#[db_action(layer_error::LoadLayer { layer: id.clone() })]`. An error enum in an `error.rs`
 /// whose selectors are already used as `error::…` is imported under that name instead
 /// (`use super::error as netcdf_error;`).
