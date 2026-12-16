@@ -113,6 +113,70 @@ mod tests {
         assert_eq!(thread.as_deref(), Some("processing"));
     }
 
+    /// A query that counts how often it worked, until it is aborted.
+    async fn counting_query(
+        ticks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<(), Error> {
+        loop {
+            ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// The whole chain of a request: when the client disconnects, hyper drops the handler, which
+    /// drops the query and with it aborts its task on the processing runtime.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_stops_the_query_when_the_client_disconnects() {
+        use std::sync::atomic::Ordering;
+        use tokio::io::AsyncWriteExt;
+
+        let processing = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let processing_handle = processing.handle().clone();
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let query_ticks = ticks.clone();
+        let app = axum::Router::new().route(
+            "/query",
+            axum::routing::get(move || {
+                let work = counting_query(query_ticks.clone());
+                let runtime = processing_handle.clone();
+                async move {
+                    run_on(runtime, futures::future::pending().boxed(), work)
+                        .await
+                        .map_err(|error| error.to_string())
+                }
+            }),
+        );
+        let address = crate::util::tests::spawn_test_server(app).await;
+
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"GET /query HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while ticks.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the query should start");
+        drop(client);
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let after_disconnect = ticks.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            ticks.load(Ordering::SeqCst),
+            after_disconnect,
+            "the query kept running after the client disconnected"
+        );
+        processing.shutdown_background();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn it_aborts_the_work_when_canceled() {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
