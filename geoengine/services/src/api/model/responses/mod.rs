@@ -1,8 +1,6 @@
 pub mod datasets;
 pub mod ml_models;
 
-use actix_http::StatusCode;
-use actix_web::HttpResponse;
 use convert_case::{Converter, Pattern};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -68,12 +66,12 @@ impl ErrorResponse {
     /// Panics if `status` or `error` do not match.
     ///
     pub async fn assert(
-        res: impl crate::util::tests::TestResponseBody,
+        res: crate::util::tests::TestResponse,
         status: u16,
         error: &str,
         message: &str,
     ) {
-        assert_eq!(res.status_code(), status);
+        assert_eq!(res.status(), status);
 
         let body: Self = serde_json::from_slice(&res.into_bytes().await)
             .expect("the body should be an ErrorResponse");
@@ -92,12 +90,12 @@ impl ErrorResponse {
     /// Panics if `status` or `error` do not match.
     ///
     pub async fn assert_eq_message_starts_with(
-        res: impl crate::util::tests::TestResponseBody,
+        res: crate::util::tests::TestResponse,
         status: u16,
         error: &str,
         message: &str,
     ) {
-        assert_eq!(res.status_code(), status);
+        assert_eq!(res.status(), status);
 
         let body: Self = serde_json::from_slice(&res.into_bytes().await)
             .expect("the body should be an ErrorResponse");
@@ -149,11 +147,6 @@ where
     }
 }
 
-/// The actix status code for `status`, while both frameworks are in use.
-pub(crate) fn actix_status(status: axum::http::StatusCode) -> StatusCode {
-    StatusCode::from_u16(status.as_u16()).expect("axum and actix use the same status codes")
-}
-
 /// A JSON response with `status` and `body`.
 pub(crate) fn json_response(
     status: axum::http::StatusCode,
@@ -167,16 +160,6 @@ pub(crate) fn json_response(
 impl axum::response::IntoResponse for ErrorResponse {
     fn into_response(self) -> axum::response::Response {
         json_response(axum::http::StatusCode::BAD_REQUEST, &self)
-    }
-}
-
-impl actix_web::ResponseError for ErrorResponse {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(self)
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
     }
 }
 

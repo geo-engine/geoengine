@@ -1,6 +1,4 @@
 use crate::api::model::datatypes::SpatialReference;
-use actix_web::{FromRequest, HttpRequest, dev::Payload};
-use futures_util::future::{Ready, ready};
 use geoengine_datatypes::primitives::Coordinate2D;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, BoundingBox2D, DateTime};
 use reqwest::Url;
@@ -272,7 +270,7 @@ pub fn ogc_endpoint_url(
         .map_err(Into::into)
 }
 
-/// a special query extractor for actix-web because some OGC clients use varying casing for query parameter keys
+/// A query extractor with lowercase keys, since OGC clients use varying casing for query parameter keys
 pub struct OgcQueryExtractor<T>(pub T);
 
 impl<T> OgcQueryExtractor<T> {
@@ -308,18 +306,6 @@ fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T> {
     // re-serialize then deserialize into target type T
     let new_qs = serde_urlencoded::to_string(&normalized).context(UnableToSerializeQueryString)?;
     serde_urlencoded::from_str::<T>(&new_qs).context(UnableToParseQueryString)
-}
-
-impl<T> FromRequest for OgcQueryExtractor<T>
-where
-    T: DeserializeOwned + 'static,
-{
-    type Error = crate::error::Error;
-    type Future = Ready<Result<Self, Self::Error>>;
-
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        ready(parse_ogc_query(req.query_string()).map(OgcQueryExtractor))
-    }
 }
 
 impl<T: DeserializeOwned, S: Sync> axum::extract::FromRequestParts<S> for OgcQueryExtractor<T> {
@@ -596,7 +582,7 @@ mod tests {
 
     #[test]
     fn ogc_query_extractor_normalizes_keys() {
-        use actix_web::test;
+        use axum::extract::FromRequestParts;
         use serde::Deserialize;
 
         #[derive(Debug, Deserialize, PartialEq)]
@@ -605,10 +591,13 @@ mod tests {
             bar: String,
         }
 
-        let req = test::TestRequest::with_uri("/test?FOO=hello&BaR=world").to_http_request();
+        let (mut parts, ()) = axum::http::Request::builder()
+            .uri("/test?FOO=hello&BaR=world")
+            .body(())
+            .unwrap()
+            .into_parts();
 
-        let mut payload = actix_web::dev::Payload::None;
-        let fut = OgcQueryExtractor::<TestQuery>::from_request(&req, &mut payload);
+        let fut = OgcQueryExtractor::<TestQuery>::from_request_parts(&mut parts, &());
         let result = futures::executor::block_on(fut).unwrap();
 
         assert_eq!(result.foo, "hello");

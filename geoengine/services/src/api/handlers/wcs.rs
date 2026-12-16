@@ -475,7 +475,7 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
         let body = read_body_string(res).await;
         assert_eq!(
             format!(
@@ -560,7 +560,7 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
         let body = read_body_string(res).await;
         assert_eq!(
             format!(
@@ -650,7 +650,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
         assert_image_equals_with_format(
             test_data!("raster/geotiff_from_stream_compressed.tiff"),
             read_body(res).await.as_ref(),
@@ -692,7 +692,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
         assert_eq!(
             res.headers().get(header::CACHE_CONTROL).unwrap(),
             "no-cache"

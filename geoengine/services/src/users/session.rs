@@ -1,4 +1,4 @@
-use crate::api::handlers::{get_token, session_id_from_authorization};
+use crate::api::handlers::get_token;
 use crate::contexts::PostgresContext;
 use crate::contexts::{ApplicationContext, Session, SessionId};
 use crate::error;
@@ -7,12 +7,7 @@ use crate::projects::{ProjectId, STRectangle};
 use crate::users::UserId;
 use crate::util::Identifier;
 use crate::util::server::AppState;
-use actix_http::Payload;
-use actix_web::{FromRequest, HttpRequest, web};
 use bb8_postgres::tokio_postgres::NoTls;
-use futures::future::err;
-use futures_util::FutureExt;
-use futures_util::future::LocalBoxFuture;
 use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -80,28 +75,6 @@ impl Session for UserSession {
 
     fn view(&self) -> Option<&STRectangle> {
         self.view.as_ref()
-    }
-}
-
-impl FromRequest for UserSession {
-    type Error = error::Error;
-    type Future = LocalBoxFuture<'static, Result<Self, Self::Error>>;
-
-    fn from_request(req: &HttpRequest, _payload: &mut Payload) -> Self::Future {
-        let authorization = req
-            .headers()
-            .get(actix_web::http::header::AUTHORIZATION)
-            .map(actix_web::http::header::HeaderValue::as_bytes);
-        let token = match session_id_from_authorization(authorization) {
-            Ok(token) => token,
-            Err(error) => return Box::pin(err(error)),
-        };
-
-        let pg_ctx = req.app_data::<web::Data<PostgresContext<NoTls>>>().expect(
-            "Application context should be present because it is set during server initialization.",
-        );
-        let pg_ctx = pg_ctx.get_ref().clone();
-        async move { pg_ctx.session_by_id(token).await }.boxed_local()
     }
 }
 

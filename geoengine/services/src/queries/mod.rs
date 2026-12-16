@@ -71,7 +71,7 @@ mod tests {
         let ctx = app_ctx.session_context(session);
         let processing = ctx.processing_runtime().id();
 
-        // like an actix worker: a current-thread runtime on its own thread
+        // like the HTTP runtime: another runtime than the processing runtime
         let (caller, ran_on) = tokio::task::spawn_blocking(move || {
             let caller = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

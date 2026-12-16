@@ -1871,7 +1871,7 @@ mod tests {
             );
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();

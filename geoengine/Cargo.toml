@@ -93,11 +93,6 @@ unwrap_used = { level = "warn", priority = 1 }
 multiple_crate_versions = { level = "allow", priority = 1 }
 
 [workspace.dependencies]
-actix-files = "0.7"
-actix-http = { version = "3.22", features = ["ws"] }
-actix-rt = "2.16"
-actix-web = "4.21"
-actix-web-httpauth = "0.8"
 aes-gcm = "0.11.1"
 anyhow = "1.0"
 approx = "0.7"
@@ -196,7 +191,6 @@ toml = { version = "1.2", features = ["parse"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "normalize-path", "request-id", "trace", "util"] }
 tracing = { version = "0.1", features = ["release_max_level_debug"] }
-tracing-actix-web = "0.7"
 tracing-appender = "0.2"
 tracing-opentelemetry = "0.34" # As of 0.26, tracing-opentelemetry is one version ahead of the opentelemetry crates
 tracing-subscriber = { version = "0.3", features = ["local-time", "ansi", "tracing-log"] }

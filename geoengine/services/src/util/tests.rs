@@ -34,17 +34,11 @@ use crate::{
     },
     util::{
         Identifier,
-        middleware::OutputRequestId,
         postgres::DatabaseConnectionConfig,
-        server::{AppState, ServerInfo, configure_extractors, render_404, render_405},
+        server::{AppState, ServerInfo},
     },
 };
-use actix_web::{
-    App, HttpResponse, Responder,
-    dev::ServiceResponse,
-    http::{self, Method, header},
-    middleware, test, web,
-};
+use axum::http::Method;
 use bb8_postgres::{PostgresConnectionManager, bb8::ManageConnection};
 use flexi_logger::Logger;
 use futures_util::Future;
@@ -93,7 +87,6 @@ use tokio::sync::RwLock;
 use tokio::sync::Semaphore;
 use tokio_postgres::NoTls;
 use tracing::debug;
-use tracing_actix_web::TracingLogger;
 
 /// A GDAL worker pool without workers, for tests that never read through GDAL. It works without a
 /// Tokio runtime; reads through it never finish.
@@ -675,83 +668,44 @@ pub async fn add_pro_file_definition_to_datasets_as_admin(
     add_file_definition_to_datasets(&ctx.db(), definition).await
 }
 
-/// An HTTP method of the tests, of either framework while both are in use.
-pub trait TestMethod: PartialEq + Sized {
-    /// All methods that `check_allowed_http_methods` tries.
-    fn all() -> [Self; 9];
-
-    /// Whether this is `HEAD`, whose responses have no body.
-    fn is_head(&self) -> bool;
-}
-
-impl TestMethod for Method {
-    fn all() -> [Self; 9] {
-        [
-            Method::GET,
-            Method::HEAD,
-            Method::POST,
-            Method::PUT,
-            Method::DELETE,
-            Method::CONNECT,
-            Method::OPTIONS,
-            Method::TRACE,
-            Method::PATCH,
-        ]
-    }
-
-    fn is_head(&self) -> bool {
-        self == Method::HEAD
-    }
-}
-
-impl TestMethod for axum::http::Method {
-    fn all() -> [Self; 9] {
-        use axum::http::Method;
-        [
-            Method::GET,
-            Method::HEAD,
-            Method::POST,
-            Method::PUT,
-            Method::DELETE,
-            Method::CONNECT,
-            Method::OPTIONS,
-            Method::TRACE,
-            Method::PATCH,
-        ]
-    }
-
-    fn is_head(&self) -> bool {
-        self == axum::http::Method::HEAD
-    }
-}
+/// All methods that `check_allowed_http_methods` tries.
+const ALL_METHODS: [Method; 9] = [
+    Method::GET,
+    Method::HEAD,
+    Method::POST,
+    Method::PUT,
+    Method::DELETE,
+    Method::CONNECT,
+    Method::OPTIONS,
+    Method::TRACE,
+    Method::PATCH,
+];
 
 /// Checks that every method but `allowed_methods` is answered with `405`.
 ///
 /// # Panics
 ///
 /// Panics if a method is not answered with `405`.
-pub async fn check_allowed_http_methods2<M, T, TRes, P, PParam, R>(
+pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
     test_helper: T,
-    allowed_methods: &[M],
+    allowed_methods: &[Method],
     projector: P,
 ) where
-    M: TestMethod,
-    T: Fn(M) -> TRes,
+    T: Fn(Method) -> TRes,
     TRes: futures::Future<Output = PParam>,
-    P: Fn(PParam) -> R,
-    R: TestResponseBody,
+    P: Fn(PParam) -> TestResponse,
 {
-    for method in M::all() {
+    for method in ALL_METHODS {
         if allowed_methods.contains(&method) {
             continue;
         }
 
-        let is_head = method.is_head();
+        let is_head = method == Method::HEAD;
         let res = projector(test_helper(method).await);
 
         if is_head {
             // the server drops the body of `HEAD` responses
-            assert_eq!(res.status_code(), 405);
+            assert_eq!(res.status(), 405);
         } else {
             ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
         }
@@ -759,53 +713,18 @@ pub async fn check_allowed_http_methods2<M, T, TRes, P, PParam, R>(
 }
 
 /// Checks that every method but `allowed_methods` is answered with `405`.
-pub fn check_allowed_http_methods<'a, M, T, TRes, R>(
+pub fn check_allowed_http_methods<'a, T, TRes>(
     test_helper: T,
-    allowed_methods: &'a [M],
+    allowed_methods: &'a [Method],
 ) -> impl futures::Future + 'a
 where
-    M: TestMethod,
-    T: Fn(M) -> TRes + 'a,
-    TRes: futures::Future<Output = R> + 'a,
-    R: TestResponseBody + 'a,
+    T: Fn(Method) -> TRes + 'a,
+    TRes: futures::Future<Output = TestResponse> + 'a,
 {
     check_allowed_http_methods2(test_helper, allowed_methods, |res| res)
 }
 
-#[actix_web::get("/dummy")]
-#[allow(clippy::unused_async)]
-async fn dummy_handler() -> impl Responder {
-    HttpResponse::Ok().body("Hey there!")
-}
-
-pub fn create_actix_test_app(
-    app_ctx: PostgresContext<NoTls>,
-) -> App<
-    impl actix_web::dev::ServiceFactory<
-        actix_web::dev::ServiceRequest,
-        Config = (),
-        Response = ServiceResponse<
-            tracing_actix_web::StreamSpan<actix_web::body::EitherBody<actix_web::body::BoxBody>>,
-        >,
-        Error = actix_web::Error,
-        InitError = (),
-    >,
-> {
-    App::new()
-        .app_data(web::Data::new(app_ctx))
-        .wrap(OutputRequestId)
-        .wrap(
-            middleware::ErrorHandlers::default()
-                .handler(http::StatusCode::NOT_FOUND, render_404)
-                .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-        )
-        .wrap(middleware::NormalizePath::trim())
-        .wrap(TracingLogger::default())
-        .configure(configure_extractors)
-        .service(dummy_handler)
-}
-
-/// The axum app the tests send their requests to: all routes, all middleware, no prefix.
+/// The app the tests send their requests to: all routes, all middleware, no prefix.
 pub fn create_test_app(
     app_ctx: PostgresContext<NoTls>,
 ) -> tower_http::normalize_path::NormalizePath<axum::Router> {
@@ -815,66 +734,13 @@ pub fn create_test_app(
         "",
         crate::server::api_routes(true),
         AppState {
-            app_ctx: app_ctx.clone(),
+            app_ctx,
             server_info: TEST_SERVER_INFO,
         },
     )
-    .route("/dummy", axum::routing::get(|| async { "Hey there!" }))
-    .fallback(move |request: axum::extract::Request| forward_to_actix(app_ctx.clone(), request));
+    .route("/dummy", axum::routing::get(|| async { "Hey there!" }));
 
     tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash().layer(app)
-}
-
-/// Sends a request that no axum route matches to the actix app, so tests reach the endpoints of
-/// modules that are not ported yet. Only while both frameworks are in use.
-///
-/// # Panics
-///
-/// Panics if the request cannot be forwarded.
-async fn forward_to_actix(
-    app_ctx: PostgresContext<NoTls>,
-    request: axum::extract::Request,
-) -> axum::response::Response {
-    use http_body_util::BodyExt;
-
-    let (parts, body) = request.into_parts();
-    let body = body
-        .collect()
-        .await
-        .expect("the test body should be readable")
-        .to_bytes();
-
-    let runtime = Handle::current();
-    // the actix app is not `Send`, so it runs on its own thread
-    tokio::task::spawn_blocking(move || {
-        let local = tokio::task::LocalSet::new();
-        runtime.block_on(local.run_until(async move {
-            let mut actix_request = test::TestRequest::default()
-                .method(
-                    Method::from_bytes(parts.method.as_str().as_bytes())
-                        .expect("the test method should be valid"),
-                )
-                .uri(&parts.uri.to_string())
-                .set_payload(body);
-            for (name, value) in &parts.headers {
-                actix_request = actix_request.append_header((name.as_str(), value.as_bytes()));
-            }
-
-            let actix_response = send_test_request(actix_request, app_ctx).await;
-
-            let mut response =
-                axum::http::Response::builder().status(actix_response.status().as_u16());
-            for (name, value) in actix_response.headers() {
-                response = response.header(name.as_str(), value.as_bytes());
-            }
-            let body = test::read_body(actix_response).await;
-            response
-                .body(axum::body::Body::from(body))
-                .expect("the actix response should be a valid response")
-        }))
-    })
-    .await
-    .expect("the actix app should not panic")
 }
 
 /// The server info in tests.
@@ -885,85 +751,23 @@ pub const TEST_SERVER_INFO: ServerInfo = ServerInfo {
     features: "test",
 };
 
-/// A request that the tests send to the app, see [`send_test_request`]. While both frameworks are
-/// in use, an actix `TestRequest` goes to the actix app and a [`TestRequest`] to the axum router.
-#[allow(async_fn_in_trait)] // only used in tests
-pub trait SendTestRequest {
-    type Response: TestResponseBody;
-
-    async fn send(self, app_ctx: PostgresContext<NoTls>) -> Self::Response;
-}
-
-impl SendTestRequest for test::TestRequest {
-    type Response = ServiceResponse;
-
-    async fn send(self, app_ctx: PostgresContext<NoTls>) -> ServiceResponse {
-        let app = test::init_service(create_actix_test_app(app_ctx)).await;
-        test::call_service(&app, self.to_request())
-            .await
-            .map_into_boxed_body()
-    }
-}
-
-impl SendTestRequest for TestRequest {
-    type Response = TestResponse;
-
-    async fn send(self, app_ctx: PostgresContext<NoTls>) -> TestResponse {
-        use tower::ServiceExt;
-
-        let response = create_test_app(app_ctx)
-            .oneshot(self.into_request())
-            .await
-            .expect("the router is infallible");
-        TestResponse(response)
-    }
-}
-
-/// A response of [`send_test_request`] whose status and body the tests read.
-#[allow(async_fn_in_trait)] // only used in tests
-pub trait TestResponseBody {
-    fn status_code(&self) -> u16;
-
-    async fn into_bytes(self) -> axum::body::Bytes;
-}
-
-impl TestResponseBody for ServiceResponse {
-    fn status_code(&self) -> u16 {
-        self.status().as_u16()
-    }
-
-    async fn into_bytes(self) -> axum::body::Bytes {
-        axum::body::Bytes::copy_from_slice(&test::read_body(self).await)
-    }
-}
-
-impl TestResponseBody for TestResponse {
-    fn status_code(&self) -> u16 {
-        self.status().as_u16()
-    }
-
-    async fn into_bytes(self) -> axum::body::Bytes {
-        use http_body_util::BodyExt;
-
-        self.0
-            .into_body()
-            .collect()
-            .await
-            .expect("the body should be readable")
-            .to_bytes()
-    }
-}
-
 /// Sends `req` to an app with all routes and middleware, like the server.
-pub async fn send_test_request<R: SendTestRequest>(
-    req: R,
-    app_ctx: PostgresContext<NoTls>,
-) -> R::Response {
-    req.send(app_ctx).await
+///
+/// # Panics
+///
+/// Never, the router is infallible.
+pub async fn send_test_request(req: TestRequest, app_ctx: PostgresContext<NoTls>) -> TestResponse {
+    use tower::ServiceExt;
+
+    let response = create_test_app(app_ctx)
+        .oneshot(req.into_request())
+        .await
+        .expect("the router is infallible");
+    TestResponse(response)
 }
 
 /// The response body.
-pub async fn read_body<R: TestResponseBody>(res: R) -> axum::body::Bytes {
+pub async fn read_body(res: TestResponse) -> axum::body::Bytes {
     res.into_bytes().await
 }
 
@@ -971,7 +775,7 @@ pub async fn read_body<R: TestResponseBody>(res: R) -> axum::body::Bytes {
 ///
 /// Panics if response string is not valid utf8
 ///
-pub async fn read_body_string<R: TestResponseBody>(res: R) -> String {
+pub async fn read_body_string(res: TestResponse) -> String {
     String::from_utf8(res.into_bytes().await.to_vec()).expect("Body is utf 8 string")
 }
 
@@ -980,7 +784,7 @@ pub async fn read_body_string<R: TestResponseBody>(res: R) -> String {
 /// * Panics if response string is not valid utf8.
 /// * Panics if response body is not valid json.
 ///
-pub async fn read_body_json<R: TestResponseBody>(res: R) -> serde_json::Value {
+pub async fn read_body_json(res: TestResponse) -> serde_json::Value {
     serde_json::from_str(&read_body_string(res).await).expect("Body is valid json")
 }
 
@@ -989,11 +793,11 @@ pub async fn read_body_json<R: TestResponseBody>(res: R) -> serde_json::Value {
 /// # Panics
 ///
 /// Panics if the body is not a valid `T`.
-pub async fn read_body_json_as<T: serde::de::DeserializeOwned, R: TestResponseBody>(res: R) -> T {
+pub async fn read_body_json_as<T: serde::de::DeserializeOwned>(res: TestResponse) -> T {
     serde_json::from_slice(&res.into_bytes().await).expect("the body should be valid JSON")
 }
 
-/// A test request for the axum router, with the API of actix' `TestRequest` that the tests use.
+/// A request of the tests, built like `actix_web::test::TestRequest` was.
 #[derive(Debug, Clone)]
 pub struct TestRequest {
     method: axum::http::Method,
@@ -1177,7 +981,7 @@ impl Bearer {
     }
 }
 
-/// A response of the axum router, with the parts of actix' `ServiceResponse` API that the tests use.
+/// A response of [`send_test_request`].
 #[derive(Debug)]
 pub struct TestResponse(axum::response::Response);
 
@@ -1194,15 +998,20 @@ impl TestResponse {
         self.0.headers()
     }
 
-    /// `ServiceResponse::response()`, only for `res.response().error()` in assertion messages
-    pub fn response(&self) -> &Self {
-        self
-    }
+    /// The whole body.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the body cannot be read.
+    pub async fn into_bytes(self) -> axum::body::Bytes {
+        use http_body_util::BodyExt;
 
-    /// axum responses carry no error, the body is in the response
-    #[allow(clippy::unused_self)] // mirrors `ServiceResponse::error`
-    pub fn error(&self) -> Option<()> {
-        None
+        self.0
+            .into_body()
+            .collect()
+            .await
+            .expect("the body should be readable")
+            .to_bytes()
     }
 }
 
@@ -1322,15 +1131,6 @@ fn multipart_body<B: Into<Vec<u8>>>(parts: Vec<(&str, B)>) -> Vec<u8> {
     write!(body, "--10196671711503402186283068890--\r\n").unwrap();
 
     body
-}
-
-impl SetMultipartBody for test::TestRequest {
-    fn set_multipart<B: Into<Vec<u8>>>(self, parts: Vec<(&str, B)>) -> Self {
-        let body = multipart_body(parts);
-        self.append_header((header::CONTENT_LENGTH, body.len()))
-            .append_header((header::CONTENT_TYPE, MULTIPART_CONTENT_TYPE))
-            .set_payload(body)
-    }
 }
 
 impl SetMultipartBody for TestRequest {

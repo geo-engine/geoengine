@@ -24,7 +24,6 @@ use crate::{
     quota::ComputationId,
     util::{Secret, oidc::RefreshToken, parsing::deserialize_base_url},
 };
-use actix_http::header::{HeaderName, HeaderValue, InvalidHeaderValue, TryIntoHeaderPair};
 use geoengine_datatypes::{primitives::DateTime, util::test::TestDefault};
 use geoengine_macros::type_tag;
 use serde::{Deserialize, Serialize};
@@ -1629,17 +1628,6 @@ impl axum::response::IntoResponseParts for ComputationId {
                 .expect("an identifier is always a valid header value"),
         );
         Ok(response)
-    }
-}
-
-impl TryIntoHeaderPair for ComputationId {
-    type Error = InvalidHeaderValue;
-
-    fn try_into_pair(self) -> std::prelude::v1::Result<(HeaderName, HeaderValue), Self::Error> {
-        Ok((
-            HeaderName::from_static("x-computation-id"), // NOTE: any uppercase letter leads to panics
-            HeaderValue::from_str(&self.to_string())?,
-        ))
     }
 }
 

@@ -2394,9 +2394,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse, _>(response)
-                .await
-                .message,
+            read_body_json_as::<ErrorResponse>(response).await.message,
             crate::error::Error::ProviderIdAlreadyExists {
                 provider_id: DataProviderId::from_u128(0xcbb2_1ee3_d15d_45c5_a175_6696_4adf_4e85)
             }
@@ -2443,9 +2441,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse, _>(response)
-                .await
-                .message,
+            read_body_json_as::<ErrorResponse>(response).await.message,
             crate::error::Error::ProviderIdUnmodifiable.to_string()
         );
     }
@@ -2494,9 +2490,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse, _>(response)
-                .await
-                .message,
+            read_body_json_as::<ErrorResponse>(response).await.message,
             crate::error::Error::ProviderTypeUnmodifiable.to_string()
         );
     }
@@ -2523,7 +2517,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse, _>(response).await.message,
+            read_body_json_as::<ErrorResponse>(response).await.message,
             "A permission error occurred: Permission Owner for resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 denied..".to_string()
         );
     }
@@ -2543,9 +2537,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse, _>(response)
-                .await
-                .message,
+            read_body_json_as::<ErrorResponse>(response).await.message,
             "Tokio postgres".to_string()
         );
     }
@@ -2714,7 +2706,7 @@ mod tests {
         session: UserSession,
     ) -> RasterDatasetFromProcessingGraphResult {
         let res = send_dataset_creation_test_request(ctx.clone(), layer, session.id()).await;
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -2822,7 +2814,7 @@ mod tests {
 
         let res = send_dataset_creation_test_request(app_ctx, layer, session_id).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();

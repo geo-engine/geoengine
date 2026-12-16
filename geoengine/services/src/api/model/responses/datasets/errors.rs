@@ -1,6 +1,5 @@
-use crate::api::model::responses::{ErrorResponse, actix_status, json_response};
+use crate::api::model::responses::{ErrorResponse, json_response};
 use crate::error;
-use actix_web::{HttpResponse, ResponseError};
 use axum::http::StatusCode;
 use geoengine_datatypes::util::helpers::ge_report;
 use snafu::prelude::*;
@@ -53,16 +52,6 @@ impl axum::response::IntoResponse for CreateDatasetError {
     }
 }
 
-impl ResponseError for CreateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> actix_http::StatusCode {
-        actix_status(self.status_code())
-    }
-}
-
 impl fmt::Debug for CreateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", ge_report(self))
@@ -87,16 +76,6 @@ impl GetDatasetError {
 impl axum::response::IntoResponse for GetDatasetError {
     fn into_response(self) -> axum::response::Response {
         json_response(self.status_code(), &ErrorResponse::from(&self))
-    }
-}
-
-impl ResponseError for GetDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> actix_http::StatusCode {
-        actix_status(self.status_code())
     }
 }
 
@@ -127,16 +106,6 @@ impl UpdateDatasetError {
 impl axum::response::IntoResponse for UpdateDatasetError {
     fn into_response(self) -> axum::response::Response {
         json_response(self.status_code(), &ErrorResponse::from(&self))
-    }
-}
-
-impl ResponseError for UpdateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> actix_http::StatusCode {
-        actix_status(self.status_code())
     }
 }
 
@@ -216,16 +185,6 @@ impl AddDatasetTilesError {
 impl axum::response::IntoResponse for AddDatasetTilesError {
     fn into_response(self) -> axum::response::Response {
         json_response(self.status_code(), &ErrorResponse::from(&self))
-    }
-}
-
-impl ResponseError for AddDatasetTilesError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> actix_http::StatusCode {
-        actix_status(self.status_code())
     }
 }
 

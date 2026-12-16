@@ -1,68 +1,11 @@
 use crate::{api::model::responses::ErrorResponse, config::get_config_element, error::Result};
-use actix_http::{
-    HttpMessage,
-    body::{BoxBody, EitherBody, MessageBody},
-    header::{HeaderName, HeaderValue},
-    uri::PathAndQuery,
-};
-use actix_web::{
-    HttpResponse,
-    dev::{ServiceFactory, ServiceRequest, ServiceResponse},
-    error::{InternalError, JsonPayloadError, QueryPayloadError},
-    http, middleware, web,
-};
 use axum::extract::State;
 use futures::future::BoxFuture;
 use geoengine_datatypes::primitives::CacheHint;
 use std::{fmt::Write, time::Duration};
-use tracing::{Span, debug, info};
-use tracing_actix_web::{RequestId, RootSpanBuilder};
+use tracing::{Span, info};
 use url::Url;
-use utoipa::{ToSchema, openapi::OpenApi};
-
-/// Custom root span for web requests that paste a request id to all logs.
-pub struct CustomRootSpanBuilder;
-
-impl RootSpanBuilder for CustomRootSpanBuilder {
-    fn on_request_start(request: &ServiceRequest) -> Span {
-        // TODO: rethink this error handling
-        let request_id = request
-            .extensions()
-            .get::<RequestId>()
-            .copied()
-            .expect("it should not run without the `RequestId` extension");
-
-        let span = tracing::info_span!("Request", request_id = %request_id);
-
-        // Emit HTTP request at the beginng of the span.
-        {
-            let _entered = span.enter();
-
-            let head = request.head();
-            let http_method = head.method.as_str();
-
-            let http_route: std::borrow::Cow<'static, str> = request
-                .match_pattern()
-                .map_or_else(|| "default".into(), Into::into);
-
-            let http_target = request
-                .uri()
-                .path_and_query()
-                .map_or("", PathAndQuery::as_str);
-
-            tracing::info!(
-                target: "HTTP request",
-                method = %http_method,
-                route = %http_route,
-                target = %http_target,
-            );
-        }
-
-        span
-    }
-
-    fn on_request_end<B>(_span: Span, _outcome: &Result<ServiceResponse<B>, actix_web::Error>) {}
-}
+use utoipa::ToSchema;
 
 /// State shared by all handlers: the application context and the build information.
 #[derive(Clone)]
@@ -130,83 +73,6 @@ pub async fn render_404_405(response: axum::response::Response) -> axum::respons
     axum::response::Response::from_parts(parts, body)
 }
 
-pub(crate) fn configure_extractors(cfg: &mut web::ServiceConfig) {
-    cfg.app_data(
-        web::JsonConfig::default().error_handler(|err, _req| handle_json_payload_error(err)),
-    );
-    cfg.app_data(web::QueryConfig::default().error_handler(|err, _req| {
-        match err {
-            QueryPayloadError::Deserialize(err) => ErrorResponse {
-                error: "UnableToParseQueryString".to_string(),
-                message: format!("Unable to parse query string: {err}"),
-            }
-            .into(),
-            _ => {
-                debug!("Unknown QueryPayloadError variant");
-                ErrorResponse {
-                    error: "UnknownError".to_string(),
-                    message: "Unknown Error".to_string(),
-                }
-                .into()
-            }
-        }
-    }));
-}
-
-pub fn handle_json_payload_error(err: actix_web::error::JsonPayloadError) -> actix_web::Error {
-    match err {
-        JsonPayloadError::ContentType => InternalError::from_response(
-            err,
-            HttpResponse::UnsupportedMediaType().json(ErrorResponse {
-                error: "UnsupportedMediaType".to_string(),
-                message: "Unsupported content type header.".to_string(),
-            }),
-        )
-        .into(),
-        JsonPayloadError::Overflow { limit } => InternalError::from_response(
-            err,
-            HttpResponse::PayloadTooLarge().json(ErrorResponse {
-                error: "Overflow".to_string(),
-                message: format!("JSON payload has exceeded limit ({limit} bytes)."),
-            }),
-        )
-        .into(),
-        JsonPayloadError::OverflowKnownLength { length, limit } => InternalError::from_response(
-            err,
-            HttpResponse::PayloadTooLarge().json(ErrorResponse {
-                error: "Overflow".to_string(),
-                message: format!(
-                    "JSON payload ({length} bytes) is larger than allowed (limit: {limit} bytes)."
-                ),
-            }),
-        )
-        .into(),
-        JsonPayloadError::Payload(err) => ErrorResponse {
-            error: "Payload".to_string(),
-            message: err.to_string(),
-        }
-        .into(),
-        JsonPayloadError::Deserialize(err) => ErrorResponse {
-            error: "BodyDeserializeError".to_string(),
-            message: format!("Error in user input: {err}"),
-        }
-        .into(),
-        JsonPayloadError::Serialize(err) => ErrorResponse {
-            error: "BodySerializeError".to_string(),
-            message: err.to_string(),
-        }
-        .into(),
-        _ => {
-            debug!("Unknown JsonPayloadError variant");
-            ErrorResponse {
-                error: "UnknownError".to_string(),
-                message: "Unknown Error".to_string(),
-            }
-            .into()
-        }
-    }
-}
-
 // passed in by the binary, so build info changing on every commit does not recompile this library
 #[derive(Debug, Clone, Copy, serde::Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -251,68 +117,6 @@ pub(crate) async fn server_info_handler<C>(
 #[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn available_handler() -> axum::http::StatusCode {
     axum::http::StatusCode::NO_CONTENT
-}
-
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn render_404(
-    mut response: ServiceResponse,
-) -> actix_web::Result<middleware::ErrorHandlerResponse<BoxBody>> {
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::header::HeaderValue::from_static("application/json"),
-    );
-
-    let response_json_string = serde_json::to_string(&ErrorResponse {
-        error: "NotFound".to_string(),
-        message: "Not Found".to_string(),
-    })
-    .expect("Serialization of fixed ErrorResponse must not fail");
-
-    let response = response.map_body(|_, _| EitherBody::new(response_json_string.boxed()));
-
-    Ok(middleware::ErrorHandlerResponse::Response(response))
-}
-
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn render_405(
-    mut response: ServiceResponse,
-) -> actix_web::Result<middleware::ErrorHandlerResponse<BoxBody>> {
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::header::HeaderValue::from_static("application/json"),
-    );
-
-    let response_json_string = serde_json::to_string(&ErrorResponse {
-        error: "MethodNotAllowed".to_string(),
-        message: "HTTP method not allowed.".to_string(),
-    })
-    .expect("Serialization of fixed ErrorResponse must not fail");
-
-    let response = response.map_body(|_, _| EitherBody::new(response_json_string.boxed()));
-
-    Ok(middleware::ErrorHandlerResponse::Response(response))
-}
-
-// this is a workaround to be able to serve swagger UI and the openapi.json behind a proxy (/api)
-// TODO: remove this when utoipa allows configuring the paths to serve the openapi.json and to include it in the swagger UI separately
-pub fn serve_openapi_json<
-    T: ServiceFactory<ServiceRequest, Config = (), Error = actix_web::Error, InitError = ()>,
->(
-    app: actix_web::Scope<T>,
-    api_urls: &mut Vec<(utoipa_swagger_ui::Url, OpenApi)>,
-    name: &'static str,
-    ui_url: &'static str,
-    serve_url: &str,
-    openapi: OpenApi,
-) -> actix_web::Scope<T> {
-    api_urls.push((utoipa_swagger_ui::Url::new(name, ui_url), openapi.clone()));
-    app.route(
-        serve_url,
-        web::get().to(move || {
-            let openapi = openapi.clone();
-            async move { web::Json(openapi) }
-        }),
-    )
 }
 
 pub(crate) fn log_server_info(version: &ServerInfo) -> Result<()> {
@@ -377,9 +181,6 @@ pub fn request_timeout(timeout: Option<Duration>) -> BoxFuture<'static, ()> {
 pub trait CacheControlHeader {
     /// The `Cache-Control` header.
     fn cache_control(&self) -> (axum::http::HeaderName, axum::http::HeaderValue);
-
-    /// The `Cache-Control` header for actix responses.
-    fn cache_control_header(&self) -> (HeaderName, HeaderValue);
 }
 
 impl CacheControlHeader for CacheHint {
@@ -387,14 +188,6 @@ impl CacheControlHeader for CacheHint {
         (
             axum::http::header::CACHE_CONTROL,
             axum::http::HeaderValue::from_str(&cache_control_value(self))
-                .expect("should be a valid header value according to the HTTP standard"),
-        )
-    }
-
-    fn cache_control_header(&self) -> (HeaderName, HeaderValue) {
-        (
-            actix_http::header::CACHE_CONTROL,
-            HeaderValue::from_str(&cache_control_value(self))
                 .expect("should be a valid header value according to the HTTP standard"),
         )
     }

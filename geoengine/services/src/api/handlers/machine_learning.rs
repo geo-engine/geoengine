@@ -1,4 +1,3 @@
-use actix_web::{HttpResponse, ResponseError};
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::routing::{get, post};
@@ -13,7 +12,7 @@ use geoengine_operators::{
 use crate::{
     api::model::{
         datatypes::MlModelName as ApiMlModelName,
-        responses::{ErrorResponse, actix_status, json_response, ml_models::MlModelNameResponse},
+        responses::{ErrorResponse, json_response, ml_models::MlModelNameResponse},
         services::MlModel,
     },
     contexts::{ApplicationContext, SessionContext},
@@ -50,16 +49,6 @@ impl MachineLearningError {
 impl axum::response::IntoResponse for MachineLearningError {
     fn into_response(self) -> axum::response::Response {
         json_response(self.status_code(), &ErrorResponse::from(&self))
-    }
-}
-
-impl ResponseError for MachineLearningError {
-    fn status_code(&self) -> actix_http::StatusCode {
-        actix_status(self.status_code())
-    }
-
-    fn error_response(&self) -> HttpResponse<actix_http::body::BoxBody> {
-        HttpResponse::build(ResponseError::status_code(self)).json(ErrorResponse::from(self))
     }
 }
 

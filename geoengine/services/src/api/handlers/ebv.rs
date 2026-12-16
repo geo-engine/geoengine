@@ -731,7 +731,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -762,7 +762,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -819,7 +819,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -873,7 +873,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -938,7 +938,7 @@ mod tests {
         let overview_response_status = {
             let response = send_test_request(overview_request, app_ctx.clone()).await;
 
-            assert_eq!(response.status(), 200, "{:?}", response.response());
+            assert_eq!(response.status(), 200, "{response:?}");
 
             let task_response =
                 serde_json::from_str::<TaskResponse>(&read_body_string(response).await).unwrap();
@@ -959,7 +959,7 @@ mod tests {
         let refresh_response_status = {
             let response = send_test_request(refresh_request, app_ctx.clone()).await;
 
-            assert_eq!(response.status(), 200, "{:?}", response.response());
+            assert_eq!(response.status(), 200, "{response:?}");
 
             let task_response =
                 serde_json::from_str::<TaskResponse>(&read_body_string(response).await).unwrap();

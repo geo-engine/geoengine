@@ -495,7 +495,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // 3. Wait for abortion to complete
 
@@ -512,7 +512,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response().error());
+        assert_eq!(res.status(), 200);
 
         let status = read_body_json(res).await;
 
@@ -551,7 +551,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // 3. Wait for abortion to complete
 
@@ -566,7 +566,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response().error());
+        assert_eq!(res.status(), 200);
 
         let status = read_body_json(res).await;
 
@@ -604,7 +604,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // do not call `_complete_tx`
 
@@ -617,7 +617,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "{:?}", res.response().error());
+        assert_eq!(res.status(), 400);
 
         let status = read_body_json(res).await;
 
@@ -638,7 +638,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // 6. Check abortion status
 
@@ -649,7 +649,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response().error());
+        assert_eq!(res.status(), 200);
 
         let status = read_body_json(res).await;
 
