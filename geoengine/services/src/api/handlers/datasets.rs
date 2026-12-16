@@ -6036,10 +6036,7 @@ mod tests {
         let mut descriptor = create_ndvi_result_descriptor(true);
         let check = |descriptor: geoengine_operators::engine::RasterResultDescriptor| {
             let (tile, data_path, sources) = (&tile, &data_path, &sources);
-            async move {
-                let descriptor = descriptor.into();
-                validate_tile(tile, data_path, test_data!(""), &descriptor, sources).await
-            }
+            async move { validate_tile(tile, data_path, test_data!(""), &descriptor, sources).await }
         };
 
         assert!(check(descriptor.clone()).await.is_ok());
