@@ -4,7 +4,8 @@
 //! requests it served at the same time, to check connection limits. Answers carry an `ETag` from the
 //! file's size and modification time, and `If-Match` is honoured, as an object store does. With a
 //! [`RateLimit`] or a [`FixedWindow`], it answers requests beyond it with HTTP 429, like an object
-//! store under load.
+//! store under load. It can answer a number of `GET`s with HTTP 500, like a store that fails for a
+//! while.
 
 #![allow(
     clippy::missing_panics_doc,
@@ -41,6 +42,30 @@ pub struct RangeServer {
     counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>>,
     concurrency: Arc<Concurrency>,
     limiter: Option<Arc<Limiter>>,
+    failing: Arc<Failing>,
+}
+
+/// The `GET`s still to answer with HTTP 500, and those answered so since the last reset.
+#[derive(Default)]
+struct Failing {
+    left: AtomicU64,
+    answered: AtomicU64,
+}
+
+impl Failing {
+    /// Whether this request is answered with HTTP 500.
+    fn take(&self) -> bool {
+        let taken = self
+            .left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        if taken {
+            self.answered.fetch_add(1, Ordering::SeqCst);
+        }
+        taken
+    }
 }
 
 /// Requests being answered now, and the most at once since the last reset.
@@ -207,12 +232,15 @@ impl RangeServer {
         let server_concurrency = concurrency.clone();
         let limiter = limiter.map(Arc::new);
         let server_limiter = limiter.clone();
+        let failing: Arc<Failing> = Arc::default();
+        let server_failing = failing.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let root = root.clone();
                 let counters = server_counters.clone();
                 let concurrency = server_concurrency.clone();
                 let limiter = server_limiter.clone();
+                let failing = server_failing.clone();
                 std::thread::spawn(move || {
                     // a broken connection only ends this connection
                     let _ = serve_connection(
@@ -222,6 +250,7 @@ impl RangeServer {
                         &concurrency,
                         latency,
                         limiter.as_deref(),
+                        &failing,
                     );
                 });
             }
@@ -232,7 +261,18 @@ impl RangeServer {
             counters,
             concurrency,
             limiter,
+            failing,
         }
+    }
+
+    /// Answers the next `gets` `GET` requests, of any path, with HTTP 500.
+    pub fn fail_next_gets(&self, gets: u64) {
+        self.failing.left.store(gets, Ordering::SeqCst);
+    }
+
+    /// The requests answered with HTTP 500 since the last reset.
+    pub fn requests_answered_with_500(&self) -> u64 {
+        self.failing.answered.load(Ordering::SeqCst)
     }
 
     /// The HTTP URL of a file below the served directory (a path relative to it), for clients
@@ -323,6 +363,7 @@ impl RangeServer {
     pub fn reset(&self) {
         self.counters.lock().expect("counter lock").clear();
         self.concurrency.peak.store(0, Ordering::SeqCst);
+        self.failing.answered.store(0, Ordering::SeqCst);
         if let Some(limiter) = &self.limiter {
             limiter
                 .requests_answered_with_429
@@ -331,6 +372,7 @@ impl RangeServer {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn serve_connection(
     stream: TcpStream,
     root: &std::path::Path,
@@ -338,6 +380,7 @@ fn serve_connection(
     concurrency: &Concurrency,
     latency: Duration,
     limiter: Option<&Limiter>,
+    failing: &Failing,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
@@ -360,6 +403,10 @@ fn serve_connection(
                 writer,
                 "HTTP/1.1 429 Too Many Requests\r\n{reset}Content-Length: 0\r\n\r\n"
             )?;
+            continue;
+        }
+        if method == "GET" && failing.take() {
+            writer.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")?;
             continue;
         }
 

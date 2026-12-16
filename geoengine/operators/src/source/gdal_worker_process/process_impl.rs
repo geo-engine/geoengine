@@ -10,7 +10,7 @@ use crate::util::{
     GdalConfigOptions,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
     retry::{
-        GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
+        Backoff, GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
         retry_sync_resumable,
     },
 };
@@ -195,6 +195,18 @@ pub struct WorkerRetryConfig {
     #[serde(rename = "rate_limit_wait_in_worker_seconds")]
     #[serde_as(as = "serde_with::DurationSeconds<u64>")]
     pub rate_limit_wait_in_worker: Duration,
+}
+
+impl WorkerRetryConfig {
+    /// The pauses and time limit of retrying a dataset.
+    pub fn backoff(&self) -> Backoff {
+        Backoff {
+            initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
+            factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
+            max_delay: Some(self.max_backoff),
+            max_duration: Some(self.max_duration),
+        }
+    }
 }
 
 impl Default for WorkerRetryConfig {
@@ -484,13 +496,9 @@ impl GdalHandling {
         dataset_params: &GdalDatasetParameters,
         config: WorkerRetryConfig,
     ) -> SyncRetryLimits {
-        SyncRetryLimits {
-            max_retries: dataset_params.max_retries().unwrap_or(0),
-            initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
-            backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
-            max_delay: Some(config.max_backoff),
-            max_duration: Some(config.max_duration),
-        }
+        config
+            .backoff()
+            .with_retries(dataset_params.max_retries().unwrap_or(0))
     }
 
     /// Logs a failed attempt of [`Self::open_with_retry`]. A first attempt that is not retried

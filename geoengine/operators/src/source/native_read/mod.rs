@@ -41,6 +41,7 @@ use crate::source::level_source::{
 use crate::source::read_status::{
     ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
 };
+use crate::util::retry::{Backoff, RetryDecision, retry_async};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridSize, Pixel, RasterDataType, RasterProperties,
@@ -97,6 +98,9 @@ pub struct NativeReaderConfig {
     /// Whether it also reads local files (plain absolute paths). Block reads send it local files
     /// only if they read them through blocks (`block_reads = "on"`).
     pub local_files: bool,
+    /// The pauses and time limit of retrying a read that failed for a while, as the GDAL workers
+    /// retry (`WorkerRetryConfig::backoff`), as often as the read's dataset says.
+    pub retry: Backoff,
 }
 
 /// The decoding of JPEG 2000 tiles in the server.
@@ -127,6 +131,8 @@ pub struct NativeRasterReader {
     turned_down: moka::future::Cache<Location, ()>,
     /// whether it reads local files
     local_files: bool,
+    /// see [`NativeReaderConfig::retry`]
+    retry: Backoff,
 }
 
 /// Lets structs that hold the reader, such as the STAC provider, derive `Debug`: it prints the
@@ -197,6 +203,7 @@ impl NativeRasterReader {
                 .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
             local_files: config.local_files,
+            retry: config.retry,
         }
     }
 
@@ -303,14 +310,21 @@ impl NativeRasterReader {
         let span = tracing::info_span!(
             "native_raster_read_header",
             dataset = %params.file_path.display(),
+            attempts = Empty,
         );
         async {
             let location = target.location.clone();
             without_sidecars(params, &location).await?;
-            match target.format {
-                NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
-                NativeFormat::Jp2 => self.header_in::<Jp2>(params, location).await,
-            }
+            self.retrying(params, || {
+                let location = location.clone();
+                async move {
+                    match target.format {
+                        NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
+                        NativeFormat::Jp2 => self.header_in::<Jp2>(params, location).await,
+                    }
+                }
+            })
+            .await
         }
         .instrument(span)
         .await
@@ -341,20 +355,25 @@ impl NativeRasterReader {
             joined_bytes = Empty,
             cached_chunks = Empty,
             shared_chunks = Empty,
+            attempts = Empty,
         );
         async {
             // the files next to it were checked when the header was read
-            let location = target.location.clone();
-            let request = ReadRequest {
-                factor,
-                window,
-                data_type: T::TYPE,
-            };
-            let read = match target.format {
-                NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
-                NativeFormat::Jp2 => self.read_in::<Jp2>(params, location, request).await,
-            };
-            let Some(mut read) = read? else {
+            let read = self.retrying(params, || {
+                let location = target.location.clone();
+                let request = ReadRequest {
+                    factor,
+                    window,
+                    data_type: T::TYPE,
+                };
+                async move {
+                    match target.format {
+                        NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
+                        NativeFormat::Jp2 => self.read_in::<Jp2>(params, location, request).await,
+                    }
+                }
+            });
+            let Some(mut read) = read.await? else {
                 return Ok(None);
             };
             let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop) else {
@@ -394,6 +413,51 @@ impl Target {
 }
 
 impl NativeRasterReader {
+    /// Runs `attempt`, a read of the file of `params`, again after a temporary failure (see
+    /// [`is_temporary`]) within the dataset's retries, with the workers' pauses and time limit.
+    /// Each attempt is a read of its own: what an earlier one fetched comes from the cache. Records
+    /// the attempts on the current span.
+    async fn retrying<T, Fut>(
+        &self,
+        params: &GdalDatasetParameters,
+        mut attempt: impl FnMut() -> Fut,
+    ) -> Result<T, LevelReadError>
+    where
+        Fut: Future<Output = Result<T, LevelReadError>>,
+    {
+        let limits = self.retry.with_retries(params.max_retries().unwrap_or(0));
+        let mut attempts = 0_usize;
+        let result = retry_async(
+            &limits,
+            || {
+                attempts += 1;
+                attempt()
+            },
+            |error| !is_temporary(error),
+            |error, decision| {
+                let dataset = params.file_path.display();
+                let max_attempts = limits.max_retries.saturating_add(1);
+                match decision {
+                    RetryDecision::RetryAfter { attempt, delay } => tracing::warn!(
+                        target: "native_raster_read",
+                        %dataset, attempt, max_attempts, ?delay, %error,
+                        "native read failed, retrying"
+                    ),
+                    // a first attempt that is not retried is the caller's error to report
+                    RetryDecision::GiveUp { attempt: 1, .. } => {}
+                    RetryDecision::GiveUp { attempt, reason } => tracing::warn!(
+                        target: "native_raster_read",
+                        %dataset, attempt, max_attempts, ?reason, %error,
+                        "native read failed, giving up"
+                    ),
+                }
+            },
+        )
+        .await;
+        tracing::Span::current().record("attempts", attempts);
+        result
+    }
+
     async fn header_in<F: RasterFile>(
         &self,
         params: &GdalDatasetParameters,
@@ -669,6 +733,20 @@ impl NativeRasterReader {
     }
 }
 
+/// Whether a failed read may pass if it is read again: a failure of the store after its own
+/// retries, or a download that broke off. Not a rate limit, which the requests waited out already,
+/// nor a read over a limit, a missing file, a denied access or a file the reader refuses.
+fn is_temporary(error: &LevelReadError) -> bool {
+    let LevelReadError::Failed { source, .. } = error else {
+        return false;
+    };
+    match source.downcast_ref::<ReaderError>() {
+        Some(error @ ReaderError::Store { .. }) => error.rate_limit_status().is_none(),
+        Some(ReaderError::Transient { .. }) => true,
+        _ => false,
+    }
+}
+
 /// The file as errors name it.
 fn file_name(params: &GdalDatasetParameters) -> String {
     params.file_path.display().to_string()
@@ -770,6 +848,13 @@ mod tests {
             fallback_ttl: Duration::from_secs(60),
             remembered_files: 4096,
             local_files: false,
+            // the workers' backoff, in milliseconds instead of seconds
+            retry: Backoff {
+                initial_delay: Duration::from_millis(10),
+                factor: 2.,
+                max_delay: Some(Duration::from_millis(80)),
+                max_duration: Some(Duration::from_secs(2)),
+            },
         }
     }
 
@@ -2053,6 +2138,172 @@ mod tests {
         );
         assert_eq!(pool.request_stats().reads, 0, "a worker read");
         assert!(native.target(&params).is_ok(), "not turned down");
+    }
+
+    /// An uncompressed noise COG of 600 by 600 pixels in 256 pixel blocks on its own range server,
+    /// whose units are read with requests of their own, and its dataset with `max_retries`.
+    fn noise_file(max_retries: usize) -> (tempfile::TempDir, RangeServer, GdalDatasetParameters) {
+        let dir = tempfile::tempdir().unwrap();
+        let noise = |i: usize| (i.wrapping_mul(2_654_435_761) >> 7) as u8;
+        write_tiff(
+            &dir.path().join("a.tif"),
+            None,
+            (0..600 * 600).map(noise).collect(),
+        );
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "a.tif", (600, 600));
+        params.properties_mapping = None;
+        params.retry = Some(crate::source::gdal_worker_process::GdalRetryOptions { max_retries });
+        (dir, server, params)
+    }
+
+    /// A reader of `config` whose store does not retry itself, so that each failed request fails
+    /// an attempt of the reader.
+    fn without_store_retries(mut config: NativeReaderConfig) -> Arc<NativeRasterReader> {
+        config.store.bytes.retries.max = 0;
+        Arc::new(NativeRasterReader::new(
+            &config,
+            workers().iter().map(|(k, v)| (k, v)),
+        ))
+    }
+
+    /// Pauses that a test would notice: a read that is retried does not end within it.
+    fn retries_after_an_hour() -> Backoff {
+        Backoff {
+            initial_delay: Duration::from_secs(3600),
+            max_delay: None,
+            max_duration: None,
+            ..config().retry
+        }
+    }
+
+    /// A failing header read and a failing unit read are retried within the dataset's retries,
+    /// and give the workers' tiles.
+    #[tokio::test]
+    async fn it_retries_a_failing_read_within_the_datasets_retries() {
+        let (_dir, server, params) = noise_file(3);
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(without_store_retries(config())));
+
+        // the header, then a unit whose blocks were not fetched with it
+        for (at, failed) in [([0, 0], 2), ([2, 2], 4)] {
+            server.fail_next_gets(2);
+            let tile = tile_at::<u8>(&params, at, &gdal_worker, &blocks)
+                .await
+                .unwrap();
+            assert_eq!(server.requests_answered_with_500(), failed, "{at:?}");
+            assert!(same_grid(
+                &tile.grid_array,
+                &gdal_tile::<u8>(&params, at).await.grid_array
+            ));
+        }
+        let stats = pool.request_stats();
+        assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
+    }
+
+    /// A read that still fails after the dataset's retries fails with the store's error, and is
+    /// not read by the workers instead.
+    #[tokio::test]
+    async fn it_gives_up_after_the_datasets_retries() {
+        let (_dir, server, params) = noise_file(1);
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(without_store_retries(config())));
+
+        server.fail_next_gets(3);
+        let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
+
+        assert!(
+            matches!(&read, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains("500")),
+            "{:?}",
+            read.err()
+        );
+        assert_eq!(server.requests_answered_with_500(), 2, "two attempts");
+        let stats = pool.request_stats();
+        assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
+    }
+
+    /// A read over `max_read_mb` fails at once: retrying does not make it smaller.
+    #[tokio::test]
+    async fn it_does_not_retry_a_read_over_the_limit() {
+        let (_dir, _server, params) = noise_file(3);
+        let mut config = config();
+        config.store.bytes.max_bytes_per_read = 100 * 1024;
+        config.retry = retries_after_an_hour();
+        let native = without_store_retries(config);
+        let target = native.target(&params).unwrap();
+        let window = GridBoundingBox2D::new([0, 0], [599, 599]).unwrap();
+
+        let read = tokio::time::timeout(
+            Duration::from_secs(30),
+            native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window),
+        )
+        .await
+        .expect("no retry");
+
+        assert!(
+            matches!(read, Err(LevelReadError::Failed { .. })),
+            "{:?}",
+            read.err()
+        );
+    }
+
+    /// A rate limit that the requests waited out for `rate_limit_timeout` is not waited out again
+    /// by the dataset's retries.
+    #[tokio::test]
+    async fn it_does_not_retry_a_rate_limit() {
+        let (dir, _server, mut params) = noise_file(3);
+        // no request is ever answered; the stated wait of an hour is beyond the timeout
+        let window = geoengine_raster_reader::test_server::FixedWindow {
+            requests: 0,
+            window: Duration::from_secs(3600),
+        };
+        let server = RangeServer::start_with_window(dir.path().into(), Duration::ZERO, window);
+        params.file_path = server.url("a.tif").into();
+        let mut config = config();
+        config.store.bytes.retries.rate_limit_timeout = Duration::from_millis(200);
+        config.retry = retries_after_an_hour();
+        let native = without_store_retries(config);
+        let target = native.target(&params).unwrap();
+
+        let read = tokio::time::timeout(
+            Duration::from_secs(30),
+            native.raster_info(&target, &params),
+        )
+        .await
+        .expect("no retry");
+
+        assert!(
+            matches!(read, Err(LevelReadError::Failed { .. })),
+            "{:?}",
+            read.err()
+        );
+    }
+
+    /// A missing file is told at once.
+    #[tokio::test]
+    async fn it_does_not_retry_a_missing_file() {
+        let (_dir, server, mut params) = noise_file(3);
+        params.file_path = server.url("missing.tif").into();
+        params.file_not_found_handling = FileNotFoundHandling::Error;
+        let mut config = config();
+        config.retry = retries_after_an_hour();
+        let native = without_store_retries(config);
+        let target = native.target(&params).unwrap();
+
+        let read = tokio::time::timeout(
+            Duration::from_secs(30),
+            native.raster_info(&target, &params),
+        )
+        .await
+        .expect("no retry");
+
+        assert!(
+            matches!(read, Err(LevelReadError::NotFound { .. })),
+            "{:?}",
+            read.err()
+        );
     }
 
     /// The files next to a local file are looked for when its header is read, not on each read:
