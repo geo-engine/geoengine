@@ -129,7 +129,8 @@ impl Decoder for PackBits {
     }
 }
 
-/// The decoders for the blocks of `ifd`, each of which holds `samples` samples per pixel.
+/// The decoders for the blocks of `ifd`, each of which holds `samples` samples per pixel, with
+/// the decoder of its compression.
 fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
     let bytes_per_sample = ifd
         .bits_per_sample()
@@ -147,21 +148,18 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
         some => some,
     };
     let mut registry = DecoderRegistry::default();
-    let bounded: [(Compression, Box<dyn Decoder>); 6] = [
-        (Compression::Deflate, Box::new(Bounded::Deflate(block))),
-        (Compression::OldDeflate, Box::new(Bounded::Deflate(block))),
-        (
-            Compression::PackBits,
-            Box::new(PackBits {
-                size: block,
-                rows_end: row * last_rows,
-            }),
-        ),
-        (Compression::LZW, Box::new(Bounded::Lzw(block))),
-        (Compression::ZSTD, Box::new(Bounded::Zstd(block))),
-        (Compression::LZMA, Box::new(Bounded::Lzma(block))),
-    ];
-    registry.as_mut().extend(bounded);
+    let decoder: Box<dyn Decoder> = match ifd.compression() {
+        Compression::Deflate | Compression::OldDeflate => Box::new(Bounded::Deflate(block)),
+        Compression::PackBits => Box::new(PackBits {
+            size: block,
+            rows_end: row * last_rows,
+        }),
+        Compression::LZW => Box::new(Bounded::Lzw(block)),
+        Compression::ZSTD => Box::new(Bounded::Zstd(block)),
+        Compression::LZMA => Box::new(Bounded::Lzma(block)),
+        _ => return registry,
+    };
+    registry.as_mut().insert(ifd.compression(), decoder);
     registry
 }
 
