@@ -1,3 +1,4 @@
+use float_cmp::approx_eq;
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
     raster::{GeoTransform, GridBoundingBox2D, GridBounds, SpatialGridDefinition},
@@ -23,8 +24,10 @@ pub enum MdPresentation {
     Wrap180,
 }
 
-const WORLD_WIDTH: f64 = 360.0;
-const EPS: f64 = 1e-6;
+const WORLD_WIDTH_DEGREES: f64 = 360.0;
+/// Absolute tolerance for coordinates computed from pixel sizes, in degrees or in pixels: it
+/// absorbs their float rounding and is far below any pixel size.
+const COORDINATE_TOLERANCE: f64 = 1e-6;
 
 impl MdPresentation {
     #[must_use]
@@ -55,7 +58,12 @@ impl MdPresentation {
             )));
         }
         let span = raw.width as f64 * px;
-        if (span - WORLD_WIDTH).abs() > EPS {
+        if !approx_eq!(
+            f64,
+            span,
+            WORLD_WIDTH_DEGREES,
+            epsilon = COORDINATE_TOLERANCE
+        ) {
             return Err(unpresentable(format!(
                 "a wrapped grid must span 360°, found {span}°"
             )));
@@ -71,7 +79,7 @@ impl MdPresentation {
         raw: GdalDatasetGeoTransform,
         height: usize,
     ) -> GeoTransform {
-        self.presented_geo_transform_of_rows(raw, height as f64)
+        self.presented_geo_transform_of_rows(raw, height as isize)
     }
 
     /// The presented transform of a raw grid whose rows `y_min..=y_max` add up to
@@ -80,7 +88,7 @@ impl MdPresentation {
     fn presented_geo_transform_of_rows(
         self,
         raw: GdalDatasetGeoTransform,
-        flipped_rows: f64,
+        flipped_rows: isize,
     ) -> GeoTransform {
         let origin_x = match self {
             Self::Raw => raw.origin_coordinate.x,
@@ -103,7 +111,7 @@ impl MdPresentation {
             y_pixel_size: gt.y_pixel_size().into(),
         };
         let bounds = raw.grid_bounds();
-        let flipped_rows = (bounds.y_min() + bounds.y_max() + 1) as f64;
+        let flipped_rows = bounds.y_min() + bounds.y_max() + 1;
         SpatialGridDefinition::new(
             self.presented_geo_transform_of_rows(raw_gt, flipped_rows),
             bounds,
@@ -123,13 +131,16 @@ impl MdPresentation {
             Self::Raw => vec![query],
             Self::Wrap180 => {
                 let origin = raw.geo_transform().origin_coordinate().x;
-                let len = (lr.x - ul.x).min(WORLD_WIDTH);
-                let start = origin + (ul.x - origin).rem_euclid(WORLD_WIDTH);
+                let len = (lr.x - ul.x).min(WORLD_WIDTH_DEGREES);
+                let start = origin + (ul.x - origin).rem_euclid(WORLD_WIDTH_DEGREES);
                 let end = start + len;
-                let runs = if end <= origin + WORLD_WIDTH {
+                let runs = if end <= origin + WORLD_WIDTH_DEGREES {
                     vec![(start, end)]
                 } else {
-                    vec![(start, origin + WORLD_WIDTH), (origin, end - WORLD_WIDTH)]
+                    vec![
+                        (start, origin + WORLD_WIDTH_DEGREES),
+                        (origin, end - WORLD_WIDTH_DEGREES),
+                    ]
                 };
                 runs.into_iter()
                     .map(|(x0, x1)| {
@@ -163,19 +174,30 @@ impl MdPresentation {
 /// −180°. A grid whose longitudes are pixel centres from 0° (ERA5) starts half a pixel west.
 fn presented_west_edge(raw: GdalDatasetGeoTransform) -> f64 {
     let px = f64::from(raw.x_pixel_size).abs();
-    let columns = ((-WORLD_WIDTH / 2.0 - raw.origin_coordinate.x) / px + EPS).floor();
+    let columns = (-WORLD_WIDTH_DEGREES / 2.0 - raw.origin_coordinate.x) / px;
+    // a lattice edge that misses −180° only by float rounding still counts as at it
+    let columns = if approx_eq!(
+        f64,
+        columns,
+        columns.round(),
+        epsilon = COORDINATE_TOLERANCE
+    ) {
+        columns.round()
+    } else {
+        columns.floor()
+    };
     raw.origin_coordinate.x + columns * px
 }
 
 /// The y coordinate of the presented origin: the raw origin for a north-up grid, else the raw
 /// origin moved by `flipped_rows` (the rows from 0, see
 /// [`MdPresentation::presented_geo_transform_of_rows`]).
-fn north_edge(raw: GdalDatasetGeoTransform, flipped_rows: f64) -> f64 {
+fn north_edge(raw: GdalDatasetGeoTransform, flipped_rows: isize) -> f64 {
     let dy = f64::from(raw.y_pixel_size);
     if dy < 0.0 {
         raw.origin_coordinate.y
     } else {
-        raw.origin_coordinate.y + flipped_rows * dy
+        raw.origin_coordinate.y + flipped_rows as f64 * dy
     }
 }
 
@@ -199,8 +221,8 @@ fn wrap_read_advises(
     let col0 = lattice_x(gt.origin_coordinate.x);
     let presented_start = lattice_x(presented_west_edge(gt));
     let ady = f64::from(gt.y_pixel_size).abs();
-    let row0 = ((tile_origin.origin_coordinate.y - north_edge(gt, raw.height as f64)) / ady).round()
-        as isize;
+    let row0 = ((tile_origin.origin_coordinate.y - north_edge(gt, raw.height as isize)) / ady)
+        .round() as isize;
 
     let t_min = tile_bounds.min_index();
     let t_max = tile_bounds.max_index();
