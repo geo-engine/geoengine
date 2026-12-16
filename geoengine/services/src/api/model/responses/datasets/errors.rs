@@ -132,7 +132,7 @@ pub enum AddDatasetTilesError {
         file_path: String,
     },
     CannotOpenTileFile {
-        source: geoengine_operators::source::GdalProcessPoolError,
+        source: geoengine_operators::source::level_source::LevelReadError,
         file_path: String,
     },
     TileFileDataTypeMismatch {

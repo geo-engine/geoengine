@@ -1,3 +1,4 @@
+use crate::layers::storage::LayerProviderDb;
 use crate::{
     api::model::{
         datatypes::SpatialPartition2D,
@@ -41,7 +42,9 @@ use geoengine_datatypes::{
     primitives::{FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle},
     spatial_reference::{SpatialReference, SpatialReferenceOption},
 };
+use geoengine_operators::source::gdal_read::LevelSources;
 use geoengine_operators::source::gdal_worker_process::GdalPoolReader;
+use geoengine_operators::source::read_status::noop_read_status_listener;
 use geoengine_operators::{
     engine::{
         OperatorName, RasterResultDescriptor, StaticMetaData, TypedResultDescriptor,
@@ -58,7 +61,7 @@ use geoengine_operators::{
     },
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::{OptionExt, ResultExt, ensure};
 use std::{
     collections::HashMap,
     convert::{TryFrom, TryInto},
@@ -256,12 +259,18 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
     let data_path_file_path =
         file_path_from_data_path(&data_path, &session_context).context(CannotAddTilesToDataset)?;
 
-    // headers are read in a GDAL worker: GDAL must not run in the server process
-    let reader = GdalPoolReader::from(
-        session_context
-            .execution_context()
-            .context(CannotAddTilesToDataset)?
-            .get_gdal_worker(),
+    // headers are read natively or in a GDAL worker: GDAL must not run in the server process
+    let io = db.raster_io();
+    let sources = LevelSources::new(
+        GdalPoolReader::from(
+            session_context
+                .execution_context()
+                .context(CannotAddTilesToDataset)?
+                .get_gdal_worker(),
+        ),
+        io.native.clone(),
+        io.headers.clone(),
+        noop_read_status_listener(),
     );
     for tile in &tiles {
         validate_tile(
@@ -269,7 +278,7 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
             &data_path,
             &data_path_file_path,
             &dataset_descriptor,
-            &reader,
+            &sources,
         )
         .await?;
     }
@@ -286,7 +295,7 @@ async fn validate_tile(
     data_path: &DataPath,
     data_path_file_path: &Path,
     dataset_descriptor: &RasterResultDescriptor,
-    reader: &GdalPoolReader,
+    sources: &LevelSources,
 ) -> Result<(), AddDatasetTilesError> {
     // External data uses remote URLs (http://, https://, s3://) and must not
     // refer to local filesystem paths. The GDAL virtual file system prefix is
@@ -313,22 +322,22 @@ async fn validate_tile(
 
     let absolute_path = data_path_file_path.join(&tile.params.file_path);
 
-    ensure!(
-        absolute_path.exists(),
-        TileFilePathDoesNotExist {
-            file_path: tile.params.file_path.to_string_lossy().to_string(),
-            absolute_path: absolute_path.to_string_lossy().to_string(),
-        }
-    );
+    let missing = TileFilePathDoesNotExist {
+        file_path: tile.params.file_path.to_string_lossy().to_string(),
+        absolute_path: absolute_path.to_string_lossy().to_string(),
+    };
+    ensure!(absolute_path.exists(), missing.clone());
 
     let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     params.file_path = absolute_path;
-    let rd = reader
-        .read_raster_info(params)
+    let rd = sources
+        .raster_info(&params)
         .await
         .context(CannotOpenTileFile {
             file_path: tile.params.file_path.to_string_lossy().to_string(),
-        })?;
+        })?
+        .context(missing)?
+        .info;
 
     // TODO: move this inside the db? we do not want to open datasets while keeping a database transaction, though
     ensure!(
@@ -5994,5 +6003,50 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    /// Without GDAL workers, the native reader reads the header of a local COG, and a tile in
+    /// another CRS than the dataset's is still refused.
+    #[tokio::test]
+    async fn it_checks_a_tile_without_workers_with_the_native_reader() {
+        use crate::config::{NativeRasterReader, get_config_element};
+        use geoengine_operators::source::gdal_worker_process::GdalPoolDispatcher;
+        use geoengine_operators::source::native_read::NativeFormat;
+
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        settings.formats = vec![NativeFormat::Tif];
+        settings.local_files = true;
+        let sources = LevelSources::new(
+            GdalPoolReader::from(GdalPoolDispatcher::new(
+                crate::util::tests::gdal_process_pool_without_workers(),
+            )),
+            settings.reader(&Default::default()),
+            std::sync::Arc::default(),
+            noop_read_status_listener(),
+        );
+        let mut tile = create_ndvi_tiles().remove(0);
+        tile.params.file_path = "raster/cloud_optimized_geotiff_from_stream_compressed.tiff".into();
+        tile.params.geo_transform = geoengine_operators::source::GdalDatasetGeoTransform {
+            origin_coordinate: (-10., 80.).into(),
+            x_pixel_size: NonZeroFiniteF64::new_unchecked(0.1),
+            y_pixel_size: NonZeroFiniteF64::new_unchecked(-0.1),
+        }
+        .into();
+        let data_path = DataPath::Volume(VolumeName("test_data".to_string()));
+        let mut descriptor = create_ndvi_result_descriptor(true);
+        let check = |descriptor: geoengine_operators::engine::RasterResultDescriptor| {
+            let (tile, data_path, sources) = (&tile, &data_path, &sources);
+            async move {
+                let descriptor = descriptor.into();
+                validate_tile(tile, data_path, test_data!(""), &descriptor, sources).await
+            }
+        };
+
+        assert!(check(descriptor.clone()).await.is_ok());
+        descriptor.spatial_reference = SpatialReference::web_mercator().into();
+        assert!(matches!(
+            check(descriptor).await,
+            Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { .. })
+        ));
     }
 }
