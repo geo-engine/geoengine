@@ -2,7 +2,7 @@ use crate::{
     api::handlers::users::UsageSummaryGranularity,
     contexts::{ApplicationContext, PostgresContext, PostgresDb, SessionId},
     error::{self, Error, Result},
-    permissions::{Role, RoleDescription, RoleId, TxPermissionDb},
+    permissions::{Permission, Role, RoleDescription, RoleId, TxPermissionDb},
     projects::{ProjectId, STRectangle},
     quota::{ComputationId, ComputationQuota, DataUsage, DataUsageSummary, OperatorQuota},
     users::{
@@ -25,6 +25,7 @@ use bb8_postgres::{
     PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
     tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
 };
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use pwhash::bcrypt;
@@ -698,14 +699,20 @@ where
     }
 
     async fn set_session_project(&self, project: ProjectId) -> Result<()> {
-        // TODO: check permission
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
-        let conn = self.conn_pool.get().await?;
-        let stmt = conn
-            .prepare("UPDATE sessions SET project_id = $1 WHERE id = $2;")
-            .await?;
+        self.ensure_permission_in_tx(project.into(), Permission::Read, &tx)
+            .await
+            .boxed_context(error::PermissionDb)?;
 
-        conn.execute(&stmt, &[&project, &self.session.id]).await?;
+        tx.execute(
+            "UPDATE sessions SET project_id = $1 WHERE id = $2;",
+            &[&project, &self.session.id],
+        )
+        .await?;
+
+        tx.commit().await?;
 
         Ok(())
     }

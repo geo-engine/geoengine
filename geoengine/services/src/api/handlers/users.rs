@@ -1493,6 +1493,46 @@ mod tests {
         );
     }
 
+    #[ge_context::test]
+    async fn it_answers_a_foreign_session_project_like_an_unknown_one(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (_owner_session, project) = create_project_helper2(&app_ctx).await;
+        let unknown_project = ProjectId(uuid::Uuid::new_v4());
+        let other_session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |project: ProjectId| {
+            let app_ctx = app_ctx.clone();
+            let session_id = other_session.id();
+            async move {
+                let req = test::TestRequest::post()
+                    .uri(&format!("/session/project/{project}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let mut problem = ProblemDetails::read(res, 404, "resource-not-found").await;
+                problem.request_id = uuid::Uuid::nil();
+                // the id is the one of the request
+                problem.detail = problem.detail.replace(&project.to_string(), "<id>");
+                problem.causes = problem
+                    .causes
+                    .iter()
+                    .map(|cause| cause.replace(&project.to_string(), "<id>"))
+                    .collect();
+                problem
+            }
+        };
+
+        assert_eq!(problem(project).await, problem(unknown_project).await);
+        assert_eq!(
+            app_ctx
+                .user_session_by_id(other_session.id())
+                .await
+                .unwrap()
+                .project,
+            None
+        );
+    }
+
     #[ge_context::test(test_execution = "serial")]
     async fn it_disables_anonymous_access(app_ctx: PostgresContext<NoTls>) {
         let req = test::TestRequest::post().uri("/anonymous");
