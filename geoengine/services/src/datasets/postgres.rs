@@ -308,10 +308,8 @@ where
             .iter()
             .map(|row| {
                 // get the real TypedResultDescriptor and convert it to the API one
-                let result_desc: TypedResultDescriptor = presented_descriptor(
-                    row.get(6),
-                    row.get::<_, Option<bool>>(8).unwrap_or_default(),
-                );
+                let result_desc: TypedResultDescriptor =
+                    presented_descriptor(row.get(6), row.get(8));
                 let result_desc = result_desc.into();
 
                 Result::<DatasetListing>::Ok(DatasetListing {
@@ -367,10 +365,7 @@ where
             name: row.get(1),
             display_name: row.get(2),
             description: row.get(3),
-            result_descriptor: presented_descriptor(
-                row.get(4),
-                row.get::<_, Option<bool>>(10).unwrap_or_default(),
-            ),
+            result_descriptor: presented_descriptor(row.get(4), row.get(10)),
             source_operator: row.get(5),
             symbology: row.get(6),
             provenance: row.get(7),
@@ -2108,13 +2103,17 @@ fn presented_raster_descriptor(raw: RasterResultDescriptor, wrap: bool) -> Raste
     }
 }
 
-/// [`presented_raster_descriptor`] for the typed descriptor a dataset row carries.
-fn presented_descriptor(raw: TypedResultDescriptor, wrap: bool) -> TypedResultDescriptor {
-    match raw {
-        TypedResultDescriptor::Raster(raster) => {
+/// [`presented_raster_descriptor`] for the typed descriptor a dataset row carries. `md_wrap` is
+/// the row's MD `wrap`, `None` for any other dataset, which is shown as stored.
+fn presented_descriptor(
+    raw: TypedResultDescriptor,
+    md_wrap: Option<bool>,
+) -> TypedResultDescriptor {
+    match (raw, md_wrap) {
+        (TypedResultDescriptor::Raster(raster), Some(wrap)) => {
             TypedResultDescriptor::Raster(presented_raster_descriptor(raster, wrap))
         }
-        other => other,
+        (other, _) => other,
     }
 }
 
@@ -2585,6 +2584,55 @@ mod tests {
         db_a.load_loading_info(&dataset_id).await.unwrap();
         let _: Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>> =
             db_a.meta_data(&DataId::from(dataset_id)).await.unwrap();
+    }
+
+    /// Only MD grids are stored raw: a south-up classic grid is shown as it is stored.
+    #[ge_context::test]
+    async fn it_shows_a_south_up_classic_dataset_as_stored(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let db = app_ctx.session_context(session).db();
+        let south_up = geoengine_datatypes::raster::GeoTransform::new_unchecked(
+            (-180.0, -90.0).into(),
+            1.0,
+            1.0,
+        );
+        let result_descriptor = RasterResultDescriptor::new(
+            geoengine_datatypes::raster::RasterDataType::U8,
+            SpatialReference::epsg_4326().into(),
+            TimeDescriptor::new_irregular(None),
+            geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
+                south_up,
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [179, 359]),
+            ),
+            geoengine_operators::engine::RasterBandDescriptors::new_single_band(),
+        );
+        let id = db
+            .add_dataset(
+                AddDataset {
+                    name: None,
+                    display_name: "south up".to_owned(),
+                    description: String::new(),
+                    source_operator: "MultiBandGdalSource".to_owned(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                MetaDataDefinition::GdalMultiBand(geoengine_operators::source::GdalMultiBand {
+                    result_descriptor,
+                    cache_ttl: None,
+                }),
+                None,
+            )
+            .await
+            .unwrap()
+            .id;
+
+        let TypedResultDescriptor::Raster(raster) =
+            db.load_dataset(&id).await.unwrap().result_descriptor
+        else {
+            panic!("the dataset is a raster");
+        };
+        assert_eq!(raster.spatial_grid.geo_transform(), south_up);
     }
 
     async fn add_single_dataset(db: &PostgresDb<NoTls>, session: &UserSession) -> DatasetIdAndName {
