@@ -803,9 +803,8 @@ fn validate_md_tile(
     let file_path = tile.params.file_path.to_string_lossy().to_string();
 
     let absolute_path =
-        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path).map_err(
-            |e| AddDatasetMdTilesError::InvalidMdTileFile {
-                source: e,
+        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path).context(
+            InvalidMdTileFile {
                 file_path: file_path.clone(),
             },
         )?;
@@ -855,8 +854,7 @@ fn validate_md_tile(
     );
     MdPresentation::from_wrap(wrap)
         .validate(&tile.params.clone().into())
-        .map_err(|e| AddDatasetMdTilesError::MdTileUnpresentable {
-            message: e.to_string(),
+        .context(MdTileUnpresentable {
             file_path: file_path.clone(),
         })?;
 
