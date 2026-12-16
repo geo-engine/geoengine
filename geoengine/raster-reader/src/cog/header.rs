@@ -9,7 +9,10 @@ use async_tiff::tags::{
     Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
     SampleFormat, Tag,
 };
+use quick_xml::escape::unescape;
+use quick_xml::events::Event;
 use snafu::ensure;
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
@@ -490,34 +493,40 @@ fn metadata(ifd: &ImageFileDirectory) -> Vec<MetadataItem> {
     items
 }
 
-/// The `<Item>` entries of GDAL's metadata XML. Unknown markup is skipped.
+/// The `<Item>` entries of GDAL's metadata XML, up to the first broken markup. Unknown markup is
+/// skipped.
 pub(super) fn metadata_items(xml: &str) -> Vec<MetadataItem> {
+    let mut reader = quick_xml::Reader::from_str(xml);
     let mut items = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find("<Item") {
-        rest = &rest[start + 5..];
-        let Some(open_end) = rest.find('>') else {
-            break;
+    loop {
+        let (element, has_value) = match reader.read_event() {
+            Ok(Event::Start(element)) => (element, true),
+            Ok(Event::Empty(element)) => (element, false),
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => continue,
         };
-        let attributes = &rest[..open_end];
-        rest = &rest[open_end + 1..];
-        let (value, self_closing) = if attributes.ends_with('/') {
-            (String::new(), true)
-        } else {
-            let Some(close) = rest.find("</Item>") else {
+        if element.name().as_ref() != b"Item" {
+            continue;
+        }
+        let attribute = |name: &str| {
+            let value = element
+                .try_get_attribute(name)
+                .ok()??
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()?;
+            Some(value.into_owned())
+        };
+        let value = if has_value {
+            let Ok(text) = reader.read_text(element.name()) else {
                 break;
             };
             // GDAL escapes item values twice and unescapes them twice, for backward
             // compatibility (`gtiffdataset_write.cpp`); attributes are escaped once
-            let value = unescape(&unescape(&rest[..close]));
-            rest = &rest[close + 7..];
-            (value, false)
-        };
-        let attribute = |name: &str| {
-            let key = format!("{name}=\"");
-            let at = attributes.find(&key)? + key.len();
-            let end = attributes[at..].find('"')?;
-            Some(unescape(&attributes[at..at + end]))
+            let unescaped =
+                |text: &str| unescape(text).map_or_else(|_| text.to_owned(), Cow::into_owned);
+            unescaped(&unescaped(&text.decode().unwrap_or_default()))
+        } else {
+            String::new()
         };
         if let Some(name) = attribute("name") {
             items.push(MetadataItem {
@@ -525,17 +534,9 @@ pub(super) fn metadata_items(xml: &str) -> Vec<MetadataItem> {
                 sample: attribute("sample").and_then(|s| s.parse().ok()),
                 role: attribute("role"),
                 domain: attribute("domain"),
-                value: if self_closing { String::new() } else { value },
+                value,
             });
         }
     }
     items
-}
-
-fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
 }
