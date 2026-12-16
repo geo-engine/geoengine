@@ -21,9 +21,9 @@ pub const Y_SIZE_KEY: &str = "ySize";
 pub const TIME_KEY: &str = "time";
 pub const SPATIAL_REF_KEY: &str = "spatialReference";
 pub const BAND_KEY: &str = "band";
-/// The tile's pixels on the tiling grid, as a `GridBoundingBox2D` of the API
-pub const PIXEL_BOUNDS_KEY: &str = "pixelBounds";
-/// The query's pixels on the same grid as `PIXEL_BOUNDS_KEY`
+/// The tile's pixels on the same grid as `QUERY_PIXEL_BOUNDS_KEY`
+pub const TILE_PIXEL_BOUNDS_KEY: &str = "tilePixelBounds";
+/// The query's pixels on the same grid as `TILE_PIXEL_BOUNDS_KEY`
 pub const QUERY_PIXEL_BOUNDS_KEY: &str = "queryPixelBounds";
 
 fn grid_bounds_json(bounds: GridBoundingBox2D) -> String {
@@ -61,7 +61,7 @@ fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
 ) -> Result<RecordBatch> {
     let metadata: HashMap<String, String> = [
         (
-            PIXEL_BOUNDS_KEY.to_string(),
+            TILE_PIXEL_BOUNDS_KEY.to_string(),
             grid_bounds_json(tile.tile_information().global_pixel_bounds()),
         ),
         (
@@ -70,7 +70,7 @@ fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
         ),
         (
             GEO_TRANSFORM_KEY.to_string(),
-            serde_json::to_string(&tile.tile_geo_transform()).unwrap_or_default(),
+            serde_json::to_string(&tile.global_geo_transform).unwrap_or_default(),
         ),
         (
             X_SIZE_KEY.to_string(),
@@ -266,7 +266,7 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                tile_position: TileIdx::new_y_x(0, 0),
+                tile_position: TileIdx::new_y_x(1, 0),
                 tile_size: TileSize::new_unchecked(3, 2),
             },
             0,
@@ -300,9 +300,9 @@ mod tests {
         assert_eq!(schema.metadata()[SPATIAL_REF_KEY], "EPSG:4326");
         // the tile has the pixels 3..=5 × 2..=3, the query sticks out of it
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&schema.metadata()[PIXEL_BOUNDS_KEY])
+            serde_json::from_str::<serde_json::Value>(&schema.metadata()[TILE_PIXEL_BOUNDS_KEY])
                 .unwrap(),
-            serde_json::json!({"topLeftIdx": {"xIdx": 2, "yIdx": 3}, "bottomRightIdx": {"xIdx": 3, "yIdx": 5}})
+            serde_json::json!({"topLeftIdx": {"xIdx": 0, "yIdx": 3}, "bottomRightIdx": {"xIdx": 1, "yIdx": 5}})
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&schema.metadata()[QUERY_PIXEL_BOUNDS_KEY])
@@ -331,7 +331,7 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                tile_position: TileIdx::new_y_x(0, 0),
+                tile_position: TileIdx::new_y_x(1, 1),
                 tile_size: TileSize::new_unchecked(3, 2),
             },
             0,
@@ -354,6 +354,17 @@ mod tests {
                 .unwrap(),
             serde_json::json!({"originCoordinate":{"x":0.0,"y":0.0}, "xPixelSize": 1., "yPixelSize": -1.})
         );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&schema.metadata()[TILE_PIXEL_BOUNDS_KEY])
+                .unwrap(),
+            serde_json::json!({"topLeftIdx": {"xIdx": 2, "yIdx": 3}, "bottomRightIdx": {"xIdx": 3, "yIdx": 5}})
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&schema.metadata()[QUERY_PIXEL_BOUNDS_KEY])
+                .unwrap(),
+            serde_json::json!({"topLeftIdx": {"xIdx": 1, "yIdx": 4}, "bottomRightIdx": {"xIdx": 2, "yIdx": 9}})
+        );
+
         assert_eq!(schema.metadata()[X_SIZE_KEY], "2");
         assert_eq!(schema.metadata()[Y_SIZE_KEY], "3");
         assert_eq!(

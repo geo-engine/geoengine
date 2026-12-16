@@ -43,17 +43,16 @@ class FakeProcessingGraph:
 
     async def raster_stream(self, query):
         yield RasterTile2D(
-            (512, 512),
             pa.array(self.data),
             self.geo_transform,
             "EPSG:4326",
             self.time,
             0,
-            pixel_bounds=ge.GridBoundingBox2D(
+            ge.GridBoundingBox2D(
                 top_left_idx=ge.GridIdx2D(x_idx=0, y_idx=0),
                 bottom_right_idx=ge.GridIdx2D(x_idx=511, y_idx=511),
             ),
-            query_pixel_bounds=self.geo_transform.spatial_to_grid_bounds(query.spatial_bounds),
+            self.geo_transform.spatial_to_grid_bounds(query.spatial_bounds),
         )
 
 

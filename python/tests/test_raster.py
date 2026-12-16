@@ -25,19 +25,25 @@ class RasterTests(unittest.TestCase):
         numpy_array = raster_data.read(1)
         numpy_masked = np.ma.masked_equal(numpy_array, no_data_value)
         array = pa.array(numpy_masked.reshape(-1))
+        geo_transform = ge.types.GeoTransform(
+            x_min=bounds[0],
+            y_max=bounds[3],
+            x_pixel_size=45.0,
+            y_pixel_size=-22.5,
+        )
+        pixel_bounds = ge.GridBoundingBox2D(
+            top_left_idx=ge.GridIdx2D(x_idx=0, y_idx=0),
+            bottom_right_idx=ge.GridIdx2D(x_idx=raster_data.shape[1] - 1, y_idx=raster_data.shape[0] - 1),
+        )
 
         self.test_data = ge.RasterTile2D(
-            shape=raster_data.shape,
             data=array,
-            geo_transform=ge.types.GeoTransform(
-                x_min=bounds[0],
-                y_max=bounds[3],
-                x_pixel_size=45.0,
-                y_pixel_size=-22.5,
-            ),
+            geo_transform=geo_transform,
             crs="EPSG:4326",
             time=time,
             band=0,
+            tile_pixel_bounds=pixel_bounds,
+            query_pixel_bounds=pixel_bounds,
         )
 
     def test_shape(self) -> None:
@@ -106,15 +112,12 @@ class RasterTests(unittest.TestCase):
             """The tiles of 512 × 512 pixels around (0, 0) that intersect -60..60, -40..40"""
             return [
                 ge.RasterTile2D(
-                    shape=(512, 512),
                     data=pa.array(np.zeros(512 * 512, dtype=np.uint8)),
-                    geo_transform=ge.GeoTransform(
-                        x_min=tile_x * 51.2, y_max=-tile_y * 51.2, x_pixel_size=0.1, y_pixel_size=-0.1
-                    ),
+                    geo_transform=grid,
                     crs="EPSG:4326",
                     time=ge.TimeInterval(start=datetime(2020, 1, 1)),
                     band=0,
-                    pixel_bounds=ge.GridBoundingBox2D(
+                    tile_pixel_bounds=ge.GridBoundingBox2D(
                         top_left_idx=ge.GridIdx2D(x_idx=tile_x * 512, y_idx=tile_y * 512),
                         bottom_right_idx=ge.GridIdx2D(x_idx=tile_x * 512 + 511, y_idx=tile_y * 512 + 511),
                     ),
@@ -162,6 +165,24 @@ class RasterTests(unittest.TestCase):
             "spatialReference": "EPSG:4326",
             "time": json.dumps({"start": int(time), "end": int(time)}),
             "band": "0",
+            "tilePixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": 0, "yIdx": 0},
+                    "bottomRightIdx": {
+                        "xIdx": raster_data.shape[1] - 1,
+                        "yIdx": raster_data.shape[0] - 1,
+                    },
+                }
+            ),
+            "queryPixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": 0, "yIdx": 0},
+                    "bottomRightIdx": {
+                        "xIdx": raster_data.shape[1] - 1,
+                        "yIdx": raster_data.shape[0] - 1,
+                    },
+                }
+            ),
         }
 
         batch = pa.RecordBatch.from_arrays([array], names=["data"], metadata=metadata)

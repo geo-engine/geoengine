@@ -17,43 +17,49 @@ from geoengine.util import clamp_datetime_ms_ns
 class RasterTile2D:
     """A 2D raster tile as produced by the Geo Engine"""
 
-    size_x: int
-    size_y: int
     data: pa.Array
     geo_transform: gety.GeoTransform
     crs: str
     time: gety.TimeInterval
     band: int
     # the pixels of the tile and of the query on the server's tiling grid
-    pixel_bounds: gety.GridBoundingBox2D | None
-    query_pixel_bounds: gety.GridBoundingBox2D | None
+    tile_pixel_bounds: gety.GridBoundingBox2D
+    query_pixel_bounds: gety.GridBoundingBox2D
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
-        shape: tuple[int, int],
         data: pa.Array,
         geo_transform: gety.GeoTransform,
         crs: str,
         time: gety.TimeInterval,
         band: int,
-        pixel_bounds: gety.GridBoundingBox2D | None = None,
-        query_pixel_bounds: gety.GridBoundingBox2D | None = None,
+        tile_pixel_bounds: gety.GridBoundingBox2D,
+        query_pixel_bounds: gety.GridBoundingBox2D,
     ):
         """Create a RasterTile2D object"""
-        self.size_y, self.size_x = shape
         self.data = data
         self.geo_transform = geo_transform
         self.crs = crs
         self.time = time
         self.band = band
-        self.pixel_bounds = pixel_bounds
+        self.tile_pixel_bounds = tile_pixel_bounds
         self.query_pixel_bounds = query_pixel_bounds
 
     @property
     def shape(self) -> tuple[int, int]:
         """Return the shape of the raster tile in numpy order (y_size, x_size)"""
         return (self.size_y, self.size_x)
+
+    @property
+    def size_y(self) -> int:
+        """Return the size of the raster tile in y direction"""
+        return self.tile_pixel_bounds.bottom_right_idx.y_idx - self.tile_pixel_bounds.top_left_idx.y_idx + 1
+
+    @property
+    def size_x(self) -> int:
+        """Return the size of the raster tile in x direction"""
+        return self.tile_pixel_bounds.bottom_right_idx.x_idx - self.tile_pixel_bounds.top_left_idx.x_idx + 1
 
     @property
     def data_type(self) -> pa.DataType:
@@ -131,16 +137,12 @@ class RasterTile2D:
         If pixel_center is True, the coordinates will be the center of the pixels.
         Otherwise they will be the upper left edges.
         """
-        start = self.geo_transform.x_min
+        start = self.geo_transform.pixel_x_to_coord_x(self.tile_pixel_bounds.top_left_idx.x_idx)
 
         if pixel_center:
             start += self.geo_transform.x_half_pixel_size
 
-        return np.arange(
-            start,
-            stop=self.geo_transform.pixel_x_to_coord_x(self.size_x),
-            step=self.geo_transform.x_pixel_size,
-        )
+        return start + np.arange(self.size_x) * self.geo_transform.x_pixel_size
 
     def coords_y(self, pixel_center=False) -> np.ndarray:
         """
@@ -148,16 +150,12 @@ class RasterTile2D:
         If pixel_center is True, the coordinates will be the center of the pixels.
         Otherwise they will be the upper left edges.
         """
-        start = self.geo_transform.y_max
+        start = self.geo_transform.pixel_y_to_coord_y(self.tile_pixel_bounds.top_left_idx.y_idx)
 
         if pixel_center:
             start += self.geo_transform.y_half_pixel_size
 
-        return np.arange(
-            start,
-            stop=self.geo_transform.pixel_y_to_coord_y(self.size_y),
-            step=self.geo_transform.y_pixel_size,
-        )
+        return start + np.arange(self.size_y) * self.geo_transform.y_pixel_size
 
     def to_xarray(self, clip_to_query: bool = False) -> xr.DataArray:
         """
@@ -186,9 +184,9 @@ class RasterTile2D:
         array.rio.write_crs(self.crs, inplace=True)
 
         if clip_to_query:
-            if self.pixel_bounds is None or self.query_pixel_bounds is None:
+            if self.tile_pixel_bounds is None or self.query_pixel_bounds is None:
                 raise InputException("Clipping needs the pixel bounds of the tile and the query, sent by the server")
-            tile, query = self.pixel_bounds, self.query_pixel_bounds
+            tile, query = self.tile_pixel_bounds, self.query_pixel_bounds
             # the query's pixels as indices into the tile, both on the server's tiling grid
             array = array.isel(
                 x=slice(
@@ -205,12 +203,7 @@ class RasterTile2D:
 
     def spatial_partition(self) -> gety.SpatialPartition2D:
         """Return the spatial partition of the raster tile"""
-        return gety.SpatialPartition2D(
-            self.geo_transform.x_min,
-            self.geo_transform.pixel_y_to_coord_y(self.size_y),
-            self.geo_transform.pixel_x_to_coord_x(self.size_x),
-            self.geo_transform.y_max,
-        )
+        return self.geo_transform.grid_bounds_to_spatial_bounds(self.tile_pixel_bounds)
 
     def spatial_resolution(self) -> gety.SpatialResolution:
         return self.geo_transform.spatial_resolution()
@@ -228,8 +221,7 @@ class RasterTile2D:
         inner = geoengine_api_client.GeoTransform.from_json(metadata[b"geoTransform"])
         assert inner is not None, "Failed to parse geoTransform"
         geo_transform = gety.GeoTransform.from_response(inner)
-        x_size = int(metadata[b"xSize"])
-        y_size = int(metadata[b"ySize"])
+
         spatial_reference = metadata[b"spatialReference"].decode("utf-8")
         # We know from the backend that there is only one array a.k.a. one column
         arrow_array = record_batch.column(0)
@@ -240,21 +232,18 @@ class RasterTile2D:
 
         band = int(metadata[b"band"])
 
-        def grid_bounds(key: bytes) -> gety.GridBoundingBox2D | None:
-            if key not in metadata:  # older servers
-                return None
+        def grid_bounds(key: bytes) -> gety.GridBoundingBox2D:
             inner = geoengine_api_client.GridBoundingBox2D.from_json(metadata[key])
             assert inner is not None, "Failed to parse grid bounds"
             return gety.GridBoundingBox2D.from_response(inner)
 
         return RasterTile2D(
-            (y_size, x_size),
             arrow_array,
             geo_transform,
             spatial_reference,
             time,
             band,
-            grid_bounds(b"pixelBounds"),
+            grid_bounds(b"tilePixelBounds"),
             grid_bounds(b"queryPixelBounds"),
         )
 
@@ -262,28 +251,26 @@ class RasterTile2D:
 class RasterTileStack2D:
     """A stack of all the bands of a raster tile as produced by the Geo Engine"""
 
-    size_y: int
-    size_x: int
     geo_transform: gety.GeoTransform
     crs: str
     time: gety.TimeInterval
     data: list[pa.Array]
     bands: list[int]
+    pixel_bounds: gety.GridBoundingBox2D
+    query_pixel_bounds: gety.GridBoundingBox2D
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
-        tile_shape: tuple[int, int],
         data: list[pa.Array],
         geo_transform: gety.GeoTransform,
         crs: str,
         time: gety.TimeInterval,
         bands: list[int],
-        pixel_bounds: gety.GridBoundingBox2D | None = None,
-        query_pixel_bounds: gety.GridBoundingBox2D | None = None,
+        pixel_bounds: gety.GridBoundingBox2D,
+        query_pixel_bounds: gety.GridBoundingBox2D,
     ):
         """Create a RasterTileStack2D object"""
-        (self.size_y, self.size_x) = tile_shape
         self.data = data
         self.geo_transform = geo_transform
         self.crs = crs
@@ -295,7 +282,6 @@ class RasterTileStack2D:
     def single_band(self, index: int) -> RasterTile2D:
         """Return a single band from the stack"""
         return RasterTile2D(
-            (self.size_y, self.size_x),
             self.data[index],
             self.geo_transform,
             self.crs,
@@ -331,39 +317,37 @@ async def tile_stream_to_stack_stream(raster_stream: AsyncIterator[RasterTile2D]
         else:
             # check things that should be the same for all tiles
             assert tile.shape == store[0].shape, "Tile shapes do not match"
-            # TODO: geo transform should be the same for all tiles
-            #       tiles should have a tile position or global pixel position
-
-            # assert tile.geo_transform == store[0].geo_transform, 'Tile geo_transforms do not match'
+            # geo transform should be the same for all tiles
+            assert tile.geo_transform == store[0].geo_transform, "Tile geo_transforms do not match"
             assert tile.crs == store[0].crs, "Tile crs do not match"
 
             if tile.band == first_band:
                 assert tile.time.start >= store[0].time.start, "Tile time intervals must be equal or increasing"
 
                 stack = [tile.data for tile in store]
-                tile_shape = store[0].shape
-                bands = [tile.band for tile in store]
-                geo_transforms = store[0].geo_transform
+                geo_transform = store[0].geo_transform
                 crs = store[0].crs
                 time = store[0].time
-                bounds = (store[0].pixel_bounds, store[0].query_pixel_bounds)
+                bands = [tile.band for tile in store]
+                tile_pixel_bounds = store[0].tile_pixel_bounds
+                query_pixel_bounds = store[0].query_pixel_bounds
 
                 store = [tile]
-                yield RasterTileStack2D(tile_shape, stack, geo_transforms, crs, time, bands, *bounds)
+                yield RasterTileStack2D(stack, geo_transform, crs, time, bands, tile_pixel_bounds, query_pixel_bounds)
 
             else:
                 assert tile.time == store[0].time, "Time missmatch. " + str(store[0].time) + " != " + str(tile.time)
                 store.append(tile)
 
     if len(store) > 0:
-        tile_shape = store[0].shape
         stack = [tile.data for tile in store]
-        bands = [tile.band for tile in store]
-        geo_transforms = store[0].geo_transform
+        geo_transform = store[0].geo_transform
         crs = store[0].crs
         time = store[0].time
-        bounds = (store[0].pixel_bounds, store[0].query_pixel_bounds)
+        bands = [tile.band for tile in store]
+        tile_pixel_bounds = store[0].tile_pixel_bounds
+        query_pixel_bounds = store[0].query_pixel_bounds
 
         store = []
 
-        yield RasterTileStack2D(tile_shape, stack, geo_transforms, crs, time, bands, *bounds)
+        yield RasterTileStack2D(stack, geo_transform, crs, time, bands, tile_pixel_bounds, query_pixel_bounds)

@@ -80,15 +80,12 @@ class RasterProcessingGraphRioWriter:
 
     def set_dataset_grid(self, tile: RasterTile2D):
         """Set the geo transform, width and height of the datasets to the pixels of the query."""
-        if tile.pixel_bounds is None or tile.query_pixel_bounds is None:
+        if tile.tile_pixel_bounds is None or tile.query_pixel_bounds is None:
             raise InputException("Writing needs the pixel bounds of the tile and the query, sent by the server")
         query = tile.query_pixel_bounds
-        # the query's upper left pixel, relative to the tile
-        x_offset = query.top_left_idx.x_idx - tile.pixel_bounds.top_left_idx.x_idx
-        y_offset = query.top_left_idx.y_idx - tile.pixel_bounds.top_left_idx.y_idx
         self.dataset_geo_transform = GeoTransform(
-            tile.geo_transform.pixel_x_to_coord_x(x_offset),
-            tile.geo_transform.pixel_y_to_coord_y(y_offset),
+            tile.geo_transform.pixel_x_to_coord_x(query.top_left_idx.x_idx),
+            tile.geo_transform.pixel_y_to_coord_y(query.top_left_idx.y_idx),
             tile.geo_transform.x_pixel_size,
             tile.geo_transform.y_pixel_size,
         )
@@ -178,10 +175,10 @@ class RasterProcessingGraphRioWriter:
                 assert self.dataset_height is not None
                 assert self.dataset_width is not None
 
-                assert tile.pixel_bounds is not None and tile.query_pixel_bounds is not None
+                assert tile.tile_pixel_bounds is not None and tile.query_pixel_bounds is not None
                 ul_tile_px_idx = GridIdx2D(
-                    x_idx=tile.pixel_bounds.top_left_idx.x_idx - tile.query_pixel_bounds.top_left_idx.x_idx,
-                    y_idx=tile.pixel_bounds.top_left_idx.y_idx - tile.query_pixel_bounds.top_left_idx.y_idx,
+                    x_idx=tile.tile_pixel_bounds.top_left_idx.x_idx - tile.query_pixel_bounds.top_left_idx.x_idx,
+                    y_idx=tile.tile_pixel_bounds.top_left_idx.y_idx - tile.query_pixel_bounds.top_left_idx.y_idx,
                 )
 
                 lr_tile_px_x = ul_tile_px_idx.x_idx + self.tile_size

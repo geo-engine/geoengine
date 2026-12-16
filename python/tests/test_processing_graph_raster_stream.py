@@ -76,16 +76,41 @@ def arrow_bytes(data: xr.DataArray, time: ge.TimeInterval, band: int) -> bytes:
 
     array = pa.array(data.to_numpy().reshape(-1))
     batch = pa.RecordBatch.from_arrays([array], ["data"])
+    whole = rioxarray.open_rasterio("tests/responses/ndvi.tiff")
+    if isinstance(whole, list):
+        raise TypeError("Expected Dataset not List")
+    global_bounds = whole.rio.bounds()
+    tile_bounds = data.rio.bounds()
+    tile_x_start = round((tile_bounds[0] - global_bounds[0]) / 45.0)
+    tile_y_start = round((global_bounds[3] - tile_bounds[3]) / 22.5)
     schema = batch.schema.with_metadata(
         {
             "geoTransform": json.dumps(
                 {
                     "originCoordinate": {
-                        "x": data.rio.bounds()[0],
-                        "y": data.rio.bounds()[3],
+                        "x": global_bounds[0],
+                        "y": global_bounds[3],
                     },
                     "xPixelSize": 45.0,
                     "yPixelSize": -22.5,
+                }
+            ),
+            "tilePixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": tile_x_start, "yIdx": tile_y_start},
+                    "bottomRightIdx": {
+                        "xIdx": tile_x_start + data.sizes["x"] - 1,
+                        "yIdx": tile_y_start + data.sizes["y"] - 1,
+                    },
+                }
+            ),
+            "queryPixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": 0, "yIdx": 0},
+                    "bottomRightIdx": {
+                        "xIdx": whole.sizes["x"] - 1,
+                        "yIdx": whole.sizes["y"] - 1,
+                    },
                 }
             ),
             "xSize": "4",
