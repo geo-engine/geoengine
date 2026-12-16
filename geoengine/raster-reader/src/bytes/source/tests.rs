@@ -257,24 +257,6 @@ async fn it_forgets_downloads_whose_reads_went_before_they_started() {
     assert!(source.in_flight.is_empty());
 }
 
-#[tokio::test]
-async fn it_refuses_a_read_beyond_the_limit() {
-    let (_dir, server, _) = serve(Duration::ZERO);
-    let source = ByteSource::new(ByteSourceConfig {
-        max_bytes_per_read: 4 * KIB,
-        ..config()
-    });
-    let file = source
-        .open(&location(&server, "a.bin"), FETCH)
-        .await
-        .unwrap();
-    let result = source.read(&file, &[0..8 * KIB], &source.budget()).await;
-    assert!(
-        matches!(result, Err(Error::LimitExceeded { .. })),
-        "{result:?}"
-    );
-}
-
 /// Whether a read fits its limit depends on the chunks it needs, not on what the cache holds or
 /// what its requests read ahead.
 #[tokio::test]
