@@ -285,6 +285,6 @@ impl ResponseError for AddDatasetMdTilesError {
 
 impl fmt::Debug for AddDatasetMdTilesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
