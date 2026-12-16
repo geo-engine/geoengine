@@ -8,7 +8,7 @@ mod header;
 mod tiff_reader;
 
 use crate::bytes::{ByteSource, Fetch, Location, OpenFile, ReadStats};
-use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
+use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::jpeg2000::DecodedTile;
 use crate::raster::{Area, Block, Header, HeaderLimits, Pixels, copy_mask};
 use crate::to_usize;
@@ -310,47 +310,17 @@ impl RasterFile for Cog {
     ) -> Result<(Block, ReadStats)> {
         let (source, decode, limits) = (store.source.clone(), &store.decode, store.limits);
         let location = self.file().location().to_string();
-        let (Some(info), Some(ifds)) = (self.header.levels.get(level), self.ifds.get(level)) else {
-            return InvalidSnafu {
-                location,
-                message: format!("no level {level}"),
-            }
-            .fail();
-        };
-        ensure!(
-            band < self.header.bands,
-            InvalidSnafu {
-                location,
-                message: format!("no band {band}"),
-            }
-        );
-        let (columns, rows) = info.blocks();
-        ensure!(
-            x.start < x.end && y.start < y.end && x.end <= columns && y.end <= rows,
-            InvalidSnafu {
-                location,
-                message: format!("no blocks {x:?} by {y:?} in level {level}"),
-            }
-        );
-        let x0 = x.start * info.block_width;
-        let y0 = y.start * info.block_height;
-        let width = (x.end * info.block_width).min(info.width) - x0;
-        let height = (y.end * info.block_height).min(info.height) - y0;
         // bands that share their blocks are decoded together
-        let together = match ifds.data.planar_configuration() {
-            PlanarConfiguration::Planar => 1,
+        let planar = self
+            .ifds
+            .get(level)
+            .map(|ifds| ifds.data.planar_configuration());
+        let together = match planar {
+            Some(PlanarConfiguration::Planar) => 1,
             _ => u64::from(self.header.bands),
         };
-        let decoded = width
-            .saturating_mul(height)
-            .saturating_mul(self.header.data_type.size() as u64)
-            .saturating_mul(together);
-        ensure!(
-            decoded <= limits.max_decoded_bytes_per_read,
-            LimitExceededSnafu {
-                what: format!("a read of {decoded} decoded bytes"),
-            }
-        );
+        let area = (self.header).area(&location, (band, level), (&x, &y), together, limits)?;
+        let ifds = &self.ifds[level];
 
         // what the level's neighbouring blocks need is read ahead, nothing of other levels
         let file = &self.files[ifds.data_file].file;
@@ -392,14 +362,6 @@ impl RasterFile for Cog {
             }
         };
         let (data, mask) = futures::future::try_join(data, mask).await?;
-        let area = Area {
-            x0,
-            y0,
-            width,
-            height,
-            block_width: info.block_width,
-            block_height: info.block_height,
-        };
         let block = self.compose(data, mask, &area, &location)?;
         let mut stats = reader.stats();
         if let Some(mask) = mask_reader {

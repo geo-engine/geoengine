@@ -1,6 +1,9 @@
 //! What a reader of a raster needs to know about it, whatever its format.
 
-use super::pixels::DataType;
+use super::pixels::{Area, DataType};
+use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
+use snafu::ensure;
+use std::ops::Range;
 
 /// Limits on sizes read from a header, checked before anything is allocated.
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +16,8 @@ pub struct HeaderLimits {
     pub max_block_pixels: u64,
     /// decoded bytes of one read
     pub max_decoded_bytes_per_read: u64,
+    /// blocks (tiles) of one read
+    pub max_tiles_per_read: u64,
     /// values of all tags of a TIFF's header together; its block offsets are most of them
     pub max_header_values: u64,
 }
@@ -24,6 +29,7 @@ impl Default for HeaderLimits {
         Self {
             max_block_pixels: 4096 * 4096,
             max_decoded_bytes_per_read: 512 * 1024 * 1024,
+            max_tiles_per_read: 2048,
             max_header_values: 1024 * 1024,
         }
     }
@@ -101,5 +107,62 @@ impl Header {
             .iter()
             .find(|item| item.sample == Some(u32::from(band)) && item.role.as_deref() == Some(role))
             .map(|item| item.value.as_str())
+    }
+}
+
+impl Header {
+    /// The pixels of the blocks `x` by `y` of `level`, cropped at the level's edges, if the band,
+    /// level and blocks exist and a read of them stays within `limits`; its decode holds
+    /// `samples` samples per pixel.
+    pub(crate) fn area(
+        &self,
+        location: &str,
+        (band, level): (u16, usize),
+        (x, y): (&Range<u64>, &Range<u64>),
+        samples: u64,
+        limits: HeaderLimits,
+    ) -> Result<Area> {
+        let invalid = |message: String| InvalidSnafu {
+            location: location.to_string(),
+            message,
+        };
+        ensure!(band < self.bands, invalid(format!("no band {band}")));
+        let Some(info) = self.levels.get(level) else {
+            return invalid(format!("no level {level}")).fail();
+        };
+        let (columns, rows) = info.blocks();
+        ensure!(
+            x.start < x.end && y.start < y.end && x.end <= columns && y.end <= rows,
+            invalid(format!("no blocks {x:?} by {y:?} in level {level}"))
+        );
+        let tiles = (x.end - x.start) * (y.end - y.start);
+        ensure!(
+            tiles <= limits.max_tiles_per_read,
+            LimitExceededSnafu {
+                what: format!("a read of {tiles} tiles of {location}"),
+            }
+        );
+        let x0 = x.start * info.block_width;
+        let y0 = y.start * info.block_height;
+        let width = (x.end * info.block_width).min(info.width) - x0;
+        let height = (y.end * info.block_height).min(info.height) - y0;
+        let decoded = width
+            .saturating_mul(height)
+            .saturating_mul(self.data_type.size() as u64)
+            .saturating_mul(samples);
+        ensure!(
+            decoded <= limits.max_decoded_bytes_per_read,
+            LimitExceededSnafu {
+                what: format!("a read of {decoded} decoded bytes of {location}"),
+            }
+        );
+        Ok(Area {
+            x0,
+            y0,
+            width,
+            height,
+            block_width: info.block_width,
+            block_height: info.block_height,
+        })
     }
 }

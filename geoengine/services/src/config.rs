@@ -1008,6 +1008,8 @@ pub struct NativeReaderLimits {
     pub max_read_mb: u64,
     /// the most megabytes one read may decode to
     pub max_decoded_mb_per_read: u64,
+    /// the most blocks (tiles) one read may read
+    pub max_tiles_per_read: u64,
     /// the most pixels a block of a file may have
     pub max_block_pixels: u64,
     /// the most values the tags of a TIFF's header may have together
@@ -1089,6 +1091,7 @@ impl NativeRasterReader {
                 "limits.max_decoded_mb_per_read",
                 self.limits.max_decoded_mb_per_read,
             ),
+            ("limits.max_tiles_per_read", self.limits.max_tiles_per_read),
             ("limits.max_block_pixels", self.limits.max_block_pixels),
             ("limits.max_header_values", self.limits.max_header_values),
             ("cog.header_kb", self.cog.header_kb),
@@ -1171,6 +1174,7 @@ impl NativeRasterReader {
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels,
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
+                    max_tiles_per_read: self.limits.max_tiles_per_read,
                     max_header_values: self.limits.max_header_values,
                 },
                 header_cache_bytes: self.cache.headers_in_mb * MB,

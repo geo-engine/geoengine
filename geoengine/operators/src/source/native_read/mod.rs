@@ -871,6 +871,7 @@ mod tests {
                 limits: HeaderLimits {
                     max_block_pixels: 4096 * 4096,
                     max_decoded_bytes_per_read: 512 * MIB,
+                    max_tiles_per_read: 2048,
                     max_header_values: 1024 * 1024,
                 },
                 header_cache_bytes: 64 << 20,

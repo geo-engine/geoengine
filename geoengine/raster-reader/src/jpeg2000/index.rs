@@ -784,6 +784,7 @@ pub fn check_cut_out(location: &str, codestream: &[u8], tile: u32) -> Result<(Ma
     let limits = HeaderLimits {
         max_block_pixels: u64::MAX,
         max_decoded_bytes_per_read: u64::MAX,
+        max_tiles_per_read: u64::MAX,
         max_header_values: u64::MAX,
     };
     let Parse::Done(header) = main_header(location, codestream, 0, 0, limits)? else {

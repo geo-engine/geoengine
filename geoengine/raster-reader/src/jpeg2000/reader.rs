@@ -36,14 +36,13 @@ use super::gml::{self, Georeference};
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
-use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
+use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, DataType, Pixels};
 use crate::raster::{Header, HeaderLimits, Level};
 use crate::store::DecodedKey;
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
 use bytes::Bytes;
-use snafu::ensure;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -303,9 +302,6 @@ impl RasterFile for Jp2 {
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
         let location = self.file.location().to_string();
-        if band >= self.header.bands {
-            return invalid(&location, &format!("no band {band}"));
-        }
         let Some(decoder) = &store.jp2_decoder else {
             return UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
@@ -313,31 +309,10 @@ impl RasterFile for Jp2 {
             .fail();
         };
         let (source, limits) = (&*store.source, store.limits);
-        let Some(info) = self.header.levels.get(level) else {
-            return invalid(&location, &format!("no level {level}"));
-        };
-        let (columns, rows) = info.blocks();
-        if x.start >= x.end || y.start >= y.end || x.end > columns || y.end > rows {
-            return invalid(
-                &location,
-                &format!("no blocks {x:?} by {y:?} in level {level}"),
-            );
-        }
-        let x0 = x.start * info.block_width;
-        let y0 = y.start * info.block_height;
-        let width = (x.end * info.block_width).min(info.width) - x0;
-        let height = (y.end * info.block_height).min(info.height) - y0;
         // a decode holds the samples of all bands
-        let bytes = width
-            .saturating_mul(height)
-            .saturating_mul(self.header.data_type.size() as u64)
-            .saturating_mul(u64::from(self.header.bands));
-        ensure!(
-            bytes <= limits.max_decoded_bytes_per_read,
-            LimitExceededSnafu {
-                what: format!("a read of {width} by {height} pixels of {location}"),
-            }
-        );
+        let bands = u64::from(self.header.bands);
+        let area = (self.header).area(&location, (band, level), (&x, &y), bands, limits)?;
+        let (columns, _) = self.header.levels[level].blocks();
         let mut stats = ReadStats::default();
         // of all requests of the read, its searches included
         let budget = source.budget();
@@ -375,7 +350,8 @@ impl RasterFile for Jp2 {
         });
         let decoded = futures::future::try_join_all(decodes).await?;
 
-        let area = (x0, y0, width, height);
+        let (width, height) = (area.width, area.height);
+        let area = (area.x0, area.y0, width, height);
         let pixels = self.compose(&location, level, band, area, &decoded)?;
         // the alpha band is the mask of the others, and has none itself
         let mask = match self.alpha {

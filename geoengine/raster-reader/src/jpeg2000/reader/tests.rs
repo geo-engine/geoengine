@@ -1346,3 +1346,36 @@ async fn it_measures_the_tile_search_without_a_tile_index() {
         );
     }
 }
+
+/// A read of more tiles than the limit fails before any request or decode.
+#[tokio::test]
+async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "tiles.jp2",
+        (256, 256),
+        1,
+        &["BLOCKXSIZE=64", "BLOCKYSIZE=64"],
+    );
+    let (_served, server) = serve(&[&path]);
+    let store = RasterStore::new(RasterStoreConfig {
+        limits: HeaderLimits {
+            max_tiles_per_read: 3,
+            ..HeaderLimits::default()
+        },
+        ..RasterStoreConfig::default()
+    })
+    .with_jp2_decoder(Arc::new(NoDecoder));
+    let jp2 = Jp2::open(&store, &location(&server, "tiles.jp2"))
+        .await
+        .unwrap();
+    store.source.clear();
+    let gets = server.gets();
+    let result = jp2.read_blocks(&store, 0, 0, 0..2, 0..2).await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{result:?}"
+    );
+    assert_eq!(server.gets(), gets);
+}
