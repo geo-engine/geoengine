@@ -310,8 +310,8 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
             | Compression::LZMA
             | Compression::PackBits
     ) {
-        // JPEG decodes other pixels than GDAL's libjpeg, LERC gives 0 for NaN, and LERC and
-        // WebP would run C code in the server: these stay with GDAL
+        // JPEG decodes other pixels than GDAL's libjpeg, LERC gives 0 for NaN, and no WebP
+        // decoder here is checked against GDAL's pixels: these stay with GDAL
         return Err(unsupported(
             location,
             &format!("{:?} compression", ifd.compression()),

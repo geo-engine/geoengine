@@ -4,17 +4,18 @@
 //! does no I/O: each step takes the bytes read so far, starting at a known file offset, and either
 //! returns its result or how many bytes it needs, so the reader fetches exactly those.
 //!
-//! Supported is the layout of Sentinel-2 and similar ones: progression LRCP with one quality
-//! layer, RLCP or RPCL with any, PCRL and CPRL with one component and one precinct per resolution;
-//! one component or several of the same precision without subsampling (the true colour image),
+//! Supported are all five progression orders and any number of quality layers, with one
+//! component or several of the same precision without subsampling (the true colour image),
 //! besides which one may be of 1 bit (an alpha band). A last tile-part may state no length.
 //! Anything else is `Unsupported`, so the file is read with GDAL.
 //!
-//! These store a tile's packets by resolution, coarsest first, with the packets of all layers and
-//! components of a resolution together. So a decode that drops resolutions needs only the first packets of the tile,
-//! and the packet lengths in PLT markers say how many bytes those are. A tile may be stored in
-//! several tile-parts, e.g. one per resolution: its packets are those of its parts, in the order
-//! of the parts. Which parts a read needs is decided in the reader; [`cut_out`] joins them.
+//! LRCP with one quality layer, RLCP, RPCL, and PCRL or CPRL with one component and one precinct
+//! per resolution store a tile's packets by resolution, coarsest first (as Sentinel-2 does). So a
+//! decode that drops resolutions needs only the first packets of the tile, and the packet lengths
+//! in PLT markers say how many bytes those are. Of other files a read takes whole tiles. A tile
+//! may be stored in several tile-parts, e.g. one per resolution: its packets are those of its
+//! parts, in the order of the parts. Which parts a read needs is decided in the reader;
+//! [`cut_out`] joins them.
 
 use crate::HeaderLimits;
 use crate::error::{Error, Result};
@@ -557,8 +558,8 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
         body[8],
         body[9],
     );
-    // Values that decoders do not all check: one read other pixels from such a header without
-    // an error. Bit 6 of the code-block style is HT (Part 15), bit 7 only valid with it.
+    // Values that not every decoder checks, refused here so that none reads other pixels than
+    // GDAL. Bit 6 of the code-block style is HT (Part 15), bit 7 only valid with it.
     if mct > 1 {
         return Err(b.invalid(&format!("a multiple component transform {mct}")));
     }

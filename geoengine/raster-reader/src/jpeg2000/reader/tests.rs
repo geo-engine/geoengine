@@ -442,7 +442,6 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     let error = jp2.read_blocks(&store, 0, 0, 3..4, 4..5).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
     let read = server.totals().1;
-    // 475 KB of 1.45 MB when this was written
     assert!(read < size / 2, "{read} of {size} bytes read");
 }
 

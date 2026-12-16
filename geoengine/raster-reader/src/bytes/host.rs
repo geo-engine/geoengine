@@ -3,7 +3,7 @@
 //! Object stores answer too many requests with HTTP 429, S3 also with 503 (`SlowDown`). The
 //! stores retry such a request a few times at once ([`Retries::max`]). If it is still rate
 //! limited then, the host is paced: its requests are sent one after the other with a time between
-//! them, the rate limited one again among them, and not all at once as before.
+//! them, the rate limited one again among them.
 //!
 //! - The time between two requests starts at [`Retries::rate_limit_pause`]. Each rate limit
 //!   doubles it, up to 16 times the start; each request the host answers takes a fifth off.
