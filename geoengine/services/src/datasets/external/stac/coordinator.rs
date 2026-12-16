@@ -28,7 +28,7 @@
 //! the rate limit. Requests whose attempts already run, or that back off from other
 //! failures, are not. Pacing by learned quota windows is not reported.
 use super::{StacProviderAuthentication, auth::StacAuthentication};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 
 mod aggregation;
 mod collection;
@@ -43,7 +43,7 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde::de::DeserializeOwned;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::VecDeque,
     fmt,
@@ -710,39 +710,43 @@ impl fmt::Debug for StacClient {
 }
 
 /// Failures of the STAC transport or its request coordinator.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[classify(strict)]
+#[classified_error(strict)]
 pub enum StacClientError {
-    #[snafu(display("Cannot create the HTTP client for the STAC API"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the HTTP client for the STAC API")]
     BuildHttpClient { source: reqwest::Error },
-    #[snafu(display("The URL '{url}' of the STAC API is invalid"))]
-    #[classify(internal)]
+    #[error(internal, "The URL '{url}' of the STAC API is invalid")]
     InvalidApiUrl {
         url: String,
         source: url::ParseError,
     },
-    #[snafu(display("Cannot build the STAC request"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot build the STAC request")]
     BuildRequest { source: reqwest::Error },
-    #[snafu(display("The STAC request to '{url}' failed"))]
-    #[classify(external, transience = crate::error::reqwest_transience)]
+    #[error(
+        external,
+        transience = crate::error::reqwest_transience,
+        "The STAC request to '{url}' failed"
+    )]
     Http {
         url: RedactedUrl,
         source: reqwest::Error,
     },
-    #[snafu(display("STAC request coordinator stopped before completing the request"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "STAC request coordinator stopped before completing the request"
+    )]
     CoordinatorStopped,
-    #[snafu(display("STAC request registry has reached its coordinator limit"))]
-    #[classify(internal, transient)]
+    #[error(
+        internal,
+        transient,
+        "STAC request registry has reached its coordinator limit"
+    )]
     RegistryFull,
-    #[snafu(display("STAC requests must have replayable bodies"))]
-    #[classify(internal)]
+    #[error(internal, "STAC requests must have replayable bodies")]
     RequestNotReplayable,
-    #[snafu(display("STAC response contains a rate-limit duration that cannot form a deadline"))]
-    #[classify(external)]
+    #[error(
+        external,
+        "STAC response contains a rate-limit duration that cannot form a deadline"
+    )]
     InvalidRateLimitTiming,
 }
 
@@ -769,7 +773,7 @@ impl StacClient {
         stac_api_url: &str,
         request_registry: StacRequestRegistry,
     ) -> Result<Self, StacClientError> {
-        let origin = Url::parse(stac_api_url).context(InvalidApiUrlSnafu { url: stac_api_url })?;
+        let origin = Url::parse(stac_api_url).context(InvalidApiUrl { url: stac_api_url })?;
         Ok(Self {
             client,
             origin,
@@ -818,7 +822,7 @@ impl StacClient {
         let request = request
             .build()
             .map_err(reqwest::Error::without_url)
-            .context(BuildRequestSnafu)?;
+            .context(BuildRequest)?;
         let url = RedactedUrl::from(request.url());
         let channels = self
             .request_registry
@@ -847,7 +851,7 @@ impl StacClient {
                 };
                 let result = async { reply.response?.error_for_status()?.json::<T>().await }.await;
                 let result = result.map_err(reqwest::Error::without_url);
-                (result.context(HttpSnafu { url: url.clone() }), action)
+                (result.context(Http { url: url.clone() }), action)
             },
             &operation_name,
             policy,

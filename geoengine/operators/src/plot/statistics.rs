@@ -26,11 +26,11 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::ConvertDataTypeParallel;
 use geoengine_datatypes::raster::GridOrEmpty;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use itertools::Itertools;
 use num_traits::AsPrimitive;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use std::collections::HashMap;
 use typed_floats::tf64::NonNaN;
 
@@ -41,16 +41,12 @@ pub const STATISTICS_OPERATOR_NAME: &str = "Statistics";
 /// Does currently not use a weighted computations, so it assumes equally weighted
 /// time steps in the sources.
 /// Errors of the statistics plot while it builds its table.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(statistics_plot_error)
-)]
-#[classify(strict)]
+#[classified_error(module = statistics_plot_error, strict)]
 pub enum StatisticsPlotError {
-    #[snafu(display("Cannot serialize the statistics of a band or column to JSON"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot serialize the statistics of a band or column to JSON"
+    )]
     SerializeStatistics { source: serde_json::Error },
 }
 

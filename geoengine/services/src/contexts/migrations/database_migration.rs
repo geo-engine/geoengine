@@ -2,9 +2,9 @@ use crate::error::{Error, Result, UnexpectedDatabaseVersionDuringMigration};
 use crate::util::postgres::{DbError, DbResult};
 use async_trait::async_trait;
 use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_macros::db_action;
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use tokio_postgres::{
     Socket, Transaction,
     error::SqlState,
@@ -15,30 +15,23 @@ use tracing::info;
 pub type DatabaseVersion = String;
 
 /// Errors of setting up and migrating the database.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(setup_error))]
-#[classify(strict)]
+#[classified_error(module = setup_error, strict)]
 pub enum DatabaseSetupError {
-    #[snafu(display("Cannot connect to the database"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot connect to the database")]
     ConnectToDatabase { source: DbError },
-    #[snafu(display("Cannot set up the database {address}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot set up the database {address}")]
     SetUpDatabase {
         address: DatabaseAddress,
         source: DbError,
     },
-    #[snafu(display("Cannot determine the version of the database"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot determine the version of the database")]
     DetermineDatabaseVersion { source: DbError },
-    #[snafu(display("Cannot create the database schema of version '{version}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot create the database schema of version '{version}'")]
     CreateSchema {
         version: DatabaseVersion,
         source: DbError,
     },
-    #[snafu(display("Cannot apply the migration '{version}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot apply the migration '{version}'")]
     ApplyMigration {
         version: DatabaseVersion,
         source: DbError,

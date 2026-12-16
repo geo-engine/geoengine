@@ -1,28 +1,23 @@
 use crate::error::Result;
 use crate::identifier;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::TypedOperator as OperatorsTypedOperator;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use uuid::Uuid;
 
 identifier!(ProcessingGraphId);
 
 /// Errors while a processing graph is converted to or from the JSON that the database stores.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(processing_graph_json_error)
-)]
-#[classify(strict)]
+#[classified_error(module = processing_graph_json_error, strict)]
 pub enum ProcessingGraphJsonError {
-    #[snafu(display("Cannot serialize the processing graph to JSON"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot serialize the processing graph to JSON")]
     SerializeProcessingGraph { source: serde_json::Error },
 
-    #[snafu(display("Cannot deserialize the stored processing graph {id} from JSON"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot deserialize the stored processing graph {id} from JSON"
+    )]
     DeserializeProcessingGraph {
         id: ProcessingGraphId,
         source: serde_json::Error,

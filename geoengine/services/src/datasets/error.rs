@@ -3,73 +3,51 @@ use crate::datasets::upload::UploadId;
 use crate::users::UserId;
 use crate::util::postgres::{DbDomainError, DbError};
 use geoengine_datatypes::dataset::{DataId, DatasetId};
-use geoengine_error::ClassifiedError;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
 /// The failures of the database actions of the datasets and uploads.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(dataset_error))]
-#[classify(strict)]
+#[classified_error(module = dataset_error, strict)]
 pub enum DatasetDbError {
-    #[snafu(display("Cannot list the datasets of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the datasets of user {user}")]
     ListDatasets { user: UserId, source: DbError },
-    #[snafu(display("Cannot load dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load dataset {dataset}")]
     LoadDataset { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot load the provenance of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the provenance of dataset {dataset}")]
     LoadProvenance { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot load the loading info of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the loading info of dataset {dataset}")]
     LoadLoadingInfo { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot resolve the id of dataset '{name}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot resolve the id of dataset '{name}'")]
     ResolveDatasetName { name: DatasetName, source: DbError },
-    #[snafu(display("Cannot complete the search for datasets of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot complete the search for datasets of user {user}")]
     AutocompleteDatasets { user: UserId, source: DbError },
-    #[snafu(display("Cannot load the meta data of {data:?}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the meta data of {data:?}")]
     LoadMetaData { data: DataId, source: DbError },
-    #[snafu(display("Cannot load the time steps of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the time steps of dataset {dataset}")]
     LoadTimeSteps { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot load the tiles of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the tiles of dataset {dataset}")]
     LoadTiles { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot load the footprints of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the footprints of dataset {dataset}")]
     LoadFootprints { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot add the dataset '{display_name}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add the dataset '{display_name}'")]
     AddDataset {
         display_name: String,
         source: DbError,
     },
-    #[snafu(display("Cannot update dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update dataset {dataset}")]
     UpdateDataset { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot update the loading info of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update the loading info of dataset {dataset}")]
     UpdateLoadingInfo { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot update the symbology of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update the symbology of dataset {dataset}")]
     UpdateSymbology { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot update the provenance of dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update the provenance of dataset {dataset}")]
     UpdateProvenance { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot delete dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot delete dataset {dataset}")]
     DeleteDataset { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot add tiles to dataset {dataset}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add tiles to dataset {dataset}")]
     AddDatasetTiles { dataset: DatasetId, source: DbError },
-    #[snafu(display("Cannot load upload {upload}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load upload {upload}")]
     LoadUpload { upload: UploadId, source: DbError },
-    #[snafu(display("Cannot create upload {upload}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot create upload {upload}")]
     CreateUpload { upload: UploadId, source: DbError },
 }
 

@@ -12,10 +12,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::primitives::DateTime;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
-use snafu::Snafu;
 use tokio_postgres::Transaction;
 
 use crate::util::postgres::{DbDomainError, DbError, DbResult};
@@ -200,53 +199,40 @@ pub trait UserDb: Send + Sync {
 }
 
 /// Errors of the role database.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(role_error))]
-#[classify(strict)]
+#[classified_error(module = role_error, strict)]
 pub enum RoleDbError {
-    #[snafu(display("Permission error"))]
-    #[classify(label)]
+    #[error(label, "Permission error")]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
     },
-    #[snafu(display("Role with id {role_id} does not exist."))]
-    #[classify(not_found)]
+    #[error(not_found, "Role with id {role_id} does not exist.")]
     RoleIdDoesNotExist { role_id: RoleId },
-    #[snafu(display("Role with name {role_name} does not exist."))]
-    #[classify(not_found)]
+    #[error(not_found, "Role with name {role_name} does not exist.")]
     RoleNameDoesNotExist { role_name: String },
-    #[snafu(display("Role with name {role_name} already exists."))]
-    #[classify(conflict)]
+    #[error(conflict, "Role with name {role_name} already exists.")]
     RoleAlreadyExists { role_name: String },
-    #[snafu(display("Cannot revoke role {role_id} because it is not assigned."))]
-    #[classify(conflict)]
+    #[error(conflict, "Cannot revoke role {role_id} because it is not assigned.")]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
 
-    #[snafu(display("Cannot add the role '{role_name}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add the role '{role_name}'")]
     AddRole { role_name: String, source: DbError },
-    #[snafu(display("Cannot load the role '{role_name}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the role '{role_name}'")]
     LoadRole { role_name: String, source: DbError },
-    #[snafu(display("Cannot remove the role {role}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot remove the role {role}")]
     RemoveRole { role: RoleId, source: DbError },
-    #[snafu(display("Cannot assign the role {role} to user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot assign the role {role} to user {user}")]
     AssignRole {
         role: RoleId,
         user: UserId,
         source: DbError,
     },
-    #[snafu(display("Cannot revoke the role {role} from user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot revoke the role {role} from user {user}")]
     RevokeRole {
         role: RoleId,
         user: UserId,
         source: DbError,
     },
-    #[snafu(display("Cannot list the roles of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the roles of user {user}")]
     ListRoles { user: UserId, source: DbError },
 }
 
@@ -255,69 +241,51 @@ impl DbDomainError for RoleDbError {}
 /// Database actions of users, sessions and quotas.
 ///
 /// The domain errors of these actions (e.g. a failed login) are variants of the root error type.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(user_error))]
-#[classify(strict)]
+#[classified_error(module = user_error, strict)]
 pub enum UserDbError {
-    #[snafu(display("Cannot register the user"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot register the user")]
     RegisterUser { source: DbError },
-    #[snafu(display("Cannot create an anonymous session"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot create an anonymous session")]
     CreateAnonymousSession { source: DbError },
-    #[snafu(display("Cannot log in the user"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot log in the user")]
     Login { source: DbError },
-    #[snafu(display("Cannot log in the external user"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot log in the external user")]
     LoginExternal { source: DbError },
-    #[snafu(display("Cannot load the session"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the session")]
     LoadSession { source: DbError },
-    #[snafu(display("Cannot load the access token of the session"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the access token of the session")]
     LoadAccessToken { source: DbError },
-    #[snafu(display("Cannot log out user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot log out user {user}")]
     Logout { user: UserId, source: DbError },
-    #[snafu(display("Cannot set the project {project} of the session"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot set the project {project} of the session")]
     SetSessionProject { project: ProjectId, source: DbError },
-    #[snafu(display("Cannot set the view of the session of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot set the view of the session of user {user}")]
     SetSessionView { user: UserId, source: DbError },
-    #[snafu(display("Cannot increment the used quota of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot increment the used quota of user {user}")]
     IncrementQuotaUsed { user: UserId, source: DbError },
-    #[snafu(display("Cannot increment the used quotas of users"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot increment the used quotas of users")]
     IncrementQuotasUsed { source: DbError },
-    #[snafu(display("Cannot load the used quota of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the used quota of user {user}")]
     LoadQuotaUsed { user: UserId, source: DbError },
-    #[snafu(display("Cannot load the available quota of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the available quota of user {user}")]
     LoadQuotaAvailable { user: UserId, source: DbError },
-    #[snafu(display("Cannot update the available quota of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update the available quota of user {user}")]
     UpdateQuotaAvailable { user: UserId, source: DbError },
-    #[snafu(display("Cannot log the used quota"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot log the used quota")]
     LogQuotaUsed { source: DbError },
-    #[snafu(display("Cannot list the quota used by the computations of user {user}"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot list the quota used by the computations of user {user}"
+    )]
     ListComputationQuotas { user: UserId, source: DbError },
-    #[snafu(display("Cannot load the quota used by computation {computation}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the quota used by computation {computation}")]
     LoadComputationQuota {
         computation: ComputationId,
         source: DbError,
     },
-    #[snafu(display("Cannot list the quota used on data"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the quota used on data")]
     ListDataUsage { source: DbError },
-    #[snafu(display("Cannot summarize the quota used on data"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot summarize the quota used on data")]
     SummarizeDataUsage { source: DbError },
 }
 

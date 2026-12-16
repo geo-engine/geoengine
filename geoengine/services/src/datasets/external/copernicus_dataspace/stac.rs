@@ -3,8 +3,8 @@ use geoengine_datatypes::{
     primitives::{BoundingBox2D, DateTime, Duration, QueryRectangle},
     spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
 };
-use geoengine_error::ClassifiedError;
-use snafu::{ResultExt, Snafu};
+use geoengine_error::classified_error;
+use snafu::ResultExt;
 use url::Url;
 
 use crate::util::http::{RemoteRequestError, fetch_json};
@@ -16,35 +16,31 @@ const MAX_PAGE_SIZE: usize = 1000;
 
 pub type StacQueryRectangle = QueryRectangle<BoundingBox2D, ()>;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum CopernicusStacError {
-    #[classify(external)]
+    #[error(external)]
     DateTimeMissing,
-    #[classify(internal)]
+    #[error(internal)]
     CannotDisplayDateTimeAsString,
-    #[snafu(display("Cannot join the path '{path}' to the URL of the STAC API"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot join the path '{path}' to the URL of the STAC API")]
     CannotBuildStacUrl {
         path: String,
         source: url::ParseError,
     },
-    #[snafu(display("Cannot load the page {page} of the STAC items"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the page {page} of the STAC items")]
     LoadStacPage {
         page: usize,
         source: RemoteRequestError,
     },
-    #[classify(external)]
+    #[error(external)]
     MissingStacAssetProperty { property: String },
-    #[classify(external)]
+    #[error(external)]
     ProductAlternateS3HrefIsNotAString,
-    #[classify(wrapping)]
+    #[error(wrapping)]
     CannotReprojectBbox {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     BboxNotInsideUtmZone,
 }
 

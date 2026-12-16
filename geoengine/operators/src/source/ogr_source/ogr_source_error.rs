@@ -1,29 +1,24 @@
 use gdal::errors::GdalError;
-use geoengine_error::ClassifiedError;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
 /// Errors of GDAL while the OGR source reads the features of a vector dataset.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(ogr_error))]
-#[classify(strict)]
+#[classified_error(module = ogr_error, strict)]
 pub enum OgrSourceError {
-    #[snafu(display("Cannot execute the SQL query '{query}' on the OGR dataset"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot execute the SQL query '{query}' on the OGR dataset")]
     ExecuteSqlQuery { query: String, source: GdalError },
 
-    #[snafu(display("Cannot open the layer '{layer}' of the OGR dataset"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot open the layer '{layer}' of the OGR dataset")]
     OpenLayer { layer: String, source: GdalError },
 
-    #[snafu(display("Cannot set the attribute filter '{filter}' on the OGR layer"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot set the attribute filter '{filter}' on the OGR layer"
+    )]
     SetAttributeFilter { filter: String, source: GdalError },
 
-    #[snafu(display("Cannot read the field '{field}' of a feature"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the field '{field}' of a feature")]
     ReadField { field: String, source: GdalError },
 
-    #[snafu(display("Cannot read the geometry of a feature"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the geometry of a feature")]
     ReadGeometry { source: GdalError },
 }

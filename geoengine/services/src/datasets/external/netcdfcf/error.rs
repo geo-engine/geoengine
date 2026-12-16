@@ -3,403 +3,441 @@ use crate::util::postgres::{DbDomainError, DbError};
 use gdal::errors::GdalError;
 use geoengine_datatypes::dataset::{DataId, DataProviderId, LayerId};
 use geoengine_error::ErrorSource;
-use geoengine_error::{ClassifiedError, recover_classified};
+use geoengine_error::{ClassifiedError, classified_error, recover_classified};
 use geoengine_operators::util::SpawnedTaskError;
-use snafu::Snafu;
 use std::path::PathBuf;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum NetCdfCf4DProviderError {
-    #[classify(internal)]
+    #[error(internal)]
     NotYetImplemented,
-    #[classify(internal)]
+    #[error(internal)]
     DataTypeNotYetImplemented { data_type: String },
-    #[classify(internal)]
+    #[error(internal)]
     MissingTimeCoverageStart { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingTimeCoverageEnd { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingTimeCoverageResolution { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingTitle { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingSummary { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingCrs { source: GdalError },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CannotConvertSRefFromGdal {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(internal)]
+    #[error(internal)]
     MissingSubdatasets,
-    #[classify(internal)]
+    #[error(internal)]
     MissingEntities { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingTimeDimension { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     MissingGroupName,
-    #[classify(internal)]
+    #[error(internal)]
     MissingFileName,
-    #[classify(internal)]
+    #[error(internal)]
     NoTitleForGroup { metadata_key: String },
-    #[classify(internal)]
+    #[error(internal)]
     CannotParseNumberOfEntities { source: std::num::ParseIntError },
-    #[classify(internal)]
+    #[error(internal)]
     CannotSplitNumberOfEntities,
-    #[classify(internal)]
+    #[error(internal)]
     CannotConvertTimeCoverageToInt { source: std::num::ParseIntError },
-    #[classify(internal)]
+    #[error(internal)]
     CannotParseTimeCoverageDate { source: Box<dyn ErrorSource> },
-    #[classify(internal)]
+    #[error(internal)]
     CannotComputeMinMax { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     TimeCoverageYearOverflows { year: i32 },
-    #[classify(internal)]
+    #[error(internal)]
     CannotParseTimeCoverageResolution { source: chrono::format::ParseError },
-    #[classify(internal)]
+    #[error(internal)]
     TimeCoverageResolutionMustConsistsOnlyOfIntParts { source: std::num::ParseIntError },
-    #[classify(internal)]
+    #[error(internal)]
     TimeCoverageResolutionPartsMustNotBeEmpty,
-    #[classify(internal)]
+    #[error(internal)]
     TimeCoverageResolutionMustStartWithP,
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CannotDefineTimeCoverageEnd {
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(display("Cannot generate the result descriptor of the overview '{}'", overview.display()))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot generate the result descriptor of the overview '{}'",
+        overview.display()
+    )]
     GeneratingResultDescriptorFromDataset {
         overview: PathBuf,
         source: geoengine_operators::error::Error,
     },
-    #[snafu(display("Cannot generate the GDAL parameters of the overview '{}'", overview.display()))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot generate the GDAL parameters of the overview '{}'",
+        overview.display()
+    )]
     GeneratingParametersFromDataset {
         overview: PathBuf,
         source: geoengine_operators::error::Error,
     },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     InvalidTimeCoverageInstant {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     InvalidTimeCoverageInterval {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CannotCalculateStepsInTimeCoverageInterval {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidExternalDataId { data_id: DataId },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidDataIdLength { length: usize },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     InvalidDatasetIdFile {
         source: geoengine_operators::error::Error,
     },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CannotParseCrs {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DatasetIdEntityNotANumber { source: std::num::ParseIntError },
-    #[classify(internal)]
+    #[error(internal)]
     CannotComputeSubdatasetsFromMetadata,
-    #[classify(internal)]
+    #[error(internal)]
     GdalMd { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     UnknownGdalDatatype { type_number: u32 },
-    #[classify(internal)]
+    #[error(internal)]
     MustBe4DDataset { number_of_dimensions: usize },
-    #[classify(internal)]
+    #[error(internal)]
     CannotGetGeoTransform { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     InvalidGeoTransformLength { length: usize },
-    #[classify(internal)]
+    #[error(internal)]
     InvalidGeoTransformNumbers { source: std::num::ParseFloatError },
-    #[classify(internal)]
+    #[error(internal)]
     InvalidGeoTransformPixelSize { source: typed_floats::InvalidNumber },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     CannotParseDatasetId { source: serde_json::Error },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     InvalidTimeRangeForDataset {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(internal)]
+    #[error(internal)]
     PathToDataIsEmpty,
-    #[classify(internal)]
+    #[error(internal)]
     MissingDataType,
-    #[classify(internal)]
+    #[error(internal)]
     CannotOpenColorizerFile { source: std::io::Error },
-    #[classify(internal)]
+    #[error(internal)]
     CannotReadColorizerFile { source: std::io::Error },
-    #[classify(internal)]
+    #[error(internal)]
     CannotParseColorizer { source: serde_json::Error },
-    #[snafu(display("Cannot create the colorizer of the data range"))]
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by, "Cannot create the colorizer of the data range")]
     CannotCreateColorizer {
-        #[snafu(source(from(crate::error::Error, Box::new)))]
+        #[source(from(crate::error::Error, Box::new))]
         source: Box<crate::error::Error>,
     },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CannotCreateFallbackColorizer {
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(display("The dataset '{}' is not in the directory of the data connector", dataset.display()))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "The dataset '{}' is not in the directory of the data connector",
+        dataset.display()
+    )]
     DatasetIsNotInProviderPath {
         dataset: PathBuf,
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(display("Cannot make the path '{}' relative to the directory of the data connector", path.display()))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot make the path '{}' relative to the directory of the data connector",
+        path.display()
+    )]
     StripProviderPath {
         path: PathBuf,
         source: std::path::StripPrefixError,
     },
-    #[snafu(display("Cannot determine the overview directory of the dataset '{}'", dataset.display()))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot determine the overview directory of the dataset '{}'",
+        dataset.display()
+    )]
     OverviewDirectoryOfDataset {
         dataset: PathBuf,
-        #[snafu(source(from(crate::error::Error, Box::new)))]
+        #[source(from(crate::error::Error, Box::new))]
         source: Box<crate::error::Error>,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     FileIsNotInProviderPath { file: String },
-    #[classify(internal)]
+    #[error(internal)]
     CannotRetrieveUnit { source: GdalError },
-    #[classify(internal)]
+    #[error(internal)]
     CannotReadDimensions { source: GdalError },
-    #[snafu(display("Cannot list the files of the directory '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot list the files of the directory '{}'", path.display())]
     InvalidDirectory {
         path: PathBuf,
         source: walkdir::Error,
     },
-    #[snafu(display("Cannot resolve the directory '{}' of the data connector", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot resolve the directory '{}' of the data connector", path.display())]
     CanonicalizeProviderPath {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[snafu(display("Cannot create the overview directory '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the overview directory '{}'", path.display())]
     CreateOverviewDirectory {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[snafu(display("Cannot read the GDAL configuration of the server"))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "Cannot read the GDAL configuration of the server"
+    )]
     GdalConfiguration {
-        #[snafu(source(from(crate::error::Error, Box::new)))]
+        #[source(from(crate::error::Error, Box::new))]
         source: Box<crate::error::Error>,
     },
 
-    #[snafu(display("For a refresh, all overview files for `{dataset}` must be there, but {missing} is missing.", dataset = dataset.display(), missing = missing.display()))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "For a refresh, all overview files for `{dataset}` must be there, but {missing} is missing.",
+        dataset = dataset.display(),
+        missing = missing.display()
+    )]
     OverviewMissingForRefresh { dataset: PathBuf, missing: PathBuf },
 
-    #[snafu(display("Cannot find overviews for `{dataset}`", dataset = dataset.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot find overviews for `{dataset}`", dataset = dataset.display())]
     MissingOverviews { dataset: PathBuf },
 
-    #[snafu(display("New metadata for `{dataset}` do not match group and entity structure. Please recreate the overviews.", dataset = dataset.display()))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "New metadata for `{dataset}` do not match group and entity structure. Please recreate the overviews.",
+        dataset = dataset.display()
+    )]
     RefreshedMetadataDoNotMatch { dataset: PathBuf },
 
-    #[classify(internal)]
+    #[error(internal)]
     CannotWriteMetadataFile { source: Box<dyn ErrorSource> },
-    #[classify(internal)]
+    #[error(internal)]
     CannotReadInputFileDir { path: PathBuf },
-    #[snafu(display("Cannot open the NetCDF dataset '{}'", dataset.display()))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot open the NetCDF dataset '{}'", dataset.display())]
     CannotOpenNetCdfDataset {
         dataset: PathBuf,
-        #[snafu(source(from(NetCdfCf4DProviderError, Box::new)))]
+        #[source(from(NetCdfCf4DProviderError, Box::new))]
         source: Box<NetCdfCf4DProviderError>,
     },
-    #[snafu(display("Cannot open the NetCDF subdataset '{subdataset}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot open the NetCDF subdataset '{subdataset}'")]
     CannotOpenNetCdfSubdataset {
         subdataset: String,
-        #[snafu(source(from(NetCdfCf4DProviderError, Box::new)))]
+        #[source(from(NetCdfCf4DProviderError, Box::new))]
         source: Box<NetCdfCf4DProviderError>,
     },
-    #[snafu(display("Cannot open the NetCDF array '{array}' to read its spatial reference"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot open the NetCDF array '{array}' to read its spatial reference"
+    )]
     CannotOpenNetCdfArray {
         array: String,
         source: geoengine_operators::error::Error,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidCollectionId { id: String },
 
-    #[snafu(display("Cannot parse NetCDF file metadata: {source}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot parse NetCDF file metadata: {source}")]
     CannotParseNetCdfFile { source: Box<dyn ErrorSource> },
-    #[snafu(display("Cannot lookup dataset with id {id}"))]
-    #[classify(not_found)]
+    #[error(not_found, "Cannot lookup dataset with id {id}")]
     CannotLookupDataset { id: String },
-    #[snafu(display("Cannot find NetCdfCf provider with id {id}"))]
-    #[classify(not_found)]
+    #[error(not_found, "Cannot find NetCdfCf provider with id {id}")]
     NoNetCdfCfProviderForId { id: DataProviderId },
-    #[classify(internal)]
+    #[error(internal)]
     NoNetCdfCfProviderAvailable,
-    #[snafu(display("NetCdfCf provider with id {id} cannot list files"))]
-    #[classify(internal)]
+    #[error(internal, "NetCdfCf provider with id {id} cannot list files")]
     CdfCfProviderCannotListFiles { id: DataProviderId },
-    #[snafu(display("Internal server error"))]
-    #[classify(internal)]
+    #[error(internal, "Internal server error")]
     Internal { source: Box<dyn ErrorSource> },
-    #[classify(internal)]
+    #[error(internal)]
     CannotCreateInProgressFlag,
-    #[classify(internal)]
+    #[error(internal)]
     CannotRemoveInProgressFlag { source: Box<dyn ErrorSource> },
-    #[classify(not_found)]
+    #[error(not_found)]
     NoOverviewsGeneratedForSource { path: String },
-    #[classify(conflict)]
+    #[error(conflict)]
     CannotRemoveOverviewsWhileCreationIsInProgress,
 
-    #[snafu(display("Cannot remove the overviews of the dataset '{}'", dataset.display()))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot remove the overviews of the dataset '{}'", dataset.display())]
     CannotRemoveOverviews {
         dataset: PathBuf,
-        #[snafu(source(from(NetCdfCf4DProviderError, Box::new)))]
+        #[source(from(NetCdfCf4DProviderError, Box::new))]
         source: Box<NetCdfCf4DProviderError>,
     },
-    #[snafu(display("Cannot remove the overview directory '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot remove the overview directory '{}'", path.display())]
     RemoveOverviewDirectory {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[snafu(display("NetCdfCf provider cannot create overviews for `{dataset}`: {source}", dataset = dataset.display()))]
-    #[classify(internal, caused_by, recover_with = recover_netcdf_source)]
+    #[error(
+        internal,
+        caused_by,
+        recover_with = recover_netcdf_source,
+        "NetCdfCf provider cannot create overviews for `{dataset}`: {source}",
+        dataset = dataset.display()
+    )]
     CannotCreateOverview {
         dataset: PathBuf,
         source: Box<dyn ErrorSource>,
     },
-    #[classify(internal)]
+    #[error(internal)]
     UnsupportedMetaDataDefinition,
 
-    #[snafu(display("Cannot serialize layer definition: {source}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot serialize layer definition: {source}")]
     CannotSerializeLayer { source: serde_json::Error },
 
-    #[snafu(display("Cannot serialize layer collection definition: {source}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot serialize layer collection definition: {source}")]
     CannotSerializeLayerCollection { source: serde_json::Error },
 
-    #[snafu(display("Cannot lock the overviews of the NetCDF file '{file}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot lock the overviews of the NetCDF file '{file}'")]
     LockOverviews { file: String, source: DbError },
-    #[snafu(display("Cannot unlock the overviews of the NetCDF file '{file}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot unlock the overviews of the NetCDF file '{file}'")]
     UnlockOverviews { file: String, source: DbError },
-    #[snafu(display("Cannot check whether overviews of the NetCDF file '{file}' exist"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot check whether overviews of the NetCDF file '{file}' exist"
+    )]
     CheckOverviews { file: String, source: DbError },
-    #[snafu(display("Cannot store the overviews of the NetCDF file '{file}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot store the overviews of the NetCDF file '{file}'")]
     StoreOverviews { file: String, source: DbError },
-    #[snafu(display("Cannot remove the stored overviews of the NetCDF file '{file}'"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot remove the stored overviews of the NetCDF file '{file}'"
+    )]
     RemoveStoredOverviews { file: String, source: DbError },
-    #[snafu(display("Cannot load the overview collection '{collection}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the overview collection '{collection}'")]
     LoadOverviewCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
-    #[snafu(display("Cannot load the overview layer '{layer}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the overview layer '{layer}'")]
     LoadOverviewLayer { layer: LayerId, source: DbError },
-    #[snafu(display(
+    #[error(
+        wrapping,
         "Cannot load the loading info of entity {entity} of the NetCDF file '{file}'"
-    ))]
-    #[classify(wrapping)]
+    )]
     LoadOverviewLoadingInfo {
         file: String,
         entity: usize,
         source: DbError,
     },
 
-    #[snafu(display("The task that reads the metadata of the NetCDF file '{file}' failed"))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that reads the metadata of the NetCDF file '{file}' failed"
+    )]
     ReadMetaDataTask {
         file: String,
         source: SpawnedTaskError,
     },
 
-    #[snafu(display("The task that reads the groups and the time coverage of the NetCDF dataset '{}' failed", dataset.display()))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that reads the groups and the time coverage of the NetCDF dataset '{}' failed",
+        dataset.display()
+    )]
     ReadStructureTask {
         dataset: PathBuf,
         source: SpawnedTaskError,
     },
 
-    #[snafu(display("The task that generates the loading info of the overview '{}' failed", overview.display()))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that generates the loading info of the overview '{}' failed",
+        overview.display()
+    )]
     GenerateLoadingInfoTask {
         overview: PathBuf,
         source: SpawnedTaskError,
     },
 
-    #[snafu(display("The task that opens the overview '{}' failed", overview.display()))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that opens the overview '{}' failed",
+        overview.display()
+    )]
     OpenOverviewTask {
         overview: PathBuf,
         source: SpawnedTaskError,
     },
 
-    #[snafu(display("The task that creates the overview '{}' failed", overview.display()))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that creates the overview '{}' failed",
+        overview.display()
+    )]
     CreateOverviewTask {
         overview: PathBuf,
         source: SpawnedTaskError,
     },
 
-    #[snafu(display("The task that computes the minimum and maximum of an overview failed"))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that computes the minimum and maximum of an overview failed"
+    )]
     ComputeMinMaxTask { source: SpawnedTaskError },
 
-    #[snafu(display("The task that lists the NetCDF files of the data connector failed"))]
-    #[classify(internal, caused_by)]
+    #[error(
+        internal,
+        caused_by,
+        "The task that lists the NetCDF files of the data connector failed"
+    )]
     ListFilesTask { source: SpawnedTaskError },
 
-    #[snafu(display("Cannot list the NetCDF files in the directory '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot list the NetCDF files in the directory '{}'", path.display())]
     CannotListDirectory {
         path: PathBuf,
         source: std::io::Error,
     },
 
-    #[snafu(display("Cannot load the EBV classes of the GEO BON EBV portal"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the EBV classes of the GEO BON EBV portal")]
     LoadEbvClasses {
         source: crate::util::http::RemoteRequestError,
     },
 
-    #[snafu(display("Cannot load the datasets of the EBV '{ebv_name}' of the GEO BON EBV portal"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot load the datasets of the EBV '{ebv_name}' of the GEO BON EBV portal"
+    )]
     LoadEbvDatasets {
         ebv_name: String,
         source: crate::util::http::RemoteRequestError,
     },
 
-    #[snafu(display("Cannot load the metadata of the dataset '{id}' of the GEO BON EBV portal"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot load the metadata of the dataset '{id}' of the GEO BON EBV portal"
+    )]
     LoadEbvDatasetMetadata {
         id: String,
         source: crate::util::http::RemoteRequestError,
     },
 
-    #[snafu(display("Unexpected GDAL error during creation of dataset"))]
-    #[classify(internal)]
+    #[error(internal, "Unexpected GDAL error during creation of dataset")]
     OpeningDatasetForWriting { source: GdalError },
 }
 

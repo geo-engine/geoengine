@@ -1,87 +1,73 @@
 use crate::codegen::DataType;
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
-use snafu::Snafu;
+use geoengine_error::{Classification, ClassifiedError, ErrorLevel, classified_error};
 use std::fmt::{Debug, Display};
 
 /// An expression error type that concern the compilation, linkage and execution of an expression
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
 pub enum ExpressionExecutionError {
     /// The `path` is only in `Debug`, since `Display` is shown to users
-    #[snafu(display("Cannot create the expression workspace"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the expression workspace")]
     WorkspaceDir {
         source: std::io::Error,
         path: std::path::PathBuf,
     },
 
     /// The `path` is only in `Debug`, since `Display` is shown to users
-    #[snafu(display("Cannot set up the expression workspace"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot set up the expression workspace")]
     Workspace {
         source: std::io::Error,
         path: std::path::PathBuf,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Cannot find the expression dependencies in {}; set `[expression] dependencies_path` to the directory built with this binary",
         path.display()
-    ))]
-    #[classify(internal)]
+    )]
     DepsMissing {
         source: std::io::Error,
         path: std::path::PathBuf,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "The expression dependencies in {} were built for another binary (fingerprint {actual} instead of {expected})",
         path.display()
-    ))]
-    #[classify(internal)]
+    )]
     DepsMismatch {
         path: std::path::PathBuf,
         expected: String,
         actual: String,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "The expressions must be compiled with `{expected}`, with which their dependencies were built, but `rustc -V` returned `{actual}`"
-    ))]
-    #[classify(internal)]
+    )]
     RustcMismatch { expected: String, actual: String },
 
-    #[snafu(display("Cannot store source code in temporary file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot store source code in temporary file")]
     CannotGenerateSourceCodeFile { source: std::io::Error },
 
-    #[snafu(display("Cannot format source code"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot format source code")]
     CannotFormatSourceCodeFile { source: std::io::Error },
 
-    #[snafu(display("Cannot store source code in temporary directory"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot store source code in temporary directory")]
     CannotGenerateSourceCodeDirectory { source: std::io::Error },
 
-    #[snafu(display("Cannot compile expression"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot compile expression")]
     Compiler { source: std::io::Error },
 
-    #[snafu(display("Cannot read the size of the compiled expression"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the size of the compiled expression")]
     LibraryMetadata { source: std::io::Error },
 
-    #[snafu(display("Cannot load expression for execution"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot load expression for execution")]
     LinkExpression { source: libloading::Error },
 
-    #[snafu(display("Error during compilation of expression."))]
-    #[classify(internal)]
+    #[error(internal, "Error during compilation of expression.")]
     CompilationFailed { stderr: String, stdout: String },
 
-    #[snafu(display("Unknown function in expression: {name}"))]
-    #[classify(internal)]
+    #[error(internal, "Unknown function in expression: {name}")]
     LinkedFunctionNotFound {
         source: libloading::Error,
         name: String,
@@ -337,132 +323,130 @@ impl Display for CodeFrame {
 impl std::error::Error for CodeFrame {}
 
 /// An expression error type that concern the parsing of user code
-#[derive(Debug, Snafu, Clone, PartialEq, Eq, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ExpressionSemanticError {
-    #[snafu(display("The expression function must have a name"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The expression function must have a name")]
     EmptyExpressionName,
 
-    #[snafu(display("A parameter name must not be empty"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "A parameter name must not be empty")]
     EmptyParameterName,
 
-    #[snafu(display("The parameter `{parameter}` was defined multiple times"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The parameter `{parameter}` was defined multiple times"
+    )]
     DuplicateParameterName { parameter: String },
 
-    #[snafu(display("The alias `{alias}` refers to the unknown parameter `{target}`"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The alias `{alias}` refers to the unknown parameter `{target}`"
+    )]
     AliasForUnknownParameter { alias: String, target: String },
 
-    #[snafu(display("The alias `{alias}` has the same name as a parameter"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The alias `{alias}` has the same name as a parameter")]
     AliasCollidesWithParameter { alias: String },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The variable `{variable}` was not defined. Available variables: {available}"
-    ))]
-    #[classify(invalid_input)]
+    )]
     UnknownVariable { variable: String, available: String },
 
-    #[snafu(display("The variable `{variable}` was already defined"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The variable `{variable}` was already defined")]
     VariableShadowing { variable: String },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     UnknownBooleanVariable { variable: String },
 
-    #[snafu(display("Unknown function `{function}`"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Unknown function `{function}`")]
     UnknownFunction { function: String },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Invalid function arguments for function `{name}`: expected {expected}, got {actual}",
         expected = display_strings(expected),
         actual = display_strings(actual)
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidFunctionArguments {
         name: String,
         expected: Vec<String>,
         actual: Vec<DataType>,
     },
 
-    #[snafu(display("The if-then-else expression is missing a branch"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The if-then-else expression is missing a branch")]
     MissingBranch,
 
-    #[snafu(display("The if-then-else expression must have an else part"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The if-then-else expression must have an else part")]
     BranchStructureMalformed,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "To output a value, the last statement must be an expression and not an assignment"
-    ))]
-    #[classify(invalid_input)]
+    )]
     DoesNotEndWithExpression,
 
-    #[snafu(display("Unexpected rule: {rule}"))]
-    #[classify(internal)]
+    #[error(internal, "Unexpected rule: {rule}")]
     UnexpectedRule { rule: String },
 
-    #[snafu(display("Unexpected operator: expected (+, -, *, /, **), found {found}"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Unexpected operator: expected (+, -, *, /, **), found {found}"
+    )]
     UnexpectedOperator { found: String },
 
-    #[snafu(display("Unexpected operator: expected (<, <=, ==, !=, >=, >), found {comparator}"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Unexpected operator: expected (<, <=, ==, !=, >=, >), found {comparator}"
+    )]
     UnexpectedComparator { comparator: String },
 
-    #[snafu(display("Unexpected boolean rule: {rule}"))]
-    #[classify(internal)]
+    #[error(internal, "Unexpected boolean rule: {rule}")]
     UnexpectedBooleanRule { rule: String },
 
-    #[snafu(display("Unexpected boolean operator: {operator}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Unexpected boolean operator: {operator}")]
     UnexpectedBooleanOperator { operator: String },
 
-    #[snafu(display("A comparison needs a left part, a comparator and a right part"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "A comparison needs a left part, a comparator and a right part"
+    )]
     ComparisonNeedsThreeParts,
 
-    #[snafu(display("An assignment needs a variable name and an expression"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "An assignment needs a variable name and an expression")]
     AssignmentNeedsTwoParts,
 
-    #[snafu(display("The constant `{constant}` is not a number"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The constant `{constant}` is not a number")]
     ConstantIsNotAdNumber {
         source: std::num::ParseFloatError,
         constant: String,
     },
 
-    #[snafu(display("The function call is missing a function name"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The function call is missing a function name")]
     MalformedFunctionCall,
 
-    #[snafu(display("The expression of form `A IS NODATA` is missing the left part"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The expression of form `A IS NODATA` is missing the left part"
+    )]
     MalformedIdentifierIsNodata,
 
-    #[snafu(display("All branches of an if-then-else expression must output the same type"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "All branches of an if-then-else expression must output the same type"
+    )]
     AllBranchesMustOutputSameType,
 
-    #[snafu(display("Comparisons can only be used with numbers"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Comparisons can only be used with numbers")]
     ComparisonsMustBeUsedWithNumbers,
 
-    #[snafu(display("Operators can only be used with numbers"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Operators can only be used with numbers")]
     OperatorsMustBeUsedWithNumbers,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The expression was expected to output `{expected}`, but it outputs `{actual}`"
-    ))]
-    #[classify(invalid_input)]
+    )]
     WrongOutputType {
         expected: DataType,
         actual: DataType,

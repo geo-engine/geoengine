@@ -1,34 +1,31 @@
 use crate::error;
 use crate::util::problem::problem_response_error;
 use geoengine_error::ErrorReport;
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
+use geoengine_error::{Classification, ErrorLevel, classified_error};
 use geoengine_operators::source::GdalProcessPoolError;
-use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
 
-#[derive(Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(debug = false)]
+#[derive(IntoStaticStr)]
 pub enum CreateDatasetError {
-    #[classify(not_found, caused_by)]
+    #[error(not_found, caused_by)]
     UploadNotFound { source: error::Error },
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     OnlyAdminsCanCreateDatasetFromVolume,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     AdminsCannotCreateDatasetFromUpload,
-    #[classify(wrapping)]
+    #[error(wrapping)]
     CannotResolveUploadFilePath { source: error::Error },
-    #[snafu(display("Cannot create dataset: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot create dataset: {source}")]
     CannotCreateDataset { source: error::Error },
-    #[classify(invalid_input, caused_by)]
+    #[error(invalid_input, caused_by)]
     JsonValidationFailed { source: error::Error },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     DatabaseAccessError { source: error::Error },
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CannotAccessConfig { source: error::Error },
-    #[classify(not_found)]
+    #[error(not_found)]
     UnknownVolume,
 }
 
@@ -40,11 +37,10 @@ impl fmt::Debug for CreateDatasetError {
     }
 }
 
-#[derive(Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(debug = false)]
+#[derive(IntoStaticStr)]
 pub enum GetDatasetError {
-    #[classify(wrapping)]
+    #[error(wrapping)]
     CannotLoadDataset { source: error::Error },
 }
 
@@ -56,16 +52,12 @@ impl fmt::Debug for GetDatasetError {
     }
 }
 
-#[derive(Snafu, IntoStaticStr, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(debug = false, strict)]
+#[derive(IntoStaticStr)]
 pub enum UpdateDatasetError {
-    #[snafu(display("Cannot load dataset for update"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load dataset for update")]
     CannotLoadDatasetForUpdate { source: error::Error },
-    #[snafu(display("Cannot update dataset"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update dataset")]
     CannotUpdateDataset { source: error::Error },
 }
 
@@ -77,64 +69,62 @@ impl fmt::Debug for UpdateDatasetError {
     }
 }
 
-#[derive(Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(debug = false)]
+#[derive(IntoStaticStr)]
 pub enum AddDatasetTilesError {
-    #[snafu(display("Cannot load dataset for adding tiles"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load dataset for adding tiles")]
     CannotLoadDatasetForAddingTiles { source: error::Error },
-    #[snafu(display("Cannot add tiles to dataset: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add tiles to dataset: {source}")]
     CannotAddTilesToDataset { source: error::Error },
-    #[snafu(display("Cannot add tiles to dataset that is not a GdalMultiBand"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Cannot add tiles to dataset that is not a GdalMultiBand"
+    )]
     DatasetIsNotGdalMultiBand,
-    #[snafu(display("Tile file path does not exist: {file_path}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Tile file path does not exist: {file_path}")]
     TileFilePathDoesNotExist {
         file_path: String,
         absolute_path: String,
     },
-    #[classify(internal)]
+    #[error(internal)]
     DatasetIsMissingDataPath,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TileFilePathNotRelative { file_path: String },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TileFileMustBeExternalPath { file_path: String },
-    #[classify(with = tile_file_classification)]
+    #[error(with = tile_file_classification)]
     CannotOpenTileFile {
         source: geoengine_operators::source::GdalProcessPoolError,
         file_path: String,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TileFileDataTypeMismatch {
         expected: geoengine_datatypes::raster::RasterDataType,
         found: geoengine_datatypes::raster::RasterDataType,
         file_path: String,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TileFileSpatialReferenceMismatch {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         found: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         file_path: String,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TileFileBandDoesNotExist {
         band_count: u32,
         found: u32,
         file_path: String,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TileFileGeoTransformMismatch {
         expected: geoengine_datatypes::raster::GeoTransform,
         found: geoengine_datatypes::raster::GeoTransform,
         file_path: String,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Tile file {file_path} has no overview level {overview_level}, but the dataset declares it"
-    ))]
-    #[classify(invalid_input)]
+    )]
     TileFileMissingOverviewLevel {
         overview_level: u32,
         file_path: String,

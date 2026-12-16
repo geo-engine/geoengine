@@ -12,225 +12,214 @@ use geoengine_datatypes::primitives::RegularTimeDimension;
 use geoengine_error::ErrorReport;
 use geoengine_error::{
     Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorSource, Transience,
+    classified_error,
 };
-use snafu::prelude::*;
 use std::fmt;
 use std::path::PathBuf;
 use strum::IntoStaticStr;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-#[derive(Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(debug = false)]
+#[derive(IntoStaticStr)]
 pub enum Error {
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     DataType {
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Operator {
         source: geoengine_operators::error::Error,
     },
-    #[snafu(display("The id '{id}' is not a UUID"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The id '{id}' is not a UUID")]
     Uuid { id: String, source: uuid::Error },
     /// The web server failed to bind or to run.
-    #[snafu(display("The web server failed"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "The web server failed")]
     WebServer {
         source: crate::server::WebServerError,
     },
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     SpawnedTask {
         source: geoengine_operators::util::SpawnedTaskError,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     TokioSignal { source: std::io::Error },
 
     /// The address of the server, which its `[web]` settings define, is not a valid URL.
-    #[snafu(display("The address '{url}' of the server is not a valid URL"))]
-    #[classify(internal)]
+    #[error(internal, "The address '{url}' of the server is not a valid URL")]
     InvalidServerUrl {
         url: String,
         source: url::ParseError,
     },
     /// A URL of the server, e.g. a link in a response, cannot be built from its address.
-    #[snafu(display("Cannot join the path '{path}' to the server URL '{base}'"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot join the path '{path}' to the server URL '{base}'")]
     JoinServerUrl {
         base: url::Url,
         path: String,
         source: url::ParseError,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     TokioChannelSend,
 
-    #[snafu(display("Cannot serialize the query string"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot serialize the query string")]
     UnableToSerializeQueryString {
         source: serde_urlencoded::ser::Error,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     ServerStartup,
 
     /// Invalid settings of the server
-    #[snafu(display("Invalid config: {}", reason))]
-    #[classify(internal)]
+    #[error(internal, "Invalid config: {}", reason)]
     InvalidConfig { reason: String },
-    #[snafu(display("The data connector definition is invalid"), context(false))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        no_context,
+        "The data connector definition is invalid"
+    )]
     InvalidDataConnectorDefinition {
         source: crate::datasets::external::stac::StacDefinitionError,
     },
-    #[snafu(display("Registration failed: {}", reason))]
-    #[classify(internal)]
+    #[error(internal, "Registration failed: {}", reason)]
     RegistrationFailed { reason: String },
-    #[snafu(display("Tried to create duplicate: {}", reason))]
-    #[classify(conflict)]
+    #[error(conflict, "Tried to create duplicate: {}", reason)]
     Duplicate { reason: String },
-    #[snafu(display("User does not exist or password is wrong."))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "User does not exist or password is wrong.")]
     LoginFailed,
-    #[snafu(display("The session id is invalid."))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "The session id is invalid.")]
     InvalidSession,
-    #[snafu(display("Invalid admin token"))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "Invalid admin token")]
     InvalidAdminToken,
-    #[snafu(display("Header with authorization token not provided."))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "Header with authorization token not provided.")]
     MissingAuthorizationHeader,
-    #[snafu(display("Authentication scheme must be Bearer."))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "Authentication scheme must be Bearer.")]
     InvalidAuthorizationScheme,
 
-    #[snafu(display("Authorization error: {}", source))]
-    #[classify(with = unauthorized_classification)]
+    #[error(with = unauthorized_classification, "Authorization error: {}", source)]
     Unauthorized { source: Box<Error> },
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     AccessDenied,
-    #[snafu(display("Failed to create the project."))]
-    #[classify(internal)]
+    #[error(internal, "Failed to create the project.")]
     ProjectCreateFailed,
-    #[snafu(display("Failed to list projects."))]
-    #[classify(internal)]
+    #[error(internal, "Failed to list projects.")]
     ProjectListFailed,
-    #[snafu(display("The project failed to load."))]
-    #[classify(internal)]
+    #[error(internal, "The project failed to load.")]
     ProjectLoadFailed,
-    #[snafu(display("Failed to update the project."))]
-    #[classify(internal)]
+    #[error(internal, "Failed to update the project.")]
     ProjectUpdateFailed,
-    #[snafu(display("Failed to delete the project."))]
-    #[classify(internal)]
+    #[error(internal, "Failed to delete the project.")]
     ProjectDeleteFailed,
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     PermissionFailed,
-    #[snafu(display("A permission error occurred"))]
-    #[classify(label)]
+    #[error(label, "A permission error occurred")]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
     },
-    #[snafu(display("A role error occurred"))]
-    #[classify(label)]
+    #[error(label, "A role error occurred")]
     RoleDb { source: crate::users::RoleDbError },
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     UserDb { source: crate::users::UserDbError },
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     ProjectDbUnauthorized,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidNamespace,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidSpatialReference,
-    #[snafu(display("SpatialReferenceMissmatch: Found {}, expected: {}", found, expected))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "SpatialReferenceMissmatch: Found {}, expected: {}",
+        found,
+        expected
+    )]
     SpatialReferenceMissmatch {
         found: SpatialReferenceOption,
         expected: SpatialReferenceOption,
     },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidWfsTypeNames,
 
-    #[classify(not_found)]
+    #[error(not_found)]
     NoProcessingGraphForGivenId,
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Database cannot be cleared on startup because it was started without that setting before."
-    ))]
-    #[classify(internal)]
+    )]
     ClearDatabaseOnStartupNotAllowed,
 
-    #[snafu(display("Database schema must not be `public`."))]
-    #[classify(internal)]
+    #[error(internal, "Database schema must not be `public`.")]
     InvalidDatabaseSchema,
 
-    #[snafu(display("Identifier does not have the right format."))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Identifier does not have the right format.")]
     InvalidUuid,
-    #[classify(internal)]
+    #[error(internal)]
     SessionNotInitialized,
 
-    #[classify(internal)]
+    #[error(internal)]
     ConfigLockFailed,
 
-    #[classify(internal)]
+    #[error(internal)]
     Config { source: config::ConfigError },
 
-    #[snafu(display("Unable to parse IP address: {source}"))]
-    #[classify(internal)]
+    #[error(internal, "Unable to parse IP address: {source}")]
     AddrParse { source: std::net::AddrParseError },
 
-    #[snafu(display("Missing working directory"))]
-    #[classify(internal)]
+    #[error(internal, "Missing working directory")]
     MissingWorkingDirectory { source: std::io::Error },
 
-    #[classify(internal)]
+    #[error(internal)]
     MissingSettingsDirectory,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DataIdTypeMissMatch,
-    #[classify(not_found)]
+    #[error(not_found)]
     UnknownDataId,
-    #[snafu(display("The data connector does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(not_found, "The data connector does not exist or is not accessible")]
     UnknownProviderId,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     MissingDatasetId,
 
-    #[snafu(display("The dataset does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(not_found, "The dataset does not exist or is not accessible")]
     UnknownDatasetId,
 
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     OperationRequiresAdminPrivilige,
-    #[classify(permission_denied)]
+    #[error(permission_denied)]
     OperationRequiresOwnerPermission,
 
-    #[snafu(display("Permission denied for dataset with id {:?}", dataset))]
-    #[classify(permission_denied)]
+    #[error(
+        permission_denied,
+        "Permission denied for dataset with id {:?}",
+        dataset
+    )]
     DatasetPermissionDenied { dataset: DatasetId },
 
-    #[snafu(display("Updating permission ({}, {:?}, {}) denied", role, dataset, permission))]
-    #[classify(permission_denied)]
+    #[error(
+        permission_denied,
+        "Updating permission ({}, {:?}, {}) denied",
+        role,
+        dataset,
+        permission
+    )]
     UpdateDatasetPermission {
         role: String,
         dataset: DatasetId,
         permission: String,
     },
 
-    #[snafu(display("Permission ({}, {:?}, {}) already exists", role, dataset, permission))]
-    #[classify(conflict)]
+    #[error(
+        conflict,
+        "Permission ({}, {:?}, {}) already exists",
+        role,
+        dataset,
+        permission
+    )]
     DuplicateDatasetPermission {
         role: String,
         dataset: DatasetId,
@@ -238,181 +227,187 @@ pub enum Error {
     },
 
     // TODO: move to pro folder, because permissions are pro only
-    #[snafu(display("Permission denied"))]
-    #[classify(permission_denied)]
+    #[error(permission_denied, "Permission denied")]
     PermissionDenied,
 
-    #[snafu(display("Parameter {} must have length between {} and {}", parameter, min, max))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Parameter {} must have length between {} and {}",
+        parameter,
+        min,
+        max
+    )]
     InvalidStringLength {
         parameter: String,
         min: usize,
         max: usize,
     },
 
-    #[snafu(display("Limit must be <= {}", limit))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Limit must be <= {}", limit)]
     InvalidListLimit { limit: usize },
 
-    #[snafu(display("Band {band} does not exist, the processing graph has {count} bands"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Band {band} does not exist, the processing graph has {count} bands"
+    )]
     FootprintBandOutOfRange { band: u32, count: u32 },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     UploadFieldMissingFileName,
-    #[classify(not_found)]
+    #[error(not_found)]
     UnknownUploadId,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     PathIsNotAFile,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidUploadFileName,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidDatasetIdNamespace,
-    #[classify(conflict)]
+    #[error(conflict)]
     DuplicateDatasetId,
-    #[snafu(display("Dataset name '{}' already exists", dataset_name))]
-    #[classify(conflict)]
+    #[error(conflict, "Dataset name '{}' already exists", dataset_name)]
     DatasetNameAlreadyExists {
         dataset_name: String,
         dataset_id: DatasetId,
     },
-    #[snafu(display("Dataset name '{}' does not exist or is not accessible", dataset_name))]
-    #[classify(not_found)]
+    #[error(
+        not_found,
+        "Dataset name '{}' does not exist or is not accessible",
+        dataset_name
+    )]
     UnknownDatasetName { dataset_name: String },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidDatasetName,
-    #[snafu(display("Layer name '{layer_name}' is invalid"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Layer name '{layer_name}' is invalid")]
     DatasetInvalidLayerName { layer_name: String },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DatasetHasNoAutoImportableLayer,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     EmptyDatasetCannotBeImported,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     NoMainFileCandidateFound,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     NoFeatureDataTypeForColumnDataType,
 
-    #[snafu(display("Spatial reference '{srs_string}' is unknown"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Spatial reference '{srs_string}' is unknown")]
     UnknownSpatialReference { srs_string: String },
 
-    #[classify(internal)]
+    #[error(internal)]
     NotYetImplemented,
 
-    #[snafu(display("Band '{band_name}' does not exist"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Band '{band_name}' does not exist")]
     StacNoSuchBand { band_name: String },
-    #[classify(external)]
+    #[error(external)]
     StacInvalidGeoTransform,
-    #[classify(external)]
+    #[error(external)]
     StacInvalidBbox,
-    #[snafu(display("Irregular time dimensions are not supported by the STAC provider"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Irregular time dimensions are not supported by the STAC provider"
+    )]
     StacIrregularTimeDimensionNotSupported,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     RasterDataTypeNotSupportByGdal,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     MissingSpatialReference,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     WcsVersionNotSupported,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     WcsGridOriginMustEqualBoundingboxUpperLeft,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     WcsBoundingboxCrsMustEqualGridBaseCrs,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     WcsInvalidGridOffsets,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidDatasetId,
 
-    #[classify(external)]
+    #[error(external)]
     PangaeaNoTsv,
-    #[classify(external)]
+    #[error(external)]
     GfbioMissingAbcdField,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     ExpectedExternalDataId,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidDataId,
 
-    #[classify(not_found)]
+    #[error(not_found)]
     Nature40UnknownRasterDbname,
-    #[classify(external)]
+    #[error(external)]
     Nature40WcsDatasetMissingLabelInMetadata,
 
-    #[snafu(display("Spatial reference system '{srs_string}' is unknown"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Spatial reference system '{srs_string}' is unknown")]
     UnknownSrsString { srs_string: String },
 
-    #[snafu(display("Axis ordering is unknown for SRS '{srs_string}'"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Axis ordering is unknown for SRS '{srs_string}'")]
     AxisOrderingNotKnownForSrs { srs_string: String },
 
-    #[snafu(display("Anonymous access is disabled, please log in"))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "Anonymous access is disabled, please log in")]
     AnonymousAccessDisabled,
 
-    #[snafu(display("User registration is disabled"))]
-    #[classify(permission_denied)]
+    #[error(permission_denied, "User registration is disabled")]
     UserRegistrationDisabled,
 
-    #[classify(not_found)]
+    #[error(not_found)]
     UserDoesNotExist,
-    #[classify(not_found)]
+    #[error(not_found)]
     RoleDoesNotExist,
-    #[classify(conflict)]
+    #[error(conflict)]
     RoleWithNameAlreadyExists,
-    #[classify(conflict)]
+    #[error(conflict)]
     RoleAlreadyAssigned,
-    #[classify(conflict)]
+    #[error(conflict)]
     RoleNotAssigned,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WCS request endpoint {} must match identifier {}",
         endpoint,
         identifier
-    ))]
-    #[classify(invalid_input)]
+    )]
     WCSEndpointIdentifierMissmatch {
         endpoint: ProcessingGraphId,
         identifier: ProcessingGraphId,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WCS request endpoint {} must match identifiers {}",
         endpoint,
         identifiers
-    ))]
-    #[classify(invalid_input)]
+    )]
     WCSEndpointIdentifiersMissmatch {
         endpoint: ProcessingGraphId,
         identifiers: ProcessingGraphId,
     },
-    #[snafu(display("WMS request endpoint {} must match layer {}", endpoint, layer))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "WMS request endpoint {} must match layer {}",
+        endpoint,
+        layer
+    )]
     WMSEndpointLayerMissmatch {
         endpoint: ProcessingGraphId,
         layer: ProcessingGraphId,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WFS request endpoint {} must match type_names {}",
         endpoint,
         type_names
-    ))]
-    #[classify(invalid_input)]
+    )]
     WFSEndpointTypeNamesMissmatch {
         endpoint: ProcessingGraphId,
         type_names: ProcessingGraphId,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WMS unsupported image size: {}x{}, max is {}x{}",
         width,
         height,
         max_width,
         max_height
-    ))]
-    #[classify(invalid_input)]
+    )]
     WMSInvalidImageSize {
         width: u32,
         height: u32,
@@ -420,342 +415,334 @@ pub enum Error {
         max_height: u32,
     },
 
-    #[snafu(context(false))]
-    #[classify(label)]
+    #[error(label, no_context)]
     NetCdfCf4DProvider { source: NetCdfCf4DProviderError },
 
-    #[classify(external)]
+    #[error(external)]
     AbcdUnitIdColumnMissingInDatabase,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     BaseUrlMustEndWithSlash,
 
-    #[snafu(context(false))]
-    #[classify(label)]
+    #[error(label, no_context)]
     LayerDb { source: crate::layers::LayerDbError },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     DatasetDb {
         source: crate::datasets::DatasetDbError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     ProcessingGraphDb {
         source: crate::processing_graphs::registry::ProcessingGraphDbError,
     },
 
-    #[snafu(context(false), display("{source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, no_context, "{source}")]
     ProjectDb {
         source: crate::projects::error::ProjectDbError,
     },
 
-    #[snafu(display("Operator '{operator}' is unknown"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Operator '{operator}' is unknown")]
     UnknownOperator { operator: String },
 
-    #[snafu(display("The id is expected to be an uuid, but it is '{found}'."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The id is expected to be an uuid, but it is '{found}'."
+    )]
     IdStringMustBeUuid { found: String },
 
-    #[snafu(context(false), display("TaskError: {}", source))]
-    #[classify(label)]
+    #[error(label, no_context, "TaskError: {}", source)]
     Task { source: crate::tasks::TaskError },
 
-    #[snafu(display("'{id}' is not a known layer collection id"))]
-    #[classify(not_found)]
+    #[error(not_found, "'{id}' is not a known layer collection id")]
     UnknownLayerCollectionId { id: LayerCollectionId },
-    #[snafu(display("'{id}' is not a known layer id"))]
-    #[classify(not_found)]
+    #[error(not_found, "'{id}' is not a known layer id")]
     UnknownLayerId { id: LayerId },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidLayerCollectionId,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidLayerId,
 
-    #[snafu(context(false))]
-    #[classify(label)]
+    #[error(label, no_context)]
     ProcessingGraphApi {
         source: crate::api::handlers::processing_graphs::ProcessingGraphApiError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     ProcessingGraphConversion {
         source: crate::api::model::processing_graphs::error::ProcessingGraphConversionError,
     },
 
-    #[snafu(display("The sub path '{}' escapes the base path '{}'", sub_path.display(), base.display()))]
-    #[classify(invalid_input, internal_message)]
+    #[error(
+        invalid_input,
+        internal_message,
+        "The sub path '{}' escapes the base path '{}'",
+        sub_path.display(),
+        base.display()
+    )]
     SubPathMustNotEscapeBasePath { base: PathBuf, sub_path: PathBuf },
 
-    #[snafu(display("The sub path '{}' contains references to the parent '{}'", sub_path.display(), base.display()))]
-    #[classify(invalid_input, internal_message)]
+    #[error(
+        invalid_input,
+        internal_message,
+        "The sub path '{}' contains references to the parent '{}'",
+        sub_path.display(),
+        base.display()
+    )]
     PathMustNotContainParentReferences { base: PathBuf, sub_path: PathBuf },
 
-    #[snafu(display("Time instance must be between {} and {}, but is {}", min.inner(), max.inner(), is))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Time instance must be between {} and {}, but is {}",
+        min.inner(),
+        max.inner(),
+        is
+    )]
     InvalidTimeInstance {
         min: TimeInstance,
         max: TimeInstance,
         is: i64,
     },
 
-    #[snafu(display("The code '{code}' of the spatial reference is not a number"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The code '{code}' of the spatial reference is not a number"
+    )]
     ParseU32 {
         code: String,
         source: <u32 as std::str::FromStr>::Err,
     },
-    #[snafu(display("InvalidSpatialReferenceString: {}", spatial_reference_string))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "InvalidSpatialReferenceString: {}",
+        spatial_reference_string
+    )]
     InvalidSpatialReferenceString { spatial_reference_string: String },
 
-    #[snafu(context(false), display("OidcError: {}", source))]
-    #[classify(label)]
+    #[error(label, no_context, "OidcError: {}", source)]
     Oidc { source: crate::users::OidcError },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Could not resolve a Proj string for this SpatialReference: {}",
         spatial_ref
-    ))]
-    #[classify(invalid_input)]
+    )]
     ProjStringUnresolvable { spatial_ref: SpatialReference },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Cannot resolve the query's BBOX ({:?}) in the selected SRS ({})",
         query_bbox,
         query_srs
-    ))]
-    #[classify(invalid_input)]
+    )]
     UnresolvableQueryBoundingBox2DInSrs {
         query_srs: SpatialReference,
         query_bbox: crate::api::model::datatypes::BoundingBox2D,
     },
 
-    #[snafu(display("Result Descriptor field '{}' {}", field, cause))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Result Descriptor field '{}' {}", field, cause)]
     LayerResultDescriptorMissingFields { field: String, cause: String },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     ProviderDoesNotSupportBrowsing,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidPath,
 
     /// The request asks for something that the addressed resource does not support, e.g. a search
     /// type or the provenance of a data connector without provenance
-    #[snafu(display("{message}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "{message}")]
     UnsupportedRequest { message: String },
 
-    #[classify(internal)]
+    #[error(internal)]
     UnexpectedInvalidDbTypeConversion,
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Unexpected database version during migration, expected `{}` but found `{}`",
         expected,
         found
-    ))]
-    #[classify(internal)]
+    )]
     UnexpectedDatabaseVersionDuringMigration { expected: String, found: String },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     DatabaseSetup {
         source: crate::contexts::DatabaseSetupError,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Aruna providers are no longer supported. Remove them before migrating. Existing Aruna providers (id, name): {}",
         providers.join(", ")
-    ))]
-    #[classify(internal)]
+    )]
     ArunaProvidersExist { providers: Vec<String> },
 
-    #[snafu(display("Raster band names must be unique. Found {duplicate_key} more than once."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Raster band names must be unique. Found {duplicate_key} more than once."
+    )]
     RasterBandNamesMustBeUnique { duplicate_key: String },
-    #[snafu(display("Raster band names must not be empty"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Raster band names must not be empty")]
     RasterBandNameMustNotBeEmpty,
-    #[snafu(display("Raster band names must not be longer than 256 bytes"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Raster band names must not be longer than 256 bytes")]
     RasterBandNameTooLong,
 
-    #[snafu(display("Resource id is invalid: type: {}, id: {}", resource_type, resource_id))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Resource id is invalid: type: {}, id: {}",
+        resource_type,
+        resource_id
+    )]
     InvalidResourceId {
         resource_type: String,
         resource_id: String,
     },
 
-    #[snafu(display("Unknown volume name: {}", volume_name))]
-    #[classify(not_found)]
+    #[error(not_found, "Unknown volume name: {}", volume_name)]
     UnknownVolumeName { volume_name: String },
 
-    #[snafu(display("Cannot access path of volume with name {}", volume_name))]
-    #[classify(internal)]
+    #[error(internal, "Cannot access path of volume with name {}", volume_name)]
     CannotAccessVolumePath { volume_name: String },
 
-    #[snafu(display("A provider with id '{}' already exists", provider_id))]
-    #[classify(conflict)]
+    #[error(conflict, "A provider with id '{}' already exists", provider_id)]
     ProviderIdAlreadyExists { provider_id: DataProviderId },
 
-    #[snafu(display("An existing provider's type cannot be modified"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "An existing provider's type cannot be modified")]
     ProviderTypeUnmodifiable,
 
-    #[snafu(display("An existing provider's id cannot be modified"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "An existing provider's id cannot be modified")]
     ProviderIdUnmodifiable,
 
-    #[snafu(display("Resource '{name}' of kind {kind} does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(
+        not_found,
+        "Resource '{name}' of kind {kind} does not exist or is not accessible"
+    )]
     UnknownResource { kind: String, name: String },
 
-    #[snafu(display("MachineLearning error: {}", source))]
-    #[classify(
+    #[error(
         label,
         recover(crate::machine_learning::error::MachineLearningError),
-        fallback(internal)
+        fallback(internal),
+        "MachineLearning error: {}",
+        source
     )]
     MachineLearning {
         // TODO: make `source: MachineLearningError`, once pro features is removed
         source: Box<dyn ErrorSource>,
     },
 
-    #[classify(label)]
+    #[error(label)]
     DatasetName {
         source: crate::datasets::DatasetNameError,
     },
 
-    #[classify(label)]
+    #[error(label)]
     MlModelName {
         source: geoengine_datatypes::machine_learning::MlModelNameError,
     },
 
-    #[snafu(display("WildLIVE connector error: {source}"), context(false))]
-    #[classify(label)]
+    #[error(label, no_context, "WildLIVE connector error: {source}")]
     Wildlive {
         source: crate::datasets::external::WildliveError,
     },
-    #[snafu(display(
+    #[error(
+        conflict,
         "Dataset tile time `{times:?}` conflict with existing times `{existing_times:?}`"
-    ))]
-    #[classify(conflict)]
+    )]
     DatasetTileTimeConflict {
         times: Vec<TimeInterval>,
         existing_times: Vec<TimeInterval>,
     },
-    #[snafu(display(
+    #[error(
+        conflict,
         "Dataset tile times `{times:?}` conflict with dataset regularity {time_dim:?}"
-    ))]
-    #[classify(conflict)]
+    )]
     DatasetTileRegularTimeConflict {
         times: Vec<TimeInterval>,
         time_dim: RegularTimeDimension,
     },
-    #[snafu(display(
+    #[error(
+        conflict,
         "Dataset tile z-index of files `{files:?}` conflict with existing tiles with the same z-indexes"
-    ))]
-    #[classify(conflict)]
+    )]
     DatasetTileZIndexConflict { files: Vec<String> },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Edr {
         source: crate::datasets::external::edr::EdrProviderError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Gbif {
         source: crate::datasets::external::gbif::GbifError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     GfbioAbcd {
         source: crate::datasets::external::gfbio_abcd::GfbioAbcdError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     GfbioCollections {
         source: crate::datasets::external::gfbio_collections::GfbioCollectionsError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Pangaea {
         source: crate::datasets::external::pangaea::PangaeaError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     SentinelS2L2aCogs {
         source: crate::datasets::external::sentinel_s2_l2a_cogs::SentinelS2L2aCogsError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     StacClient {
         source: crate::datasets::external::stac::StacClientError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     StacAuth {
         source: crate::datasets::external::stac::StacAuthError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     AddFromDirectory {
         source: crate::layers::add_from_directory::AddFromDirectoryError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     DbType {
         source: crate::contexts::DbTypeError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     ProcessingGraphJson {
         source: crate::processing_graphs::processing_graph::ProcessingGraphJsonError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     PlotQuery {
         source: crate::queries::plot::PlotQueryError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     CreateDatasetFromProcessingGraph {
         source: crate::datasets::CreateDatasetFromProcessingGraphError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Wms {
         source: crate::api::handlers::wms::WmsError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Upload {
         source: crate::api::handlers::upload::UploadError,
     },
 
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     UploadInspection {
         source: crate::api::handlers::datasets::UploadInspectionError,
     },

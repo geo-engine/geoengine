@@ -25,7 +25,7 @@ use geoengine_datatypes::primitives::{
     FeatureDataType, Measurement, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_macros::db_action;
 use geoengine_operators::engine::{
     StaticMetaData, TypedOperator, VectorColumnInfo, VectorOperator,
@@ -41,7 +41,7 @@ use geoengine_operators::{
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
@@ -49,43 +49,36 @@ pub const GFBIO_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0x907f_9f5b_0304_4a0e_a5ef_28de_62d1_c0f9);
 
 /// Database actions of the `GFBio` ABCD data connector.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)),
-    module(gfbio_abcd_error)
-)]
-#[classify(strict)]
+#[classified_error(module = gfbio_abcd_error, strict)]
 pub enum GfbioAbcdError {
-    #[snafu(display("Cannot connect to the GFBio ABCD database"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot connect to the GFBio ABCD database")]
     Connect { source: DbError },
-    #[snafu(display("Cannot load the GFBio ABCD collection '{collection}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the GFBio ABCD collection '{collection}'")]
     LoadCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
-    #[snafu(display("Cannot search the GFBio ABCD collection '{collection}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot search the GFBio ABCD collection '{collection}'")]
     SearchCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
-    #[snafu(display("Cannot autocomplete the search in the GFBio ABCD collection '{collection}'"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot autocomplete the search in the GFBio ABCD collection '{collection}'"
+    )]
     AutocompleteSearch {
         collection: LayerCollectionId,
         source: DbError,
     },
-    #[snafu(display("Cannot load the GFBio ABCD layer '{layer}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the GFBio ABCD layer '{layer}'")]
     LoadLayer { layer: LayerId, source: DbError },
-    #[snafu(display("Cannot resolve the surrogate key of the GFBio ABCD dataset '{dataset}'"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot resolve the surrogate key of the GFBio ABCD dataset '{dataset}'"
+    )]
     ResolveSurrogateKey { dataset: String, source: DbError },
-    #[snafu(display("Cannot load the provenance of the GFBio ABCD data {data:?}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the provenance of the GFBio ABCD data {data:?}")]
     LoadProvenance { data: DataId, source: DbError },
 }
 

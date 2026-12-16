@@ -1,4 +1,4 @@
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use std::{collections::HashMap, convert::TryFrom};
 
 use geo::Rect;
@@ -6,7 +6,7 @@ use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Deserializer, de::Error, de::value::MapDeserializer};
 use serde_with::with_prefix;
 
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 pub struct FeatureCollection {
@@ -246,26 +246,22 @@ impl TryFrom<geojson::Feature> for Feature {
 }
 
 /// Errors of a STAC feature that does not have the expected structure.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(stac_error))]
-#[classify(strict)]
+#[classified_error(module = stac_error, strict)]
 pub enum StacError {
-    #[snafu(display("The STAC feature lacks the field '{field_name}'"))]
-    #[classify(external)]
+    #[error(external, "The STAC feature lacks the field '{field_name}'")]
     MissingRequiredField { field_name: String },
-    #[snafu(display("The bounding box of the STAC feature does not have four values"))]
-    #[classify(external)]
+    #[error(
+        external,
+        "The bounding box of the STAC feature does not have four values"
+    )]
     InvalidBoundingBox,
-    #[snafu(display("The geometry of the STAC feature is invalid"))]
-    #[classify(external)]
+    #[error(external, "The geometry of the STAC feature is invalid")]
     InvalidGeometry { source: Box<geojson::Error> },
-    #[snafu(display("The field '{field_name}' of the STAC feature is invalid"))]
-    #[classify(external)]
+    #[error(external, "The field '{field_name}' of the STAC feature is invalid")]
     InvalidField {
         field_name: &'static str,
         source: serde_json::Error,
     },
-    #[snafu(display("The STAC feature is not a GeoJSON feature"))]
-    #[classify(external)]
+    #[error(external, "The STAC feature is not a GeoJSON feature")]
     ParseFeature { source: serde_json::Error },
 }

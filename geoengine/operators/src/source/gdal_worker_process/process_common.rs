@@ -4,10 +4,9 @@ use geoengine_datatypes::raster::{
     NoDataValueGrid, Pixel, RasterDataType, RasterProperties, RasterPropertiesEntry,
     RasterPropertiesKey,
 };
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
+use geoengine_error::{Classification, ErrorLevel, classified_error};
 use ipc_channel::IpcError;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::{
     borrow::Cow,
@@ -610,65 +609,62 @@ pub enum IpcProcessIoErrorKind {
     Other,
 }
 
-#[derive(Debug, Snafu, Serialize, Deserialize, Clone, PartialEq, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub))]
+#[classified_error(visibility = pub, strict)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub enum IpcProcessError {
-    #[snafu(display("Serialization error: {msg}"))]
-    #[classify(internal)]
+    #[error(internal, "Serialization error: {msg}")]
     SerializationError {
         // Cow allows zero-allocation compilation-string sharing on creation.
         // On the receiving side of ipc-channel, serde automatically hydrates this into Cow::Owned.
         msg: String,
     },
 
-    #[snafu(display("IO error ({kind:?}): {context}"))]
-    #[classify(internal)]
+    #[error(internal, "IO error ({kind:?}): {context}")]
     Io {
         kind: IpcProcessIoErrorKind,
         context: String,
     },
 
-    #[snafu(display("IPC channel disconnected"))]
-    #[classify(internal)]
+    #[error(internal, "IPC channel disconnected")]
     Disconnected,
 
-    #[snafu(display("Unsupported or invalid data type: {datatype}"))]
-    #[classify(internal)]
+    #[error(internal, "Unsupported or invalid data type: {datatype}")]
     DataType { datatype: Cow<'static, str> },
 
-    #[snafu(display("GDAL operational error ({kind}): {details}"))]
-    #[classify(with = gdal_error_classification(kind))]
+    #[error(with = gdal_error_classification(kind), "GDAL operational error ({kind}): {details}")]
     GdalError {
         kind: IpcProcessGdalErrorKind,
         details: String,
     },
 
-    #[snafu(display("Raster Arrow conversion failure: {msg}"))]
-    #[classify(internal)]
+    #[error(internal, "Raster Arrow conversion failure: {msg}")]
     RasterArrowConversion { msg: String },
 
-    #[snafu(display("Unhandled worker exception: {msg}"))]
-    #[classify(internal)]
+    #[error(internal, "Unhandled worker exception: {msg}")]
     IpcOther { msg: String },
 
-    #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "File {file} has no overview level {factor}, but its dataset declares it"
+    )]
     MissingOverviewLevel { file: String, factor: NonZeroUsize },
 
-    #[snafu(display("Gdal buffer len {buffer_len} does not match grid shape {shape:?}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Gdal buffer len {buffer_len} does not match grid shape {shape:?}"
+    )]
     ShapeBufferMissmatch {
         shape: GridShape2D,
         buffer_len: usize,
     },
 
-    #[snafu(display("Error casting data to bytes for IPC transmission: {error}"))]
-    #[classify(internal)]
+    #[error(internal, "Error casting data to bytes for IPC transmission: {error}")]
     PocCastError { error: String },
 
-    #[snafu(display("The dataset uses alpha mask but its not allowed in dataset params"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "The dataset uses alpha mask but its not allowed in dataset params"
+    )]
     AlphaBandAsMaskNotAllowed,
 }
 
@@ -711,7 +707,7 @@ impl std::fmt::Debug for IpcProcessGdalErrorKind {
 /// and URLs.
 #[allow(
     clippy::trivially_copy_pass_by_ref,
-    reason = "`#[classify(with = ...)]` passes the fields of a variant by reference"
+    reason = "`with = ...` in `#[error(...)]` passes the fields of a variant by reference"
 )]
 fn gdal_error_classification(kind: &IpcProcessGdalErrorKind) -> ErrorLevel<'static> {
     kind.classification().internal_message().into()

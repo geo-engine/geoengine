@@ -7,7 +7,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::GridBounds;
 use geoengine_datatypes::util::{NonNanF64, NonZeroFiniteF64, PositiveFiniteF64};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_macros::type_tag;
 use postgres_types::{FromSql, ToSql};
 use serde::de::Error as SerdeError;
@@ -2243,14 +2243,11 @@ impl From<StringPair> for geoengine_datatypes::util::StringPair {
 )]
 pub struct NonEmptyUniqueVec<T>(Vec<T>);
 
-#[derive(Debug, snafu::Snafu, ClassifiedError)]
-#[classify(strict)]
+#[classified_error(strict)]
 pub enum NonEmptyUniqueVecError {
-    #[snafu(display("The list must contain at least one element"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The list must contain at least one element")]
     Empty,
-    #[snafu(display("The list must not contain duplicates"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The list must not contain duplicates")]
     Duplicates,
 }
 

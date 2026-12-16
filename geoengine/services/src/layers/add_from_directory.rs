@@ -11,9 +11,9 @@ use crate::{
     permissions::{Permission, PermissionDb, Role},
 };
 use geoengine_datatypes::dataset::DatasetId;
-use geoengine_error::{ClassifiedError, ErrorReport};
+use geoengine_error::{ErrorReport, classified_error};
 use serde::de::DeserializeOwned;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::HashMap,
     fs::{self, DirEntry, File},
@@ -24,23 +24,15 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 /// Errors while definitions are read from the files of a directory.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(add_from_directory_error)
-)]
-#[classify(strict)]
+#[classified_error(module = add_from_directory_error, strict)]
 pub enum AddFromDirectoryError {
-    #[snafu(display("Cannot open the definition file '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot open the definition file '{}'", path.display())]
     OpenDefinition {
         path: PathBuf,
         source: std::io::Error,
     },
 
-    #[snafu(display("Cannot parse the definition file '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot parse the definition file '{}'", path.display())]
     ParseDefinition {
         path: PathBuf,
         source: serde_json::Error,

@@ -46,13 +46,13 @@ use futures::{StreamExt, future::join_all};
 use geoengine_datatypes::primitives::{
     BoundingBox2D, ColumnSelection, SpatialPartition2D, VectorQueryRectangle,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     call_on_typed_operator,
     engine::{ExecutionContext, OperatorData, ProcessingGraphOperatorPath},
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::HashMap,
     io::{Cursor, Seek, Write},
@@ -845,26 +845,28 @@ async fn vector_stream_websocket<C: ApplicationContext>(
     Ok(response)
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(module(error), context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(module = error)]
 pub enum ProcessingGraphApiError {
-    #[snafu(display("Cannot add the file '{item}' to the output ZIP file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot add the file '{item}' to the output ZIP file")]
     CannotAddDataToZipFile {
         item: &'static str,
         source: zip::result::ZipError,
     },
-    #[snafu(display("Cannot finish the output ZIP file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot finish the output ZIP file")]
     CannotFinishZipFile { source: zip::result::ZipError },
-    #[snafu(display("You can only query a raster stream for a raster processing graph"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        "You can only query a raster stream for a raster processing graph"
+    )]
     ProcessingGraphMustBeOfTypeRaster {
         source: geoengine_operators::error::Error,
     },
-    #[snafu(display("You can only query a vector stream for a vector processing graph"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        "You can only query a vector stream for a vector processing graph"
+    )]
     ProcessingGraphMustBeOfTypeVector {
         source: geoengine_operators::error::Error,
     },

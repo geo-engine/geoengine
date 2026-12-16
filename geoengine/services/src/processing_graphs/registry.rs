@@ -3,8 +3,7 @@ use super::processing_graph::{ProcessingGraph, ProcessingGraphId};
 use crate::error::Result;
 use crate::util::postgres::{DbDomainError, DbError, DbResult};
 use async_trait::async_trait;
-use geoengine_error::ClassifiedError;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
 #[async_trait]
 pub trait TxProcessingGraphRegistry: Send + Sync {
@@ -25,19 +24,11 @@ pub trait ProcessingGraphRegistry: Send + Sync {
 }
 
 /// The failures of the database actions of the [`ProcessingGraphRegistry`].
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)),
-    module(processing_graph_error)
-)]
-#[classify(strict)]
+#[classified_error(module = processing_graph_error, strict)]
 pub enum ProcessingGraphDbError {
-    #[snafu(display("Cannot register a processing graph"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot register a processing graph")]
     RegisterProcessingGraph { source: DbError },
-    #[snafu(display("Cannot load processing graph {id}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load processing graph {id}")]
     LoadProcessingGraph {
         id: ProcessingGraphId,
         source: DbError,

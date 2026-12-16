@@ -12,8 +12,8 @@ use arrow::{
     },
     record_batch::RecordBatch,
 };
-use geoengine_error::ClassifiedError;
-use snafu::{ResultExt, Snafu};
+use geoengine_error::classified_error;
+use snafu::ResultExt;
 use std::{collections::HashMap, sync::Arc};
 
 pub const RASTER_DATA_FIELD_NAME: &str = "data";
@@ -25,19 +25,18 @@ pub const SPATIAL_REF_KEY: &str = "spatialReference";
 pub const BAND_KEY: &str = "band";
 
 /// Errors of converting raster tiles into Arrow record batches and IPC files.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[classify(strict)]
+#[classified_error(strict)]
 pub enum ArrowConversionError {
-    #[snafu(display("Cannot create an Arrow record batch of a raster tile of type {data_type:?}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot create an Arrow record batch of a raster tile of type {data_type:?}"
+    )]
     CreateRasterRecordBatch {
         data_type: RasterDataType,
         source: arrow::error::ArrowError,
     },
 
-    #[snafu(display("Cannot write the raster tile as an Arrow IPC file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot write the raster tile as an Arrow IPC file")]
     WriteRasterIpcFile { source: arrow::error::ArrowError },
 }
 
@@ -48,7 +47,7 @@ pub fn raster_tile_2d_to_arrow_ipc_file<P: Pixel>(
     let record_batch = raster_tile_2d_to_arrow_record_batch(tile, spatial_ref)?;
 
     let bytes = record_batch_to_arrow_ipc_file(&record_batch.schema(), &record_batch)
-        .context(WriteRasterIpcFileSnafu)?;
+        .context(WriteRasterIpcFile)?;
     Ok(bytes)
 }
 
@@ -90,7 +89,7 @@ fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
     ));
 
     let record_batch = RecordBatch::try_new(schema, vec![array])
-        .context(CreateRasterRecordBatchSnafu { data_type: P::TYPE })?;
+        .context(CreateRasterRecordBatch { data_type: P::TYPE })?;
 
     Ok(record_batch)
 }

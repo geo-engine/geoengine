@@ -20,9 +20,7 @@ use std::{convert::TryFrom, fmt::Formatter};
 mod crs_metadata_provider;
 mod spatial_reference_error;
 pub use spatial_reference_error::SpatialReferenceError;
-use spatial_reference_error::{
-    CreateGdalSpatialReferenceSnafu, ReadGdalSpatialReferenceAuthoritySnafu,
-};
+use spatial_reference_error::{CreateGdalSpatialReference, ReadGdalSpatialReferenceAuthority};
 
 pub use crs_metadata_provider::CrsMetadataProvider;
 
@@ -258,10 +256,10 @@ impl TryFrom<SpatialRef> for SpatialReference {
 
     fn try_from(value: SpatialRef) -> Result<Self, Self::Error> {
         let auth_name = value.auth_name().map_or_else(|| value.authority(), Ok);
-        let auth_name = auth_name.context(ReadGdalSpatialReferenceAuthoritySnafu)?;
+        let auth_name = auth_name.context(ReadGdalSpatialReferenceAuthority)?;
         let auth_code = value
             .auth_code()
-            .context(ReadGdalSpatialReferenceAuthoritySnafu)?;
+            .context(ReadGdalSpatialReferenceAuthority)?;
         Ok(SpatialReference::new(
             SpatialReferenceAuthority::from_str(&auth_name)?,
             auth_code as u32,
@@ -279,7 +277,7 @@ impl TryFrom<SpatialReference> for SpatialRef {
             // TODO: support other projections reliably
             SpatialRef::from_proj4(&spatial_reference.proj_string()?)
         };
-        Ok(spatial_ref.context(CreateGdalSpatialReferenceSnafu { spatial_reference })?)
+        Ok(spatial_ref.context(CreateGdalSpatialReference { spatial_reference })?)
     }
 }
 

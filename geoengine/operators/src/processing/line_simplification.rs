@@ -21,11 +21,10 @@ use geoengine_datatypes::{
     util::arrow::ArrowTyped,
 };
 use geoengine_error::BoxedResultExt;
-use geoengine_error::ClassifiedError;
 use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 
 /// A `LineSimplification` operator simplifies the geometry of a `Vector` by removing vertices.
 ///
@@ -327,20 +326,24 @@ where
     }
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error)]
 pub enum LineSimplificationError {
-    #[snafu(display("`epsilon` parameter must be greater than 0"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "`epsilon` parameter must be greater than 0")]
     InvalidEpsilon,
-    #[snafu(display("Geometry must be of type `MultiLineString` or `MultiPolygon`"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Geometry must be of type `MultiLineString` or `MultiPolygon`"
+    )]
     InvalidGeometryType,
-    #[snafu(display("Error during simplification of geometry: {}", source))]
-    #[classify(internal, embedding, recover(geoengine_datatypes::error::Error))]
+    #[error(
+        internal,
+        embedding,
+        recover(geoengine_datatypes::error::Error),
+        "Error during simplification of geometry: {}",
+        source
+    )]
     ErrorDuringSimplification { source: Box<dyn ErrorSource> },
-    #[snafu(display("Unexpected internal error: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "Unexpected internal error: {}", source)]
     UnexpectedInternal { source: Box<dyn ErrorSource> },
 }
 
@@ -368,6 +371,7 @@ mod tests {
         test_data,
         util::{Identifier, test::TestDefault},
     };
+    use geoengine_error::ClassifiedError;
 
     #[tokio::test]
     async fn test_ser_de() {

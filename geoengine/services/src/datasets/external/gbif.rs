@@ -24,7 +24,7 @@ use geoengine_datatypes::primitives::{
     FeatureDataType, Measurement, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_macros::db_action;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, StaticMetaData, TypedOperator,
@@ -39,7 +39,7 @@ use geoengine_operators::source::{
 use itertools::Itertools;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::fmt::Write;
 use tokio::time::{Duration, timeout};
 use tokio_postgres::NoTls;
@@ -48,33 +48,23 @@ pub const GBIF_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0x1c01_dbb9_e3ab_f9a2_06f5_228b_a4b6_bf7a);
 
 /// Database actions of the GBIF data connector.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(gbif_error))]
-#[classify(strict)]
+#[classified_error(module = gbif_error, strict)]
 pub enum GbifError {
-    #[snafu(display("Cannot connect to the GBIF database"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot connect to the GBIF database")]
     Connect { source: DbError },
-    #[snafu(display("Cannot list the GBIF datasets of '{path}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the GBIF datasets of '{path}'")]
     ListDatasets { path: String, source: DbError },
-    #[snafu(display("Cannot search the GBIF datasets of '{path}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot search the GBIF datasets of '{path}'")]
     SearchDatasets { path: String, source: DbError },
-    #[snafu(display("Cannot autocomplete the GBIF datasets of '{path}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot autocomplete the GBIF datasets of '{path}'")]
     AutocompleteDatasets { path: String, source: DbError },
-    #[snafu(display("Cannot list the GBIF filters of '{path}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the GBIF filters of '{path}'")]
     ListFilters { path: String, source: DbError },
-    #[snafu(display("Cannot search the GBIF filters of '{path}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot search the GBIF filters of '{path}'")]
     SearchFilters { path: String, source: DbError },
-    #[snafu(display("Cannot load the meta data of the GBIF data {data:?}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the meta data of the GBIF data {data:?}")]
     LoadMetaData { data: DataId, source: DbError },
-    #[snafu(display("Cannot load the provenance of the GBIF data {data:?}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the provenance of the GBIF data {data:?}")]
     LoadProvenance { data: DataId, source: DbError },
 }
 

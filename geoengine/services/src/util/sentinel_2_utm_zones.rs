@@ -1,11 +1,10 @@
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use std::str::FromStr;
 
 use geoengine_datatypes::{
     primitives::{Coordinate2D, SpatialPartition2D},
     spatial_reference::{SpatialReference, SpatialReferenceAuthority},
 };
-use snafu::Snafu;
 use strum::IntoStaticStr;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,13 +19,14 @@ pub enum UtmZoneDirection {
     South,
 }
 
-#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
+#[classified_error]
+#[derive(IntoStaticStr)]
 pub enum UtmZoneError {
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     IdMustStartWithUtm,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DirectionNotNorthOrSouth,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     ZoneSuffixNotANumber,
 }
 

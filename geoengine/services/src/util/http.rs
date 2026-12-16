@@ -1,10 +1,10 @@
 //! Requests to the remote services of data connectors, with errors that name the URL.
 
 use crate::error::{is_transient_http_status, reqwest_transience};
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
+use geoengine_error::{Classification, ErrorLevel, classified_error};
 use reqwest::{RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::fmt;
 use url::Url;
 
@@ -12,31 +12,29 @@ use url::Url;
 ///
 /// The service is not the caller's fault, so its errors are [`external`](geoengine_error::ErrorKind::External),
 /// and transient if retrying may help.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(remote_error))]
-#[classify(strict)]
+#[classified_error(module = remote_error, strict)]
 pub enum RemoteRequestError {
-    #[snafu(display("Cannot join the path '{path}' to the URL '{base}'"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot join the path '{path}' to the URL '{base}'")]
     JoinUrl {
         base: RedactedUrl,
         path: String,
         source: url::ParseError,
     },
 
-    #[snafu(display("Cannot build the request"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot build the request")]
     BuildRequest { source: reqwest::Error },
 
-    #[snafu(display("The request to '{url}' failed"))]
-    #[classify(external, transience = reqwest_transience)]
+    #[error(external, transience = reqwest_transience, "The request to '{url}' failed")]
     SendRequest {
         url: RedactedUrl,
         source: reqwest::Error,
     },
 
-    #[snafu(display("The response of '{url}' (HTTP status {status}) cannot be read"))]
-    #[classify(external, transience = reqwest_transience)]
+    #[error(
+        external,
+        transience = reqwest_transience,
+        "The response of '{url}' (HTTP status {status}) cannot be read"
+    )]
     ReadResponse {
         url: RedactedUrl,
         status: StatusCode,
@@ -46,18 +44,20 @@ pub enum RemoteRequestError {
     /// The service answered with a status that is not a success.
     ///
     /// The body of the response is left out, since it may hold secrets, e.g. of a token request.
-    #[snafu(display("The service at '{url}' answered with HTTP status {status}"))]
-    #[classify(with = response_classification(status))]
+    #[error(
+        with = response_classification(status),
+        "The service at '{url}' answered with HTTP status {status}"
+    )]
     ErrorStatus {
         url: RedactedUrl,
         status: StatusCode,
     },
 
     /// The body of a success response cannot be parsed.
-    #[snafu(display(
+    #[error(
+        with = response_classification(status),
         "The response of '{url}' (HTTP status {status}) is not JSON of the expected format"
-    ))]
-    #[classify(with = response_classification(status))]
+    )]
     ParseJsonResponse {
         url: RedactedUrl,
         status: StatusCode,
@@ -202,6 +202,7 @@ async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
     use geoengine_error::{ErrorKind, ErrorReport};
     use httptest::{Expectation, Server, matchers::request, responders};
 

@@ -1,43 +1,29 @@
 use crate::users::UserId;
 use crate::util::postgres::{DbDomainError, DbError};
 use geoengine_datatypes::machine_learning::MlModelName;
-use geoengine_error::ClassifiedError;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 use strum::IntoStaticStr;
 
-#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(MachineLearningError)), module(ml_error))] // disables default `Snafu` suffix
+#[classified_error(module = ml_error)]
+#[derive(IntoStaticStr)]
 pub enum MachineLearningError {
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by)]
     CouldNotFindMlModelFile { source: Box<crate::error::Error> },
-    #[snafu(display("Model '{name}' does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(not_found, "Model '{name}' does not exist or is not accessible")]
     ModelNotFound { name: MlModelName },
-    #[classify(conflict)]
+    #[error(conflict)]
     DuplicateMlModelName { name: MlModelName },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidModelNamespace { name: MlModelName },
-    #[snafu(
-        display("Cannot list the ML models of user {user}"),
-        context(suffix(false))
-    )]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the ML models of user {user}")]
     ListModels { user: UserId, source: DbError },
-    #[snafu(display("Cannot load ML model '{name}'"), context(suffix(false)))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load ML model '{name}'")]
     LoadModel { name: MlModelName, source: DbError },
-    #[snafu(display("Cannot add ML model '{name}'"), context(suffix(false)))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add ML model '{name}'")]
     AddModel { name: MlModelName, source: DbError },
-    #[snafu(
-        display("Cannot resolve the id of ML model '{name}'"),
-        context(suffix(false))
-    )]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot resolve the id of ML model '{name}'")]
     ResolveModelName { name: MlModelName, source: DbError },
-    #[snafu(display("An underlying MachineLearningError occured: {source}"))]
-    #[classify(label)]
+    #[error(label, "An underlying MachineLearningError occured: {source}")]
     MachineLearning {
         source: Box<geoengine_operators::machine_learning::MachineLearningError>,
     },

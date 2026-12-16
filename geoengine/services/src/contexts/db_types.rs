@@ -33,7 +33,7 @@ use geoengine_datatypes::{
     primitives::{CacheTtlSeconds, VectorQueryRectangle},
     util::StringPair,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     engine::{StaticMetaData, VectorResultDescriptor},
     mock::MockDatasetDataSourceLoadingInfo,
@@ -43,16 +43,13 @@ use geoengine_operators::{
     },
 };
 use postgres_types::{FromSql, ToSql};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 
 /// Errors while values that the database stores are converted to their types.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(db_type_error))]
-#[classify(strict)]
+#[classified_error(module = db_type_error, strict)]
 pub enum DbTypeError {
     /// The URL is not named, since it may hold credentials.
-    #[snafu(display("The URL '{field}' that the database stores is invalid"))]
-    #[classify(internal)]
+    #[error(internal, "The URL '{field}' that the database stores is invalid")]
     InvalidStoredUrl {
         field: &'static str,
         source: url::ParseError,

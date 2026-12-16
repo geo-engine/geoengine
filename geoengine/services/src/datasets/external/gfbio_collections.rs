@@ -28,7 +28,7 @@ use geoengine_datatypes::primitives::{
     FeatureDataType, Measurement, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_macros::db_action;
 use geoengine_operators::engine::{
     StaticMetaData, TypedOperator, VectorColumnInfo, VectorOperator,
@@ -44,7 +44,7 @@ use geoengine_operators::{
 };
 use reqwest::{Client, header};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
@@ -53,31 +53,26 @@ use url::Url;
 use uuid::Uuid;
 
 /// Errors of the `GFBio` collections data connector.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(gfbio_collections_error)
-)]
-#[classify(strict)]
+#[classified_error(module = gfbio_collections_error, strict)]
 pub enum GfbioCollectionsError {
-    #[snafu(display("Cannot load the GFBio collection '{collection}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the GFBio collection '{collection}'")]
     LoadCollection {
         collection: String,
         source: RemoteRequestError,
     },
-    #[snafu(display("Cannot connect to the GFBio ABCD database"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot connect to the GFBio ABCD database")]
     Connect { source: DbError },
-    #[snafu(display("Cannot resolve the surrogate key of the GFBio ABCD dataset '{dataset}'"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot resolve the surrogate key of the GFBio ABCD dataset '{dataset}'"
+    )]
     ResolveSurrogateKey { dataset: String, source: DbError },
-    #[snafu(display("Cannot load the meta data of the GFBio ABCD dataset '{dataset}'"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot load the meta data of the GFBio ABCD dataset '{dataset}'"
+    )]
     LoadMetaData { dataset: String, source: DbError },
-    #[snafu(display("Cannot load the provenance of the GFBio data {data:?}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the provenance of the GFBio data {data:?}")]
     LoadProvenance { data: DataId, source: DbError },
 }
 

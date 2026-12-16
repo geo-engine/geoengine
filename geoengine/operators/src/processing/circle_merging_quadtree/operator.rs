@@ -12,9 +12,9 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::primitives::{CacheHint, ColumnSelection};
 use geoengine_datatypes::util::{NonNegativeFiniteF64, PositiveFiniteF64};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 
 use crate::adapters::FeatureCollectionStreamExt;
 use crate::engine::{
@@ -36,16 +36,12 @@ use super::grid::Grid;
 use super::quadtree::CircleMergingQuadtree;
 
 /// Errors of the visual point clustering while it clusters the points.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(visual_point_clustering_error)
-)]
-#[classify(strict)]
+#[classified_error(module = visual_point_clustering_error, strict)]
 pub enum VisualPointClusteringError {
-    #[snafu(display("Cannot scale the circle radii to the resolution {resolution}"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Cannot scale the circle radii to the resolution {resolution}"
+    )]
     ScaleCircleRadii {
         resolution: PositiveFiniteF64,
         source: typed_floats::InvalidNumber,

@@ -1,9 +1,9 @@
 use super::StacProviderAuthentication;
 use crate::error::Result;
 use crate::util::http::{RemoteRequestError, fetch_json};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
@@ -12,22 +12,15 @@ use tokio::sync::RwLock;
 use tracing::{error, warn};
 
 /// Errors while the STAC data connector requests its authentication tokens.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(stac_auth_error)
-)]
-#[classify(strict)]
+#[classified_error(module = stac_auth_error, strict)]
 pub enum StacAuthError {
-    #[snafu(display(
+    #[error(
+        wrapping,
         "Cannot request authentication tokens for the STAC API with the password grant"
-    ))]
-    #[classify(wrapping)]
+    )]
     RequestTokens { source: RemoteRequestError },
 
-    #[snafu(display("Cannot refresh the authentication tokens for the STAC API"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot refresh the authentication tokens for the STAC API")]
     RefreshTokens { source: RemoteRequestError },
 }
 
@@ -195,6 +188,7 @@ async fn renew_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
     use httptest::{
         Expectation, Server, all_of,
         matchers::{contains, request, url_decoded},

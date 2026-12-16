@@ -15,25 +15,18 @@ use geoengine_datatypes::{
     spatial_reference::{DefaultCoordinateProjector, SpatialReference},
     util::Identifier,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedPlotOperator, ProcessingGraphOperatorPath, ResultDescriptor,
     TypedPlotOperator, TypedPlotQueryProcessor,
 };
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use tracing::debug;
 
 /// Errors while the result of a plot query is prepared for its response.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(plot_query_error)
-)]
-#[classify(strict)]
+#[classified_error(module = plot_query_error, strict)]
 pub enum PlotQueryError {
-    #[snafu(display("Cannot serialize the plot to JSON"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot serialize the plot to JSON")]
     SerializePlot { source: serde_json::Error },
 }
 

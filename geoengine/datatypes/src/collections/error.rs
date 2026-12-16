@@ -1,86 +1,83 @@
 use arrow::error::ArrowError;
-use snafu::prelude::*;
 
 use crate::error::Error;
 use crate::primitives::PrimitivesError;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum FeatureCollectionError {
-    #[snafu(display("Cannot assemble a feature collection from the columns {columns:?}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot assemble a feature collection from the columns {columns:?}"
+    )]
     CreateTable {
         columns: Vec<String>,
         source: ArrowError,
     },
 
-    #[snafu(display("Cannot create the array of the column '{column}'"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the array of the column '{column}'")]
     CreateColumn { column: String, source: ArrowError },
 
-    #[snafu(display("Cannot filter the column '{column}'"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot filter the column '{column}'")]
     FilterColumn { column: String, source: ArrowError },
 
-    #[snafu(display("Cannot evaluate the range filter on the column '{column}'"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot evaluate the range filter on the column '{column}'")]
     EvaluateRangeFilter { column: String, source: ArrowError },
 
-    #[snafu(display("Cannot concatenate the column '{column}' of two feature collections"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot concatenate the column '{column}' of two feature collections"
+    )]
     ConcatenateColumn { column: String, source: ArrowError },
 
-    #[snafu(display("Cannot sort the features by time"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot sort the features by time")]
     SortByTime { source: ArrowError },
 
-    #[snafu(display("Cannot read the table of a serialized feature collection"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the table of a serialized feature collection")]
     DeserializeTable { source: ArrowError },
 
-    #[snafu(display("Cannot create an Arrow record batch of the feature collection"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot create an Arrow record batch of the feature collection"
+    )]
     CreateRecordBatch { source: ArrowError },
 
-    #[snafu(display("Cannot write the feature collection as an Arrow IPC file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot write the feature collection as an Arrow IPC file")]
     WriteIpcFile { source: ArrowError },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     CannotAccessReservedColumn { name: String },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     ColumnDoesNotExist { name: String },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     ColumnAlreadyExists { name: String },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     ColumnDuplicate { name: String },
 
-    #[classify(internal)]
+    #[error(internal)]
     EmptyPredicate,
 
-    #[classify(label)]
+    #[error(label)]
     Primitives { source: PrimitivesError },
 
-    #[classify(internal)]
+    #[error(internal)]
     UnmatchedLength { a: usize, b: usize },
 
-    #[classify(internal)]
+    #[error(internal)]
     UnmatchedSchema { a: Vec<String>, b: Vec<String> },
 
-    #[classify(internal)]
+    #[error(internal)]
     WrongDataType,
 
-    #[classify(internal)]
+    #[error(internal)]
     MissingColumnArray,
 
-    #[classify(internal)]
+    #[error(internal)]
     MissingTime,
-    #[classify(internal)]
+    #[error(internal)]
     MissingGeo,
 }
 

@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use geoengine_datatypes::primitives::{BandSelection, TimeInterval};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
-use geoengine_error::{ClassifiedError, ClassifiedErrorSource};
+use geoengine_error::{ClassifiedErrorSource, classified_error};
 use geoengine_operators::call_on_generic_raster_processor_gdal_types;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
@@ -31,30 +31,26 @@ use geoengine_operators::util::raster_stream_to_geotiff::{
     ToGeoTiffProgressConsumer, raster_stream_to_geotiff,
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs;
 use utoipa::ToSchema;
 
 /// Errors while a dataset is created from the result of a processing graph.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(create_dataset_error)
-)]
-#[classify(strict)]
+#[classified_error(module = create_dataset_error, strict)]
 pub enum CreateDatasetFromProcessingGraphError {
-    #[snafu(display("Cannot create the output directory '{}' of the dataset", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the output directory '{}' of the dataset", path.display())]
     CreateOutputDirectory {
         path: PathBuf,
         source: std::io::Error,
     },
 
-    #[snafu(display("Cannot remove the output directory '{}' of the failed dataset", path.display()))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot remove the output directory '{}' of the failed dataset",
+        path.display()
+    )]
     RemoveOutputDirectory {
         path: PathBuf,
         source: std::io::Error,

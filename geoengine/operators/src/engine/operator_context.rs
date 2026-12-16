@@ -686,6 +686,7 @@ mod tests {
         GeoTransform, Grid2D, RasterDataType, RenameBands, TileInformation,
     };
     use geoengine_datatypes::util::test::TestDefault;
+    use geoengine_error::classified_error;
     use geoengine_error::{ErrorKind, ErrorReport};
     use indoc::indoc;
 
@@ -1202,9 +1203,8 @@ mod tests {
     }
 
     /// The error of [`QuotaExhaustedBelowTheRoot`].
-    #[derive(Debug, snafu::Snafu, ClassifiedError)]
-    #[snafu(display("The quota is exhausted"))]
-    #[classify(permission_denied)]
+    #[classified_error]
+    #[error(permission_denied, "The quota is exhausted")]
     struct QuotaExhausted;
 
     #[async_trait]

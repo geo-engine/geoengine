@@ -13,7 +13,7 @@ use geoengine_datatypes::dataset::{DataId, DataProviderId, LayerId};
 use geoengine_datatypes::primitives::{
     CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor,
 };
@@ -23,7 +23,7 @@ use geoengine_operators::source::{
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use url::Url;
 
 mod meta;
@@ -129,37 +129,34 @@ impl PangaeaDataProvider {
 }
 
 /// Errors of the PANGAEA data connector, also used by the `GFBio` collections data connector.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(pangaea_error))]
-#[classify(strict)]
+#[classified_error(module = pangaea_error, strict)]
 pub enum PangaeaError {
-    #[snafu(display("Cannot load the metadata of the PANGAEA dataset '{doi}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the metadata of the PANGAEA dataset '{doi}'")]
     LoadMetadata {
         doi: String,
         source: RemoteRequestError,
     },
 
-    #[snafu(display("Cannot load the citation of the PANGAEA dataset '{doi}'"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the citation of the PANGAEA dataset '{doi}'")]
     LoadCitation {
         doi: String,
         source: RemoteRequestError,
     },
 
-    #[snafu(display("Cannot load the PANGAEA TSV file"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the PANGAEA TSV file")]
     LoadTsv { source: RemoteRequestError },
 
-    #[snafu(display("Cannot read the PANGAEA TSV file '{url}'"))]
-    #[classify(external, transience = crate::error::reqwest_transience)]
+    #[error(
+        external,
+        transience = crate::error::reqwest_transience,
+        "Cannot read the PANGAEA TSV file '{url}'"
+    )]
     ReadTsv {
         url: RedactedUrl,
         source: reqwest::Error,
     },
 
-    #[snafu(display("The PANGAEA TSV file '{url}' ends before its data starts"))]
-    #[classify(external)]
+    #[error(external, "The PANGAEA TSV file '{url}' ends before its data starts")]
     UnexpectedEndOfTsv { url: RedactedUrl },
 }
 

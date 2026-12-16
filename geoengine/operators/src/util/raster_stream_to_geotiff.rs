@@ -24,9 +24,9 @@ use geoengine_datatypes::raster::{
     TileIdx, TilingSpecification, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use std::convert::TryInto;
 use std::fmt::Display;
 use std::path::Path;
@@ -36,32 +36,31 @@ use tracing::{debug, warn};
 use super::{abortable_query_execution, spawn_blocking};
 
 /// Errors of GDAL while a raster stream is written into a `GeoTIFF`.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(geotiff_error))]
-#[classify(strict)]
+#[classified_error(module = geotiff_error, strict)]
 pub enum GeoTiffCreationError {
-    #[snafu(display("Cannot create the GeoTIFF '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the GeoTIFF '{}'", path.display())]
     CreateGeoTiff { path: PathBuf, source: GdalError },
 
-    #[snafu(display("Cannot write the description and time of the GeoTIFF band {band}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot write the description and time of the GeoTIFF band {band}"
+    )]
     WriteBandMetadata { band: usize, source: GdalError },
 
-    #[snafu(display("Cannot write the tile {tile_position:?} into the GeoTIFF band {band}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot write the tile {tile_position:?} into the GeoTIFF band {band}"
+    )]
     WriteTile {
         band: usize,
         tile_position: TileIdx,
         source: GdalError,
     },
 
-    #[snafu(display("Cannot finish the GeoTIFF '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot finish the GeoTIFF '{}'", path.display())]
     FinishGeoTiff { path: PathBuf, source: GdalError },
 
-    #[snafu(display("Cannot read the bytes of the in-memory GeoTIFF '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the bytes of the in-memory GeoTIFF '{}'", path.display())]
     ReadGeoTiffBytes { path: PathBuf, source: GdalError },
 }
 

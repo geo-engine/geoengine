@@ -8,11 +8,11 @@ use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, Generate};
 use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
 use bytes::BytesMut;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use pbkdf2::pbkdf2_hmac_array;
 use postgres_types::{FromSql, IsNull, ToSql, Type, accepts};
 use sha2::Sha256;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::error::Error;
 use std::fmt::Debug;
 use std::string::FromUtf8Error;
@@ -20,21 +20,15 @@ use std::string::FromUtf8Error;
 const SALT: &[u8] = "CUSTOM_SALT".as_bytes();
 const ROUNDS: u32 = 1_000_000;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))]
+#[classified_error]
 pub enum EncryptionError {
-    #[snafu(display("Cannot encrypt the value with AES-GCM"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot encrypt the value with AES-GCM")]
     Encrypt { source: aes_gcm::Error },
-    #[snafu(display("Cannot decrypt the value with AES-GCM"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot decrypt the value with AES-GCM")]
     Decrypt { source: aes_gcm::Error },
-    #[snafu(display("The stored value is not valid UTF-8"))]
-    #[classify(internal)]
+    #[error(internal, "The stored value is not valid UTF-8")]
     StringConversion { source: FromUtf8Error },
-    #[snafu(display("Option Mismatch: Is Some {}, Is None: {}", some, none))]
-    #[classify(internal)]
+    #[error(internal, "Option Mismatch: Is Some {}, Is None: {}", some, none)]
     FailedOptionalDecryption { some: String, none: String },
 }
 

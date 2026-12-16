@@ -1,9 +1,9 @@
 use crate::util::retry::RetryProgress;
 use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
+use geoengine_error::{Classification, ClassifiedError, ErrorLevel, classified_error};
 use lru::LruCache;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -81,11 +81,10 @@ const QUEUE_HINT_INTERVAL: Duration = Duration::from_secs(5);
 
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
-#[derive(Debug, Snafu, Clone, ClassifiedError)]
-#[snafu(visibility(pub))]
+#[classified_error(visibility = pub)]
+#[derive(Clone)]
 pub enum GdalProcessPoolError {
-    #[snafu(display("{source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "{source}")]
     IpcProcessError { source: IpcProcessError },
 
     /// A file of a dataset cannot be opened: names the file, which the error of the worker
@@ -93,8 +92,7 @@ pub enum GdalProcessPoolError {
     ///
     /// Its message names the file, which may be a URL with credentials, so it is never public,
     /// whatever its source is. Kind and transience come from the source.
-    #[snafu(display("Cannot open '{}'", file.display()))]
-    #[classify(with = read_file_classification)]
+    #[error(with = read_file_classification, "Cannot open '{}'", file.display())]
     OpenFile {
         file: std::path::PathBuf,
         source: Box<GdalProcessPoolError>,
@@ -105,8 +103,11 @@ pub enum GdalProcessPoolError {
     ///
     /// Its message names the file, which may be a URL with credentials, so it is never public,
     /// whatever its source is. Kind and transience come from the source.
-    #[snafu(display("Cannot read the band {band} of '{}' in the window {window}", file.display()))]
-    #[classify(with = read_file_classification)]
+    #[error(
+        with = read_file_classification,
+        "Cannot read the band {band} of '{}' in the window {window}",
+        file.display()
+    )]
     ReadFile {
         file: std::path::PathBuf,
         band: usize,
@@ -114,15 +115,16 @@ pub enum GdalProcessPoolError {
         source: Box<GdalProcessPoolError>,
     },
 
-    #[snafu(display("Cannot start the GDAL worker {worker_id}"))]
-    #[classify(internal, caused_by)]
+    #[error(internal, caused_by, "Cannot start the GDAL worker {worker_id}")]
     SpawnWorker {
         worker_id: usize,
         source: IpcProcessError,
     },
 
-    #[snafu(display("Cannot start the thread that talks to the GDAL worker {worker_id}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot start the thread that talks to the GDAL worker {worker_id}"
+    )]
     SpawnWorkerThread {
         worker_id: usize,
         source: Arc<std::io::Error>,
@@ -130,25 +132,26 @@ pub enum GdalProcessPoolError {
 
     // the IPC errors are shared by `Arc`, since the error is cloned for all callers of a
     // deduplicated read
-    #[snafu(display("Cannot send a request to the GDAL worker {worker_id}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot send a request to the GDAL worker {worker_id}")]
     SendToWorker {
         worker_id: usize,
         source: Arc<IpcError>,
     },
 
-    #[snafu(display("Cannot receive the response of the GDAL worker {worker_id}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot receive the response of the GDAL worker {worker_id}")]
     ReceiveFromWorker {
         worker_id: usize,
         source: Arc<IpcError>,
     },
 
-    #[classify(internal)]
+    #[error(internal)]
     WorkerPanic,
 
-    #[snafu(display("Timed out waiting for GDAL worker caches to be cleared"))]
-    #[classify(internal, transient)]
+    #[error(
+        internal,
+        transient,
+        "Timed out waiting for GDAL worker caches to be cleared"
+    )]
     CacheClearTimeout,
 }
 
@@ -771,7 +774,7 @@ impl GdalProcessPool {
 
         let worker_id_index = worker_id.index();
         let (guard, tx, rx) = spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config)
-            .context(SpawnWorkerSnafu {
+            .context(SpawnWorker {
                 worker_id: worker_id_index,
             })?;
 
@@ -783,7 +786,7 @@ impl GdalProcessPool {
                 Self::worker_companion_loop(worker_id, &tx, &rx, &mut job_rx, &broker_tx);
             })
             .map_err(Arc::new)
-            .context(SpawnWorkerThreadSnafu {
+            .context(SpawnWorkerThread {
                 worker_id: worker_id_index,
             })?;
 
@@ -947,7 +950,7 @@ impl GdalProcessPool {
             let response = receiver
                 .recv()
                 .map_err(Arc::new)
-                .context(ReceiveFromWorkerSnafu {
+                .context(ReceiveFromWorker {
                     worker_id: worker_id.index(),
                 })?;
             match response {
@@ -965,7 +968,7 @@ impl GdalProcessPool {
         sender
             .send(request)
             .map_err(Arc::new)
-            .context(SendToWorkerSnafu {
+            .context(SendToWorker {
                 worker_id: worker_id.index(),
             })
     }
@@ -2225,9 +2228,8 @@ mod tests {
     }
 
     /// An error with a public message, which `ReadFile` must not make public.
-    #[derive(Debug, Snafu, ClassifiedError)]
-    #[snafu(display("The file is not a raster"))]
-    #[classify(invalid_input, transient)]
+    #[classified_error]
+    #[error(invalid_input, transient, "The file is not a raster")]
     struct PublicError;
 
     #[test]

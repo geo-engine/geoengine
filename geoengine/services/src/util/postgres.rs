@@ -1,7 +1,7 @@
 use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel, Transience};
+use geoengine_error::{Classification, ErrorLevel, Transience, classified_error};
 use serde::{Deserialize, Serialize};
-use snafu::{ErrorCompat, IntoError, Snafu};
+use snafu::{ErrorCompat, IntoError};
 use tokio_postgres::Config;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -169,19 +169,15 @@ impl<T> PostgresErrorExt<T> for Result<T, tokio_postgres::Error> {
 ///
 /// The db functions of a module never return it directly: each wraps it once in a variant of its
 /// own error that names the action and its ids, see [`DbResultExt::db_context`].
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), module(db_error), context(suffix(false)))]
-#[classify(strict)]
+#[classified_error(module = db_error, strict)]
 pub enum DbError {
-    #[snafu(display("Cannot get a connection from the database pool"))]
-    #[classify(with = bb8_classification)]
+    #[error(with = bb8_classification, "Cannot get a connection from the database pool")]
     Pool {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },
     /// A statement, transaction or connection failed. Transparent, since the error of Postgres
     /// says what failed and the action that wraps it says what was done.
-    #[snafu(transparent)]
-    #[classify(internal, transience = postgres_transience)]
+    #[error(internal, transience = postgres_transience, transparent)]
     Postgres { source: tokio_postgres::Error },
 }
 
@@ -359,18 +355,16 @@ impl<T, E> DbResultExt<T, E> for DbResult<T, E> {
 mod tests {
     use super::*;
     use async_trait::async_trait;
+    use geoengine_error::ClassifiedError;
     use geoengine_error::{ErrorKind, ErrorReport};
     use geoengine_macros::db_action;
     use snafu::ensure;
 
-    #[derive(Debug, Snafu, ClassifiedError)]
-    #[snafu(context(suffix(false)))]
+    #[classified_error]
     enum ThingError {
-        #[snafu(display("Thing {id} does not exist or is not accessible"))]
-        #[classify(not_found)]
+        #[error(not_found, "Thing {id} does not exist or is not accessible")]
         ThingNotFound { id: u32 },
-        #[snafu(display("Cannot load thing {id} of {owner}"))]
-        #[classify(wrapping)]
+        #[error(wrapping, "Cannot load thing {id} of {owner}")]
         LoadThing {
             id: u32,
             owner: String,

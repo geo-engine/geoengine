@@ -3,8 +3,8 @@ use geodesy::{
     coord::{AngularUnits, CoordinateSet, CoordinateTuple},
     ctx::Context,
 };
-use geoengine_error::ClassifiedError;
-use snafu::{ResultExt, Snafu};
+use geoengine_error::classified_error;
+use snafu::ResultExt;
 use strum::IntoStaticStr;
 
 use crate::{
@@ -12,21 +12,23 @@ use crate::{
     spatial_reference::{CoordinateProjection, SpatialReference, SpatialReferenceAuthority},
 };
 
-#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
+#[classified_error]
+#[derive(IntoStaticStr)]
 pub enum Error {
-    #[snafu(display("Cannot create the geodesy operation for EPSG:{code}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the geodesy operation for EPSG:{code}")]
     CreateOperation { code: u16, source: geodesy::Error },
-    #[snafu(display("Cannot transform coordinates from EPSG:{from} to EPSG:{to} with geodesy"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot transform coordinates from EPSG:{from} to EPSG:{to} with geodesy"
+    )]
     TransformCoordinates {
         from: u16,
         to: u16,
         source: geodesy::Error,
     },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     UnknownCrsCode { code: u32 },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     UnknownCrsAuthority { authority: String },
 }
 
@@ -113,9 +115,9 @@ impl GeodesyCoordinateProjector<geodesy::ctx::Minimal> {
         let mut ctx = geodesy_ctx();
 
         let source = create_operation(&mut ctx, &source_proj_string)
-            .context(CreateOperationSnafu { code: source_crs })?;
+            .context(CreateOperation { code: source_crs })?;
         let target = create_operation(&mut ctx, &target_proj_string)
-            .context(CreateOperationSnafu { code: target_crs })?;
+            .context(CreateOperation { code: target_crs })?;
 
         let transformer = GeodesyCoordinateProjector {
             ctx,
@@ -163,7 +165,7 @@ impl<C: geodesy::ctx::Context> GeodesyCoordinateProjector<C> {
         };
         let from = self.source_crs;
         let to = self.target_crs;
-        transform().context(TransformCoordinatesSnafu { from, to })?;
+        transform().context(TransformCoordinates { from, to })?;
         Ok(())
     }
 

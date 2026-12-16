@@ -26,7 +26,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{GeoTransform, SpatialGridDefinition};
 use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, OperatorName, RasterBandDescriptors, RasterOperator,
     RasterResultDescriptor, SpatialGridDescriptor, TypedOperator, VectorResultDescriptor,
@@ -42,7 +42,7 @@ use postgres_types::{FromSql, ToSql};
 use reqwest::Client;
 use sentinel_2_l2a_bands::{ImageProduct, ImageProductpec};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use std::collections::HashMap;
 use std::convert::TryInto;
 use std::fmt::Debug;
@@ -73,20 +73,12 @@ static ELEMENT_84_STAC_SENTINEL2_L2A_PRODUCTS: &[ImageProduct] = &[
 ];
 
 /// Errors of the Sentinel-2 L2A COGs data connector.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(sentinel_s2_error)
-)]
-#[classify(strict)]
+#[classified_error(module = sentinel_s2_error, strict)]
 pub enum SentinelS2L2aCogsError {
-    #[snafu(display("Cannot create the HTTP client for the STAC API"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the HTTP client for the STAC API")]
     BuildHttpClient { source: reqwest::Error },
 
-    #[snafu(display("Cannot load the page {page} of the STAC search"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the page {page} of the STAC search")]
     LoadStacPage {
         page: u32,
         source: RemoteRequestError,

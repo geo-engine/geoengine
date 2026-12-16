@@ -9,10 +9,10 @@ use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::dataset::NamedData;
 use geoengine_datatypes::primitives::VectorQueryRectangle;
 use geoengine_datatypes::primitives::{CacheHint, SpatialResolution};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 
 use crate::adapters::FeatureCollectionChunkMerger;
 use crate::engine::{
@@ -39,16 +39,12 @@ pub use wrapper::PointInPolygonTesterWithCollection;
 ///
 /// Then, it filters the `MultiPolygonCollection`s so that only those features are retained that are in any polygon.
 /// Errors of the point-in-polygon filter while it filters the points.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(point_in_polygon_error)
-)]
-#[classify(strict)]
+#[classified_error(module = point_in_polygon_error, strict)]
 pub enum PointInPolygonFilterError {
-    #[snafu(display("Cannot combine the filters of the points of two polygon collections"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot combine the filters of the points of two polygon collections"
+    )]
     CombineFilters { source: arrow::error::ArrowError },
 }
 

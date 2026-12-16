@@ -1,5 +1,4 @@
-use geoengine_error::ClassifiedError;
-use snafu::prelude::*;
+use geoengine_error::classified_error;
 
 use super::{LoadVersion, ProjectId, ProjectVersionId};
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
@@ -7,70 +6,54 @@ use crate::users::UserId;
 use crate::util::postgres::{DbDomainError, DbError};
 use geoengine_datatypes::dataset::LayerId;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(project_error))]
-#[classify(strict)]
+#[classified_error(module = project_error, strict)]
 pub enum ProjectDbError {
-    #[snafu(display("Project {project} does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "Project {project} does not exist")]
     ProjectNotFound { project: ProjectId },
-    #[snafu(display("Version {version} of project {project} does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "Version {version} of project {project} does not exist")]
     ProjectVersionNotFound {
         project: ProjectId,
         version: ProjectVersionId,
     },
-    #[snafu(display("Updating project {project} failed"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Updating project {project} failed")]
     ProjectUpdateFailed { project: ProjectId },
-    #[snafu(display("Layer {layer} is not part of project {project}"))]
-    #[classify(not_found)]
+    #[error(not_found, "Layer {layer} is not part of project {project}")]
     UnknownLayer { project: ProjectId, layer: LayerId },
-    #[snafu(display("Layer {layer} appears more than once in project {project}"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Layer {layer} appears more than once in project {project}"
+    )]
     DuplicateLayer { project: ProjectId, layer: LayerId },
-    #[snafu(display("Layer id {layer} is not a valid UUID"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Layer id {layer} is not a valid UUID")]
     InvalidLayerId { layer: LayerId },
-    #[snafu(display("Processing graph {processing_graph} does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "Processing graph {processing_graph} does not exist")]
     ProcessingGraphNotFound { processing_graph: ProcessingGraphId },
-    #[snafu(display("The stored processing graph of a project layer is invalid"))]
-    #[classify(internal)]
+    #[error(internal, "The stored processing graph of a project layer is invalid")]
     InvalidProcessingGraph { source: serde_json::Error },
-    #[snafu(display("Layer {layer} does not exist or is not accessible"))]
-    #[classify(not_found)]
+    #[error(not_found, "Layer {layer} does not exist or is not accessible")]
     LayerNotFound { layer: LayerId },
-    #[snafu(display("Accessing project {project} failed"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Accessing project {project} failed")]
     AccessFailed {
         project: ProjectId,
         source: crate::permissions::PermissionDbError,
     },
-    #[snafu(display("Cannot list the projects of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the projects of user {user}")]
     ListProjects { user: UserId, source: DbError },
-    #[snafu(display("Cannot create a project for user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot create a project for user {user}")]
     CreateProject { user: UserId, source: DbError },
-    #[snafu(display("Cannot update project {project}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update project {project}")]
     UpdateProject { project: ProjectId, source: DbError },
-    #[snafu(display("Cannot delete project {project}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot delete project {project}")]
     DeleteProject { project: ProjectId, source: DbError },
-    #[snafu(display("Cannot load {version} of project {project}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load {version} of project {project}")]
     LoadProjectVersion {
         project: ProjectId,
         version: LoadVersion,
         source: DbError,
     },
-    #[snafu(display("Cannot load the project layer {layer}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the project layer {layer}")]
     LoadProjectLayer { layer: LayerId, source: DbError },
-    #[snafu(display("Cannot list the versions of project {project}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the versions of project {project}")]
     ListProjectVersions { project: ProjectId, source: DbError },
 }
 
@@ -80,6 +63,7 @@ impl DbDomainError for ProjectDbError {}
 mod tests {
     use super::*;
     use crate::util::postgres::{DbResult, DbResultExt};
+    use geoengine_error::ClassifiedError;
     use geoengine_error::{ErrorKind, ErrorReport};
 
     #[test]

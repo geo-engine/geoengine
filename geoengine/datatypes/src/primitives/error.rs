@@ -1,31 +1,32 @@
 use crate::error::Error;
-use geoengine_error::ClassifiedError;
-use snafu::prelude::*;
+use geoengine_error::classified_error;
 
 use super::{BoundingBox2D, TimeInstance};
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum PrimitivesError {
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     UnallowedEmpty,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     UnclosedPolygonRing,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidSpatialResolution { value: f64 },
-    #[classify(internal)]
+    #[error(internal)]
     InvalidConversion,
 
-    #[snafu(display("Cannot create a GDAL geometry of the bounding box {bbox}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create a GDAL geometry of the bounding box {bbox}")]
     CannotCreateGdalBboxGeometry {
         bbox: BoundingBox2D,
         source: gdal::errors::GdalError,
     },
 
-    #[snafu(display("Time instance must be between {} and {}, but is {}", min.inner(), max.inner(), is))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Time instance must be between {} and {}, but is {}",
+        min.inner(),
+        max.inner(),
+        is
+    )]
     InvalidTimeInstance {
         min: TimeInstance,
         max: TimeInstance,

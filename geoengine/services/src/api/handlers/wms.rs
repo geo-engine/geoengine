@@ -34,11 +34,11 @@ use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::ProcessingGraphOperatorPath;
 use reqwest::Url;
 use serde::Deserialize;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use std::{str::FromStr, time::Duration};
 use utoipa::{
     IntoParams,
@@ -47,13 +47,14 @@ use utoipa::{
 use uuid::Uuid;
 
 /// Errors of the WMS handler that arise from the parameters of a request.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(wms_error))]
-#[classify(strict)]
+#[classified_error(module = wms_error, strict)]
 pub enum WmsError {
     /// The style `custom:<json>` of a `GetMap` request does not hold a raster colorizer.
-    #[snafu(display("The custom style is not a valid raster colorizer"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        "The custom style is not a valid raster colorizer"
+    )]
     InvalidCustomStyle { source: InputRejection },
 }
 

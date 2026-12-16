@@ -9,47 +9,44 @@ use actix_web::{FromRequest, Responder, web};
 use futures::StreamExt;
 use gdal::vector::LayerAccess;
 use geoengine_datatypes::util::Identifier;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::util::gdal::gdal_open_dataset;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::path::{Path, PathBuf};
 use tokio::{fs, io::AsyncWriteExt};
 use utoipa::{PartialSchema, ToResponse, ToSchema};
 
 /// Errors while files are uploaded or the files of an upload are listed.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(upload_error))]
-#[classify(strict)]
+#[classified_error(module = upload_error, strict)]
 pub enum UploadError {
-    #[snafu(display("Cannot create the upload directory '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create the upload directory '{}'", path.display())]
     CreateUploadDirectory {
         path: PathBuf,
         source: std::io::Error,
     },
 
     /// The multipart body of the request is malformed or incomplete.
-    #[snafu(display("Cannot read the uploaded files from the multipart body"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        "Cannot read the uploaded files from the multipart body"
+    )]
     ReadMultipartBody { source: MultipartBodyError },
 
-    #[snafu(display("Cannot write the uploaded file '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot write the uploaded file '{}'", path.display())]
     WriteUploadedFile {
         path: PathBuf,
         source: std::io::Error,
     },
 
-    #[snafu(display("Cannot list the files of the upload {upload_id}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot list the files of the upload {upload_id}")]
     ListUploadFiles {
         upload_id: UploadId,
         source: std::io::Error,
     },
 
-    #[snafu(display("Cannot access the directory of the upload {upload_id}"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot access the directory of the upload {upload_id}")]
     AccessUploadDirectory {
         upload_id: UploadId,
         source: std::io::Error,
@@ -60,9 +57,8 @@ pub enum UploadError {
 ///
 /// It keeps the message of the [`MultipartError`], since that error is not `Send`.
 /// The message is public, since it tells the user what is wrong with the upload.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(display("{message}"))]
-#[classify(invalid_input, public_message)]
+#[classified_error]
+#[error(invalid_input, public_message, "{message}")]
 pub struct MultipartBodyError {
     message: String,
 }
@@ -319,6 +315,7 @@ mod tests {
     use crate::util::tests::{SetMultipartBody, TestDataUploads, send_test_request};
     use actix_web::{http::header, test};
     use actix_web_httpauth::headers::authorization::Bearer;
+    use geoengine_error::ClassifiedError;
     use tokio_postgres::NoTls;
 
     #[tokio::test]

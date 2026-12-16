@@ -3,116 +3,112 @@ use crate::api::model::datatypes::{
 };
 use crate::api::model::responses::ProblemDetails;
 use crate::util::problem::problem_response_error;
-use geoengine_error::ClassifiedError;
 use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use ogcapi_types::common::Exception;
-use snafu::Snafu;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)), // disables default `Snafu` suffix
-)]
+#[classified_error]
 pub enum OgcApiError {
-    #[snafu(transparent)]
-    #[classify(wrapping)]
+    #[error(transparent)]
     Service { source: crate::error::Error },
 
-    #[snafu(display("Invalid processing graph: Expected `raster`, found `{found}`"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid processing graph: Expected `raster`, found `{found}`"
+    )]
     ExpectedRaster { found: String },
 
-    #[snafu(display("Layer `{layer_id}` does not exist in provider `{data_connector_id}`"))]
-    #[classify(not_found, caused_by)]
+    #[error(
+        not_found,
+        caused_by,
+        "Layer `{layer_id}` does not exist in provider `{data_connector_id}`"
+    )]
     LayerNotFound {
         data_connector_id: DataProviderId,
         layer_id: LayerId,
         source: crate::error::Error,
     },
 
-    #[snafu(display("Collection `{collection_id}` does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "Collection `{collection_id}` does not exist")]
     CollectionNotFound { collection_id: LayerId },
 
-    #[snafu(display("Tile matrix set `{tile_matrix_set_id}` does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "Tile matrix set `{tile_matrix_set_id}` does not exist")]
     TileMatrixSetNotFound { tile_matrix_set_id: String },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Tile matrix set `{tile_matrix_set_id}` definition is not available: {reason}"
-    ))]
-    #[classify(internal)]
+    )]
     TileMatrixSetDefinitionNotAvailable {
         tile_matrix_set_id: String,
         reason: String,
     },
 
-    #[snafu(display("Tile matrix `{tile_matrix}` does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "Tile matrix `{tile_matrix}` does not exist")]
     TileMatrixNotFound { tile_matrix: String },
 
-    #[snafu(display("Invalid tile coordinates: matrix={matrix}, row={row}, col={col}"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid tile coordinates: matrix={matrix}, row={row}, col={col}"
+    )]
     InvalidTileCoordinates { matrix: String, row: u32, col: u32 },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Tile grid bounding box computation failed for matrix={matrix}, row={row}, col={col}"
-    ))]
-    #[classify(invalid_input)]
+    )]
     TileGridBboxComputationFailed { matrix: String, row: u32, col: u32 },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Tile coordinates exceed bounds for matrix={matrix}: row {row} >= max_row, col {col} >= max_col"
-    ))]
-    #[classify(invalid_input)]
+    )]
     TileCoordinatesOutOfBounds { matrix: String, row: u32, col: u32 },
 
-    #[snafu(display("Received 3D bounding box, but only 2D is supported."))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Received 3D bounding box, but only 2D is supported.")]
     Unsupported3DBoundingBox { coords: [f64; 6] },
 
-    #[snafu(display("Invalid bounding box: {source}"))]
-    #[classify(invalid_input, internal_message)]
+    #[error(invalid_input, internal_message, "Invalid bounding box: {source}")]
     InvalidBoundingBox { source: Box<dyn ErrorSource> },
 
-    #[snafu(display("Cannot initialize the processing graph"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot initialize the processing graph")]
     InitializingProcessingGraph {
         source: geoengine_operators::error::Error,
     },
 
-    #[snafu(display("Missing spatial reference in result descriptor"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Missing spatial reference in result descriptor")]
     MissingSpatialReference,
 
-    #[snafu(display("Missing time in query"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Missing time in query")]
     MissingTime,
 
-    #[snafu(display("Unknown field `{field}`, available fields are: {available}"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Unknown field `{field}`, available fields are: {available}"
+    )]
     UnknownField { field: String, available: String },
 
-    #[snafu(display("Field `{field}` is selected more than once"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Field `{field}` is selected more than once")]
     DuplicateField { field: String },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The `properties` and `exclude-properties` query parameters are mutually exclusive"
-    ))]
-    #[classify(invalid_input)]
+    )]
     ConflictingFieldSelection,
 
-    #[snafu(display("The field selection does not select any field"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The field selection does not select any field")]
     EmptyFieldSelection,
 
-    #[snafu(display("Unsupported spatial reference authority: {from}"))]
-    #[classify(internal)]
+    #[error(internal, "Unsupported spatial reference authority: {from}")]
     UnsupportedSpatialReferenceAuthority { from: SpatialReferenceAuthority },
 
-    #[snafu(display("Unknown info `{info}` for spatial reference authority: {from}"))]
-    #[classify(internal, caused_by, recover(geoengine_datatypes::error::Error))]
+    #[error(
+        internal,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Unknown info `{info}` for spatial reference authority: {from}"
+    )]
     UnknownSpatialReferenceInfo {
         source: Box<dyn ErrorSource>,
         from: SpatialReference,

@@ -2,172 +2,149 @@ use super::listing::LayerCollectionId;
 use crate::users::UserId;
 use crate::util::postgres::{DbDomainError, DbError};
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
-use geoengine_error::ClassifiedError;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)) /* disables default `Snafu` suffix */,
-    module(layer_error),
-)]
+#[classified_error(module = layer_error, strict)]
 pub enum LayerDbError {
-    #[snafu(display("There is no layer with the given id {id}"))]
-    #[classify(not_found)]
+    #[error(not_found, "There is no layer with the given id {id}")]
     NoLayerForGivenId { id: LayerId },
 
-    #[snafu(display("There is no layer collection with the given id {id}"))]
-    #[classify(not_found)]
+    #[error(not_found, "There is no layer collection with the given id {id}")]
     NoLayerCollectionForGivenId { id: LayerCollectionId },
 
-    #[snafu(display("There is no layer {layer} in collection {collection}"))]
-    #[classify(not_found)]
+    #[error(not_found, "There is no layer {layer} in collection {collection}")]
     NoLayerForGivenIdInCollection {
         collection: LayerCollectionId,
         layer: LayerId,
     },
 
-    #[snafu(display("There is no collection {collection} in collection {parent}"))]
-    #[classify(not_found)]
+    #[error(
+        not_found,
+        "There is no collection {collection} in collection {parent}"
+    )]
     NoCollectionForGivenIdInCollection {
         collection: LayerCollectionId,
         parent: LayerCollectionId,
     },
 
-    #[snafu(display("You must not remove the root collection"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "You must not remove the root collection")]
     CannotRemoveRootCollection,
 
-    #[snafu(display("Cannot update layer {layer}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update layer {layer}")]
     UpdateLayer { layer: LayerId, source: DbError },
 
-    #[snafu(display("Cannot remove layer {layer}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot remove layer {layer}")]
     RemoveLayer { layer: LayerId, source: DbError },
 
-    #[snafu(display("Cannot create layer {layer} in collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot create layer {layer} in collection {collection}")]
     AddLayer {
         layer: LayerId,
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot add layer {layer} to collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add layer {layer} to collection {collection}")]
     AddLayerToCollection {
         layer: LayerId,
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot create collection {collection} in collection {parent}"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot create collection {collection} in collection {parent}"
+    )]
     AddCollection {
         collection: LayerCollectionId,
         parent: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot add collection {collection} to collection {parent}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add collection {collection} to collection {parent}")]
     AddCollectionToParent {
         collection: LayerCollectionId,
         parent: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot remove collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot remove collection {collection}")]
     RemoveCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot remove layer {layer} from collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot remove layer {layer} from collection {collection}")]
     RemoveLayerFromCollection {
         layer: LayerId,
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot remove collection {collection} from collection {parent}"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot remove collection {collection} from collection {parent}"
+    )]
     RemoveCollectionFromParent {
         collection: LayerCollectionId,
         parent: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot update collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update collection {collection}")]
     UpdateCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot load collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load collection {collection}")]
     LoadCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot search collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot search collection {collection}")]
     SearchCollection {
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot complete the search in collection {collection}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot complete the search in collection {collection}")]
     AutocompleteSearch {
         collection: LayerCollectionId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot load layer {layer}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load layer {layer}")]
     LoadLayer { layer: LayerId, source: DbError },
 
-    #[snafu(display("Cannot check the permission for data connector {provider}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot check the permission for data connector {provider}")]
     CheckDataConnectorPermission {
         provider: DataProviderId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot add data connector {provider}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot add data connector {provider}")]
     AddDataConnector {
         provider: DataProviderId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot list the data connectors of user {user}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the data connectors of user {user}")]
     ListDataConnectors { user: UserId, source: DbError },
 
-    #[snafu(display("Cannot load the definition of data connector {provider}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot load the definition of data connector {provider}")]
     LoadDataConnectorDefinition {
         provider: DataProviderId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot update data connector {provider}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot update data connector {provider}")]
     UpdateDataConnector {
         provider: DataProviderId,
         source: DbError,
     },
 
-    #[snafu(display("Cannot delete data connector {provider}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot delete data connector {provider}")]
     DeleteDataConnector {
         provider: DataProviderId,
         source: DbError,

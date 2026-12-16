@@ -33,9 +33,9 @@ use geoengine_datatypes::{
     spatial_reference::{SpatialReference, SpatialReferenceAuthority},
     util::Identifier,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use itertools::Itertools;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::HashSet,
     convert::TryInto,
@@ -46,43 +46,39 @@ use std::{
 use tracing::warn;
 
 /// Errors of GDAL while opening a dataset or reading its metadata.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub), module(gdal_error))]
-#[classify(strict)]
+#[classified_error(visibility = pub, module = gdal_error, strict)]
 pub enum GdalDatasetError {
-    #[snafu(display("Cannot open the GDAL dataset '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot open the GDAL dataset '{}'", path.display())]
     OpenDataset { path: PathBuf, source: GdalError },
 
-    #[snafu(display("Cannot read the band {band} of the GDAL dataset"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the band {band} of the GDAL dataset")]
     ReadBand { band: usize, source: GdalError },
 
-    #[snafu(display("Cannot read the overview levels of a band of the GDAL dataset"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Cannot read the overview levels of a band of the GDAL dataset"
+    )]
     ReadOverviewLevels { source: GdalError },
 
-    #[snafu(display("Cannot read the spatial reference of the GDAL dataset"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the spatial reference of the GDAL dataset")]
     ReadSpatialReference { source: GdalError },
 
-    #[snafu(display("Cannot read the geo transform of the GDAL dataset"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the geo transform of the GDAL dataset")]
     ReadGeoTransform { source: GdalError },
 
-    #[snafu(display("The geo transform {geo_transform:?} of the GDAL dataset is invalid"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The geo transform {geo_transform:?} of the GDAL dataset is invalid"
+    )]
     InvalidGeoTransform {
         geo_transform: gdal::GeoTransform,
         source: typed_floats::InvalidNumber,
     },
 
-    #[snafu(display("Cannot set the GDAL config option '{key}'"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot set the GDAL config option '{key}'")]
     SetConfigOption { key: String, source: GdalError },
 
-    #[snafu(display("Cannot read a raster tile from the file '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read a raster tile from the file '{}'", path.display())]
     ReadTileFromFile { path: PathBuf, source: GdalError },
 }
 

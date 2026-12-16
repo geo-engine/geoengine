@@ -17,8 +17,7 @@ use crate::{
     spatial_reference::{
         CoordinateProjection, CrsMetadataProvider, SpatialReference,
         spatial_reference_error::{
-            ProjStringContainsNulSnafu, ProjectCoordinatesSnafu, ReadAreaOfUseSnafu,
-            ResolveProjDefinitionSnafu,
+            ProjStringContainsNul, ProjectCoordinates, ReadAreaOfUse, ResolveProjDefinition,
         },
     },
     util::Result,
@@ -76,8 +75,8 @@ impl CoordinateProjection for ProjCoordinateProjector {
 
 impl ProjCoordinateProjector {
     /// The context of a failed projection between the spatial references of this projector.
-    fn projection_failed(&self) -> ProjectCoordinatesSnafu<SpatialReference, SpatialReference> {
-        ProjectCoordinatesSnafu {
+    fn projection_failed(&self) -> ProjectCoordinates<SpatialReference, SpatialReference> {
+        ProjectCoordinates {
             from: self.from,
             to: self.to,
         }
@@ -161,7 +160,7 @@ impl CrsMetadataProvider for ProjMetadataProvider {
     where
         Self: Sized,
     {
-        let proj = Proj::new(&def.proj_string()?).context(ResolveProjDefinitionSnafu {
+        let proj = Proj::new(&def.proj_string()?).context(ResolveProjDefinition {
             spatial_reference: def,
         })?;
 
@@ -173,7 +172,7 @@ impl CrsMetadataProvider for ProjMetadataProvider {
         let area =
             self.proj
                 .area_of_use()
-                .context(ReadAreaOfUseSnafu { spatial_reference })?
+                .context(ReadAreaOfUse { spatial_reference })?
                 .0
                 .ok_or(error::Error::NoAreaOfUseDefined {
                     proj_string: self.def.proj_string().expect(
@@ -212,7 +211,7 @@ impl ProjMetadataProvider {
     fn axis_unit(&self) -> Result<(f64, bool)> {
         let spatial_reference = self.def;
         let srs = CString::new(spatial_reference.proj_string()?)
-            .context(ProjStringContainsNulSnafu { spatial_reference })?;
+            .context(ProjStringContainsNul { spatial_reference })?;
 
         // SAFETY: every object is checked for null before it is used and destroyed exactly once;
         // PROJ accepts null for the out parameters and in `proj_destroy`

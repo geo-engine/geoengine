@@ -40,7 +40,7 @@ use geoengine_datatypes::{
     primitives::{FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle},
     spatial_reference::{SpatialReference, SpatialReferenceOption},
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::source::gdal_worker_process::GdalPoolReader;
 use geoengine_operators::{
     engine::{
@@ -58,7 +58,7 @@ use geoengine_operators::{
     },
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use std::{
     collections::HashMap,
     convert::{TryFrom, TryInto},
@@ -68,27 +68,22 @@ use utoipa::{ToResponse, ToSchema};
 
 /// Errors while the files of an upload are inspected, to create a dataset from them or to
 /// suggest their metadata.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(upload_inspection_error)
-)]
-#[classify(strict)]
+#[classified_error(module = upload_inspection_error, strict)]
 pub enum UploadInspectionError {
-    #[snafu(display("Cannot create a dataset automatically from the upload {upload}"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot create a dataset automatically from the upload {upload}"
+    )]
     AutoCreateDataset {
         upload: UploadId,
-        #[snafu(source(from(Error, Box::new)))]
+        #[source(from(Error, Box::new))]
         source: Box<Error>,
     },
 
-    #[snafu(display("Cannot suggest metadata for the upload {upload}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot suggest metadata for the upload {upload}")]
     SuggestMetaData {
         upload: UploadId,
-        #[snafu(source(from(Error, Box::new)))]
+        #[source(from(Error, Box::new))]
         source: Box<Error>,
     },
 }

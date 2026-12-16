@@ -23,9 +23,9 @@ use geoengine_datatypes::{
     },
     spatial_reference::SpatialReference,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{OptionExt, ResultExt, ensure};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
@@ -33,20 +33,15 @@ use std::sync::{Arc, Mutex};
 use std::{fs::File, sync::atomic::AtomicBool};
 
 /// Errors of the CSV source while it reads its file.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(csv_error))]
-#[classify(strict)]
+#[classified_error(module = csv_error, strict)]
 pub enum CsvSourceError {
-    #[snafu(display("Cannot open the CSV file '{}'", path.display()))]
-    #[classify(internal)]
+    #[error(internal, "Cannot open the CSV file '{}'", path.display())]
     OpenCsvFile { path: PathBuf, source: csv::Error },
 
-    #[snafu(display("Cannot read the header of the CSV file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read the header of the CSV file")]
     ReadHeader { source: csv::Error },
 
-    #[snafu(display("Cannot read a record of the CSV file"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot read a record of the CSV file")]
     ReadRecord { source: csv::Error },
 }
 

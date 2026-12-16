@@ -9,12 +9,12 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReference;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
 use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{OptionExt, ResultExt, ensure};
 use std::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
@@ -44,31 +44,28 @@ const DEFAULT_PAGE_LIMIT: i64 = 100;
 const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
 /// Why a STAC data connector definition that a user submits cannot work.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(false)))]
-#[classify(strict)]
+#[classified_error(strict)]
 pub enum StacDefinitionError {
-    #[snafu(display("STAC max concurrent {limit} must be positive"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "STAC max concurrent {limit} must be positive")]
     NonPositiveConcurrencyLimit { limit: StacConcurrencyLimit },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "STAC authentication password must not be the secret replacement placeholder"
-    ))]
-    #[classify(invalid_input)]
+    )]
     PasswordIsSecretPlaceholder,
-    #[snafu(display("STAC S3 credentials must not use the secret replacement placeholder"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "STAC S3 credentials must not use the secret replacement placeholder"
+    )]
     S3CredentialsAreSecretPlaceholder,
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "STAC coarser assets of band `{band}` in dataset `{dataset}` need factors of at least 2, finest first"
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidCoarserAssetFactors { band: String, dataset: String },
-    #[snafu(display("STAC regular time dimension step must be positive"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "STAC regular time dimension step must be positive")]
     NonPositiveTimeStep,
-    #[snafu(display("STAC target number of cells must be positive"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "STAC target number of cells must be positive")]
     NonPositiveGridCellCount,
 }
 
@@ -602,7 +599,7 @@ impl StacDataProvider {
                 definition.query_timeout_secs as u64,
             ))
             .build()
-            .context(coordinator::BuildHttpClientSnafu)?;
+            .context(coordinator::BuildHttpClient)?;
         let query_cache = Arc::new(request_registry.new_query_cache());
         let client = StacClient::new(client, &definition.api_url, request_registry)?;
 

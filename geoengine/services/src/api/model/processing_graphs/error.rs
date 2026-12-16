@@ -1,46 +1,46 @@
-use geoengine_error::ClassifiedError;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
 /// Errors of the conversion between a processing graph of the API and one of the engine.
 ///
 /// Both directions are answered as invalid input, since a processing graph that cannot be
 /// converted cannot be used through the API.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(
-    context(suffix(false)),
-    visibility(pub(crate)),
-    module(conversion_error)
-)]
-#[classify(strict)]
+#[classified_error(module = conversion_error, strict)]
 pub enum ProcessingGraphConversionError {
-    #[snafu(display("The spatial bounds of the processing graph are invalid"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        "The spatial bounds of the processing graph are invalid"
+    )]
     InvalidSpatialBounds {
         source: geoengine_datatypes::error::Error,
     },
 
-    #[snafu(display("The operator {operator} has no counterpart in the API"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The operator {operator} has no counterpart in the API")]
     OperatorNotInApi { operator: &'static str },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The processing graph reads overview level {overview_level} of `{data}`, which the API cannot express"
-    ))]
-    #[classify(invalid_input)]
+    )]
     OverviewLevelNotInApi {
         data: geoengine_datatypes::dataset::NamedData,
         overview_level: std::num::NonZeroU32,
     },
 
-    #[snafu(display("The attribute selection of the operator {operator} is invalid"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(
+        invalid_input,
+        caused_by,
+        "The attribute selection of the operator {operator} is invalid"
+    )]
     InvalidAttributeSelection {
         operator: &'static str,
         source: crate::api::model::datatypes::NonEmptyUniqueVecError,
     },
 
-    #[snafu(display("The {bound} bound {value} of the histogram is not a number"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The {bound} bound {value} of the histogram is not a number"
+    )]
     HistogramBoundIsNaN {
         bound: HistogramBound,
         value: f64,

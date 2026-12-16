@@ -7,10 +7,10 @@ use crate::users::UserId;
 use crate::util::postgres::{DbDomainError, DbError};
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataProviderId, DatasetId, LayerId};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::str::FromStr;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -195,90 +195,86 @@ pub struct PermissionListing {
     pub permission: Permission,
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)),
-    module(permission_error)
-)]
+#[classified_error(module = permission_error, strict)]
 pub enum PermissionDbError {
-    #[snafu(display("Permission {permission} for resource {resource_id} denied."))]
-    #[classify(permission_denied)]
+    #[error(
+        permission_denied,
+        "Permission {permission} for resource {resource_id} denied."
+    )]
     PermissionDenied {
         resource_id: ResourceId,
         permission: Permission,
     },
     /// The resource does not exist, or the user has no permission on it at all, which is
     /// answered alike so that the answer does not reveal whether it exists.
-    #[snafu(display("Resource {resource_id} does not exist or is not accessible."))]
-    #[classify(not_found)]
+    #[error(
+        not_found,
+        "Resource {resource_id} does not exist or is not accessible."
+    )]
     ResourceNotFound { resource_id: ResourceId },
-    #[snafu(display("Must be admin to perform this action."))]
-    #[classify(permission_denied)]
+    #[error(permission_denied, "Must be admin to perform this action.")]
     MustBeAdmin,
-    #[snafu(display(
-        "Permission {permission} for resource {resource_id} and roles {} not found.", role_ids.iter().map(std::string::ToString::to_string).collect::<Vec<String>>().join(", ")
-    ))]
-    #[classify(not_found)]
+    #[error(
+        not_found,
+        "Permission {permission} for resource {resource_id} and roles {} not found.",
+        role_ids.iter().map(std::string::ToString::to_string).collect::<Vec<String>>().join(", ")
+    )]
     PermissionNotFound {
         resource_id: ResourceId,
         permission: Permission,
         role_ids: Vec<RoleId>,
     },
-    #[snafu(display("Cannot revoke own permission"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Cannot revoke own permission")]
     CannotRevokeOwnPermission,
-    #[snafu(display("Cannot grant Owner permission, because there can only be one owner."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Cannot grant Owner permission, because there can only be one owner."
+    )]
     CannotGrantOwnerPermission,
-    #[snafu(display("Resource Id {resource_id} is not a valid Uuid."))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Resource Id {resource_id} is not a valid Uuid.")]
     ResourceIdIsNotAValidUuid { resource_id: String },
-    #[snafu(display("Cannot make the user the owner of resource {resource}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot make the user the owner of resource {resource}")]
     CreateResource {
         resource: ResourceId,
         source: DbError,
     },
-    #[snafu(display("Cannot check the permission {permission} for resource {resource}"))]
-    #[classify(wrapping)]
+    #[error(
+        wrapping,
+        "Cannot check the permission {permission} for resource {resource}"
+    )]
     CheckPermission {
         resource: ResourceId,
         permission: Permission,
         source: DbError,
     },
-    #[snafu(display("Cannot check whether user {user} is an admin"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot check whether user {user} is an admin")]
     CheckAdmin { user: UserId, source: DbError },
-    #[snafu(display(
+    #[error(
+        wrapping,
         "Cannot grant the permission {permission} for resource {resource} to role {role}"
-    ))]
-    #[classify(wrapping)]
+    )]
     AddPermission {
         role: RoleId,
         resource: ResourceId,
         permission: Permission,
         source: DbError,
     },
-    #[snafu(display(
+    #[error(
+        wrapping,
         "Cannot revoke the permission {permission} for resource {resource} from role {role}"
-    ))]
-    #[classify(wrapping)]
+    )]
     RemovePermission {
         role: RoleId,
         resource: ResourceId,
         permission: Permission,
         source: DbError,
     },
-    #[snafu(display("Cannot remove the permissions for resource {resource}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot remove the permissions for resource {resource}")]
     RemovePermissions {
         resource: ResourceId,
         source: DbError,
     },
-    #[snafu(display("Cannot list the permissions for resource {resource}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Cannot list the permissions for resource {resource}")]
     ListPermissions {
         resource: ResourceId,
         source: DbError,
