@@ -1,3 +1,21 @@
+//! A raster source for multidimensional GDAL arrays (netCDF, Zarr, HDF5), such as climate-model
+//! and satellite products shaped `(time, y, x)` or `(time, <other>, y, x)`.
+//!
+//! The classic [`GdalSource`](crate::source::GdalSource) addresses time as bands, with one
+//! loading-info slice per time step. That does not scale to files with 10^3 to 10^5 steps, and it
+//! cannot address arrays with more than one non-spatial dimension (pressure levels, channels).
+//! This source reads the array dimension-wise instead.
+//!
+//! Each variable of [`GdalMdMetaData`] carries an `MdAxisMapping`: one entry per source dimension,
+//! in array order, with the role `X`, `Y`, `Time` (sliced at the requested step) or
+//! `Fixed { index }` (pinned, e.g. a level or band). The index of a variable is its output band.
+//!
+//! A dataset is registered with one `AddDatasetMdTile` row per file, which states the file's
+//! array, footprint and explicit time steps. The metadata is stated by the author, not probed;
+//! registration validates each row against its file. Reads run in the `gdalsource-process` worker
+//! pool. The output keeps the engine's raster contract: a gap-free time axis (missing steps
+//! become empty tiles), north-up tiles and 0..360 longitudes presented as -180..180.
+
 use crate::cache::new_raster_cache::SupportedRasterDataType;
 use crate::engine::SpatialGridDescriptor;
 use crate::engine::{
