@@ -25,8 +25,8 @@ use geoengine_datatypes::primitives::{
     DateTimeParseFormat, Measurement, RasterQueryRectangle, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty, GridShapeAccess, GridSize, Pixel,
-    RasterDataType, RasterTile2D,
+    GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize,
+    Pixel, RasterDataType, RasterTile2D,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::gdal::ResamplingMethod;
@@ -96,10 +96,10 @@ pub struct GdalWriterOptions {
 /// The files written by [`raster_stream_to_files`]. All files share the same grid and use internal masks.
 #[derive(Debug, Clone)]
 pub struct WrittenRaster {
-    /// per time step, in stream order, one single-band file per selected band
-    pub files: Vec<(TimeInterval, Vec<PathBuf>)>,
-    /// the pixel bounds of the files, snapped to the tiling grid
-    pub grid_bounds: GridBoundingBox2D,
+    /// per time step, in stream order, the names of its single-band files in the output directory, one per selected band
+    pub files: Vec<(TimeInterval, Vec<String>)>,
+    /// the pixel shape of the files, the query bounds grown to whole tiles
+    pub shape: GridShape2D,
     pub geo_transform: GdalDatasetGeoTransform,
 }
 
@@ -260,7 +260,7 @@ where
     let files =
         abortable_query_execution(
             async move {
-                let mut files: Vec<(TimeInterval, Vec<PathBuf>)> = Vec::new();
+                let mut files: Vec<(TimeInterval, Vec<String>)> = Vec::new();
                 let mut processed_tiles = 0;
                 let mut tile_stream = processor
                     .raster_query(query_rect.clone(), &query_ctx)
@@ -274,11 +274,12 @@ where
                     let current_time_step = tile.time;
 
                     if files.last().is_none_or(|(time, _)| *time != tile.time) {
-                        let paths = bands
+                        let names = bands
                             .iter()
-                            .map(|band| Ok(out_dir.join(file_name(tile.time, *band)?)))
+                            .map(|band| file_name(tile.time, *band))
                             .collect::<Result<Vec<_>>>()?;
-                        files.push((tile.time, paths.clone()));
+                        let paths = names.iter().map(|name| out_dir.join(name)).collect();
+                        files.push((tile.time, names));
                         if tx
                             .send(WriterRequest::NextTimeStep { paths })
                             .await
@@ -342,7 +343,7 @@ where
 
     Ok(WrittenRaster {
         files,
-        grid_bounds: file_bounds,
+        shape: file_bounds.grid_shape(),
         geo_transform,
     })
 }
@@ -489,7 +490,7 @@ mod tests {
         assert_eq!(written.files.len(), 2);
         assert!(written.files.iter().all(|(_, paths)| paths.len() == 2));
 
-        let t0 = Dataset::open(&written.files[0].1[0]).unwrap();
+        let t0 = Dataset::open(dir.path().join(&written.files[0].1[0])).unwrap();
         assert_eq!(t0.raster_count(), 1);
         assert_eq!(
             t0.metadata_item("COMPRESSION", "IMAGE_STRUCTURE")
@@ -497,18 +498,18 @@ mod tests {
             Some("ZSTD")
         );
 
-        let (values, mask) = read(&written.files[0].1[0]);
+        let (values, mask) = read(&dir.path().join(&written.files[0].1[0]));
         assert_eq!(mask[0], 0, "the masked pixel is invalid");
         assert!(mask[1..].iter().all(|v| *v == 255));
         assert!(values[1..].iter().all(|v| *v == 7));
 
-        let (values, mask) = read(&written.files[0].1[1]);
+        let (values, mask) = read(&dir.path().join(&written.files[0].1[1]));
         assert!(values.iter().all(|v| *v == 1) && mask.iter().all(|v| *v == 255));
 
-        let (values, _) = read(&written.files[1].1[0]);
+        let (values, _) = read(&dir.path().join(&written.files[1].1[0]));
         assert!(values.iter().all(|v| *v == 2));
 
-        let (_, mask) = read(&written.files[1].1[1]);
+        let (_, mask) = read(&dir.path().join(&written.files[1].1[1]));
         assert!(mask.iter().all(|v| *v == 0), "the empty tile is invalid");
 
         assert_eq!(
@@ -525,12 +526,12 @@ mod tests {
             .await
             .unwrap();
 
-        let t0 = Dataset::open(&written.files[0].1[0]).unwrap();
+        let t0 = Dataset::open(dir.path().join(&written.files[0].1[0])).unwrap();
         assert_eq!(
             t0.metadata_item("LAYOUT", "IMAGE_STRUCTURE").as_deref(),
             Some("COG")
         );
-        let (_, mask) = read(&written.files[0].1[0]);
+        let (_, mask) = read(&dir.path().join(&written.files[0].1[0]));
         assert_eq!(mask[0], 0, "the COG keeps the mask");
 
         let file_count = std::fs::read_dir(dir.path()).unwrap().count();
