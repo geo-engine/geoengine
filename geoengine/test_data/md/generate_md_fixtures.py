@@ -26,7 +26,7 @@ Fixtures
 
 
 netCDF/CF convention: coordinate variables are cell *centers* (offset half a
-pixel from the grid edges), so the probes can derive a correct geo transform.
+pixel from the grid edges), so a correct geo transform can be derived from them.
 Cell values follow deterministic formulas so tests can assert exact values:
 - (time, y, x) arrays:  value = t*1000 + y*10 + x     (x in stored column index)
 - (band, y, x) arrays:   value = b*100  + y*10 + x
@@ -219,9 +219,8 @@ def bands(path: Path):
 def projected_crs(path: Path):
     """(time, y, x) array in a projected CRS, declaring it via the CF `crs` attribute.
 
-    The probe used to hardcode EPSG:4326 for every array, so this was silently mislabelled
-    as geographic. It also carries no degrees x units, which is what forces the probe to
-    actually resolve the CRS instead of inferring it.
+    It carries no degrees x units, so its CRS has to be resolved from the `crs` attribute
+    rather than inferred.
     """
     width, height, ntime = 8, 8, 4
     ds = new_netcdf(path)

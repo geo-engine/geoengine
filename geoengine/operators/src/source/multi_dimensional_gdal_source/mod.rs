@@ -245,8 +245,7 @@ where
                 }
             })
             // Concurrency, not buffering: at most this many tiles are in flight, and each one
-            // is a single z slice. Deliberately *not* `slices x tiles`, which is what a reorder
-            // buffer would have needed and what makes long spatial rows untenable.
+            // is a single z slice.
             .buffered(read_ahead)
             .boxed();
 
@@ -1639,7 +1638,7 @@ mod tests {
     #[tokio::test]
     async fn test_query_grouped_variables_bands() {
         // variables.nc with the data arrays inside the `analysis` subgroup:
-        // auto-selected -> band 0 = cloud_area_fraction (x1), band 1 = precipitation (x2)
+        // band 0 = cloud_area_fraction (x3), band 1 = precipitation (x2)
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(
@@ -1674,7 +1673,6 @@ mod tests {
                 TimeInterval::new_unchecked(EPOCH_2000 + DAY, EPOCH_2000 + 2 * DAY)
             );
         }
-        // auto-selected, name-sorted: band 0 = cloud_area_fraction (x3), band 1 = precipitation (x2)
         assert_eq!(tiles[0].band, 0);
         assert_eq!(tiles[1].band, 1);
         assert_eq!(grid_value(&tiles[0], 3, 5), 3.0 * (100 + 35) as f32);
@@ -1685,8 +1683,8 @@ mod tests {
 
     // --- the output order: band fastest, space next, time slowest ---
 
-    /// `band` before `space` is the bug the fix exists for: with several bands *and* several
-    /// tiles the two orderings differ, and only this shape can tell them apart.
+    /// With several bands *and* several tiles, `band` inside `space` and `space` inside `band`
+    /// differ, so only this shape tells them apart.
     #[tokio::test]
     async fn test_emits_band_inside_space() {
         let mut exe_ctx = MockExecutionContext::test_default();
