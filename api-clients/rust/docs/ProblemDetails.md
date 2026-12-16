@@ -4,7 +4,7 @@
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**r#type** | **String** | A URI that identifies the type of the problem, e.g. `https://geoengine.io/errors/unknown-dataset-name`. | 
+**r#type** | **String** | A URI that identifies the type of the problem, e.g. `https://geoengine.io/errors/#unknown-dataset-name`. | 
 **title** | **String** | A short summary of the type of the problem. | 
 **status** | **i32** | The HTTP status code of the response. | 
 **detail** | **String** | What went wrong in this occurrence of the problem. | 

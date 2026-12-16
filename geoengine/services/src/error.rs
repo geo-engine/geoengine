@@ -265,13 +265,10 @@ pub enum Error {
     #[error(conflict)]
     DuplicateDatasetId,
     #[error(conflict, "Dataset name '{}' already exists", dataset_name)]
-    DatasetNameAlreadyExists {
-        dataset_name: String,
-        dataset_id: DatasetId,
-    },
+    DatasetNameAlreadyExists { dataset_name: String },
     #[error(
         not_found,
-        "Dataset name '{}' does not exist or is not accessible",
+        "Dataset with name '{}' does not exist or is not accessible",
         dataset_name
     )]
     UnknownDatasetName { dataset_name: String },
@@ -349,8 +346,8 @@ pub enum Error {
     #[error(permission_denied, "User registration is disabled")]
     UserRegistrationDisabled,
 
-    #[error(not_found)]
-    UserDoesNotExist,
+    #[error(not_found, "User with id {user_id} does not exist.")]
+    UserDoesNotExist { user_id: crate::users::UserId },
     #[error(not_found)]
     RoleDoesNotExist,
     #[error(conflict)]
@@ -847,7 +844,7 @@ mod classification_tests {
         );
         assert_eq!(
             ErrorReport::public(&error).messages(),
-            ["Dataset name 'ndvi' does not exist or is not accessible"]
+            ["Dataset with name 'ndvi' does not exist or is not accessible"]
         );
     }
 

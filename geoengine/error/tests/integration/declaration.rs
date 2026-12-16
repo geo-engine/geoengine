@@ -72,7 +72,17 @@ fn it_translates_texts_and_classifications() {
     assert_eq!(StructError.to_string(), "Something internal happened");
     assert_eq!(StructError.kind(), ErrorKind::Internal);
     assert_eq!(format!("{StructError:?}"), "custom");
-    assert_eq!(StructSnafu.build().kind(), ErrorKind::Internal);
+}
+
+#[classified_error]
+#[error(not_found, "Nothing found")]
+struct NothingFound;
+
+#[test]
+fn it_names_the_selector_of_a_struct_with_the_suffix_context() {
+    // `snafu` drops the trailing `Error` of `StructError` before it appends the suffix
+    assert_eq!(StructContext.build().kind(), ErrorKind::Internal);
+    assert_eq!(NothingFoundContext.build().kind(), ErrorKind::NotFound);
 }
 
 #[test]

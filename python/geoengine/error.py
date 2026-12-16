@@ -13,8 +13,12 @@ from typing import Any, TypeGuard
 import geoengine_api_client
 from requests import HTTPError, Response
 
-PROBLEM_TYPE_BASE_URI = "https://geoengine.io/errors/"
-"""The base URI of the problem types of Geo Engine, followed by the name of the problem in kebab case."""
+PROBLEM_TYPE_BASE_URI = "https://geoengine.io/errors/#"
+"""
+The base URI of the problem types of Geo Engine, `https://geoengine.io/errors/` with an empty fragment.
+The type of a problem appends its name in kebab case as the fragment, e.g. `unknown-dataset-name`, and
+points to the page that documents the errors.
+"""
 
 BREADCRUMB_SEPARATOR = " → "
 """The separator of the operators from the root operator of a processing graph down to a failed operator."""
@@ -78,7 +82,7 @@ class GeoEngineException(Exception):
     Attributes
     ----------
     type : str
-        The URI of the type of the problem, e.g. `https://geoengine.io/errors/unknown-dataset-name`.
+        The URI of the type of the problem: `PROBLEM_TYPE_BASE_URI` followed by the name, e.g. `unknown-dataset-name`.
     title : str
         A short summary of the type of the problem.
     status : int | None

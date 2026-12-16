@@ -216,7 +216,7 @@ impl Error {
 /// of a processing graph.
 ///
 /// It searches the classified chain of `error`, so that it finds the context behind the
-/// wrapping levels of higher crates, also behind `#[snafu(transparent)]` levels, which hide it
+/// wrapping levels of higher crates, also behind `#[error(transparent)]` levels, which hide it
 /// from [`std::error::Error::source`].
 pub fn failed_operator(error: &dyn ClassifiedError) -> Option<&OperatorContext> {
     error

@@ -458,7 +458,7 @@ class ProcessingGraph:
             kwargs["resy"] = str(resy)
 
         try:
-            return wcs.getCoverage(
+            response = wcs.getCoverage(
                 identifier=f"{self.__processing_graph_id}",
                 bbox=bbox.bbox_ogc,
                 time=[bbox.time_str],
@@ -472,6 +472,11 @@ class ProcessingGraph:
             if error.response is not None:
                 check_response_for_error(error.response)
             raise
+
+        # `owslib` raises only for some error statuses and returns the response of others, e.g., 499
+        check_response_for_error(response._response)  # pylint: disable=protected-access
+
+        return response
 
     def __get_wcs_tiff_as_memory_file(
         self,
@@ -493,7 +498,7 @@ class ProcessingGraph:
 
         response = self.__request_wcs(bbox, timeout, "image/tiff", force_no_data_value, spatial_resolution).read()
 
-        # response is checked via `raise_on_error` in `getCoverage` / `openUrl`
+        # the response is checked in `__request_wcs`
 
         memory_file = rasterio.io.MemoryFile(response)
 

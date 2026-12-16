@@ -2,7 +2,7 @@ use crate::{
     api::handlers::users::UsageSummaryGranularity,
     contexts::{ApplicationContext, PostgresContext, PostgresDb, SessionId},
     error::{self, Error, Result},
-    permissions::{Role, RoleDescription, RoleId, TxPermissionDb},
+    permissions::{Permission, Role, RoleDescription, RoleId, TxPermissionDb},
     projects::{ProjectId, STRectangle},
     quota::{ComputationId, ComputationQuota, DataUsage, DataUsageSummary, OperatorQuota},
     users::{
@@ -14,7 +14,10 @@ use crate::{
     util::{
         Identifier,
         encryption::MaybeEncryptedBytes,
-        postgres::{DbActionError, DbResult, DbResultExt, PostgresErrorExt},
+        postgres::{
+            DbActionError, DbResult, DbResultExt, PostgresErrorExt,
+            postgres_error_is_foreign_key_violation,
+        },
     },
 };
 use async_trait::async_trait;
@@ -695,14 +698,20 @@ where
 
     #[db_action(user_error::SetSessionProject { project })]
     async fn set_session_project(&self, project: ProjectId) -> Result<()> {
-        // TODO: check permission
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
-        let conn = self.conn_pool.get().await?;
-        let stmt = conn
-            .prepare("UPDATE sessions SET project_id = $1 WHERE id = $2;")
-            .await?;
+        self.ensure_permission_in_tx(project.into(), Permission::Read, &tx)
+            .await
+            .domain_context(error::PermissionDb)?;
 
-        conn.execute(&stmt, &[&project, &self.session.id]).await?;
+        tx.execute(
+            "UPDATE sessions SET project_id = $1 WHERE id = $2;",
+            &[&project, &self.session.id],
+        )
+        .await?;
+
+        tx.commit().await?;
 
         Ok(())
     }
@@ -798,7 +807,7 @@ where
         let row = conn
             .query_opt(&stmt, &[&user])
             .await?
-            .ok_or(error::Error::InvalidSession)?;
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0) as u64)
     }
@@ -833,7 +842,7 @@ where
         let row = conn
             .query_opt(&stmt, &[&user])
             .await?
-            .ok_or(error::Error::InvalidSession)?;
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0))
     }
@@ -1206,7 +1215,16 @@ where
             "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;",
             &[&user_id, &role_id],
         )
-        .await?;
+        .await
+        .map_err(|source| {
+            if postgres_error_is_foreign_key_violation(&source, "user_roles", "role_id") {
+                DbActionError::Domain(RoleDbError::RoleIdDoesNotExist { role_id: *role_id })
+            } else if postgres_error_is_foreign_key_violation(&source, "user_roles", "user_id") {
+                DbActionError::Domain(RoleDbError::UserIdDoesNotExist { user_id: *user_id })
+            } else {
+                source.into()
+            }
+        })?;
 
         tx.commit().await?;
 

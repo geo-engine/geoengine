@@ -207,6 +207,8 @@ pub enum RoleDbError {
     },
     #[error(not_found, "Role with id {role_id} does not exist.")]
     RoleIdDoesNotExist { role_id: RoleId },
+    #[error(not_found, "User with id {user_id} does not exist.")]
+    UserIdDoesNotExist { user_id: UserId },
     #[error(not_found, "Role with name {role_name} does not exist.")]
     RoleNameDoesNotExist { role_name: String },
     #[error(conflict, "Role with name {role_name} already exists.")]

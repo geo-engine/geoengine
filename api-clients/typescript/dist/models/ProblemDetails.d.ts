@@ -22,7 +22,7 @@ import type { FailedOperator } from './FailedOperator';
 export interface ProblemDetails {
     /**
      * A URI that identifies the type of the problem, e.g.
-     * `https://geoengine.io/errors/unknown-dataset-name`.
+     * `https://geoengine.io/errors/#unknown-dataset-name`.
      */
     type: string;
     /**

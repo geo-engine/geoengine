@@ -265,8 +265,15 @@ export class GeoEngineError extends Error {
     }
 }
 
-/** The code of a problem type, i.e., its last path segment, e.g., `unknown-dataset-name` of `https://geoengine.io/errors/unknown-dataset-name` */
+/**
+ * The code of a problem type, i.e., its fragment, e.g., `unknown-dataset-name` of `https://geoengine.io/errors/#unknown-dataset-name`,
+ * or the last path segment of a type without fragment
+ */
 export function problemCode(type: string): string {
+    const hash = type.indexOf('#');
+    if (hash >= 0 && hash < type.length - 1) {
+        return type.slice(hash + 1);
+    }
     const segments = type.split('/').filter((segment) => segment !== '');
     return segments.at(-1) ?? type;
 }

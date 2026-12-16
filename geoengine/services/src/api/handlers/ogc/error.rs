@@ -29,6 +29,16 @@ pub enum OgcApiError {
         source: crate::error::Error,
     },
 
+    #[error(
+        wrapping,
+        "Cannot load layer `{layer_id}` of data connector `{data_connector_id}`"
+    )]
+    LoadLayer {
+        data_connector_id: DataProviderId,
+        layer_id: LayerId,
+        source: crate::error::Error,
+    },
+
     #[error(not_found, "Collection `{collection_id}` does not exist")]
     CollectionNotFound { collection_id: LayerId },
 
@@ -208,7 +218,7 @@ mod tests {
         assert_eq!(
             exception_json,
             serde_json::json!({
-                "type": "https://geoengine.io/errors/tile-matrix-set-not-found",
+                "type": "https://geoengine.io/errors/#tile-matrix-set-not-found",
                 "title": "Tile matrix set not found",
                 "status": 404,
                 "detail": "Tile matrix set `TestTMS` does not exist",
@@ -221,7 +231,7 @@ mod tests {
     #[test]
     fn it_keeps_all_extension_members_in_an_exception() {
         let details = ProblemDetails {
-            r#type: "https://geoengine.io/errors/unknown-band".to_string(),
+            r#type: "https://geoengine.io/errors/#unknown-band".to_string(),
             title: "Unknown band".to_string(),
             status: 400,
             detail: "Could not initialize the operator".to_string(),

@@ -175,7 +175,7 @@
                 "examples": {
                   "Body is invalid json": {
                     "value": {
-                      "type": "https://geoengine.io/errors/invalid-body",
+                      "type": "https://geoengine.io/errors/#invalid-body",
                       "title": "Invalid body",
                       "status": 400,
                       "detail": "The request body is invalid",
@@ -188,7 +188,7 @@
                   },
                   "Dataset has no auto-importable layer": {
                     "value": {
-                      "type": "https://geoengine.io/errors/dataset-has-no-auto-importable-layer",
+                      "type": "https://geoengine.io/errors/#dataset-has-no-auto-importable-layer",
                       "title": "Dataset has no auto importable layer",
                       "status": 400,
                       "detail": "Cannot create a dataset automatically from the upload 420b06de-0a7e-45cb-9c1c-ea901b46ab69",
@@ -201,7 +201,7 @@
                   },
                   "Dataset name is empty": {
                     "value": {
-                      "type": "https://geoengine.io/errors/invalid-dataset-name",
+                      "type": "https://geoengine.io/errors/#invalid-dataset-name",
                       "title": "Invalid dataset name",
                       "status": 400,
                       "detail": "Invalid dataset name",
@@ -211,7 +211,7 @@
                   },
                   "Failed to read body": {
                     "value": {
-                      "type": "https://geoengine.io/errors/unreadable-payload",
+                      "type": "https://geoengine.io/errors/#unreadable-payload",
                       "title": "Unreadable payload",
                       "status": 400,
                       "detail": "Could not read the request body",
@@ -221,7 +221,7 @@
                   },
                   "Upload filename is invalid": {
                     "value": {
-                      "type": "https://geoengine.io/errors/invalid-upload-file-name",
+                      "type": "https://geoengine.io/errors/#invalid-upload-file-name",
                       "title": "Invalid upload file name",
                       "status": 400,
                       "detail": "Invalid upload file name",
@@ -246,7 +246,7 @@
                 "examples": {
                   "Referenced an unknown upload": {
                     "value": {
-                      "type": "https://geoengine.io/errors/unknown-upload-id",
+                      "type": "https://geoengine.io/errors/#unknown-upload-id",
                       "title": "Unknown upload id",
                       "status": 404,
                       "detail": "Unknown upload id",
@@ -348,7 +348,7 @@
                 "examples": {
                   "Body is invalid json": {
                     "value": {
-                      "type": "https://geoengine.io/errors/invalid-body",
+                      "type": "https://geoengine.io/errors/#invalid-body",
                       "title": "Invalid body",
                       "status": 400,
                       "detail": "The request body is invalid",
@@ -361,7 +361,7 @@
                   },
                   "No suitable mainfile found": {
                     "value": {
-                      "type": "https://geoengine.io/errors/no-main-file-candidate-found",
+                      "type": "https://geoengine.io/errors/#no-main-file-candidate-found",
                       "title": "No main file candidate found",
                       "status": 400,
                       "detail": "No main file candidate found",
@@ -386,7 +386,7 @@
                 "examples": {
                   "Referenced an unknown upload": {
                     "value": {
-                      "type": "https://geoengine.io/errors/unknown-upload-id",
+                      "type": "https://geoengine.io/errors/#unknown-upload-id",
                       "title": "Unknown upload id",
                       "status": 404,
                       "detail": "Unknown upload id",
@@ -553,13 +553,10 @@
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "type": "https://geoengine.io/errors/unknown-dataset-name",
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
                       "title": "Unknown dataset name",
                       "status": 404,
-                      "detail": "Cannot load dataset",
-                      "causes": [
-                        "Dataset name 'ndvi' does not exist or is not accessible"
-                      ],
+                      "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
                       "retryable": false,
                       "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
@@ -619,12 +616,12 @@
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "type": "https://geoengine.io/errors/unknown-dataset-name",
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
                       "title": "Unknown dataset name",
                       "status": 404,
                       "detail": "Cannot load dataset for update",
                       "causes": [
-                        "Dataset name 'ndvi' does not exist or is not accessible"
+                        "Dataset with name 'ndvi' does not exist or is not accessible"
                       ],
                       "retryable": false,
                       "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
@@ -675,7 +672,7 @@
                 "examples": {
                   "Given dataset can only be deleted by owner": {
                     "value": {
-                      "type": "https://geoengine.io/errors/operation-requires-owner-permission",
+                      "type": "https://geoengine.io/errors/#operation-requires-owner-permission",
                       "title": "Operation requires owner permission",
                       "status": 403,
                       "detail": "Operation requires owner permission",
@@ -697,10 +694,10 @@
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "type": "https://geoengine.io/errors/unknown-dataset-name",
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
                       "title": "Unknown dataset name",
                       "status": 404,
-                      "detail": "Dataset name 'ndvi' does not exist or is not accessible",
+                      "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
                       "retryable": false,
                       "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
@@ -4074,7 +4071,7 @@
                 "examples": {
                   "Needs too many catalog searches, query a smaller area or time range": {
                     "value": {
-                      "type": "https://geoengine.io/errors/footprint-query-too-large",
+                      "type": "https://geoengine.io/errors/#footprint-query-too-large",
                       "title": "Footprint query too large",
                       "status": 400,
                       "detail": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range.",
@@ -13090,7 +13087,7 @@
           "type": {
             "type": "string",
             "format": "uri",
-            "description": "A URI that identifies the type of the problem, e.g.\n`https://geoengine.io/errors/unknown-dataset-name`."
+            "description": "A URI that identifies the type of the problem, e.g.\n`https://geoengine.io/errors/#unknown-dataset-name`."
           },
           "title": {
             "type": "string",
@@ -13135,10 +13132,10 @@
           }
         },
         "example": {
-          "type": "https://geoengine.io/errors/unknown-dataset-name",
+          "type": "https://geoengine.io/errors/#unknown-dataset-name",
           "title": "Unknown dataset name",
           "status": 404,
-          "detail": "Dataset name 'ndvi' does not exist or is not accessible",
+          "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
           "retryable": false,
           "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
           "operator": {
@@ -18870,7 +18867,7 @@
             "examples": {
               "Missing field in query string": {
                 "value": {
-                  "type": "https://geoengine.io/errors/invalid-query",
+                  "type": "https://geoengine.io/errors/#invalid-query",
                   "title": "Invalid query",
                   "status": 400,
                   "detail": "The query string is invalid",
@@ -18883,7 +18880,7 @@
               },
               "Number in query string contains letters": {
                 "value": {
-                  "type": "https://geoengine.io/errors/invalid-query",
+                  "type": "https://geoengine.io/errors/#invalid-query",
                   "title": "Invalid query",
                   "status": 400,
                   "detail": "The query string is invalid",
@@ -18940,7 +18937,7 @@
               "$ref": "#/components/schemas/ProblemDetails"
             },
             "example": {
-              "type": "https://geoengine.io/errors/payload-too-large",
+              "type": "https://geoengine.io/errors/#payload-too-large",
               "title": "Payload too large",
               "status": 413,
               "detail": "The request body is larger than allowed (limit: 2097152 bytes)",
@@ -18971,7 +18968,7 @@
             "examples": {
               "Auth token does not correspond to an admin": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Invalid admin token",
@@ -18981,7 +18978,7 @@
               },
               "Authorization Header is missing": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Header with authorization token not provided.",
@@ -18991,7 +18988,7 @@
               },
               "Authorization Scheme other than Bearer is used": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Authentication scheme must be Bearer.",
@@ -19001,7 +18998,7 @@
               },
               "Provided auth token has an invalid format": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Identifier does not have the right format.",
@@ -19011,7 +19008,7 @@
               },
               "Session id is invalid": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "The session id is invalid.",
@@ -19033,7 +19030,7 @@
             "examples": {
               "Authorization Header is missing": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Header with authorization token not provided.",
@@ -19043,7 +19040,7 @@
               },
               "Authorization Scheme other than Bearer is used": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Authentication scheme must be Bearer.",
@@ -19053,7 +19050,7 @@
               },
               "Provided auth token has an invalid format": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "Identifier does not have the right format.",
@@ -19063,7 +19060,7 @@
               },
               "Session id is invalid": {
                 "value": {
-                  "type": "https://geoengine.io/errors/unauthorized",
+                  "type": "https://geoengine.io/errors/#unauthorized",
                   "title": "Unauthorized",
                   "status": 401,
                   "detail": "The session id is invalid.",
@@ -19083,7 +19080,7 @@
               "$ref": "#/components/schemas/ProblemDetails"
             },
             "example": {
-              "type": "https://geoengine.io/errors/unsupported-media-type",
+              "type": "https://geoengine.io/errors/#unsupported-media-type",
               "title": "Unsupported media type",
               "status": 415,
               "detail": "The content type of the request body must be `application/json`",

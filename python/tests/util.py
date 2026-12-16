@@ -41,7 +41,7 @@ def problem_details(
 ) -> dict:
     """A problem details body of the Geo Engine backend with the request id `REQUEST_ID`"""
     problem: dict = {
-        "type": f"https://geoengine.io/errors/{name}",
+        "type": f"https://geoengine.io/errors/#{name}",
         "title": title,
         "status": status,
         "detail": detail,

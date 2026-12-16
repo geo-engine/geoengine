@@ -5,7 +5,7 @@ use super::{
 use crate::contexts::PostgresDb;
 use crate::error::Result;
 use crate::permissions::Role;
-use crate::util::postgres::DbResult;
+use crate::util::postgres::{DbResult, PostgresErrorExt};
 use async_trait::async_trait;
 use geoengine_macros::db_action;
 use snafu::ensure;
@@ -321,7 +321,10 @@ where
             .await?;
 
         tx.execute(&stmt, &[&role, &permission, &resource.uuid()?])
-            .await?;
+            .await
+            .map_foreign_key_violation("permissions", "role_id", || {
+                PermissionDbError::RoleIdDoesNotExist { role_id: role }
+            })?;
 
         Ok(())
     }

@@ -91,21 +91,39 @@ pub fn postgres_error_is_unique_violation(
     table_name: &str,
     column_name: &str,
 ) -> bool {
-    if err.code() != Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) {
+    postgres_error_violates_constraint(
+        err,
+        &tokio_postgres::error::SqlState::UNIQUE_VIOLATION,
+        &format!("{table_name}_{column_name}_key"),
+    )
+}
+
+/// Checks whether the given error presents a foreign key violation on the given column,
+/// i.e., the row that the column refers to does not exist
+pub fn postgres_error_is_foreign_key_violation(
+    err: &tokio_postgres::Error,
+    table_name: &str,
+    column_name: &str,
+) -> bool {
+    postgres_error_violates_constraint(
+        err,
+        &tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION,
+        &format!("{table_name}_{column_name}_fkey"),
+    )
+}
+
+fn postgres_error_violates_constraint(
+    err: &tokio_postgres::Error,
+    state: &tokio_postgres::error::SqlState,
+    constraint_name: &str,
+) -> bool {
+    if err.code() != Some(state) {
         return false;
     }
 
-    let Some(db_error) = err.as_db_error() else {
-        return false;
-    };
-
-    let Some(constraint) = db_error.constraint() else {
-        return false;
-    };
-
-    let expected_constraint_name = format!("{table_name}_{column_name}_key");
-
-    constraint == expected_constraint_name
+    err.as_db_error()
+        .and_then(tokio_postgres::error::DbError::constraint)
+        == Some(constraint_name)
 }
 
 /// Starts a read-only transaction that reads one consistent snapshot of the database.
@@ -142,6 +160,15 @@ pub trait PostgresErrorExt<T> {
         column_name: &str,
         map_unique_violation: impl FnOnce() -> E,
     ) -> DbResult<T, E>;
+
+    /// Maps a postgres foreign key violation that matches a specific table and column to an error
+    /// of the action, e.g. an id that does not exist. Otherwise it returns the database error.
+    fn map_foreign_key_violation<E>(
+        self,
+        table_name: &str,
+        column_name: &str,
+        map_foreign_key_violation: impl FnOnce() -> E,
+    ) -> DbResult<T, E>;
 }
 
 impl<T> PostgresErrorExt<T> for Result<T, tokio_postgres::Error> {
@@ -158,6 +185,24 @@ impl<T> PostgresErrorExt<T> for Result<T, tokio_postgres::Error> {
 
         if postgres_error_is_unique_violation(&postgres_error, table_name, column_name) {
             Err(DbActionError::Domain(map_unique_violation()))
+        } else {
+            Err(postgres_error.into())
+        }
+    }
+
+    fn map_foreign_key_violation<E>(
+        self,
+        table_name: &str,
+        column_name: &str,
+        map_foreign_key_violation: impl FnOnce() -> E,
+    ) -> DbResult<T, E> {
+        let postgres_error = match self {
+            Ok(v) => return Ok(v),
+            Err(e) => e,
+        };
+
+        if postgres_error_is_foreign_key_violation(&postgres_error, table_name, column_name) {
+            Err(DbActionError::Domain(map_foreign_key_violation()))
         } else {
             Err(postgres_error.into())
         }

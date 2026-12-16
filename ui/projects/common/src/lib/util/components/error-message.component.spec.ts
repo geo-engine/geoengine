@@ -12,7 +12,7 @@ const PARSER_SENTENCE = 'The variable `undefinedVar` was not defined. Available 
 const PARSER_FRAME = [' --> 1:9', '  |', '1 | 1 * x + undefinedVar', '  |         ^----------^'].join('\n');
 
 const problem = (status: number, detail: string, causes: Array<string> = []): ProblemDetails => ({
-    type: 'https://geoengine.io/errors/test',
+    type: 'https://geoengine.io/errors/#test',
     title: 'Test',
     status,
     detail,
