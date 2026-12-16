@@ -168,12 +168,21 @@ fn protocol_error(msg: &str) -> IpcProcessError {
     }
 }
 
-fn creation_options(pairs: &[(&str, String)]) -> Result<RasterCreationOptions, IpcProcessError> {
-    let mut options = RasterCreationOptions::new();
-    for (key, value) in pairs {
-        options.add_name_value(key, value)?;
-    }
-    Ok(options)
+/// The creation options both the `GTiff` and the COG driver get, plus `driver_options`.
+fn creation_options(
+    begin: &WriterBegin,
+    driver_options: impl IntoIterator<Item = String>,
+) -> RasterCreationOptions {
+    RasterCreationOptions::from_iter(
+        [
+            "COMPRESS=ZSTD".to_string(),
+            "SPARSE_OK=TRUE".to_string(),
+            "BIGTIFF=IF_SAFER".to_string(),
+            format!("NUM_THREADS={}", begin.options.compression_num_threads),
+        ]
+        .into_iter()
+        .chain(driver_options),
+    )
 }
 
 fn predictor(data_type: RasterDataType) -> &'static str {
@@ -190,19 +199,15 @@ fn create_file(begin: &WriterBegin, path: PathBuf) -> Result<OpenFile, IpcProces
         path.clone()
     };
 
-    let options = creation_options(&[
-        ("COMPRESS", "ZSTD".to_string()),
-        ("PREDICTOR", predictor(begin.data_type).to_string()),
-        ("TILED", "YES".to_string()),
-        ("BLOCKXSIZE", begin.block_size[0].to_string()),
-        ("BLOCKYSIZE", begin.block_size[1].to_string()),
-        ("SPARSE_OK", "TRUE".to_string()),
-        ("BIGTIFF", "IF_SAFER".to_string()),
-        (
-            "NUM_THREADS",
-            begin.options.compression_num_threads.to_string(),
-        ),
-    ])?;
+    let options = creation_options(
+        begin,
+        [
+            format!("PREDICTOR={}", predictor(begin.data_type)),
+            "TILED=YES".to_string(),
+            format!("BLOCKXSIZE={}", begin.block_size[0]),
+            format!("BLOCKYSIZE={}", begin.block_size[1]),
+        ],
+    );
 
     let driver = DriverManager::get_driver_by_name("GTiff")?;
     let mut dataset = with_pixel_type!(begin.data_type, T => driver
@@ -252,19 +257,15 @@ fn finish_file(
         return Ok(());
     }
 
-    let options = creation_options(&[
-        ("COMPRESS", "ZSTD".to_string()),
-        ("PREDICTOR", "YES".to_string()),
-        // shortcut: COG blocks are square, so non-square tiling specs use the tile width
-        ("BLOCKSIZE", begin.block_size[0].to_string()),
-        ("OVERVIEWS", "FORCE_USE_EXISTING".to_string()),
-        ("SPARSE_OK", "TRUE".to_string()),
-        ("BIGTIFF", "IF_SAFER".to_string()),
-        (
-            "NUM_THREADS",
-            begin.options.compression_num_threads.to_string(),
-        ),
-    ])?;
+    let options = creation_options(
+        begin,
+        [
+            "PREDICTOR=YES".to_string(),
+            // shortcut: COG blocks are square, so non-square tiling specs use the tile width
+            format!("BLOCKSIZE={}", begin.block_size[0]),
+            "OVERVIEWS=FORCE_USE_EXISTING".to_string(),
+        ],
+    );
     let cog_driver = DriverManager::get_driver_by_name("COG")?;
     dataset.create_copy(&cog_driver, &path, &options)?.close()?;
 
