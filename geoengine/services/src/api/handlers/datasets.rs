@@ -313,9 +313,8 @@ fn validate_tile_file_path(
         return Ok(PathBuf::new());
     }
 
-    // Volume and upload paths must be relative; they are resolved against the data path
     ensure!(
-        file_path.is_relative(),
+        data_path.validate_file_path(file_path).is_ok(),
         TileFilePathNotRelative {
             file_path: file_path.to_string_lossy().to_string()
         }
@@ -7350,6 +7349,38 @@ mod tests {
         assert!(matches!(
             validate_external_md_tile(&tile, false, &md),
             Err(AddDatasetMdTilesError::MdTileMissingTimeSteps { .. })
+        ));
+    }
+
+    /// A tile path must not leave its volume or upload, even when the target exists.
+    #[test]
+    fn it_rejects_tile_paths_that_leave_the_data_path() {
+        let volume = DataPath::Volume(VolumeName("test_data".to_string()));
+        let base = test_data!("md").to_path_buf();
+        let escaping = Path::new("../md/time_series.nc");
+        assert!(base.join(escaping).exists());
+
+        assert!(matches!(
+            validate_tile_file_path(escaping, &volume, &base),
+            Err(AddDatasetTilesError::TileFilePathNotRelative { .. })
+        ));
+
+        let (md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+        let mut tile = tiles[0].clone();
+        tile.params.file_path = escaping.into();
+        assert!(matches!(
+            validate_md_tile(
+                &tile,
+                false,
+                &md.variables,
+                &volume,
+                &base,
+                &md.result_descriptor
+            ),
+            Err(AddDatasetMdTilesError::InvalidMdTileFile { .. })
         ));
     }
 
