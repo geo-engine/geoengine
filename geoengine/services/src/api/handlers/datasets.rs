@@ -801,13 +801,8 @@ fn validate_md_tile(
     // longitudes are only normalised to north-up, never shifted) has to match it exactly.
     // The descriptor may be declared in the file's own orientation, so it is normalised the
     // same way before the comparison.
-    let raw_grid = dataset_descriptor.spatial_grid.geo_transform();
     let expected = MdPresentation::Raw.presented_geo_transform(
-        geoengine_operators::source::GdalDatasetGeoTransform {
-            origin_coordinate: raw_grid.origin_coordinate(),
-            x_pixel_size: raw_grid.x_pixel_size().into(),
-            y_pixel_size: raw_grid.y_pixel_size().into(),
-        },
+        dataset_descriptor.spatial_grid.geo_transform().into(),
         dataset_descriptor.spatial_grid.grid_shape().axis_size_y() as isize,
     );
     let file_transform = MdPresentation::Raw.presented_geo_transform(

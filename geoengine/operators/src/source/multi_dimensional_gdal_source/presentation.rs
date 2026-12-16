@@ -94,16 +94,10 @@ impl MdPresentation {
     /// The grid the raw grid is presented as: the same pixels under the presented transform.
     #[must_use]
     pub fn presented_grid(self, raw: &SpatialGridDefinition) -> SpatialGridDefinition {
-        let gt = raw.geo_transform();
-        let raw_gt = GdalDatasetGeoTransform {
-            origin_coordinate: gt.origin_coordinate(),
-            x_pixel_size: gt.x_pixel_size().into(),
-            y_pixel_size: gt.y_pixel_size().into(),
-        };
         let bounds = raw.grid_bounds();
         let flipped_rows = bounds.y_min() + bounds.y_max() + 1;
         SpatialGridDefinition::new(
-            self.presented_geo_transform(raw_gt, flipped_rows),
+            self.presented_geo_transform(raw.geo_transform().into(), flipped_rows),
             bounds,
         )
     }
