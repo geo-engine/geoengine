@@ -2,8 +2,8 @@ use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
         GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
-        IpcProcessGdalErrorKind, MdArrayInfo, MdAxisCoordinates, MdAxisMapping, RasterInfo,
-        level_of_factor, validate_md_axis_mapping,
+        IpcProcessGdalErrorKind, MdArrayInfo, MdArrayRead, MdAxisCoordinates, MdAxisMapping,
+        RasterInfo, level_of_factor, validate_md_axis_mapping,
     },
     throttle::{report_throttled, take_rate_limit_status},
 };
@@ -1224,29 +1224,15 @@ impl GdalHandling {
     ///
     /// Retries like [`Self::load_tile_data_resumable`]: it continues the retries from `progress`
     /// and defers rate limited ones to the caller, see [`Self::open_with_retry`].
-    #[allow(clippy::too_many_arguments)]
     pub fn load_md_tile_data_resumable<T: Pixel + GdalType + FromPrimitive>(
         cache: &mut GdalDatasetHolder,
         dataset_params: &GdalDatasetParameters,
         read_advise: GdalReadAdvise,
-        group: Option<&str>,
-        array_name: &str,
-        z_index: usize,
-        axis_mapping: &[MdAxisMapping],
-        step: NonZeroUsize,
+        md_read: &MdArrayRead,
         progress: Option<RetryProgress>,
     ) -> RetryOutcome<GdalIpcPayload<T>, IpcProcessError> {
         Self::open_with_retry(cache, dataset_params, progress, true, |ds, params| {
-            Self::load_md_tile_data(
-                ds,
-                params,
-                read_advise,
-                group,
-                array_name,
-                z_index,
-                axis_mapping,
-                step,
-            )
+            Self::load_md_tile_data(ds, params, read_advise, md_read)
         })
     }
 
@@ -1269,18 +1255,21 @@ impl GdalHandling {
     }
 
     /// Reads a z-slice from a multidimensional array, as the rows and columns of a raster read,
-    /// only every `step`-th of them, see `GdalReadKind::MdArray`.
-    #[allow(clippy::too_many_arguments)]
+    /// only every `step`-th of them, see [`MdArrayRead`].
     fn load_md_tile_data<T: Pixel + GdalType + FromPrimitive>(
         dataset: &mut GdalDataset,
         dataset_params: &GdalDatasetParameters,
         read_advise: GdalReadAdvise,
-        group: Option<&str>,
-        array_name: &str,
-        z_index: usize,
-        axis_mapping: &[MdAxisMapping],
-        step: NonZeroUsize,
+        md_read: &MdArrayRead,
     ) -> Result<GdalIpcPayload<T>, IpcProcessError> {
+        let MdArrayRead {
+            group,
+            array_name,
+            z_index,
+            axis_mapping,
+            step,
+        } = md_read;
+        let (group, z_index, step) = (group.as_deref(), *z_index, *step);
         let _span = tracing::debug_span!(
             "gdal_load_md_tile_data",
             data_type = ?T::TYPE,

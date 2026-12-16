@@ -15,7 +15,7 @@ use crate::source::gdal_worker_process::{
 };
 use crate::source::multi_dimensional_gdal_source::loading_info::ZSlice;
 use crate::source::multi_dimensional_gdal_source::reader::{
-    MdTileRequest, load_md_tile_from_files_async,
+    MdTileRequest, MdTileSource, load_md_tile_from_files_async,
 };
 use crate::util::Result;
 use async_trait::async_trait;
@@ -205,7 +205,14 @@ where
             .chunk_by(|a, b| a.0 == b.0)
             .map(<[_]>::to_vec)
             .collect();
-        let loading_info = Arc::new(loading_info);
+        let source = MdTileSource {
+            loading_info: Arc::new(loading_info),
+            reader_mode,
+            level_factor,
+            gdal_worker,
+            blocks,
+            default_cache_ttl,
+        };
 
         // lazy: the (slice, tile) pairs are produced as the stream is polled, so a long time
         // range costs one group at a time, not one request per tile up front
@@ -216,21 +223,14 @@ where
                 })
             })
             .map(move |((global_z, output_band, reads), tile_info)| {
-                let gdal_worker = gdal_worker.clone();
-                let blocks = blocks.clone();
-                let loading_info = Arc::clone(&loading_info);
+                let source = source.clone();
                 async move {
                     load_md_tile_from_files_async::<P>(
-                        &loading_info,
+                        &source,
                         &reads,
                         global_z,
                         output_band,
-                        reader_mode,
-                        level_factor,
                         tile_info,
-                        &gdal_worker,
-                        blocks.as_ref(),
-                        default_cache_ttl,
                     )
                     .await
                     .map_err(Error::from)
