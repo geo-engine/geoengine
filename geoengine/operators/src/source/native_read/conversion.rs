@@ -51,20 +51,23 @@ pub(super) fn data_type(data_type: DataType) -> RasterDataType {
     }
 }
 
-/// The part of a read block that the window covers.
+/// The part of a read block that the window covers: its corner in the block, and its size.
 pub(super) struct Crop {
     pub(super) x: usize,
     pub(super) y: usize,
     pub(super) width: usize,
     pub(super) height: usize,
-    /// the read block's width
-    pub(super) stride: usize,
 }
 
 impl Crop {
-    pub(super) fn rows<'a, V>(&self, values: &'a [V]) -> impl Iterator<Item = &'a [V]> {
+    /// The window's rows in the `values` of a block `stride` pixels wide.
+    pub(super) fn rows<'a, V>(
+        &self,
+        values: &'a [V],
+        stride: usize,
+    ) -> impl Iterator<Item = &'a [V]> {
         (self.y..self.y + self.height).filter_map(move |row| {
-            let start = row * self.stride + self.x;
+            let start = row * stride + self.x;
             values.get(start..start + self.width)
         })
     }
@@ -72,7 +75,11 @@ impl Crop {
 
 /// The cropped samples, if they have the read's type `T`; [`plan`] checked that they do. No
 /// conversion is compiled, which would be one per pair of types.
-pub(super) fn crop_pixels<T: Pixel>(pixels: &mut Pixels, crop: &Crop) -> Option<Vec<T>> {
+pub(super) fn crop_pixels<T: Pixel>(
+    pixels: &mut Pixels,
+    crop: &Crop,
+    stride: usize,
+) -> Option<Vec<T>> {
     macro_rules! crop {
         ($($variant:ident),*) => {
             match pixels {
@@ -82,13 +89,11 @@ pub(super) fn crop_pixels<T: Pixel>(pixels: &mut Pixels, crop: &Crop) -> Option<
     }
     let values: &mut Vec<T> = crop!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)?;
     // a crop that is the whole read takes its pixels
-    if (crop.x, crop.y, crop.width) == (0, 0, crop.stride)
-        && crop.width * crop.height == values.len()
-    {
+    if (crop.x, crop.y, crop.width) == (0, 0, stride) && crop.width * crop.height == values.len() {
         return Some(std::mem::take(values));
     }
     let mut cropped = Vec::with_capacity(crop.width * crop.height);
-    for row in crop.rows(values) {
+    for row in crop.rows(values, stride) {
         cropped.extend_from_slice(row);
     }
     Some(cropped)
@@ -106,7 +111,7 @@ pub(super) fn grid<T: Pixel>(
     let (block, crop) = (&read.block, &read.crop);
     let mismatch = |error: geoengine_datatypes::error::Error| {
         LevelReadError::failed(
-            file_name(params),
+            params,
             format!("the read pixels do not form its grid: {error}"),
         )
     };
@@ -120,7 +125,7 @@ pub(super) fn grid<T: Pixel>(
     }
     let data = Grid::new(bounds, data).map_err(mismatch)?;
     if let Some(mask) = &block.mask {
-        let valid: Vec<bool> = crop.rows(mask).flatten().copied().collect();
+        let valid: Vec<bool> = crop.rows(mask, block.width).flatten().copied().collect();
         if !valid.contains(&true) {
             return Ok(GridOrEmpty::new_empty_shape(bounds));
         }

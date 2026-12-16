@@ -40,34 +40,3 @@ impl std::fmt::Debug for RasterIo {
             .finish_non_exhaustive()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::source::level_source::{HeaderReader, RasterInfo, ReadHeader};
-    use geoengine_datatypes::primitives::CacheHint;
-
-    #[test]
-    fn it_clears_the_header_cache() {
-        let io = RasterIo::default();
-        let info = RasterInfo {
-            data_type: geoengine_datatypes::raster::RasterDataType::U8,
-            spatial_reference:
-                geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
-            geo_transform: None,
-            no_data_value: None,
-            levels: vec![],
-        };
-        let header = ReadHeader {
-            info,
-            reader: HeaderReader::Gdal,
-        };
-        io.headers.put("a".into(), header, CacheHint::seconds(60));
-        assert!(io.headers.get("a").is_some());
-
-        // a clone shares the caches
-        io.clone().clear();
-
-        assert!(io.headers.get("a").is_none());
-    }
-}

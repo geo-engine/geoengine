@@ -154,16 +154,7 @@ where
         let cache_config = get_config_element::<Cache>()?;
         cache_config.validate()?;
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
-        native_raster_reader.validate()?;
-        gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
-        let raster_io = RasterIo {
-            headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
-                cache_config.header_cache_entries,
-            )),
-            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
-            raster_cache: cache_config.new_raster_cache(),
-        };
+        let raster_io = raster_io(&cache_config, &gdal_process_pool_config)?;
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -239,16 +230,7 @@ where
         Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
-        native_raster_reader.validate()?;
-        gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
-        let raster_io = RasterIo {
-            headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
-                cache_config.header_cache_entries,
-            )),
-            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
-            raster_cache: cache_config.new_raster_cache(),
-        };
+        let raster_io = raster_io(&cache_config, &gdal_process_pool_config)?;
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -339,16 +321,7 @@ where
         let created_schema = Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
-        native_raster_reader.validate()?;
-        gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
-        let raster_io = RasterIo {
-            headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
-                cache_config.header_cache_entries,
-            )),
-            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
-            raster_cache: cache_config.new_raster_cache(),
-        };
+        let raster_io = raster_io(&cache_config, &gdal_process_pool_config)?;
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -825,6 +798,23 @@ where
     async fn oidc_access_token(&self) -> Result<Option<AccessToken>> {
         oidc_access_token_of_session(&self.conn_pool, &self.oidc_manager, self.session.id).await
     }
+}
+
+/// What the server keeps for reading raster files, from validated settings.
+fn raster_io(
+    cache_config: &Cache,
+    gdal_process_pool_config: &crate::config::GdalProcessPool,
+) -> Result<RasterIo> {
+    let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
+    native_raster_reader.validate()?;
+    gdal_process_pool_config.validate(cache_config, &native_raster_reader)?;
+    Ok(RasterIo {
+        headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
+            cache_config.header_cache_entries,
+        )),
+        native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+        raster_cache: cache_config.new_raster_cache(),
+    })
 }
 
 #[cfg(test)]

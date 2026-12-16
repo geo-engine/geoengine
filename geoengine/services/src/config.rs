@@ -672,12 +672,6 @@ impl GdalProcessPool {
         }
         let server: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(key, _)| {
-                let key = key.to_ascii_uppercase();
-                ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_"]
-                    .iter()
-                    .any(|prefix| key.starts_with(prefix))
-            })
             .collect();
         let ignored = native_read::NativeRasterReader::ignored_server_settings;
         let options = ignored(self.worker.gdal_config_options.iter().flatten(), false);
@@ -722,7 +716,7 @@ impl GdalProcessPool {
         }
         if self.number_of_processes == 0
             && native.formats.contains(&NativeFormat::Jp2)
-            && native.jp2.decoder == Jp2DecoderSetting::OpenJpeg
+            && native.jp2.decoder == Jp2Decoder::OpenJpeg
             && let Err(error) = openjpeg()
         {
             return invalid(format!(
@@ -957,7 +951,8 @@ pub struct NativeReaderCache {
     pub chunk_kb: u64,
     /// how long a file's version is trusted before it is checked again
     pub version_check_seconds: u64,
-    /// how long a host and its store clients are kept after their last request
+    /// how long a host and its store clients are kept after their last request, at least as long
+    /// as a request may wait for its turns
     pub idle_host_seconds: u64,
     /// memory for the headers of files, per format
     pub headers_in_mb: u64,
@@ -1043,23 +1038,12 @@ pub struct NativeReaderJp2 {
     /// the least a miss of a read downloads
     pub fetch_kb: u64,
     /// the decoder of the tiles
-    pub decoder: Jp2DecoderSetting,
+    pub decoder: Jp2Decoder,
     /// threads of one tile decode with `OpenJPEG`
     pub decode_threads: NonZeroU16,
     /// hosts whose files `OpenJPEG` decodes in the server; `*` is every remote host, `local` the
     /// local files
     pub trusted_hosts: Vec<String>,
-}
-
-/// The decoder of JPEG 2000 tiles (`jp2.decoder`).
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
-pub enum Jp2DecoderSetting {
-    /// `OpenJPEG`, C code, for files of trusted hosts
-    #[serde(rename = "openjpeg")]
-    OpenJpeg,
-    /// `j2k-native`, Rust without unsafe code, for files of every host
-    #[serde(rename = "j2k-native")]
-    J2kNative,
 }
 
 impl ConfigElement for NativeRasterReader {
@@ -1109,16 +1093,6 @@ impl NativeRasterReader {
                 "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
             ));
         }
-        // a host forgotten while its requests wait for their turns would meet the next reads
-        // unpaced, with a second connection limit
-        let longest_wait =
-            self.requests.rate_limit_retry_seconds + self.requests.retry_timeout_seconds;
-        if self.cache.idle_host_seconds < longest_wait {
-            return invalid(format!(
-                "cache.idle_host_seconds ({}) must be at least requests.rate_limit_retry_seconds + requests.retry_timeout_seconds ({longest_wait})",
-                self.cache.idle_host_seconds
-            ));
-        }
         let chunk_kb = self.cache.chunk_kb;
         for (name, mb) in [
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
@@ -1159,7 +1133,12 @@ impl NativeRasterReader {
                     max_bytes_in_flight: self.limits.max_download_mb * MB,
                     max_bytes_per_read: self.limits.max_read_mb * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
-                    idle_host: Duration::from_secs(self.cache.idle_host_seconds),
+                    // a host forgotten while its requests wait for their turns would meet the
+                    // next reads unpaced, with a second connection limit
+                    idle_host: Duration::from_secs(self.cache.idle_host_seconds.max(
+                        self.requests.rate_limit_retry_seconds
+                            + self.requests.retry_timeout_seconds,
+                    )),
                     retries: Retries {
                         max: self.requests.retries,
                         timeout: Duration::from_secs(self.requests.retry_timeout_seconds),
@@ -1182,10 +1161,7 @@ impl NativeRasterReader {
                 decoded_bytes: self.decoded_cache_mb * MB,
             },
             jp2_decoding: Jp2Decoding {
-                decoder: match self.jp2.decoder {
-                    Jp2DecoderSetting::OpenJpeg => Jp2Decoder::OpenJpeg,
-                    Jp2DecoderSetting::J2kNative => Jp2Decoder::J2kNative,
-                },
+                decoder: self.jp2.decoder,
                 threads: self.jp2.decode_threads,
                 trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
@@ -1588,15 +1564,6 @@ mod tests {
         native.formats = vec![NativeFormat::Tif];
         assert!(with_proxy.validate(&Cache::test_default(), &native).is_ok());
         let ignored = native_read::NativeRasterReader::ignored_server_settings;
-        let worker = &with_proxy.worker;
-        assert_eq!(
-            ignored(worker.gdal_config_options.iter().flatten(), false),
-            ["GDAL_HTTP_HEADERS"]
-        );
-        assert_eq!(
-            ignored(worker.environment.iter().flatten(), true),
-            ["aws_access_key_id"]
-        );
 
         let default = get_config_element::<GdalProcessPool>().unwrap();
         assert!(default.validate(&Cache::test_default(), &native).is_ok());
@@ -1713,7 +1680,7 @@ mod tests {
                 .is_ok(),
             "workers"
         );
-        native.jp2.decoder = Jp2DecoderSetting::J2kNative;
+        native.jp2.decoder = Jp2Decoder::J2kNative;
         assert!(
             pool(0, 16, 8)
                 .validate_with(&block_reads, &native, refused)
@@ -1728,29 +1695,39 @@ mod tests {
         );
     }
 
-    /// Every fetch size of the native reader can be set by an environment variable, which gives
-    /// the number as a string.
-    #[test]
-    fn it_takes_the_native_fetch_sizes_from_environment_variables() {
-        let config = Config::builder()
+    /// The native reader's settings from `Settings-default.toml` and the environment variables
+    /// `GEOENGINE__RASTER__NATIVE_READER__{name}`.
+    fn native_settings(
+        variables: &[(&str, &str)],
+    ) -> std::result::Result<NativeRasterReader, config::ConfigError> {
+        let variables = variables
+            .iter()
+            .map(|(name, value)| {
+                let name = format!("GEOENGINE__RASTER__NATIVE_READER__{name}");
+                (name, (*value).to_string())
+            })
+            .collect();
+        Config::builder()
             .add_source(default_settings())
             .add_source(
                 Environment::with_prefix("geoengine")
                     .separator("__")
-                    .source(Some(
-                        [
-                            ("GEOENGINE__RASTER__NATIVE_READER__JP2__FETCH_KB", "512"),
-                            ("GEOENGINE__RASTER__NATIVE_READER__JP2__HEADER_KB", "32"),
-                            ("GEOENGINE__RASTER__NATIVE_READER__COG__FETCH_KB", "256"),
-                        ]
-                        .into_iter()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect(),
-                    )),
+                    .source(Some(variables)),
             )
-            .build()
-            .unwrap();
-        let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
+            .build()?
+            .get(NativeRasterReader::KEY)
+    }
+
+    /// Every fetch size of the native reader can be set by an environment variable, which gives
+    /// the number as a string.
+    #[test]
+    fn it_takes_the_native_fetch_sizes_from_environment_variables() {
+        let reader = native_settings(&[
+            ("JP2__FETCH_KB", "512"),
+            ("JP2__HEADER_KB", "32"),
+            ("COG__FETCH_KB", "256"),
+        ])
+        .unwrap();
         assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
         assert_eq!(reader.cog.fetch_kb, 256);
     }
@@ -1758,61 +1735,25 @@ mod tests {
     /// The native reader paces per credentials by default, per endpoint if set so.
     #[test]
     fn it_reads_how_the_native_reader_paces_rate_limited_requests() {
-        let pace_per = |env: Option<&str>| {
-            let variables = env.map(|value| {
-                [(
-                    "GEOENGINE__RASTER__NATIVE_READER__REQUESTS__PACE_PER".to_string(),
-                    value.to_string(),
-                )]
-                .into_iter()
-                .collect()
-            });
-            let config = Config::builder()
-                .add_source(default_settings())
-                .add_source(
-                    Environment::with_prefix("geoengine")
-                        .separator("__")
-                        .source(variables),
-                )
-                .build()
-                .unwrap();
-            let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
-            reader.requests.pace_per
-        };
-        assert_eq!(pace_per(None), PaceRequestsPer::Credentials);
-        assert_eq!(pace_per(Some("endpoint")), PaceRequestsPer::Endpoint);
+        let pace_per =
+            |variables: &[(&str, &str)]| native_settings(variables).unwrap().requests.pace_per;
+        assert_eq!(pace_per(&[]), PaceRequestsPer::Credentials);
+        assert_eq!(
+            pace_per(&[("REQUESTS__PACE_PER", "endpoint")]),
+            PaceRequestsPer::Endpoint
+        );
     }
 
     #[test]
     fn it_reads_the_jpeg_2000_decoder() {
-        let decoder = |env: Option<&str>| {
-            let variables = env.map(|value| {
-                [(
-                    "GEOENGINE__RASTER__NATIVE_READER__JP2__DECODER".to_string(),
-                    value.to_string(),
-                )]
-                .into_iter()
-                .collect()
-            });
-            let config = Config::builder()
-                .add_source(default_settings())
-                .add_source(
-                    Environment::with_prefix("geoengine")
-                        .separator("__")
-                        .source(variables),
-                )
-                .build()
-                .unwrap();
-            config
-                .get::<NativeRasterReader>(NativeRasterReader::KEY)
-                .map(|reader| reader.jp2.decoder)
-        };
-        assert_eq!(decoder(None).unwrap(), Jp2DecoderSetting::OpenJpeg);
+        let decoder =
+            |value| native_settings(&[("JP2__DECODER", value)]).map(|reader| reader.jp2.decoder);
         assert_eq!(
-            decoder(Some("j2k-native")).unwrap(),
-            Jp2DecoderSetting::J2kNative
+            native_settings(&[]).unwrap().jp2.decoder,
+            Jp2Decoder::OpenJpeg
         );
-        assert!(decoder(Some("grok")).is_err());
+        assert_eq!(decoder("j2k-native").unwrap(), Jp2Decoder::J2kNative);
+        assert!(decoder("grok").is_err());
     }
 
     /// The worker config from `Settings-default.toml`, a `Settings.toml` with `local`, and the
@@ -2123,20 +2064,6 @@ mod tests {
             .validate()
             .is_err()
         );
-    }
-
-    /// A host is kept at least as long as a request may wait for its turns: else it would be
-    /// forgotten while reads wait, and the next ones would meet a new host, unpaced.
-    #[test]
-    fn it_rejects_an_idle_time_of_hosts_shorter_than_a_paced_request_waits() {
-        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
-        settings.formats = vec![NativeFormat::Tif];
-        settings.requests.rate_limit_retry_seconds = 180;
-        settings.requests.retry_timeout_seconds = 30;
-        settings.cache.idle_host_seconds = 209;
-        assert!(settings.validate().is_err());
-        settings.cache.idle_host_seconds = 210;
-        assert!(settings.validate().is_ok());
     }
 
     #[test]

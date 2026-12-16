@@ -6,8 +6,8 @@
 //! assets.
 //!
 //! The header is read by the native reader if it reads the file, else by the `gdalsource-process`
-//! workers (`GdalRequest::Header`), like every other GDAL read, and kept in the pool's header
-//! cache.
+//! workers (`GdalRequest::Header`), like every other GDAL read, and kept in the header cache of
+//! its `RasterIo`.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -21,10 +21,10 @@ use geoengine_operators::source::gdal_read::{LevelSources, file_id};
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, RasterInfo, ReadStatusListener,
 };
-use geoengine_operators::source::level_source::{HeaderCache, LevelReadError};
-use geoengine_operators::source::native_read::{NativeRasterReader, USE_TILE_AS_BLOCK};
+use geoengine_operators::source::level_source::LevelReadError;
+use geoengine_operators::source::native_read::USE_TILE_AS_BLOCK;
 use geoengine_operators::source::{
-    FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+    FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, RasterIo,
 };
 use snafu::{OptionExt, ResultExt, Snafu};
 
@@ -97,17 +97,16 @@ impl AssetProbeError {
 #[derive(Debug, Clone)]
 pub struct AssetProber {
     pool: Arc<GdalProcessPool>,
-    native: Option<Arc<NativeRasterReader>>,
-    /// probed headers, shared with the tiles of the server's queries if it is the server's cache
-    headers: Arc<HeaderCache>,
+    /// the native reader and the cache of probed headers, shared with the tiles of the server's
+    /// queries if it is the server's
+    io: RasterIo,
 }
 
 impl AssetProber {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
         Self {
             pool,
-            native: None,
-            headers: Arc::default(),
+            io: RasterIo::default(),
         }
     }
 
@@ -115,23 +114,22 @@ impl AssetProber {
     /// with the GDAL workers, and caches probed headers in its header cache. Without it the
     /// prober has a cache of its own and no native reader.
     #[must_use]
-    pub fn with_raster_io(mut self, raster_io: &geoengine_operators::source::RasterIo) -> Self {
-        self.native.clone_from(&raster_io.native);
-        self.headers = raster_io.headers.clone();
+    pub fn with_raster_io(mut self, raster_io: &RasterIo) -> Self {
+        self.io = raster_io.clone();
         self
     }
 
     /// The cache of the probed headers.
     #[cfg(test)]
-    pub(super) fn headers(&self) -> &HeaderCache {
-        &self.headers
+    pub(super) fn headers(&self) -> &geoengine_operators::source::level_source::HeaderCache {
+        &self.io.headers
     }
 
     /// Reads the header of the asset at `file_path` (`http(s)://`, `s3://` or a local path) with
     /// the S3 credentials of the provider. Rate limits of the read are reported to `listener`,
     /// e.g. the one of the query that needs the asset.
     ///
-    /// The header stays in the pool's header cache for `cache_ttl`. Without a TTL, the file is
+    /// The header stays in the header cache for `cache_ttl`. Without a TTL, the file is
     /// read again on every call, like the search results that are not cached either.
     ///
     /// # Errors
@@ -152,11 +150,10 @@ impl AssetProber {
         // identify the file and its options
         let cache_key = file_id(&params);
 
-        let info = match self.headers.get(&cache_key) {
+        let info = match self.io.headers.get(&cache_key) {
             Some(header) => header.info,
             None => {
-                let (native, headers) = (self.native.clone(), self.headers.clone());
-                let sources = LevelSources::new(reader.clone(), native, headers, listener);
+                let sources = LevelSources::new(reader.clone(), self.io.native.clone(), listener);
                 let header = sources
                     .raster_info(&params)
                     .await
@@ -164,7 +161,8 @@ impl AssetProber {
                     .context(error::Missing { path: &file_path })?;
                 let info = header.info.clone();
                 if let Some(ttl) = cache_ttl {
-                    self.headers
+                    self.io
+                        .headers
                         .put(cache_key, header, CacheHint::seconds(ttl.seconds()));
                 }
                 info
@@ -199,11 +197,12 @@ impl AssetProber {
         // with who read it, who then reads the tile's file; not over the workers' header that a
         // refusal of the native reader cached for the tile
         let tile_key = file_id(tile_params);
-        if self.headers.gdal_header(&tile_key).is_some() {
+        if self.io.headers.gdal_header(&tile_key).is_some() {
             return;
         }
-        if let Some(header) = self.headers.get(&file_id(&probe_params)) {
-            self.headers
+        if let Some(header) = self.io.headers.get(&file_id(&probe_params)) {
+            self.io
+                .headers
                 .put(tile_key, header, CacheHint::seconds(ttl.seconds()));
         }
     }
@@ -415,7 +414,7 @@ mod tests {
             epsilon = 1e-12
         );
 
-        // the second probe comes from the pool's header cache
+        // the second probe comes from the header cache
         let cached = prober
             .probe(
                 file_path,

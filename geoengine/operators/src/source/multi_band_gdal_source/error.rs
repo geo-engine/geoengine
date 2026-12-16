@@ -39,7 +39,7 @@ impl From<GdalProcessPoolError> for GdalSourceError {
     }
 }
 
-/// An error of the workers stays the one it was before block reads had sources.
+/// An error of the workers keeps its own variant; one of another source is a read error.
 impl From<LevelReadError> for GdalSourceError {
     fn from(source: LevelReadError) -> Self {
         match source {
@@ -63,7 +63,10 @@ mod tests {
             }
         ));
 
-        let of_another_source = LevelReadError::failed("a.tif".to_string(), "broken");
+        let of_another_source = LevelReadError::Failed {
+            file: "a.tif".to_string(),
+            source: Box::<dyn std::error::Error + Send + Sync>::from("broken").into(),
+        };
         let error = GdalSourceError::from(of_another_source);
         assert!(matches!(error, GdalSourceError::RasterRead { .. }));
         assert_eq!(error.to_string(), "Reading a.tif failed: broken");

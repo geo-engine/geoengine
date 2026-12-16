@@ -5,15 +5,13 @@
 use geoengine_datatypes::raster::GridBoundingBox2D;
 use geoengine_datatypes::test_data;
 use geoengine_datatypes::util::NonZeroFiniteF64;
+use geoengine_datatypes::util::test::TestDefault;
 use geoengine_operators::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
-use geoengine_operators::source::native_read::{
-    ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
-    NativeRasterReader, NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
-};
+use geoengine_operators::source::native_read::{NativeRasterReader, NativeReaderConfig};
 use geoengine_raster_reader::test_server::RangeServer;
-use std::num::{NonZeroU16, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,60 +30,6 @@ impl std::io::Write for Log {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
-    }
-}
-
-fn config() -> NativeReaderConfig {
-    const MIB: u64 = 1024 * 1024;
-    NativeReaderConfig {
-        formats: vec![NativeFormat::Tif],
-        store: RasterStoreConfig {
-            bytes: ByteSourceConfig {
-                chunk_size: 64 * 1024,
-                merge_gap: 64 * 1024,
-                max_request_size: 16 * MIB,
-                cache_size: 100 * MIB,
-                connections_per_host: NonZeroUsize::new(8).expect("8 should not be zero"),
-                pace_per: PacePer::Credentials,
-                max_bytes_in_flight: 256 * MIB,
-                max_bytes_per_read: 256 * MIB,
-                version_check: Duration::from_secs(60),
-                idle_host: Duration::from_secs(3600),
-                retries: Retries {
-                    max: 3,
-                    timeout: Duration::from_secs(30),
-                    rate_limit_timeout: Duration::from_secs(10),
-                    rate_limit_pause: Duration::from_millis(50),
-                },
-            },
-            cog: Fetch {
-                open_bytes: 64 * 1024,
-                miss_bytes: 64 * 1024,
-            },
-            jp2: Fetch {
-                open_bytes: 64 * 1024,
-                miss_bytes: 64 * 1024,
-            },
-            limits: HeaderLimits {
-                max_block_pixels: 4096 * 4096,
-                max_decoded_bytes_per_read: 512 * MIB,
-                max_tiles_per_read: 2048,
-                max_header_values: 1024 * 1024,
-            },
-            header_cache_bytes: 64 << 20,
-            decode_threads: 0,
-            decoded_bytes: 128 << 20,
-        },
-        jp2_decoding: Jp2Decoding {
-            decoder: Jp2Decoder::OpenJpeg,
-            threads: NonZeroU16::MIN,
-            trusted_hosts: Vec::new(),
-        },
-        fallback_ttl: Duration::from_secs(60),
-        remembered_files: 4096,
-        local_files: false,
-        retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig::default()
-            .backoff(),
     }
 }
 
@@ -131,7 +75,7 @@ async fn it_reports_reads_requests_and_decodes_as_spans() {
 
     let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
     let params = remote(&server.url("cloud_optimized_geotiff_from_stream_compressed.tiff"));
-    let reader = NativeRasterReader::new(&config());
+    let reader = NativeRasterReader::new(&NativeReaderConfig::test_default());
     let target = reader.target(&params).unwrap();
     let header = reader.raster_info(&target, &params).await.unwrap();
     let header = header.unwrap();
