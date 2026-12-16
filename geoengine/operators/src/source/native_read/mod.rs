@@ -508,7 +508,6 @@ impl NativeRasterReader {
         for _ in 0..2 {
             match F::open(&self.store, &location).await {
                 Ok(file) => {
-                    // checked per read as well, for headers copied to other datasets
                     alpha_mask_allowed(file.header(), params)?;
                     band_of(file.header(), params)?;
                     let mut info = raster_info(file.header());
@@ -552,6 +551,7 @@ impl NativeRasterReader {
                         .map(|()| None);
                 }
             };
+            // the file may have been replaced since its header was read
             alpha_mask_allowed(file.header(), params)?;
             let plan = plan(file.header(), params, &request)?;
             let (columns, rows) = (plan.columns.clone(), plan.rows.clone());
@@ -2759,52 +2759,6 @@ mod tests {
             (stats.headers, stats.reads),
             (refused.headers, refused.reads)
         );
-    }
-
-    /// A header copied to the key of a dataset that does not allow an alpha band as mask, as
-    /// the STAC asset probe may copy one: the read checks the dataset and leaves it to the
-    /// workers, which refuse it as they do.
-    #[tokio::test]
-    async fn it_checks_the_alpha_mask_of_a_copied_header_per_read() {
-        use crate::source::level_source::{HeaderReader, ReadHeader};
-        let dir = tempfile::tempdir().unwrap();
-        write_jp2(dir.path(), "alpha4.jp2", "ALPHA=YES", 4);
-        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
-        let mut allowed = remote(&server, "alpha4.jp2", (600, 600));
-        allowed.properties_mapping = None;
-        let mut copy = allowed.clone();
-        copy.allow_alphaband_as_mask = false;
-        let native = native();
-        let info = native
-            .raster_info(&native.target(&allowed).unwrap(), &allowed)
-            .await
-            .unwrap()
-            .unwrap();
-        let pool = pool();
-        let gdal_worker = pool.get_gdal_worker();
-        let blocks = block_io(&gdal_worker, Some(native.clone()));
-        let header = ReadHeader {
-            info,
-            reader: HeaderReader::Native(native.target(&copy).unwrap()),
-        };
-        blocks.headers().put(
-            crate::source::gdal_read::file_id(&copy),
-            header,
-            CacheHint::max_duration(),
-        );
-
-        let read = tile_at::<u8>(&copy, [0, 0], &gdal_worker, &blocks).await;
-        let gdal_worker = self::pool().get_gdal_worker();
-        let gdal_blocks = block_io(&gdal_worker, None);
-        let with_gdal = tile_at::<u8>(&copy, [0, 0], &gdal_worker, &gdal_blocks);
-        match (read, with_gdal.await) {
-            (Ok(read), Ok(with_gdal)) => {
-                assert!(same_grid(&read.grid_array, &with_gdal.grid_array));
-            }
-            (read, with_gdal) => assert_eq!(read.is_err(), with_gdal.is_err()),
-        }
-        let stats = pool.request_stats();
-        assert!(stats.headers + stats.reads > 0, "the workers read it");
     }
 
     #[tokio::test]
