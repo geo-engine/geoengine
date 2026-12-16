@@ -481,10 +481,6 @@ impl AddDatasetMdTile {
             end: last.end,
         }
     }
-
-    pub(crate) fn md_times(&self) -> Vec<geoengine_datatypes::primitives::TimeInterval> {
-        self.time_steps.iter().map(|&t| t.into()).collect()
-    }
 }
 
 /// Adds MD array files to an `MultiDimensionalGdalSource` dataset.
@@ -854,16 +850,14 @@ fn validate_md_tile(
             file_path: file_path.clone(),
         })?;
 
-    let times = tile.md_times();
-
     // a file's slices must be consecutive, which also orders them: the reader maps a global z index onto a slice by
     // offset (`gz - z_start + local_offset`), so a hole in the file's own steps would shift every
     // slice after it and silently read the wrong data. The dataset axis fills the hole with an
     // empty step, which no file's offset accounts for.
     ensure!(
-        times
+        tile.time_steps
             .windows(2)
-            .all(|pair| pair[0].end() == pair[1].start()),
+            .all(|pair| pair[0].end == pair[1].start),
         MdTileTimeAxisHoles {
             file_path: file_path.clone(),
         }

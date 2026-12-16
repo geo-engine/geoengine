@@ -37,11 +37,11 @@ use geoengine_operators::engine::{
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalDatasetParameters, GdalLoadingInfo, GdalMdMetaData, MdDatasetFile,
-    MdLoadingInfo, MdLoadingInfoQueryRectangle, MdPresentation, MdVariable,
-    MultiBandGdalFootprints, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart,
-    MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
-    OgrSourceDataset, StepFootprint, TileFile,
+    GdalDatasetParameters, GdalLoadingInfo, GdalMdMetaData, MdDatasetFile, MdLoadingInfo,
+    MdLoadingInfoQueryRectangle, MdPresentation, MdVariable, MultiBandGdalFootprints,
+    MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
+    MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint,
+    TileFile,
 };
 use postgres_types::{FromSql, ToSql};
 use std::collections::HashSet;
@@ -1583,7 +1583,10 @@ fn md_files_from_rows(
 /// overlapping file), so collapsing them keeps one step instead of N, which would otherwise
 /// leave every file but the first realigned onto one index and the rest of the axis as gap
 /// tiles.
-fn md_time_axis(times: &[Vec<TimeInterval>], query_time: TimeInterval) -> Result<Vec<TimeInterval>> {
+fn md_time_axis(
+    times: &[Vec<TimeInterval>],
+    query_time: TimeInterval,
+) -> Result<Vec<TimeInterval>> {
     let mut intervals: Vec<TimeInterval> = times.iter().flatten().copied().collect();
     intervals.sort_by_key(TimeInterval::start);
     intervals.dedup();
@@ -1647,7 +1650,7 @@ struct MdTileEntry {
     z_index: i64,
     array_name: String,
     array_group: Option<String>,
-    time_steps: Vec<TimeInterval>,
+    time_steps: Vec<crate::api::model::datatypes::TimeInterval>,
     gdal_params: GdalDatasetParameters,
 }
 
@@ -2036,19 +2039,17 @@ async fn batch_insert_md_tiles(
 ) -> Result<()> {
     let tile_entries = tiles
         .iter()
-        .map(|tile| {
-            MdTileEntry {
-                id: DatasetMdTileId::new(),
-                dataset_id: dataset,
-                time: tile.file_time_bounds(),
-                bbox: tile.spatial_partition,
-                band: tile.band,
-                z_index: tile.z_index,
-                array_name: tile.array_name.clone(),
-                array_group: tile.array_group.clone(),
-                time_steps: tile.md_times(),
-                gdal_params: tile.params.clone().into(),
-            }
+        .map(|tile| MdTileEntry {
+            id: DatasetMdTileId::new(),
+            dataset_id: dataset,
+            time: tile.file_time_bounds(),
+            bbox: tile.spatial_partition,
+            band: tile.band,
+            z_index: tile.z_index,
+            array_name: tile.array_name.clone(),
+            array_group: tile.array_group.clone(),
+            time_steps: tile.time_steps.clone(),
+            gdal_params: tile.params.clone().into(),
         })
         .collect::<Vec<_>>();
 
@@ -2401,10 +2402,7 @@ mod tests {
     /// realigns onto one index and the rest of the axis becomes empty tiles.
     #[test]
     fn it_collapses_shared_time_steps_in_the_md_time_axis() {
-        let mosaic = vec![
-            vec![interval(0, 1)],
-            vec![interval(0, 1)],
-        ];
+        let mosaic = vec![vec![interval(0, 1)], vec![interval(0, 1)]];
         assert_eq!(
             md_time_axis(&mosaic, interval(0, 1)).unwrap().len(),
             1,
