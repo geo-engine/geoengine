@@ -32,7 +32,7 @@ use crate::cache::new_raster_cache::{
 };
 use crate::engine::QueryContext;
 use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError, MdAxisMapping,
+    GdalReadAdvise, GdalReadWindow, IpcProcessError, MdArrayRead, MdAxisMapping,
 };
 use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_needed};
 use crate::source::gdal_worker_process::{
@@ -123,12 +123,32 @@ pub struct MdSlice {
     pub axis_mapping: Vec<MdAxisMapping>,
 }
 
+impl MdSlice {
+    /// The worker read of every `step`-th row and column of this slice.
+    pub fn read(&self, step: NonZeroUsize) -> MdArrayRead {
+        MdArrayRead {
+            group: self.group.clone(),
+            array_name: self.array_name.clone(),
+            z_index: self.z_index,
+            axis_mapping: self.axis_mapping.clone(),
+            step,
+        }
+    }
+}
+
 /// What a unit is read from: a level of a raster band or a z-slice of an MD array.
 #[derive(Clone)]
 enum UnitSource {
     /// a level this many times coarser than the full resolution
     Level(NonZeroUsize),
     Md(Arc<MdSlice>),
+}
+
+/// The units of one file: the file's id and what in it they are read from.
+#[derive(Clone)]
+struct UnitFile {
+    id: Arc<str>,
+    source: UnitSource,
 }
 
 impl UnitSource {
@@ -308,6 +328,10 @@ impl BlockIo {
             return Err(not_inside());
         };
 
+        let file = UnitFile {
+            id: file,
+            source: UnitSource::Level(file_level.factor),
+        };
         if let Some(picked) = picked {
             return self
                 .read_picked::<T>(
@@ -317,20 +341,12 @@ impl BlockIo {
                     &picked,
                     read_advise,
                     cache_hint,
-                    &UnitSource::Level(file_level.factor),
                 )
                 .await;
         }
 
-        self.read_composed(
-            params,
-            &file,
-            level_window,
-            read_advise,
-            cache_hint,
-            &UnitSource::Level(file_level.factor),
-        )
-        .await
+        self.read_composed(params, &file, level_window, read_advise, cache_hint)
+            .await
     }
 
     /// Reads `window` of the z-slice `slice` of an MD file from whole units of the slice, placed
@@ -359,23 +375,17 @@ impl BlockIo {
         let Some(unit_window) = md_unit_window(params, window) else {
             return Ok(None);
         };
-        let file = md_file_id(params, slice);
-        let source = UnitSource::Md(Arc::clone(slice));
+        let file = UnitFile {
+            id: md_file_id(params, slice),
+            source: UnitSource::Md(Arc::clone(slice)),
+        };
         match picked {
             Some(picked) => {
-                self.read_picked(
-                    params,
-                    &file,
-                    &unit_window,
-                    picked,
-                    read_advise,
-                    cache_hint,
-                    &source,
-                )
-                .await
+                self.read_picked(params, &file, &unit_window, picked, read_advise, cache_hint)
+                    .await
             }
             None => {
-                self.read_composed(params, &file, unit_window, read_advise, cache_hint, &source)
+                self.read_composed(params, &file, unit_window, read_advise, cache_hint)
                     .await
             }
         }
@@ -386,20 +396,20 @@ impl BlockIo {
     async fn read_composed<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
+        file: &UnitFile,
         level_window: UnitWindow,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
-        source: &UnitSource,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        let blocks =
-            try_join_all(level_window.pieces_in(level_window.window).map(|piece| {
-                self.piece::<T>(params, file, &level_window, piece, cache_hint, source)
-            }))
-            .await?;
+        let blocks = try_join_all(
+            level_window
+                .pieces_in(level_window.window)
+                .map(|piece| self.piece::<T>(params, file, &level_window, piece, cache_hint)),
+        )
+        .await?;
         let Some(pieces) = blocks.into_iter().collect::<Option<Vec<_>>>() else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
         };
@@ -440,16 +450,14 @@ impl BlockIo {
     /// picked pixels are written into the output, and it is dropped; the cache keeps its pieces
     /// within its size limit. The read thus holds the output and the units in flight, which the
     /// worker pool bounds.
-    #[allow(clippy::too_many_arguments)]
     async fn read_picked<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
+        file: &UnitFile,
         level_window: &UnitWindow,
         picked: &Picked,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
-        source: &UnitSource,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
@@ -460,7 +468,7 @@ impl BlockIo {
             .filter(|&(_, piece)| picked.has_pixels_in(level_window.piece_bounds(piece)))
             .map(|(index, piece)| async move {
                 let unit = self
-                    .piece::<T>(params, file, level_window, piece, cache_hint, source)
+                    .piece::<T>(params, file, level_window, piece, cache_hint)
                     .await;
                 (index, piece, unit)
             })
@@ -521,18 +529,17 @@ impl BlockIo {
     async fn piece<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
+        file: &UnitFile,
         level_window: &UnitWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
-        source: &UnitSource,
     ) -> UnitResult<T>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
         match self
             .cache
-            .get_block::<T>(block_key::<T>(file, source.factor(), piece))
+            .get_block::<T>(block_key::<T>(&file.id, file.source.factor(), piece))
             .await
         {
             Ok(Some(tile)) => {
@@ -551,15 +558,14 @@ impl BlockIo {
         }
 
         let this = self.clone();
-        let (params, file_id, level_window, source) =
-            (params.clone(), file.clone(), *level_window, source.clone());
-        let unit_key = block_key::<T>(file, source.factor(), level_window.unit_of(piece));
+        let (params, file, level_window) = (params.clone(), file.clone(), *level_window);
+        let unit_key = block_key::<T>(&file.id, file.source.factor(), level_window.unit_of(piece));
         let unit = self
             .cache
             .block_reads()
             .read(unit_key, async move {
                 T::map_unit_to_enum(
-                    this.read_unit::<T>(params, file_id, level_window, piece, cache_hint, source)
+                    this.read_unit::<T>(params, file, level_window, piece, cache_hint)
                         .await,
                 )
             })
@@ -576,11 +582,10 @@ impl BlockIo {
     async fn read_unit<T>(
         self,
         params: GdalDatasetParameters,
-        file: Arc<str>,
+        UnitFile { id: file, source }: UnitFile,
         level_window: UnitWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
-        source: UnitSource,
     ) -> UnitResult<T>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
@@ -601,15 +606,7 @@ impl BlockIo {
             }
             UnitSource::Md(slice) => {
                 self.reader
-                    .read_md_slice_data::<T>(
-                        params,
-                        read_advise,
-                        slice.group.as_deref(),
-                        &slice.array_name,
-                        slice.z_index,
-                        &slice.axis_mapping,
-                        NonZeroUsize::MIN,
-                    )
+                    .read_md_slice_data::<T>(params, read_advise, slice.read(NonZeroUsize::MIN))
                     .await?
             }
         };

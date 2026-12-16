@@ -166,21 +166,25 @@ pub enum GdalReadKind {
         /// the window's size. A missing level is an error, never a resampled read.
         level_factor: Option<NonZeroUsize>,
     },
-    /// Multidim array read: read the array `array_name` (in the MD group `group`,
-    /// `None` = root group) at the z-slice `z_index` (file-local).
-    MdArray {
-        /// The MD group to read the array from, or `None` for the root group.
-        group: Option<String>,
-        // The name of the array to read.
-        array_name: String,
-        // The z-slice index to read, in file-local coordinates.
-        z_index: usize,
-        /// Role of each source-array dimension, in source order.
-        axis_mapping: Vec<MdAxisMapping>,
-        /// Every `step`-th row and column of the window, from its first, for a coarser level of
-        /// the slice; `read_window_bounds` has their shape. 1 reads all of them.
-        step: NonZeroUsize,
-    },
+    /// Multidim array read, see [`MdArrayRead`].
+    MdArray(MdArrayRead),
+}
+
+/// A multidim array read: read the array `array_name` (in the MD group `group`, `None` = root
+/// group) at the z-slice `z_index` (file-local).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Hash)]
+pub struct MdArrayRead {
+    /// The MD group to read the array from, or `None` for the root group.
+    pub group: Option<String>,
+    /// The name of the array to read.
+    pub array_name: String,
+    /// The z-slice index to read, in file-local coordinates.
+    pub z_index: usize,
+    /// Role of each source-array dimension, in source order.
+    pub axis_mapping: Vec<MdAxisMapping>,
+    /// Every `step`-th row and column of the window, from its first, for a coarser level of
+    /// the slice; `read_window_bounds` has their shape. 1 reads all of them.
+    pub step: NonZeroUsize,
 }
 
 /// The kind of header read.

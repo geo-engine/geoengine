@@ -12,7 +12,7 @@ use crate::source::gdal_worker_process::{
     process_common::{
         GdalHeaderKind, GdalReadAdvise, GdalReadKind, GdalRequest, IpcChannelMessage,
         IpcChannelMessagePayload, IpcChannelResult, IpcProcessError, IpcProcessGdalErrorKind,
-        MdArrayInfo, MdAxisMapping, RasterInfo,
+        MdArrayInfo, MdArrayRead, RasterInfo,
     },
 };
 
@@ -275,31 +275,28 @@ impl GdalPoolReader {
     ///
     /// # Panics
     /// Panics if a Y-axis flipped grid cannot be wrapped in a `MaskedGrid`.
-    #[allow(clippy::too_many_arguments)]
     pub async fn read_md_slice_data<T: Pixel + GdalType + FromPrimitive>(
         &self,
         dataset_params: GdalDatasetParameters,
         read_advise: GdalReadAdvise,
-        group: Option<&str>,
-        array_name: &str,
-        z_index: usize,
-        axis_mapping: &[MdAxisMapping],
-        step: NonZeroUsize,
+        md_read: MdArrayRead,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
         // extend the read_id with the MD-specific request parts
         let read_id = format!(
-            "{}-{}-{array_name}-{z_index}",
+            "{}-{}-{}-{}",
             dataset_params.create_read_id(&read_advise),
-            group.unwrap_or_default(),
+            md_read.group.as_deref().unwrap_or_default(),
+            md_read.array_name,
+            md_read.z_index,
         );
 
         let span = tracing::info_span!(
             "gdal_pool_read_md",
             read_id = %read_id,
             dataset = %dataset_params.file_path.display(),
-            group = ?group,
-            array = array_name,
-            z_index,
+            group = ?md_read.group.as_deref(),
+            array = md_read.array_name,
+            z_index = md_read.z_index,
         );
 
         // the worker gathers the slice into the rows and columns of a raster read
@@ -307,13 +304,7 @@ impl GdalPoolReader {
             dataset_params,
             read_id,
             read_advise,
-            GdalReadKind::MdArray {
-                group: group.map(str::to_string),
-                array_name: array_name.to_string(),
-                z_index,
-                axis_mapping: axis_mapping.to_vec(),
-                step,
-            },
+            GdalReadKind::MdArray(md_read),
         )
         .instrument(span)
         .await

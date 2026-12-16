@@ -344,7 +344,6 @@ fn handle_request(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn raster_type_dispatch(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
@@ -442,21 +441,11 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
             level_factor,
             retry,
         ),
-        GdalReadKind::MdArray {
-            group,
-            array_name,
-            z_index,
-            axis_mapping,
-            step,
-        } => GdalHandling::load_md_tile_data_resumable::<T>(
+        GdalReadKind::MdArray(md_read) => GdalHandling::load_md_tile_data_resumable::<T>(
             dataset_cache,
             dataset_params,
             read_advise,
-            group.as_deref(),
-            &array_name,
-            z_index,
-            &axis_mapping,
-            step,
+            &md_read,
             retry,
         ),
     };

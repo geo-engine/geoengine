@@ -2195,7 +2195,7 @@ mod tests {
                     flip_y: true,
                 },
                 data_type: geoengine_datatypes::raster::RasterDataType::F32,
-                kind: GdalReadKind::MdArray {
+                kind: GdalReadKind::MdArray(super::super::process_common::MdArrayRead {
                     group: None,
                     array_name: "tasmax".to_string(),
                     z_index,
@@ -2205,7 +2205,7 @@ mod tests {
                         super::super::process_common::MdAxisMapping::X,
                     ],
                     step: NonZeroUsize::MIN,
-                },
+                }),
             },
         })
     }
@@ -2229,7 +2229,8 @@ mod tests {
     fn routing_groups_by_file_and_sharing_by_read() {
         let mut other_array = md_message(0);
         let GdalRequest::Read {
-            kind: GdalReadKind::MdArray { array_name, .. },
+            kind:
+                GdalReadKind::MdArray(super::super::process_common::MdArrayRead { array_name, .. }),
             ..
         } = &mut other_array.0.request
         else {

@@ -35,6 +35,19 @@ pub struct MdTileRequest {
     pub local_z: usize,
 }
 
+/// The dataset of an MD query and how its tiles are read, shared by all of them.
+#[derive(Clone)]
+pub struct MdTileSource {
+    pub loading_info: Arc<MdLoadingInfo>,
+    pub reader_mode: GdalReaderMode,
+    /// how many times coarser than the full resolution the tiles are
+    pub level_factor: NonZeroUsize,
+    pub gdal_worker: GdalPoolDispatcher,
+    /// the block cache, if reads go through it
+    pub blocks: Option<BlockIo>,
+    pub default_cache_ttl: CacheTtlSeconds,
+}
+
 /// Reads the z slice `global_z` for one query tile: every file in `requests` that holds that
 /// slice is blitted into the same tile, the way the spatial pieces of one time step are mosaicked.
 /// A tile no file intersects, or a slice with no `requests` (a gap), comes back as an empty tile
@@ -44,38 +57,34 @@ pub struct MdTileRequest {
 ///
 /// # Errors
 /// Returns a `MultiDimensionalGdalSourceError` if a read window cannot be computed or a pool read fails.
-#[allow(clippy::too_many_arguments)]
 pub async fn load_md_tile_from_files_async<
     T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
 >(
-    loading_info: &MdLoadingInfo,
+    source: &MdTileSource,
     requests: &[MdTileRequest],
     global_z: usize,
     output_band: u32,
-    reader_mode: GdalReaderMode,
-    level_factor: NonZeroUsize,
     tile_information: TileInformation,
-    gdal_worker: &GdalPoolDispatcher,
-    blocks: Option<&BlockIo>,
-    default_cache_ttl: CacheTtlSeconds,
 ) -> Result<RasterTile2D<T>, MultiDimensionalGdalSourceError> {
-    let cache_hint = loading_info.cache_hint(default_cache_ttl);
-    let blocks = blocks.filter(|blocks| blocks.caches(cache_hint));
+    let loading_info = &*source.loading_info;
+    let cache_hint = loading_info.cache_hint(source.default_cache_ttl);
+    let blocks = source
+        .blocks
+        .as_ref()
+        .filter(|blocks| blocks.caches(cache_hint));
     let mut frame: GridOrEmpty<GridBoundingBox2D, T> =
         GridOrEmpty::from(EmptyGrid::new(tile_information.global_pixel_bounds()));
     let mut properties = RasterProperties::default();
 
     // All files and read windows of the slice are read at the same time and blitted in their
     // order, so where they overlap the later one still wins, as when read one after another.
-    let reader = GdalPoolReader::from(gdal_worker.clone());
+    let reader = GdalPoolReader::from(source.gdal_worker.clone());
     let mut reads: FuturesOrdered<_> = requests
         .iter()
         .flat_map(|request| {
             md_file_reads::<T>(
-                loading_info,
+                source,
                 request,
-                reader_mode,
-                level_factor,
                 tile_information,
                 &reader,
                 blocks,
@@ -109,18 +118,16 @@ pub async fn load_md_tile_from_files_async<
 /// tile. Each read goes through `blocks` if they can serve it, else straight to the MD read of
 /// the workers. A tile `level_factor` times coarser than the full resolution takes the pixel of
 /// the full resolution under the center of each of its pixels, see [`LevelPick`].
-#[allow(clippy::too_many_arguments)]
 fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType>(
-    loading_info: &'a MdLoadingInfo,
+    source: &'a MdTileSource,
     request: &MdTileRequest,
-    reader_mode: GdalReaderMode,
-    level_factor: NonZeroUsize,
     tile_information: TileInformation,
     reader: &'a GdalPoolReader,
     blocks: Option<&'a BlockIo>,
     cache_hint: CacheHint,
 ) -> Vec<impl Future<Output = Result<GdalProcessReadResult<T>, MultiDimensionalGdalSourceError>> + 'a>
 {
+    let (loading_info, level_factor) = (&*source.loading_info, source.level_factor);
     let file: &MdDatasetFile = &loading_info.files()[request.file_idx];
     let dataset_params = &file.params;
     let tile_spatial_grid = full_resolution_tile(&tile_information, level_factor);
@@ -135,7 +142,7 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
     let advises = MdPresentation::from_wrap(loading_info.wrap()).read_advises(
         dataset_params,
         &tile_spatial_grid,
-        reader_mode,
+        source.reader_mode,
     );
     if advises.is_empty() {
         trace!("no read advise for tile, skipping.");
@@ -187,11 +194,7 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
                             gdal_read_widow: window.gdal_read_widow,
                             ..read_advise
                         },
-                        slice.group.as_deref(),
-                        &slice.array_name,
-                        slice.z_index,
-                        &slice.axis_mapping,
-                        level_factor,
+                        slice.read(level_factor),
                     )
                     .await?)
             })
