@@ -1,4 +1,4 @@
-//! The georeference of the `GeoJP2` boxes of a JP2 file, as GDAL reads it: each box holds a tiny
+//! The georeference of the `GeoJP2` box of a JP2 file, as GDAL reads it: the box holds a tiny
 //! `GeoTIFF` of which GDAL reads the CRS, the pixel scale and tiepoint or the transformation
 //! matrix (`ParseJP2GeoTIFF` in `gdaljp2metadata.cpp`, `GTIFWktFromMemBufEx` in
 //! `gt_wkt_srs.cpp`). The `GeoTIFF`s GDAL writes lack tags that `async-tiff` requires, so the
@@ -6,34 +6,30 @@
 
 use super::gml::Georeference;
 
-/// The georeference of `tiffs`, the contents of the `GeoJP2` boxes: of the first two, the first
-/// with a CRS, else the last with a geo transform, without a CRS. `None` if none has either.
-pub(super) fn georeference(tiffs: &[&[u8]]) -> Result<Option<Georeference>, &'static str> {
-    let read = tiffs
-        .iter()
-        .take(2)
-        .map(|tiff| tags(tiff).ok_or("a GeoJP2 box that is not read here"))
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some(tags) = read.iter().find(|tags| tags.has_crs()) {
-        let epsg = tags.epsg().ok_or("a GeoJP2 CRS without an EPSG code")?;
-        let geo_transform = tags
-            .geo_transform()?
-            .ok_or("a GeoJP2 CRS without a geo transform")?;
-        return Ok(Some(Georeference {
-            geo_transform,
-            epsg: Some(epsg),
-        }));
-    }
-    for tags in read.iter().rev() {
-        if let Some(geo_transform) = tags.geo_transform()? {
-            return Ok(Some(Georeference {
-                geo_transform,
-                epsg: None,
-            }));
-        }
-    }
-    Ok(None)
+/// The georeference of `tiff`, the content of the first `GeoJP2` box; `None` if it has neither a
+/// CRS nor a geo transform.
+pub(super) fn georeference(tiff: &[u8]) -> Result<Option<Georeference>, &'static str> {
+    let tags = tags(tiff).ok_or("a GeoJP2 box that is not read here")?;
+    let Some(geo_transform) = tags.geo_transform()? else {
+        return if tags.has_crs() {
+            Err("a GeoJP2 CRS without a geo transform")
+        } else {
+            Ok(None)
+        };
+    };
+    let epsg = if tags.has_crs() {
+        Some(tags.epsg().ok_or("a GeoJP2 CRS without an EPSG code")?)
+    } else {
+        None
+    };
+    Ok(Some(Georeference {
+        geo_transform,
+        epsg,
+    }))
 }
+
+/// The error of a box with tiepoints but no pixel scale, which GDAL reads as ground control points.
+pub(super) const GROUND_CONTROL_POINTS: &str = "ground control points";
 
 /// The `GeoTIFF` tags of the first image of a TIFF.
 #[derive(Default)]
@@ -57,9 +53,7 @@ const MODEL_TYPE: u16 = 1024;
 const RASTER_TYPE: u16 = 1025;
 const GEOGRAPHIC_TYPE: u16 = 2048;
 const PROJECTED_TYPE: u16 = 3072;
-const MODEL_TYPE_PROJECTED: u16 = 1;
 const PIXEL_IS_POINT: u16 = 2;
-const USER_DEFINED: u16 = 32767;
 
 /// The tags of the first image of the classic TIFF `tiff`; `None` if it is none or they do not
 /// have the types GDAL writes.
@@ -137,15 +131,13 @@ impl Tags {
         self.geo_keys.get(3).is_some_and(|&keys| keys > 0)
     }
 
-    /// The EPSG code of the projected or else the geographic CRS, as for a COG.
+    /// The EPSG code, as of a COG.
     fn epsg(&self) -> Option<u32> {
-        let projected = self.key(PROJECTED_TYPE);
-        let code = if projected.is_some() || self.key(MODEL_TYPE) == Some(MODEL_TYPE_PROJECTED) {
-            projected
-        } else {
-            self.key(GEOGRAPHIC_TYPE)
-        };
-        code.filter(|&code| code != USER_DEFINED).map(u32::from)
+        crate::cog::epsg_of_geo_keys(
+            self.key(MODEL_TYPE),
+            self.key(PROJECTED_TYPE),
+            self.key(GEOGRAPHIC_TYPE),
+        )
     }
 
     /// The geo transform as GDAL reads it from a `GeoJP2` box, which differs from its `GeoTIFF`
@@ -167,7 +159,7 @@ impl Tags {
                 [0.0, sx, 0.0, 0.0, 0.0, height]
             }
         } else if tiepoint.is_some() {
-            return Err("GeoJP2 ground control points");
+            return Err(GROUND_CONTROL_POINTS);
         } else if let &[a, b, _, d, e, f, _, h, ..] = &self.transformation[..]
             && self.transformation.len() == 16
         {

@@ -55,7 +55,7 @@ pub(super) fn jp2_left_to_gdal(
     if !open_options.all(|option| option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK)) {
         return Some(OPEN_OPTIONS);
     }
-    // the header gives the georeference (from a GeoJP2, GMLJP2 or MSIG box) and an alpha band as
+    // the header gives the georeference (from a GeoJP2 or GMLJP2 box) and an alpha band as
     // mask, but no metadata items to map
     if params.properties_mapping.iter().flatten().next().is_some() {
         return Some(MAPPED_METADATA);

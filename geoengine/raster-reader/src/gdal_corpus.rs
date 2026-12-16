@@ -9,7 +9,8 @@
 //! disk.
 //!
 //! `test_data/gdal_autotest/expected.tsv` says for every file what becomes of it: `same` (read as
-//! GDAL reads it), `refused` with the reason, or `no-gdal` (GDAL does not read it either). The
+//! GDAL reads it), `unreferenced` (the same without the georeference or the parts of it that are
+//! not read), `refused` with the reason, or `no-gdal` (GDAL does not read it either). The
 //! test fails if a file fares otherwise, also if it fares better: then the list is out of date.
 //! After a change that is meant to move files, write the list anew and review its diff:
 //! `GDAL_CORPUS_BLESS=1 cargo test -p geoengine-raster-reader --lib gdal_corpus`
@@ -42,6 +43,8 @@ use std::time::Duration;
 enum Outcome {
     /// read, and equal to GDAL
     Same,
+    /// read, and equal to GDAL but for a georeference that is not read
+    Unreferenced,
     /// refused with an error that leaves it to GDAL
     Refused(String),
     /// read, but not as GDAL reads it, or failed with an error that does not leave it to GDAL
@@ -232,15 +235,23 @@ async fn compare<F: RasterFile>(
         .ok()
         .and_then(|srs| srs.auth_code().ok())
         .and_then(|code| u32::try_from(code).ok());
-    if header.geo_transform != gdal.geo_transform().ok() || header.epsg != gdal_epsg {
+    let gdal_transform = gdal.geo_transform().ok();
+    let same = header.geo_transform == gdal_transform && header.epsg == gdal_epsg;
+    // what the reader does not read is left out of the header, never other numbers
+    let left_out = header
+        .geo_transform
+        .is_none_or(|t| Some(t) == gdal_transform)
+        && header.epsg.is_none_or(|e| Some(e) == gdal_epsg);
+    if !left_out {
         return Outcome::Differs(format!(
-            "georeference {:?} {:?}, GDAL {:?} {gdal_epsg:?}",
-            header.geo_transform,
-            header.epsg,
-            gdal.geo_transform().ok()
+            "georeference {:?} {:?}, GDAL {gdal_transform:?} {gdal_epsg:?}",
+            header.geo_transform, header.epsg,
         ));
     }
-    compare_bands(store, &*ours, gdal, format).await
+    match compare_bands(store, &*ours, gdal, format).await {
+        Outcome::Same if !same => Outcome::Unreferenced,
+        outcome => outcome,
+    }
 }
 
 /// Every band and level of `ours` against GDAL, with the nodata of COGs.
@@ -369,6 +380,7 @@ impl Outcome {
     fn expectation(&self) -> Option<(&'static str, &str)> {
         match self {
             Outcome::Same => Some(("same", "")),
+            Outcome::Unreferenced => Some(("unreferenced", "")),
             Outcome::Refused(reason) => Some(("refused", reason)),
             Outcome::NotForGdal(_) => Some((NO_GDAL, "")),
             Outcome::Differs(_) | Outcome::Panicked(_) | Outcome::Hung => None,
@@ -414,7 +426,11 @@ async fn corpus(decoder: Arc<dyn TileDecoder>, list: &str) {
             outcomes.iter().filter(|(_, o)| is_kind(o)).count()
         };
         let (same, refused, no_gdal) = (count("same"), count("refused"), count(NO_GDAL));
-        println!("{how}: {same} same as GDAL, {refused} refused, {no_gdal} not read by GDAL");
+        let unreferenced = count("unreferenced");
+        println!(
+            "{how}: {same} same as GDAL, {unreferenced} without georeference, {refused} refused, \
+             {no_gdal} not read by GDAL"
+        );
 
         for (name, outcome) in &outcomes {
             let Some((kind, reason)) = outcome.expectation() else {

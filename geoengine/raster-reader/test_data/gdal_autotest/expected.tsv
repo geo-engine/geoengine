@@ -368,10 +368,10 @@ gdrivers/data/gti/tile-001-001.tif	refused	the file: strips is not supported
 gdrivers/data/gtiff/byte_with_xmp.tif	refused	the file: strips is not supported
 gdrivers/data/gtiff/int8.tif	refused	the file: strips is not supported
 gdrivers/data/isis3/isis3_geotiff.tif	refused	the file: strips is not supported
-gdrivers/data/jpeg2000/3_13bit_and_1bit.jp2	refused	JPEG 2000 with a GeoJP2 CRS without an EPSG code (the file) is not supported
+gdrivers/data/jpeg2000/3_13bit_and_1bit.jp2	unreferenced	
 gdrivers/data/jpeg2000/513x513.jp2	same	
 gdrivers/data/jpeg2000/byte.jp2	same	
-gdrivers/data/jpeg2000/byte_2gcps.jp2	refused	JPEG 2000 with GeoJP2 ground control points (the file) is not supported
+gdrivers/data/jpeg2000/byte_2gcps.jp2	same	
 gdrivers/data/jpeg2000/byte_gmljp2_with_nul_car.jp2	same	
 gdrivers/data/jpeg2000/byte_image_origin_not_zero.jp2	refused	JPEG 2000 with an image or tile grid that does not start at 0 (the file) is not supported
 gdrivers/data/jpeg2000/byte_lossless_openjp2_golden.jp2	same	
@@ -388,7 +388,7 @@ gdrivers/data/jpeg2000/fake_sent2_preview.jp2	refused	JPEG 2000 with more than 2
 gdrivers/data/jpeg2000/float32_ieee754_split_reversible.jp2	refused	JPEG 2000 with components of different precisions (the file) is not supported
 gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes.jp2	same	
 gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes_alt_offsetVector.jp2	same	
-gdrivers/data/jpeg2000/gmljp2_epsg3035_easting_northing.jp2	refused	JPEG 2000 with a GMLJP2 georeference that is not read here (the file) is not supported
+gdrivers/data/jpeg2000/gmljp2_epsg3035_easting_northing.jp2	unreferenced	
 gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2	same	
 gdrivers/data/jpeg2000/gtsmall_11_int16.jp2	same	
 gdrivers/data/jpeg2000/inconsitant_geojp2_gmljp2.jp2	same	

@@ -91,14 +91,15 @@ pub(super) fn check(
     let first = &levels[0].2;
     let nodata: Option<f64> = first.gdal_nodata().and_then(|v| v.trim().parse().ok());
     let mask_is_alpha = masks.is_empty() && nodata.is_none() && ends_with_alpha(first, sample_type);
+    let (transform, epsg) = georeference(location, first);
     let header = Header {
         levels: levels.iter().map(|(level, _, _)| *level).collect(),
         data_type: sample_type,
         nodata,
-        geo_transform: geo_transform(first, false),
+        geo_transform: transform,
         geo_transform_of_negative_scale_y: geo_transform(first, true)
-            .filter(|&honoured| Some(honoured) != geo_transform(first, false)),
-        epsg: epsg(first),
+            .filter(|&honoured| Some(honoured) != transform),
+        epsg,
         bands,
         has_mask: !masks.is_empty() || mask_is_alpha,
         mask_is_alpha,
@@ -385,17 +386,48 @@ fn data_type(ifd: &ImageFileDirectory) -> Option<DataType> {
     })
 }
 
-/// The geo transform as GDAL reports it, from a transformation matrix or a tie point and a pixel
-/// scale; shifted by half a pixel for `PixelIsPoint`, as GDAL does by default.
+/// The geo transform and EPSG code of `ifd`; logs a georeference that is there but not read.
+fn georeference(location: &str, ifd: &ImageFileDirectory) -> (Option<[f64; 6]>, Option<u32>) {
+    let (transform, epsg) = (geo_transform(ifd, false), epsg(ifd));
+    let unread_crs = epsg.is_none()
+        && ifd.geo_key_directory().is_some_and(|keys| {
+            keys.model_type.is_some()
+                || keys.projected_type.is_some()
+                || keys.geographic_type.is_some()
+        });
+    let unread_geo_transform = transform.is_none()
+        && (ifd.model_pixel_scale().is_some()
+            || ifd.model_tiepoint().is_some()
+            || ifd.model_transformation().is_some());
+    if unread_crs || unread_geo_transform {
+        tracing::warn!(
+            location,
+            unread_crs,
+            unread_geo_transform,
+            "the native reader reads this TIFF without its georeference"
+        );
+    }
+    (transform, epsg)
+}
+
 /// The EPSG code of the projected or else the geographic CRS, if the file names one.
 fn epsg(ifd: &ImageFileDirectory) -> Option<u32> {
-    const MODEL_TYPE_PROJECTED: u16 = 1;
     let keys = ifd.geo_key_directory()?;
+    epsg_of_geo_keys(keys.model_type, keys.projected_type, keys.geographic_type)
+}
+
+/// The EPSG code of the `GeoKeys` model type, projected and geographic CRS; also of `GeoJP2`.
+pub(crate) fn epsg_of_geo_keys(
+    model_type: Option<u16>,
+    projected_type: Option<u16>,
+    geographic_type: Option<u16>,
+) -> Option<u32> {
+    const MODEL_TYPE_PROJECTED: u16 = 1;
     // a projection of the file's own has no code; its geographic base CRS is not the raster's
-    let code = if keys.projected_type.is_some() || keys.model_type == Some(MODEL_TYPE_PROJECTED) {
-        keys.projected_type
+    let code = if projected_type.is_some() || model_type == Some(MODEL_TYPE_PROJECTED) {
+        projected_type
     } else {
-        keys.geographic_type
+        geographic_type
     };
     code.filter(|&code| code != USER_DEFINED).map(u32::from)
 }

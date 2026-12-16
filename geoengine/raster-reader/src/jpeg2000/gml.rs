@@ -1,9 +1,6 @@
-//! The georeference of a JP2 file from its `GeoJP2`, GMLJP2 or `MSIG` box, as GDAL reports it
-//! (`gdaljp2metadata.cpp`): the first of them in this order that GDAL reads, in the boxes before and
-//! after the codestream and in JUMBF boxes.
-//!
-//! A `GeoJP2` box holds a tiny `GeoTIFF` (`geojp2`). An `MSIG` box is a world file, without a
-//! CRS.
+//! The georeference of a JP2 file from its first `GeoJP2` box or else its GMLJP2 box, before or
+//! after the codestream, as GDAL reports it (`gdaljp2metadata.cpp`). A `GeoJP2` box holds a tiny
+//! `GeoTIFF` (`geojp2`).
 //!
 //! The GMLJP2 box is an `asoc` box labelled `gml.data`, holding an `asoc` box labelled
 //! `gml.root-instance` with an `xml ` box: a GML `RectifiedGrid` with an origin and two offset
@@ -12,24 +9,18 @@
 //!
 //! A CRS that lists northing or latitude first has its numbers in that order, and GDAL swaps
 //! them; which CRS does is taken from the EPSG registry of `crs-constants`.
-//!
-//! A georeference that is not read here is left to GDAL: a CRS without an EPSG code, ground
-//! control points, a GMLJP2 CRS not in that registry, one that lists northing first but is named
-//! in another form than `urn:ogc:def:crs:EPSG:…` or names its axes by direction (GDAL then swaps
-//! by other rules).
 
 use crs_constants::{AxisOrder, EpsgBounds};
 use quick_xml::events::Event;
 
-/// The geo transform and EPSG code of a file; no code if it has no CRS (`MSIG`).
+/// The geo transform and EPSG code of a file; no code if it has no CRS.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Georeference {
     pub geo_transform: [f64; 6],
     pub epsg: Option<u32>,
 }
 
-/// The box type of `uuid` boxes and the UUIDs of `GeoJP2` and `MSIG` (a world file), which
-/// GDAL reads besides GMLJP2 (`gdaljp2metadata.cpp`).
+/// The box type of `uuid` boxes and the UUIDs of `GeoJP2` and `MSIG` (a world file).
 const UUID: &[u8; 4] = b"uuid";
 const GEOJP2: [u8; 16] = [
     0xb1, 0x4b, 0xf8, 0xbd, 0x08, 0x3d, 0x4b, 0x43, 0xa5, 0xae, 0x8c, 0xd7, 0xd5, 0xa6, 0xce, 0x03,
@@ -39,30 +30,48 @@ const MSIG: [u8; 16] = [
 ];
 
 /// The georeference in the boxes of a file: `head` is the file from offset 0 up to at least its
-/// codestream box, `tail` the boxes after it. `None` if the file has none, `Err` with the reason
-/// if it has one that is not read here.
-pub fn georeference(head: &[u8], tail: &[u8]) -> Result<Option<Georeference>, &'static str> {
+/// codestream box, `tail` the boxes after it. `None` if it has none, `Err` naming what it has
+/// that GDAL reads a georeference from and that is not read here. Adds to `skipped` the
+/// georeferences GDAL may read that are never read here.
+pub fn georeference(
+    head: &[u8],
+    tail: &[u8],
+    skipped: &mut Vec<&'static str>,
+) -> Result<Option<Georeference>, &'static str> {
     let top = boxes(head)
         .take_while(|(kind, _)| *kind != b"jp2c")
         .chain(boxes(tail));
-    let (mut geojp2, mut msig, mut gml, mut xml) = (Vec::new(), None, false, None);
-    for (kind, content) in with_jumbf_children(top) {
-        let uuid =
-            |id: &[u8; 16]| (kind == UUID && content.get(..16) == Some(id)).then(|| &content[16..]);
-        if let Some(tiff) = uuid(&GEOJP2) {
-            geojp2.push(tiff);
-        } else if let Some(data) = uuid(&MSIG) {
-            // GDAL keeps the first one that holds a world file
-            if data.len() >= 70 && data.starts_with(b"MSIG/") {
-                msig = msig.or(Some(data));
-            }
+    let (mut geojp2, mut gml, mut xml) = (Vec::new(), false, None);
+    for (kind, content) in top {
+        let uuid = |id: &[u8; 16]| kind == UUID && content.get(..16) == Some(id);
+        let other = if uuid(&GEOJP2) {
+            geojp2.push(&content[16..]);
+            None
         } else if kind == b"asoc" && labelled(content, b"gml.data") {
             gml = true;
             xml = xml.or_else(|| gml_root_instance(content));
+            None
+        } else if uuid(&MSIG) {
+            Some("an MSIG box")
+        } else {
+            (kind == b"jumb").then_some("a JUMBF box")
+        };
+        if let Some(other) = other
+            && !skipped.contains(&other)
+        {
+            skipped.push(other);
         }
     }
-    if let Some(georeference) = super::geojp2::georeference(&geojp2)? {
-        return Ok(Some(georeference));
+    if let Some(tiff) = geojp2.first() {
+        match super::geojp2::georeference(tiff) {
+            Ok(None) => {}
+            // GDAL takes them instead of any later georeference
+            Err(super::geojp2::GROUND_CONTROL_POINTS) => {
+                skipped.push(super::geojp2::GROUND_CONTROL_POINTS);
+                return Ok(None);
+            }
+            read => return read,
+        }
     }
     if gml {
         return xml
@@ -70,46 +79,9 @@ pub fn georeference(head: &[u8], tail: &[u8]) -> Result<Option<Georeference>, &'
             .map(Some)
             .ok_or("a GMLJP2 georeference that is not read here");
     }
-    Ok(msig.map(from_msig))
-}
-
-/// The boxes of `top` with the children of JUMBF boxes in their place, as GDAL reads them.
-fn with_jumbf_children<'a>(
-    top: impl Iterator<Item = (&'a [u8; 4], &'a [u8])>,
-) -> Vec<(&'a [u8; 4], &'a [u8])> {
-    let mut found = Vec::new();
-    for (kind, content) in top {
-        if kind != b"jumb" {
-            found.push((kind, content));
-            continue;
-        }
-        // a stack, not recursion: JUMBF boxes may nest as deep as the file is long
-        let mut stack = vec![boxes(content)];
-        while let Some(children) = stack.last_mut() {
-            match children.next() {
-                Some((b"jumb", content)) => stack.push(boxes(content)),
-                Some(child) => found.push(child),
-                None => _ = stack.pop(),
-            }
-        }
-    }
-    found
-}
-
-/// The world file of an `MSIG` box, of the pixels' centres, as GDAL reads it (`ParseMSIG`).
-fn from_msig(data: &[u8]) -> Georeference {
-    let values = data[22..70].as_chunks::<8>().0;
-    // a world file's order: x size, y skew, x skew, y size, x and y of the first pixel's centre
-    let world: [f64; 6] = std::array::from_fn(|n| f64::from_le_bytes(values[n]));
-    let mut geo_transform = [world[4], world[0], world[2], world[5], world[1], world[3]];
-    // GDAL's steps, so that the numbers are the same to the last bit
-    geo_transform[0] -= 0.5 * geo_transform[1];
-    geo_transform[0] -= 0.5 * geo_transform[2];
-    geo_transform[3] -= 0.5 * geo_transform[4];
-    geo_transform[3] -= 0.5 * geo_transform[5];
-    Georeference {
-        geo_transform,
-        epsg: None,
+    match geojp2.len() {
+        0 | 1 => Ok(None),
+        _ => Err("a second GeoJP2 box"),
     }
 }
 
@@ -329,45 +301,41 @@ mod tests {
         ] {
             let file = labelled_gml_box(data, root_instance, UTM_GRID);
             assert!(
-                matches!(georeference(&file, &[]), Ok(Some(_))),
+                matches!(georeference(&file, &[], &mut Vec::new()), Ok(Some(_))),
                 "{data:?} {root_instance:?}"
             );
         }
         let other = labelled_gml_box(b"gml.dat", b"gml.root-instance", UTM_GRID);
-        assert_eq!(georeference(&other, &[]), Ok(None), "another label");
+        assert_eq!(
+            georeference(&other, &[], &mut Vec::new()),
+            Ok(None),
+            "another label"
+        );
     }
 
-    /// GMLJP2 goes before `MSIG`, whose world file has no CRS; GDAL also finds the boxes in
-    /// JUMBF boxes and after the codestream.
+    /// The boxes after the codestream count, the codestream's own bytes not. `MSIG` and JUMBF
+    /// boxes are named as skipped.
     #[test]
-    fn it_reads_msig_jumbf_and_boxes_after_the_codestream_as_gdal_does() {
+    fn it_reads_the_boxes_around_the_codestream() {
         let gml = gml_data_box(UTM_GRID);
-        let utm = georeference(&gml, &[]).unwrap();
-        let world: Vec<u8> = [10.0, 0.0, 0.0, -10.0, 399_965.0, 5_900_035.0]
-            .iter()
-            .flat_map(|value: &f64| value.to_le_bytes())
-            .collect();
-        let msig = boxed(*b"uuid", &[&MSIG[..], b"MSIG/", &[0; 17], &world].concat());
+        let utm = georeference(&gml, &[], &mut Vec::new()).unwrap();
+        assert!(utm.is_some());
         assert_eq!(
-            georeference(&[msig.clone(), gml.clone()].concat(), &[]),
-            Ok(utm)
+            georeference(&[], &gml, &mut Vec::new()),
+            Ok(utm),
+            "after the codestream"
         );
-        assert_eq!(
-            georeference(&msig, &[]),
-            Ok(Some(Georeference {
-                geo_transform: [399_960.0, 10.0, 0.0, 5_900_040.0, 0.0, -10.0],
-                epsg: None,
-            }))
-        );
-        let nested = boxed(*b"jumb", &boxed(*b"jumb", &gml));
-        assert_eq!(georeference(&nested, &[]), Ok(utm), "JUMBF");
-        assert_eq!(georeference(&[], &gml), Ok(utm), "after the codestream");
         let codestream = boxed(*b"jp2c", &[0xff, 0x4f]);
         assert_eq!(
-            georeference(&[codestream, gml].concat(), &[]),
-            Ok(None),
-            "the codestream's own bytes"
+            georeference(&[codestream, gml.clone()].concat(), &[], &mut Vec::new()),
+            Ok(None)
         );
+        let msig = boxed(*b"uuid", &[&MSIG[..], b"MSIG/"].concat());
+        let jumbf = boxed(*b"jumb", &[]);
+        let mut skipped = Vec::new();
+        let file = [msig.clone(), jumbf, msig, gml].concat();
+        assert_eq!(georeference(&file, &[], &mut skipped), Ok(utm));
+        assert_eq!(skipped, ["an MSIG box", "a JUMBF box"]);
     }
 
     /// UTM zones and Web Mercator list easting first; the others northing or latitude. Of GMLJP2
@@ -391,7 +359,7 @@ mod tests {
                 let file = write(dir.path(), epsg, geo_transform, boxes);
                 let gdal = Dataset::open(dir.path().join(format!("{epsg}.jp2"))).unwrap();
                 assert_eq!(
-                    georeference(&file, &[]),
+                    georeference(&file, &[], &mut Vec::new()),
                     Ok(Some(Georeference {
                         geo_transform: gdal.geo_transform().unwrap(),
                         epsg: Some(epsg),
@@ -408,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn it_leaves_what_it_does_not_know_to_gdal() {
+    fn it_reports_what_it_does_not_read() {
         let grid = |srs: &str, axes: &str| {
             format!(
                 r#"<gml:RectifiedGrid xmlns:gml="http://www.opengis.net/gml">{axes}
@@ -439,17 +407,17 @@ mod tests {
 
         let read = gml_data_box(&grid(urn, ""));
         assert!(
-            matches!(georeference(&read, &[]), Ok(Some(_))),
+            matches!(georeference(&read, &[], &mut Vec::new()), Ok(Some(_))),
             "a GMLJP2 box read"
         );
         let unknown_crs = grid("urn:ogc:def:crs:EPSG::99999", "");
         let gml_data = gml_data_box(&unknown_crs);
         assert!(
-            georeference(&gml_data, &[]).is_err(),
+            georeference(&gml_data, &[], &mut Vec::new()).is_err(),
             "a GMLJP2 box not read"
         );
         assert_eq!(
-            georeference(b"\x00\x00\x00\x0cjP  \r\n\x87\n", &[]),
+            georeference(b"\x00\x00\x00\x0cjP  \r\n\x87\n", &[], &mut Vec::new()),
             Ok(None),
             "no GML"
         );

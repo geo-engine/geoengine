@@ -32,7 +32,7 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
-use super::gml;
+use super::gml::{self, Georeference};
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
@@ -176,18 +176,16 @@ impl Jp2 {
             .map(|index| indexed(&location, index, main.first_tile_part, tiles, size))
             .transpose()?;
         // the boxes before the codestream are in what was read to find it; GDAL reads the boxes
-        // after it too, which may hold a georeference
-        let tail = if end >= size {
+        // after it too, where it writes a georeference changed in place
+        let long_tail = size.saturating_sub(end) > MAX_TAIL_BYTES;
+        let tail = if end >= size || long_tail {
             Bytes::new()
-        } else if size - end > MAX_TAIL_BYTES {
-            return unsupported(&location, "more than 1 MiB of boxes after its codestream");
         } else if have.len() as u64 >= size {
             have.slice(to_usize(end)..)
         } else {
             read_one(source, &file, end..size, &budget, &mut stats).await?
         };
-        let georeference =
-            gml::georeference(&have, &tail).or_else(|not_read| unsupported(&location, not_read))?;
+        let georeference = georeference(&location, &have, &tail, long_tail);
         let alpha = alpha_component(&have, main.components);
         if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
@@ -1100,6 +1098,32 @@ async fn read(
     let (bytes, cost) = source.read(file, ranges, budget).await?;
     *stats += cost;
     Ok(bytes)
+}
+
+/// The georeference in the boxes `head` before and `tail` after the codestream, of which more than
+/// `MAX_TAIL_BYTES` were not read if `long_tail`; logs a georeference that is there but not read.
+fn georeference(location: &str, head: &[u8], tail: &[u8], long_tail: bool) -> Option<Georeference> {
+    let mut skipped = Vec::new();
+    let (georeference, unread) = match gml::georeference(head, tail, &mut skipped) {
+        Ok(None) if long_tail => (None, Some("more than 1 MiB of boxes after its codestream")),
+        Ok(georeference) => (georeference, None),
+        Err(unread) => (None, Some(unread)),
+    };
+    if let Some(unread) = unread {
+        tracing::warn!(
+            location,
+            unread,
+            "the native reader reads this JPEG 2000 file without a georeference"
+        );
+    }
+    if !skipped.is_empty() {
+        tracing::debug!(
+            location,
+            ?skipped,
+            "georeferences the native reader does not read"
+        );
+    }
+    georeference
 }
 
 /// `range` of `file`, as [`read`].

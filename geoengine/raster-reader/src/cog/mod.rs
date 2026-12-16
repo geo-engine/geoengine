@@ -23,6 +23,7 @@ use blocks::{
     fetch_and_decode_band, fetch_and_decode_shared, into_pixels,
 };
 use futures::FutureExt;
+pub(crate) use header::epsg_of_geo_keys;
 use header::{Image, Role};
 use snafu::ensure;
 use std::collections::HashSet;
