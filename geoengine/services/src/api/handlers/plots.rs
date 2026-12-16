@@ -1,5 +1,6 @@
 use crate::util::extractors::{Path, Query};
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::{
         model::datatypes::TimeInterval,
@@ -16,7 +17,6 @@ use crate::{
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::response::IntoResponse;
-use axum::routing::get;
 use geoengine_datatypes::{
     dataset::{DataProviderId, LayerId},
     plots::PlotOutputFormat,
@@ -33,9 +33,10 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route("/plot/{id}", get(get_plot_handler::<C>))
-        .route("/plot/{provider}/{layer}", get(get_layer_plot_handler::<C>))
+    routes!(Router::new(),
+        GET "/plot/{id}" -> get_plot_handler::<C>,
+        GET "/plot/{provider}/{layer}" -> get_layer_plot_handler::<C>,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, IntoParams)]

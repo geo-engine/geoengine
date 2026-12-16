@@ -1,6 +1,7 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::{
         model::{
@@ -33,7 +34,6 @@ use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
 };
@@ -52,7 +52,9 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new().route("/wms/{processingGraph}", get(wms_handler::<C>))
+    routes!(Router::new(),
+        GET "/wms/{processingGraph}" -> wms_handler::<C>,
+    )
 }
 
 /// A response with the given content type.

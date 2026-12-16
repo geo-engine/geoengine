@@ -6,11 +6,12 @@ use crate::error::{self, Error};
 use crate::util::extractors::Path;
 use crate::util::path_with_base_path;
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Request, State};
+use axum::handler::Handler;
 use axum::http::header;
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
 use gdal::vector::LayerAccess;
 use geoengine_datatypes::util::Identifier;
 use geoengine_operators::util::gdal::gdal_open_dataset;
@@ -24,17 +25,12 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route(
-            "/upload",
-            // uploads have no size limit, as with actix
-            post(upload_handler::<C>).layer(DefaultBodyLimit::disable()),
-        )
-        .route("/uploads/{upload_id}/files", get(list_upload_files_handler))
-        .route(
-            "/uploads/{upload_id}/files/{file_name}/layers",
-            get(list_upload_file_layers_handler),
-        )
+    routes!(Router::new(),
+        // uploads have no size limit, as with actix
+        POST "/upload" -> upload_handler::<C>.layer(DefaultBodyLimit::disable()),
+        GET "/uploads/{upload_id}/files" -> list_upload_files_handler,
+        GET "/uploads/{upload_id}/files/{file_name}/layers" -> list_upload_file_layers_handler,
+    )
 }
 
 /// The multipart body of `request`. A `Content-Type` that is not multipart is reported with the

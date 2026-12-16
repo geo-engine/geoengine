@@ -10,11 +10,11 @@ use crate::projects::{
 use crate::util::extractors::{Path, ValidatedJson, ValidatedQuery};
 use crate::util::server::AppState;
 use crate::util::server::error_response;
+use crate::util::server::routes;
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
 use geoengine_datatypes::error::ErrorReport;
 use snafu::ResultExt;
 use snafu::prelude::*;
@@ -26,23 +26,15 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route("/projects", get(list_projects_handler::<C>))
-        .route("/project", post(create_project_handler::<C>))
-        .route(
-            "/project/{project}",
-            get(load_project_latest_handler::<C>)
-                .patch(update_project_handler::<C>)
-                .delete(delete_project_handler::<C>),
-        )
-        .route(
-            "/project/{project}/versions",
-            get(project_versions_handler::<C>),
-        )
-        .route(
-            "/project/{project}/{version}",
-            get(load_project_version_handler::<C>),
-        )
+    routes!(Router::new(),
+        GET "/projects" -> list_projects_handler::<C>,
+        POST "/project" -> create_project_handler::<C>,
+        GET "/project/{project}" -> load_project_latest_handler::<C>,
+        PATCH "/project/{project}" -> update_project_handler::<C>,
+        DELETE "/project/{project}" -> delete_project_handler::<C>,
+        GET "/project/{project}/versions" -> project_versions_handler::<C>,
+        GET "/project/{project}/{version}" -> load_project_version_handler::<C>,
+    )
 }
 
 #[derive(Snafu, IntoStaticStr)]

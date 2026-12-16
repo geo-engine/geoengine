@@ -1,18 +1,20 @@
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::model::responses::UnauthorizedAdminResponse, contexts::ApplicationContext, error::Result,
 };
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
-use axum::routing::post;
 
 pub(crate) fn init_cache_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new().route("/cache/clear", post(clear_handler::<C>))
+    routes!(Router::new(),
+        POST "/cache/clear" -> clear_handler::<C>,
+    )
 }
 
 /// Clear operator results, STAC query metadata and GDAL worker caches.

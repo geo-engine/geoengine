@@ -1,5 +1,6 @@
 use crate::util::extractors::{Json, Path, Query};
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::model::datatypes::{DataProviderId, LayerId},
     contexts::{ApplicationContext, GeoEngineDb, SessionContext},
@@ -16,7 +17,6 @@ use crate::{
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_macros::type_tag;
@@ -32,15 +32,11 @@ where
     C::Session: FromRequestParts<AppState<C>> + Send,
     <<C as ApplicationContext>::SessionContext as SessionContext>::GeoEngineDB: GeoEngineDb,
 {
-    Router::new()
-        .route(
-            "/permissions",
-            put(add_permission_handler::<C>).delete(remove_permission_handler::<C>),
-        )
-        .route(
-            "/permissions/resources/{resource_type}/{resource_id}",
-            get(get_resource_permissions_handler::<C>),
-        )
+    routes!(Router::new(),
+        PUT "/permissions" -> add_permission_handler::<C>,
+        DELETE "/permissions" -> remove_permission_handler::<C>,
+        GET "/permissions/resources/{resource_type}/{resource_id}" -> get_resource_permissions_handler::<C>,
+    )
 }
 
 /// Request for adding a new permission to the given role on the given resource

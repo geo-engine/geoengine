@@ -3,9 +3,9 @@ use crate::error::Result;
 use crate::tasks::{TaskId, TaskListOptions, TaskManager, TaskStatus, TaskStatusWithId};
 use crate::util::extractors::{Path, Query, ValidatedQuery};
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -15,10 +15,11 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route("/tasks/list", get(list_handler::<C>))
-        .route("/tasks/{task_id}/status", get(status_handler::<C>))
-        .route("/tasks/{task_id}", delete(abort_handler::<C>))
+    routes!(Router::new(),
+        GET "/tasks/list" -> list_handler::<C>,
+        GET "/tasks/{task_id}/status" -> status_handler::<C>,
+        DELETE "/tasks/{task_id}" -> abort_handler::<C>,
+    )
 }
 
 /// Create a task somewhere and respond with a task id to query the task status.

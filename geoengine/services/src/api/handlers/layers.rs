@@ -1,6 +1,7 @@
 use crate::layers::dispatch::{layer_collection_provider, load_layer};
 use crate::layers::storage::PROJECTS_PROVIDER_ID;
 use crate::projects::layer_provider::ProjectsLayerProvider;
+use crate::util::server::routes;
 use crate::{
     api::{
         handlers::tasks::TaskResponse,
@@ -41,7 +42,6 @@ use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::{get, post, put};
 use geoengine_datatypes::dataset::DataProviderId;
 use std::sync::Arc;
 
@@ -59,71 +59,31 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route(
-            "/layers/collections/search/autocomplete/{provider}/{collection}",
-            get(autocomplete_handler::<C>),
-        )
-        .route(
-            "/layers/collections/search/{provider}/{collection}",
-            get(search_handler::<C>),
-        )
-        .route(
-            "/layers/collections",
-            get(list_root_collections_handler::<C>),
-        )
-        .route(
-            "/layers/collections/{provider}/{collection}",
-            get(list_collection_handler::<C>),
-        )
-        .route(
-            "/layers/{provider}/capabilities",
-            get(provider_capabilities_handler::<C>),
-        )
-        .route(
-            "/layers/{provider}/{layer}/processingGraphId",
-            post(layer_to_processing_graph_id_handler::<C>),
-        )
-        .route(
-            "/layers/{provider}/{layer}/dataset",
-            post(layer_to_dataset::<C>),
-        )
-        .route("/layers/{provider}/{layer}", get(layer_handler::<C>))
-        .route(
-            "/layerDb/layers/{layer}",
-            put(update_layer::<C>).delete(remove_layer::<C>),
-        )
-        .route(
-            "/layerDb/collections/{collection}/layers",
-            post(add_layer::<C>),
-        )
-        .route(
-            "/layerDb/collections/{collection}/layers/{layer}",
-            post(add_existing_layer_to_collection::<C>).delete(remove_layer_from_collection::<C>),
-        )
-        .route(
-            "/layerDb/collections/{collection}/collections",
-            post(add_collection::<C>),
-        )
-        .route(
-            "/layerDb/collections/{collection}/collections/{sub_collection}",
-            post(add_existing_collection_to_collection::<C>)
-                .delete(remove_collection_from_collection::<C>),
-        )
-        .route(
-            "/layerDb/collections/{collection}",
-            put(update_collection::<C>).delete(remove_collection::<C>),
-        )
-        .route(
-            "/layerDb/providers",
-            post(add_provider::<C>).get(list_providers::<C>),
-        )
-        .route(
-            "/layerDb/providers/{provider}",
-            get(get_provider_definition::<C>)
-                .put(update_provider_definition::<C>)
-                .delete(delete_provider::<C>),
-        )
+    routes!(Router::new(),
+        GET "/layers/collections/search/autocomplete/{provider}/{collection}" -> autocomplete_handler::<C>,
+        GET "/layers/collections/search/{provider}/{collection}" -> search_handler::<C>,
+        GET "/layers/collections" -> list_root_collections_handler::<C>,
+        GET "/layers/collections/{provider}/{collection}" -> list_collection_handler::<C>,
+        GET "/layers/{provider}/capabilities" -> provider_capabilities_handler::<C>,
+        POST "/layers/{provider}/{layer}/processingGraphId" -> layer_to_processing_graph_id_handler::<C>,
+        POST "/layers/{provider}/{layer}/dataset" -> layer_to_dataset::<C>,
+        GET "/layers/{provider}/{layer}" -> layer_handler::<C>,
+        PUT "/layerDb/layers/{layer}" -> update_layer::<C>,
+        DELETE "/layerDb/layers/{layer}" -> remove_layer::<C>,
+        POST "/layerDb/collections/{collection}/layers" -> add_layer::<C>,
+        POST "/layerDb/collections/{collection}/layers/{layer}" -> add_existing_layer_to_collection::<C>,
+        DELETE "/layerDb/collections/{collection}/layers/{layer}" -> remove_layer_from_collection::<C>,
+        POST "/layerDb/collections/{collection}/collections" -> add_collection::<C>,
+        POST "/layerDb/collections/{collection}/collections/{sub_collection}" -> add_existing_collection_to_collection::<C>,
+        DELETE "/layerDb/collections/{collection}/collections/{sub_collection}" -> remove_collection_from_collection::<C>,
+        PUT "/layerDb/collections/{collection}" -> update_collection::<C>,
+        DELETE "/layerDb/collections/{collection}" -> remove_collection::<C>,
+        POST "/layerDb/providers" -> add_provider::<C>,
+        GET "/layerDb/providers" -> list_providers::<C>,
+        GET "/layerDb/providers/{provider}" -> get_provider_definition::<C>,
+        PUT "/layerDb/providers/{provider}" -> update_provider_definition::<C>,
+        DELETE "/layerDb/providers/{provider}" -> delete_provider::<C>,
+    )
 }
 
 /// List all layer collections

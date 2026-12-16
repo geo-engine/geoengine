@@ -1,3 +1,4 @@
+use crate::util::server::routes;
 use crate::{
     api::model::{
         datatypes::SpatialPartition2D,
@@ -31,7 +32,6 @@ use crate::{
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::{get, post, put};
 use axum::{Extension, Router};
 use gdal::{
     DatasetOptions,
@@ -77,40 +77,26 @@ where
         .expect("DatasetService config element not found")
         .json_size_limit;
 
-    let dataset_routes = Router::new()
-        .route("/dataset/suggest", post(suggest_meta_data_handler::<C>))
-        .route("/dataset/auto", post(auto_create_dataset_handler::<C>))
-        .route(
-            "/dataset/volumes/{volume_name}/files/{file_name}/layers",
-            get(list_volume_file_layers_handler::<C>),
-        )
-        .route("/dataset/volumes", get(list_volumes_handler::<C>))
-        .route(
-            "/dataset/{dataset}/loadingInfo",
-            get(get_loading_info_handler::<C>).put(update_loading_info_handler::<C>),
-        )
-        .route(
-            "/dataset/{dataset}/symbology",
-            put(update_dataset_symbology_handler::<C>),
-        )
-        .route(
-            "/dataset/{dataset}/provenance",
-            put(update_dataset_provenance_handler::<C>),
-        )
-        .route(
-            "/dataset/{dataset}/tiles",
-            post(add_dataset_tiles_handler::<C>),
-        )
-        .route(
-            "/dataset/{dataset}",
-            get(get_dataset_handler::<C>)
-                .post(update_dataset_handler::<C>)
-                .delete(delete_dataset_handler::<C>),
-        )
-        .route("/dataset", post(create_dataset_handler::<C>))
-        .layer(Extension(JsonLimit(config_dataset_json_limit)));
+    let dataset_routes = routes!(Router::new(),
+        POST "/dataset/suggest" -> suggest_meta_data_handler::<C>,
+        POST "/dataset/auto" -> auto_create_dataset_handler::<C>,
+        GET "/dataset/volumes/{volume_name}/files/{file_name}/layers" -> list_volume_file_layers_handler::<C>,
+        GET "/dataset/volumes" -> list_volumes_handler::<C>,
+        GET "/dataset/{dataset}/loadingInfo" -> get_loading_info_handler::<C>,
+        PUT "/dataset/{dataset}/loadingInfo" -> update_loading_info_handler::<C>,
+        PUT "/dataset/{dataset}/symbology" -> update_dataset_symbology_handler::<C>,
+        PUT "/dataset/{dataset}/provenance" -> update_dataset_provenance_handler::<C>,
+        POST "/dataset/{dataset}/tiles" -> add_dataset_tiles_handler::<C>,
+        GET "/dataset/{dataset}" -> get_dataset_handler::<C>,
+        POST "/dataset/{dataset}" -> update_dataset_handler::<C>,
+        DELETE "/dataset/{dataset}" -> delete_dataset_handler::<C>,
+        POST "/dataset" -> create_dataset_handler::<C>,
+    )
+    .layer(Extension(JsonLimit(config_dataset_json_limit)));
 
-    dataset_routes.route("/datasets", get(list_datasets_handler::<C>))
+    routes!(dataset_routes,
+        GET "/datasets" -> list_datasets_handler::<C>,
+    )
 }
 
 /// Lists available volumes.

@@ -1,3 +1,4 @@
+use crate::util::server::routes;
 use crate::{
     api::model::{
         processing_graphs::ProcessingGraphId, quota::ComputationQuota, responses::IdResponse,
@@ -19,7 +20,6 @@ use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post, put};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::NonNegativeFiniteF64;
 use serde::{Deserialize, Serialize};
@@ -32,43 +32,31 @@ where
     C: ApplicationContext<Session = UserSession>,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route("/user", post(register_user_handler::<C>))
-        .route("/anonymous", post(anonymous_handler::<C>))
-        .route("/login", post(login_handler::<C>))
-        .route("/logout", post(logout_handler::<C>))
-        .route("/session", get(session_handler::<C>))
-        .route(
-            "/session/project/{project}",
-            post(session_project_handler::<C>),
-        )
-        .route("/session/view", post(session_view_handler::<C>))
-        .route("/session/readStatus", get(read_status_handler::<C>))
-        .route("/quota", get(quota_handler::<C>))
-        .route("/quota/computations", get(computations_quota_handler::<C>))
-        .route(
-            "/quota/computations/{computation}",
-            get(computation_quota_handler::<C>),
-        )
-        .route("/quota/dataUsage", get(data_usage_handler::<C>))
-        .route(
-            "/quota/dataUsage/summary",
-            get(data_usage_summary_handler::<C>),
-        )
-        .route(
-            "/quotas/{user}",
-            get(get_user_quota_handler::<C>).post(update_user_quota_handler::<C>),
-        )
-        .route("/oidcInit", post(oidc_init::<C>))
-        .route("/oidcLogin", post(oidc_login::<C>))
-        .route("/roles", put(add_role_handler::<C>))
-        .route("/roles/byName/{name}", get(get_role_by_name_handler::<C>))
-        .route("/roles/{role}", delete(remove_role_handler::<C>))
-        .route(
-            "/users/{user}/roles/{role}",
-            post(assign_role_handler::<C>).delete(revoke_role_handler::<C>),
-        )
-        .route("/user/roles/descriptions", get(get_role_descriptions::<C>))
+    routes!(Router::new(),
+        POST "/user" -> register_user_handler::<C>,
+        POST "/anonymous" -> anonymous_handler::<C>,
+        POST "/login" -> login_handler::<C>,
+        POST "/logout" -> logout_handler::<C>,
+        GET "/session" -> session_handler::<C>,
+        POST "/session/project/{project}" -> session_project_handler::<C>,
+        POST "/session/view" -> session_view_handler::<C>,
+        GET "/session/readStatus" -> read_status_handler::<C>,
+        GET "/quota" -> quota_handler::<C>,
+        GET "/quota/computations" -> computations_quota_handler::<C>,
+        GET "/quota/computations/{computation}" -> computation_quota_handler::<C>,
+        GET "/quota/dataUsage" -> data_usage_handler::<C>,
+        GET "/quota/dataUsage/summary" -> data_usage_summary_handler::<C>,
+        GET "/quotas/{user}" -> get_user_quota_handler::<C>,
+        POST "/quotas/{user}" -> update_user_quota_handler::<C>,
+        POST "/oidcInit" -> oidc_init::<C>,
+        POST "/oidcLogin" -> oidc_login::<C>,
+        PUT "/roles" -> add_role_handler::<C>,
+        GET "/roles/byName/{name}" -> get_role_by_name_handler::<C>,
+        DELETE "/roles/{role}" -> remove_role_handler::<C>,
+        POST "/users/{user}/roles/{role}" -> assign_role_handler::<C>,
+        DELETE "/users/{user}/roles/{role}" -> revoke_role_handler::<C>,
+        GET "/user/roles/descriptions" -> get_role_descriptions::<C>,
+    )
 }
 
 /// Registers a user.

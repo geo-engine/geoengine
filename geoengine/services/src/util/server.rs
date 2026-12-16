@@ -90,6 +90,30 @@ pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, reques
     }
 }
 
+/// Builds the routes of a router, one line per method and path, e.g.
+///
+/// ```ignore
+/// routes!(Router::new(),
+///     GET "/datasets" -> list_datasets_handler::<C>,
+///     POST "/dataset" -> create_dataset_handler::<C>,
+/// )
+/// ```
+///
+/// The methods of the same path are merged into one route, like `get(a).post(b)`.
+/// With `prefix = "/…"` after the router, every path starts with it.
+macro_rules! routes {
+    ($router:expr, prefix = $prefix:literal, $($method:ident $path:literal -> $handler:expr),* $(,)?) => {
+        $router$(.route(
+            concat!($prefix, $path),
+            paste::paste!(axum::routing::[<$method:lower>]($handler)),
+        ))*
+    };
+    ($router:expr, $($method:ident $path:literal -> $handler:expr),* $(,)?) => {
+        $crate::util::server::routes!($router, prefix = "", $($method $path -> $handler),*)
+    };
+}
+pub(crate) use routes;
+
 /// The root span of a request: carries the request id, so every log line of the request has it,
 /// and logs the request at its start.
 pub fn request_span(request: &axum::extract::Request) -> Span {

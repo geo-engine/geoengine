@@ -1,11 +1,11 @@
 use crate::api::handlers::ogc::common::CollectionsResponseFormat;
 use crate::util::middleware::reject_head_requests;
+use crate::util::server::routes;
 use crate::util::server::{AppState, not_found_handler};
 use crate::{api::handlers::ogc::error::OgcApiError, contexts::ApplicationContext, error::Result};
 use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::middleware;
-use axum::routing::{any, get};
 use ogcapi_types::{
     common::{Collection, Collections, Conformance, LandingPage},
     tiles::{TileMatrixSet, TileMatrixSetItem, TileMatrixSets, TileSet, TileSetItem, TileSets},
@@ -27,40 +27,34 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    macro_rules! routes {
-        ($router:expr, $($path:literal => $method_router:expr),* $(,)?) => {
-            $router$(.route(concat!("/ogc/{dataConnectorId}/{layerId}", $path), $method_router))*
-        };
-    }
-
-    let get_routes = routes!(Router::new(),
-        "/conformance" => get(common::conformance::<C>),
-        "/collections" => get(common::collections::<C>),
-        "/collections/" => get(common::collections::<C>),
-        "/collections/{collectionId}" => get(common::collection::<C>),
-        "/collections/{collectionId}/" => get(common::collection::<C>),
-        "/collections/{collectionId}/map/tiles" => get(tiles::collection_tilesets::<C>),
-        "/collections/{collectionId}/map/tiles/" => get(tiles::collection_tilesets::<C>),
-        "/collections/{collectionId}/map/tiles/{tileMatrixSetId}" => get(tiles::collection_tileset::<C>),
-        "/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}" => get(tiles::tile::<C>),
-        "/collections/{collectionId}/coverage/tiles" => get(tiles::collection_coverage_tilesets::<C>),
-        "/collections/{collectionId}/coverage/tiles/" => get(tiles::collection_coverage_tilesets::<C>),
-        "/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}" => get(tiles::collection_coverage_tileset::<C>),
-        "/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}" => get(tiles::coverage_tile::<C>),
-        "/tileMatrixSets" => get(tms::tile_matrix_sets::<C>),
-        "/tileMatrixSets/" => get(tms::tile_matrix_sets::<C>),
-        "/tileMatrixSets/{tileMatrixSetId}" => get(tms::tile_matrix_set::<C>),
+    let get_routes = routes!(Router::new(), prefix = "/ogc/{dataConnectorId}/{layerId}",
+        GET "/conformance" -> common::conformance::<C>,
+        GET "/collections" -> common::collections::<C>,
+        GET "/collections/" -> common::collections::<C>,
+        GET "/collections/{collectionId}" -> common::collection::<C>,
+        GET "/collections/{collectionId}/" -> common::collection::<C>,
+        GET "/collections/{collectionId}/map/tiles" -> tiles::collection_tilesets::<C>,
+        GET "/collections/{collectionId}/map/tiles/" -> tiles::collection_tilesets::<C>,
+        GET "/collections/{collectionId}/map/tiles/{tileMatrixSetId}" -> tiles::collection_tileset::<C>,
+        GET "/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}" -> tiles::tile::<C>,
+        GET "/collections/{collectionId}/coverage/tiles" -> tiles::collection_coverage_tilesets::<C>,
+        GET "/collections/{collectionId}/coverage/tiles/" -> tiles::collection_coverage_tilesets::<C>,
+        GET "/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}" -> tiles::collection_coverage_tileset::<C>,
+        GET "/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}" -> tiles::coverage_tile::<C>,
+        GET "/tileMatrixSets" -> tms::tile_matrix_sets::<C>,
+        GET "/tileMatrixSets/" -> tms::tile_matrix_sets::<C>,
+        GET "/tileMatrixSets/{tileMatrixSetId}" -> tms::tile_matrix_set::<C>,
     )
     // actix answered `HEAD` only on the landing page
     .route_layer(middleware::from_fn(reject_head_requests));
 
-    let landing_page = get(common::landing_page::<C>).head(common::landing_page_head::<C>);
-
-    routes!(get_routes,
-        "" => landing_page.clone(),
-        "/" => landing_page,
+    routes!(get_routes, prefix = "/ogc/{dataConnectorId}/{layerId}",
+        HEAD "" -> common::landing_page_head::<C>,
+        HEAD "/" -> common::landing_page_head::<C>,
+        GET "" -> common::landing_page::<C>,
+        GET "/" -> common::landing_page::<C>,
         // like the actix scope, the middleware also covers paths without a route
-        "/{*rest}" => any(not_found_handler),
+        ANY "/{*rest}" -> not_found_handler,
     )
     .layer(middleware::from_fn(cors::cors_middleware))
 }

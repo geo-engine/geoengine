@@ -4,9 +4,9 @@ use crate::api::model::datatypes::{
 use crate::contexts::ApplicationContext;
 use crate::util::extractors::Path;
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{error::Error, error::Result};
 use axum::extract::{FromRequestParts, State};
-use axum::routing::get;
 use axum::{Json, Router};
 use dashmap::DashMap;
 use geoengine_datatypes::spatial_reference::{StaticAxisOrder, StaticEpsgMetadataProvider};
@@ -21,9 +21,8 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new().route(
-        "/spatialReferenceSpecification/{srs_string}",
-        get(get_spatial_reference_specification_handler::<C>),
+    routes!(Router::new(),
+        GET "/spatialReferenceSpecification/{srs_string}" -> get_spatial_reference_specification_handler::<C>,
     )
 }
 

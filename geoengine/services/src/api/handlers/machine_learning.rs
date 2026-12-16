@@ -1,6 +1,6 @@
+use crate::util::server::routes;
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
-use axum::routing::{get, post};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
     engine::ExecutionContext,
@@ -26,12 +26,11 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route(
-            "/ml/models",
-            post(add_ml_model::<C>).get(list_ml_models::<C>),
-        )
-        .route("/ml/models/{model_name}", get(get_ml_model::<C>))
+    routes!(Router::new(),
+        POST "/ml/models" -> add_ml_model::<C>,
+        GET "/ml/models" -> list_ml_models::<C>,
+        GET "/ml/models/{model_name}" -> get_ml_model::<C>,
+    )
 }
 
 impl MachineLearningError {

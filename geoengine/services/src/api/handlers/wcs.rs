@@ -1,6 +1,7 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::ogc::{
         util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
@@ -23,7 +24,6 @@ use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, BandSelection},
     raster::GridShape2D,
@@ -45,7 +45,9 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new().route("/wcs/{processingGraph}", get(wcs_handler::<C>))
+    routes!(Router::new(),
+        GET "/wcs/{processingGraph}" -> wcs_handler::<C>,
+    )
 }
 
 /// An XML response.

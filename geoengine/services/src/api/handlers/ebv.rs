@@ -16,11 +16,11 @@ use crate::tasks::{Task, TaskContext, TaskId, TaskManager, TaskStatus, TaskStatu
 use crate::util::apidoc::OpenApiServerInfo;
 use crate::util::extractors::{Json, Path, Query};
 use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{contexts::SessionContext, datasets::external::netcdfcf::NetCdfCfDataProvider};
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::response::IntoResponse;
-use axum::routing::put;
 use futures::channel::oneshot;
 use futures::lock::Mutex;
 use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
@@ -114,13 +114,12 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route("/ebv/overviews/all", put(create_overviews::<C>))
-        .route(
-            "/ebv/overviews/{path}",
-            put(create_overview::<C>).delete(remove_overview::<C>),
-        )
-        .route("/ebv/overviews/{path}/refresh", put(refresh_overview::<C>))
+    routes!(Router::new(),
+        PUT "/ebv/overviews/all" -> create_overviews::<C>,
+        PUT "/ebv/overviews/{path}" -> create_overview::<C>,
+        DELETE "/ebv/overviews/{path}" -> remove_overview::<C>,
+        PUT "/ebv/overviews/{path}/refresh" -> refresh_overview::<C>,
+    )
 }
 
 async fn retrieve_netcdf_cf_provider<C: SessionContext>(

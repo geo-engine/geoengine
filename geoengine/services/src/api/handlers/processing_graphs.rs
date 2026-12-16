@@ -1,3 +1,4 @@
+use crate::util::server::routes;
 use crate::{
     api::{
         handlers::tasks::TaskResponse,
@@ -48,7 +49,6 @@ use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use futures::future::join_all;
 use geoengine_datatypes::{
     error::{BoxedResultExt, ErrorSource},
@@ -73,43 +73,17 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Router::new()
-        .route(
-            "/processingGraphs",
-            post(register_processing_graph_handler::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}",
-            get(load_processing_graph_handler::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}/metadata",
-            get(get_processing_graph_metadata_handler::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}/footprints",
-            get(get_processing_graph_footprints_handler::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}/provenance",
-            get(get_processing_graph_provenance_handler::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}/allMetadata/zip",
-            get(get_processing_graph_all_metadata_zip_handler::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}/rasterStream",
-            get(raster_stream_websocket::<C>),
-        )
-        .route(
-            "/processingGraphs/{id}/vectorStream",
-            get(vector_stream_websocket::<C>),
-        )
-        .route(
-            "/datasetFromProcessingGraph/{id}",
-            post(dataset_from_processing_graph_handler::<C>),
-        )
+    routes!(Router::new(),
+        POST "/processingGraphs" -> register_processing_graph_handler::<C>,
+        GET "/processingGraphs/{id}" -> load_processing_graph_handler::<C>,
+        GET "/processingGraphs/{id}/metadata" -> get_processing_graph_metadata_handler::<C>,
+        GET "/processingGraphs/{id}/footprints" -> get_processing_graph_footprints_handler::<C>,
+        GET "/processingGraphs/{id}/provenance" -> get_processing_graph_provenance_handler::<C>,
+        GET "/processingGraphs/{id}/allMetadata/zip" -> get_processing_graph_all_metadata_zip_handler::<C>,
+        GET "/processingGraphs/{id}/rasterStream" -> raster_stream_websocket::<C>,
+        GET "/processingGraphs/{id}/vectorStream" -> vector_stream_websocket::<C>,
+        POST "/datasetFromProcessingGraph/{id}" -> dataset_from_processing_graph_handler::<C>,
+    )
 }
 
 /// Answers a request that is no websocket handshake. Like actix, this happens after the query
