@@ -7340,6 +7340,21 @@ mod tests {
         )
     }
 
+    #[test]
+    fn it_rejects_an_md_tile_without_time_steps() {
+        let (md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+        let mut tile = external_md_tile(&tiles[0]);
+        tile.time_steps.clear();
+
+        assert!(matches!(
+            validate_external_md_tile(&tile, false, &md),
+            Err(AddDatasetMdTilesError::MdTileMissingTimeSteps { .. })
+        ));
+    }
+
     /// The path an MD row's array is opened with. Getting this wrong opened `""` for every
     /// remote row and rejected it as unopenable, while reading the same row worked.
     #[test]
