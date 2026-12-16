@@ -33,7 +33,7 @@ use crate::source::gdal_worker_process::{
 };
 use crate::source::multi_dimensional_gdal_source::loading_info::ZSlice;
 use crate::source::multi_dimensional_gdal_source::reader::{
-    MdTileRequest, MdTileSource, load_md_tile_from_files_async,
+    MdTileSource, load_md_tile_from_files_async,
 };
 use crate::util::Result;
 use async_trait::async_trait;
@@ -60,8 +60,7 @@ mod reader;
 
 pub use error::MultiDimensionalGdalSourceError;
 pub use loading_info::{
-    GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle,
-    MdVariable,
+    GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle, MdVariable,
 };
 pub use presentation::MdPresentation;
 
@@ -189,9 +188,6 @@ where
 
         let global_z = loading_info.z_indices_in_time(query.time_interval());
 
-        // each selected variable becomes its own output band and reads only its own files
-        let band_groups = query.attributes().as_vec();
-
         let spatial_tiles = tiling_strategy
             .tile_information_iterator_from_pixel_bounds(query.spatial_bounds())
             .collect::<Vec<_>>();
@@ -202,27 +198,17 @@ where
             spatial_tiles.len(),
         );
 
-        // a z slice that no file of a band covers has no reads and becomes an empty tile
-        let mut requests: Vec<(usize, u32, Vec<MdTileRequest>)> = Vec::new();
-        for sel_band in band_groups {
-            requests.extend(
-                loading_info
-                    .z_slices(&global_z, sel_band)
-                    .into_iter()
-                    .map(|ZSlice { z, reads }| (z, sel_band, reads)),
-            );
-        }
-        // a stable sort of the bands' requests by global z keeps band order within a z, which
-        // is the fastest axis of the output
-        requests.sort_by_key(|(z, _, _)| *z);
+        // each selected variable becomes its own output band and reads only its own files; a z
+        // slice that no file of a band covers has no reads and becomes an empty tile
+        let bands: Arc<Vec<(u32, Vec<ZSlice>)>> = Arc::new(
+            query
+                .attributes()
+                .as_vec()
+                .into_iter()
+                .map(|band| (band, loading_info.z_slices(&global_z, band)))
+                .collect(),
+        );
 
-        // Canonical output order: `band` fastest, `space` (row by row) next, `time` slowest.
-        // Groups are one z slice each, and within a group the tiles come before the requests,
-        // so the order is (space, band) per time step.
-        let groups: Vec<Vec<(usize, u32, Vec<MdTileRequest>)>> = requests
-            .chunk_by(|a, b| a.0 == b.0)
-            .map(<[_]>::to_vec)
-            .collect();
         let source = MdTileSource {
             loading_info: Arc::new(loading_info),
             reader_mode,
@@ -232,22 +218,26 @@ where
             default_cache_ttl,
         };
 
-        // lazy: the (slice, tile) pairs are produced as the stream is polled, so a long time
-        // range costs one group at a time, not one request per tile up front
-        let stream = stream::iter(groups)
-            .flat_map(move |group| {
+        // Canonical output order: `band` fastest, `space` (row by row) next, `time` slowest.
+        // Lazy: the (slice, tile, band) triples are produced as the stream is polled.
+        let stream = stream::iter(0..global_z.len())
+            .flat_map(move |z| {
+                let bands = Arc::clone(&bands);
                 stream::iter(spatial_tiles.clone()).flat_map(move |tile_info| {
-                    stream::iter(group.clone()).map(move |request| (request, tile_info))
+                    let bands = Arc::clone(&bands);
+                    stream::iter(0..bands.len())
+                        .map(move |band| (Arc::clone(&bands), band, z, tile_info))
                 })
             })
-            .map(move |((global_z, output_band, reads), tile_info)| {
+            .map(move |(bands, band, z, tile_info)| {
                 let source = source.clone();
                 async move {
+                    let (output_band, slices) = &bands[band];
                     load_md_tile_from_files_async::<P>(
                         &source,
-                        &reads,
-                        global_z,
-                        output_band,
+                        &slices[z].reads,
+                        slices[z].z,
+                        *output_band,
                         tile_info,
                     )
                     .await
