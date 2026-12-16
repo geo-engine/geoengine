@@ -62,7 +62,8 @@ impl From<GdalPoolDispatcher> for GdalPoolReader {
 }
 
 impl GdalPoolReader {
-    /// The file's header; `None` if the file is missing and its dataset counts that as no data.
+    /// The file's header, read in a worker so the server never opens the file itself; `None` if
+    /// the file is missing and its dataset counts that as no data.
     ///
     /// # Errors
     /// Fails if the workers fail to read the file.
@@ -70,9 +71,8 @@ impl GdalPoolReader {
         &self,
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
-        self.read_raster_info_or_no_data(file.clone())
-            .await
-            .context(WorkersSnafu)
+        let no_data = file.file_not_found_handling == FileNotFoundHandling::NoData;
+        read_result_or_no_data(self.read_header(file.clone()).await, no_data).context(WorkersSnafu)
     }
 
     /// The pixels `window` of the level `factor` times coarser than the full resolution, at
@@ -199,34 +199,6 @@ impl GdalPoolReader {
             grid,
             properties,
         })))
-    }
-
-    /// Reads the data type of the `rasterband_channel` band and the CRS of a raster in a worker,
-    /// so the server never opens the file itself. A missing file is an error here, whatever
-    /// `file_not_found_handling` says: there is no header to report.
-    ///
-    /// # Errors
-    /// Returns a `GdalProcessPoolError` if the file or band cannot be opened or the data type is
-    /// not supported.
-    pub async fn read_raster_info(
-        &self,
-        dataset_params: GdalDatasetParameters,
-    ) -> Result<RasterInfo, GdalProcessPoolError> {
-        self.read_header(dataset_params).await
-    }
-
-    /// Like [`Self::read_raster_info`], but `None` if the file is missing and its parameters say
-    /// to treat that as no data.
-    pub async fn read_raster_info_or_no_data(
-        &self,
-        dataset_params: GdalDatasetParameters,
-    ) -> Result<Option<RasterInfo>, GdalProcessPoolError> {
-        let file_not_found_as_no_data =
-            dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
-        read_result_or_no_data(
-            self.read_header(dataset_params).await,
-            file_not_found_as_no_data,
-        )
     }
 
     async fn read_header(

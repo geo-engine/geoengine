@@ -65,7 +65,7 @@ const VIRTUAL_UNIT_SIZE: usize = 512;
 pub struct BlockIo {
     cache: Arc<NewRasterCacheEnum>,
     /// who reads the files: the GDAL workers, or the native reader for the files it reads
-    sources: LevelSources,
+    pub(super) sources: LevelSources,
     min_ttl: CacheTtlSeconds,
     /// read only remote files through blocks, see [`BlockReadMode::Auto`]
     remote_only: bool,
@@ -176,11 +176,6 @@ impl BlockIo {
         block_cache_hint(cache_hint, self.min_ttl).may_cache()
     }
 
-    /// Whether files the native reader does not read can be read by GDAL workers.
-    pub fn has_workers(&self) -> bool {
-        self.sources.has_workers()
-    }
-
     /// The file's header: its levels with their sizes and block sizes, which a block read needs
     /// to find the level and map the read onto whole blocks. `None` if the file does not exist
     /// and its dataset counts a missing file as no data.
@@ -286,7 +281,9 @@ impl BlockIo {
         };
         match read(header).await {
             // without workers, the refusal is the error
-            Err(LevelReadError::NotRead { file: name, source }) if native && self.has_workers() => {
+            Err(LevelReadError::NotRead { file: name, source })
+                if native && self.sources.has_workers() =>
+            {
                 tracing::debug!(
                     file = name,
                     reason = &*source,

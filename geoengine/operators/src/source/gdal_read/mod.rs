@@ -75,7 +75,7 @@ impl<'a> ReadPath<'a> {
     fn of(blocks: Option<&'a BlockIo>, plan: &TilePlan) -> Self {
         match blocks {
             Some(blocks)
-                if (blocks.caches(plan.cache_hint) || !blocks.has_workers())
+                if (blocks.caches(plan.cache_hint) || !blocks.sources.has_workers())
                     && plan.files.iter().all(|file| blocks.reads(file)) =>
             {
                 ReadPath::Blocks(blocks)

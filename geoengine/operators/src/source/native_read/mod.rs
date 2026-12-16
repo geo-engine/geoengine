@@ -260,11 +260,6 @@ impl NativeRasterReader {
         self
     }
 
-    /// The formats it reads; empty if it reads nothing.
-    pub fn formats(&self) -> &[NativeFormat] {
-        &self.formats
-    }
-
     /// Forgets everything it cached and the files it turned down, as clearing the caches of the
     /// GDAL workers does for them.
     pub fn clear(&self) {
