@@ -7,7 +7,8 @@ use crate::source::gdal_worker_process::{GdalDatasetParameters, GdalMetadataMapp
 use crate::source::level_source::LevelReadError;
 use geoengine_raster_reader::{Location, StoreOptions};
 
-/// The open option with which GDAL takes a JPEG 2000 tile as a block, as this reader does.
+/// An open option of JPEG 2000 datasets that the reader accepts: it changes no block or level in
+/// GDAL's `JP2OpenJPEG` driver, which takes a tile as a block anyway.
 pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 
 impl NativeFormat {
@@ -49,15 +50,10 @@ pub(super) fn jp2_left_to_gdal(
     params: &GdalDatasetParameters,
     location: &Location,
 ) -> Option<&'static str> {
-    let open_options = || params.gdal_open_options.iter().flatten();
-    // the only open option it accepts: with it, GDAL reports the blocks and levels this reader reads
-    if !open_options().all(|option| option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK)) {
+    let mut open_options = params.gdal_open_options.iter().flatten();
+    // the only open option it accepts, which changes nothing in GDAL's JP2OpenJPEG driver
+    if !open_options.all(|option| option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK)) {
         return Some(OPEN_OPTIONS);
-    }
-    // without it, GDAL may list other blocks and levels than this reader's, and both share the
-    // cache of headers
-    if open_options().next().is_none() {
-        return Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES");
     }
     // the header gives the georeference (from a GMLJP2 box) and an alpha band as mask, but no
     // metadata items to map

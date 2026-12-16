@@ -1557,34 +1557,29 @@ mod tests {
         write_jp2(dir.path(), "parts.jp2", "TILEPARTS=RESOLUTIONS", 1);
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
         let files = ["tiles.jp2", "parts.jp2"];
-        for (name, level) in files
+        // the open option changes no block of GDAL's (jp2opjlikedataset.cpp)
+        let options = [Some(vec![USE_TILE_AS_BLOCK.to_string()]), None];
+        let cases = files
             .into_iter()
-            .flat_map(|name| [1, 2, 4].map(|l| (name, l)))
+            .flat_map(|name| [1, 2, 4].map(|level| (name, level)));
+        for ((name, level), open_options) in
+            cases.flat_map(|case| options.clone().map(|o| (case, o)))
         {
             let mut params = remote(&server, name, (600, 600));
             // shortcut: the reader does not read a JPEG 2000 file's metadata; map it by reading
             // such datasets with GDAL
             params.properties_mapping = None;
-            params.gdal_open_options = Some(vec![USE_TILE_AS_BLOCK.to_string()]);
+            params.gdal_open_options = open_options;
             let with_gdal = tiles(&params, level, &pool(), None).await;
             let natively_pool = pool();
             let natively = tiles(&params, level, &natively_pool, Some(native())).await;
             let stats = natively_pool.request_stats();
-            assert_eq!(
-                (stats.headers, stats.reads),
-                (0, 0),
-                "no worker read the file"
-            );
+            let what = format!("{name} level {level} {:?}", params.gdal_open_options);
+            assert_eq!((stats.headers, stats.reads), (0, 0), "{what}");
             assert_eq!(natively.len(), with_gdal.len());
             for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
-                assert_eq!(
-                    native_tile.grid_array, gdal_tile.grid_array,
-                    "{name} level {level}"
-                );
-                assert_eq!(
-                    native_tile.properties, gdal_tile.properties,
-                    "{name} level {level}"
-                );
+                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "{what}");
+                assert_eq!(native_tile.properties, gdal_tile.properties, "{what}");
             }
         }
     }
@@ -2956,13 +2951,7 @@ mod tests {
             gdal_open_options: None,
             ..web.clone()
         };
-        assert_eq!(
-            reader(&["*"])
-                .target_or_reason(&without_option)
-                .err()
-                .map(|left| left.reason),
-            Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES")
-        );
+        assert!(reads(&reader(&["*"]), &without_option));
         let with_another = GdalDatasetParameters {
             gdal_open_options: Some(vec![
                 USE_TILE_AS_BLOCK.to_string(),
