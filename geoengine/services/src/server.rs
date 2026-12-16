@@ -66,7 +66,6 @@ where
             .configure(handlers::datasets::init_dataset_routes::<C>)
             .configure(handlers::layers::init_layer_routes::<C>)
             .configure(handlers::projects::init_project_routes::<C>)
-            .configure(handlers::users::init_user_routes::<C>)
             .configure(handlers::upload::init_upload_routes::<C>)
             .configure(handlers::processing_graphs::init_processing_graph_routes::<C>)
             .configure(handlers::ogc::init_ogc_routes::<C>)
@@ -141,7 +140,7 @@ where
 /// The API routes on axum, without prefix and middleware, so tests can use them as well.
 pub fn api_routes<C>() -> axum::Router<AppState<C>>
 where
-    C: ApplicationContext,
+    C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
     axum::Router::new()
@@ -149,6 +148,7 @@ where
         .merge(handlers::wcs::init_wcs_routes::<C>())
         .merge(handlers::wfs::init_wfs_routes::<C>())
         .merge(handlers::wms::init_wms_routes::<C>())
+        .merge(handlers::users::init_user_routes::<C>())
         .merge(handlers::plots::init_plot_routes::<C>())
         .merge(handlers::machine_learning::init_ml_routes::<C>())
         .merge(handlers::permissions::init_permissions_routes::<C>())
@@ -168,7 +168,7 @@ where
 /// The whole app on axum: the API routes under `api_prefix`, with all middleware.
 pub fn app<C>(api_prefix: &str, state: AppState<C>) -> axum::Router
 where
-    C: ApplicationContext,
+    C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
     let api = api_routes::<C>().route_layer(axum::middleware::from_fn(reject_head_requests));

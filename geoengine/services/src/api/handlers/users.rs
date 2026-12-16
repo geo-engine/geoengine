@@ -12,9 +12,14 @@ use crate::{
         AuthCodeRequestURL, AuthCodeResponse, RoleDb, UserAuth, UserCredentials, UserDb, UserId,
         UserRegistration, UserSession,
     },
-    util::extractors::ValidatedJson,
+    util::extractors::{Json, Path, Query, ValidatedJson},
+    util::server::AppState,
 };
-use actix_web::{FromRequest, HttpResponse, Responder, web};
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
+use axum::http::{StatusCode, Uri};
+use axum::response::IntoResponse;
+use axum::routing::{delete, get, post, put};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::NonNegativeFiniteF64;
 use serde::{Deserialize, Serialize};
@@ -22,60 +27,48 @@ use snafu::{ResultExt, ensure};
 use std::num::NonZeroU64;
 use utoipa::{IntoParams, ToSchema};
 
-pub(crate) fn init_user_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_user_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext<Session = UserSession>,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/user").route(web::post().to(register_user_handler::<C>)))
-        .service(web::resource("/anonymous").route(web::post().to(anonymous_handler::<C>)))
-        .service(web::resource("/login").route(web::post().to(login_handler::<C>)))
-        .service(web::resource("/logout").route(web::post().to(logout_handler::<C>)))
-        .service(web::resource("/session").route(web::get().to(session_handler::<C>)))
-        .service(
-            web::resource("/session/project/{project}")
-                .route(web::post().to(session_project_handler::<C>)),
+    Router::new()
+        .route("/user", post(register_user_handler::<C>))
+        .route("/anonymous", post(anonymous_handler::<C>))
+        .route("/login", post(login_handler::<C>))
+        .route("/logout", post(logout_handler::<C>))
+        .route("/session", get(session_handler::<C>))
+        .route(
+            "/session/project/{project}",
+            post(session_project_handler::<C>),
         )
-        .service(web::resource("/session/view").route(web::post().to(session_view_handler::<C>)))
-        .service(
-            web::resource("/session/readStatus").route(web::get().to(read_status_handler::<C>)),
+        .route("/session/view", post(session_view_handler::<C>))
+        .route("/session/readStatus", get(read_status_handler::<C>))
+        .route("/quota", get(quota_handler::<C>))
+        .route("/quota/computations", get(computations_quota_handler::<C>))
+        .route(
+            "/quota/computations/{computation}",
+            get(computation_quota_handler::<C>),
         )
-        .service(web::resource("/quota").route(web::get().to(quota_handler::<C>)))
-        .service(
-            web::resource("/quota/computations")
-                .route(web::get().to(computations_quota_handler::<C>)),
+        .route("/quota/dataUsage", get(data_usage_handler::<C>))
+        .route(
+            "/quota/dataUsage/summary",
+            get(data_usage_summary_handler::<C>),
         )
-        .service(
-            web::resource("/quota/computations/{computation}")
-                .route(web::get().to(computation_quota_handler::<C>)),
+        .route(
+            "/quotas/{user}",
+            get(get_user_quota_handler::<C>).post(update_user_quota_handler::<C>),
         )
-        .service(web::resource("/quota/dataUsage").route(web::get().to(data_usage_handler::<C>)))
-        .service(
-            web::resource("/quota/dataUsage/summary")
-                .route(web::get().to(data_usage_summary_handler::<C>)),
+        .route("/oidcInit", post(oidc_init::<C>))
+        .route("/oidcLogin", post(oidc_login::<C>))
+        .route("/roles", put(add_role_handler::<C>))
+        .route("/roles/byName/{name}", get(get_role_by_name_handler::<C>))
+        .route("/roles/{role}", delete(remove_role_handler::<C>))
+        .route(
+            "/users/{user}/roles/{role}",
+            post(assign_role_handler::<C>).delete(revoke_role_handler::<C>),
         )
-        .service(
-            web::resource("/quotas/{user}")
-                .route(web::get().to(get_user_quota_handler::<C>))
-                .route(web::post().to(update_user_quota_handler::<C>)),
-        )
-        .service(web::resource("/oidcInit").route(web::post().to(oidc_init::<C>)))
-        .service(web::resource("/oidcLogin").route(web::post().to(oidc_login::<C>)))
-        .service(web::resource("/roles").route(web::put().to(add_role_handler::<C>)))
-        .service(
-            web::resource("/roles/byName/{name}")
-                .route(web::get().to(get_role_by_name_handler::<C>)),
-        )
-        .service(web::resource("/roles/{role}").route(web::delete().to(remove_role_handler::<C>)))
-        .service(
-            web::resource("/users/{user}/roles/{role}")
-                .route(web::post().to(assign_role_handler::<C>))
-                .route(web::delete().to(revoke_role_handler::<C>)),
-        )
-        .service(
-            web::resource("/user/roles/descriptions")
-                .route(web::get().to(get_role_descriptions::<C>)),
-        );
+        .route("/user/roles/descriptions", get(get_role_descriptions::<C>))
 }
 
 /// Registers a user.
@@ -92,17 +85,16 @@ where
         )
     ))]
 pub(crate) async fn register_user_handler<C: ApplicationContext + UserAuth>(
-    user: ValidatedJson<UserRegistration>,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    ValidatedJson(user): ValidatedJson<UserRegistration>,
+) -> Result<impl IntoResponse> {
     ensure!(
         config::get_config_element::<crate::config::User>()?.registration,
         error::UserRegistrationDisabled
     );
 
-    let user = user.into_inner();
     let id = app_ctx.register_user(user).await?;
-    Ok(web::Json(IdResponse::from(id)))
+    Ok(axum::Json(IdResponse::from(id)))
 }
 
 /// Creates a session by providing user credentials. The session's id serves as a Bearer token for requests.
@@ -132,15 +124,15 @@ responses(
     )
 ))]
 pub(crate) async fn login_handler<C: ApplicationContext + UserAuth>(
-    user: ValidatedJson<UserCredentials>,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    ValidatedJson(user): ValidatedJson<UserCredentials>,
+) -> Result<impl IntoResponse> {
     let session = app_ctx
-        .login(user.into_inner())
+        .login(user)
         .await
         .map_err(Box::new)
         .context(error::Unauthorized)?;
-    Ok(web::Json(session))
+    Ok(axum::Json(session))
 }
 
 /// Ends a session.
@@ -157,10 +149,10 @@ pub(crate) async fn login_handler<C: ApplicationContext + UserAuth>(
 )]
 pub(crate) async fn logout_handler<C: ApplicationContext<Session = UserSession>>(
     session: UserSession,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     app_ctx.session_context(session).db().logout().await?;
-    Ok(HttpResponse::Ok())
+    Ok(StatusCode::OK)
 }
 
 /// Retrieves details about the current session.
@@ -193,8 +185,10 @@ pub(crate) async fn logout_handler<C: ApplicationContext<Session = UserSession>>
     )
 )]
 #[allow(clippy::unused_async)] // the function signature of request handlers requires it
-pub(crate) async fn session_handler<C: ApplicationContext>(session: C::Session) -> impl Responder {
-    web::Json(session)
+pub(crate) async fn session_handler<C: ApplicationContext>(
+    session: C::Session,
+) -> impl IntoResponse {
+    axum::Json(session)
 }
 
 /// A processing graph whose queries in the current session wait for reads that their data source
@@ -262,10 +256,10 @@ fn seconds(duration: std::time::Duration) -> NonNegativeFiniteF64 {
 )]
 #[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn read_status_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-) -> web::Json<Vec<ProcessingGraphReadStatus>> {
-    web::Json(
+) -> axum::Json<Vec<ProcessingGraphReadStatus>> {
+    axum::Json(
         app_ctx
             .session_context(session)
             .read_status()
@@ -302,8 +296,8 @@ pub(crate) async fn read_status_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn anonymous_handler<C: ApplicationContext + UserAuth>(
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     if !config::get_config_element::<crate::config::Session>()?.anonymous_access {
         return Err(error::Error::Unauthorized {
             source: Box::new(error::Error::AnonymousAccessDisabled),
@@ -311,7 +305,7 @@ pub(crate) async fn anonymous_handler<C: ApplicationContext + UserAuth>(
     }
 
     let session = app_ctx.create_anonymous_session().await?;
-    Ok(web::Json(session))
+    Ok(axum::Json(session))
 }
 
 /// Sets the active project of the session.
@@ -330,17 +324,17 @@ pub(crate) async fn anonymous_handler<C: ApplicationContext + UserAuth>(
     )
 )]
 pub(crate) async fn session_project_handler<C: ApplicationContext<Session = UserSession>>(
-    project: web::Path<ProjectId>,
+    Path(project): Path<ProjectId>,
     session: UserSession,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     app_ctx
         .session_context(session)
         .db()
-        .set_session_project(project.into_inner())
+        .set_session_project(project)
         .await?;
 
-    Ok(HttpResponse::Ok())
+    Ok(StatusCode::OK)
 }
 
 /// Sets the view (spatial and temporal extent) of the current session.
@@ -359,16 +353,16 @@ pub(crate) async fn session_project_handler<C: ApplicationContext<Session = User
 )]
 pub(crate) async fn session_view_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    view: web::Json<STRectangle>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Json(view): Json<STRectangle>,
+) -> Result<impl IntoResponse> {
     app_ctx
         .session_context(session)
         .db()
-        .set_session_view(view.into_inner())
+        .set_session_view(view)
         .await?;
 
-    Ok(HttpResponse::Ok())
+    Ok(StatusCode::OK)
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -395,14 +389,14 @@ pub struct Quota {
     )
 )]
 pub(crate) async fn quota_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-) -> Result<web::Json<Quota>> {
+) -> Result<axum::Json<Quota>> {
     let db = app_ctx.session_context(session).db();
     let available = db.quota_available().await?;
     let used = db.quota_used().await?;
 
-    Ok(web::Json(Quota { available, used }))
+    Ok(axum::Json(Quota { available, used }))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -427,12 +421,10 @@ pub struct ComputationQuotaParams {
     )
 )]
 pub(crate) async fn computations_quota_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
-    params: web::Query<ComputationQuotaParams>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Query(params): Query<ComputationQuotaParams>,
     session: C::Session,
-) -> Result<web::Json<Vec<ComputationQuota>>> {
-    let params = params.into_inner();
-
+) -> Result<axum::Json<Vec<ComputationQuota>>> {
     let db = app_ctx.session_context(session).db();
     let computations_quota: Vec<ComputationQuota> = db
         .quota_used_by_computations(params.offset, params.limit)
@@ -441,7 +433,7 @@ pub(crate) async fn computations_quota_handler<C: ApplicationContext>(
         .map(Into::into)
         .collect();
 
-    Ok(web::Json(computations_quota))
+    Ok(axum::Json(computations_quota))
 }
 
 /// Retrieves the quota used by computation with the given computation id
@@ -460,16 +452,14 @@ pub(crate) async fn computations_quota_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn computation_quota_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
-    computation: web::Path<ComputationId>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(computation): Path<ComputationId>,
     session: C::Session,
-) -> Result<web::Json<Vec<OperatorQuota>>> {
-    let computation = computation.into_inner();
-
+) -> Result<axum::Json<Vec<OperatorQuota>>> {
     let db = app_ctx.session_context(session).db();
     let computation_quota = db.quota_used_by_computation(computation).await?;
 
-    Ok(web::Json(computation_quota))
+    Ok(axum::Json(computation_quota))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -494,16 +484,14 @@ pub struct UsageParams {
     ),
 )]
 pub(crate) async fn data_usage_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
-    params: web::Query<UsageParams>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Query(params): Query<UsageParams>,
     session: C::Session,
-) -> Result<web::Json<Vec<DataUsage>>> {
-    let params = params.into_inner();
-
+) -> Result<axum::Json<Vec<DataUsage>>> {
     let db = app_ctx.session_context(session).db();
     let data_usage = db.quota_used_on_data(params.offset, params.limit).await?;
 
-    Ok(web::Json(data_usage))
+    Ok(axum::Json(data_usage))
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -541,12 +529,10 @@ pub struct UsageSummaryParams {
     ),
 )]
 pub(crate) async fn data_usage_summary_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
-    params: web::Query<UsageSummaryParams>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Query(params): Query<UsageSummaryParams>,
     session: C::Session,
-) -> Result<web::Json<Vec<DataUsageSummary>>> {
-    let params = params.into_inner();
-
+) -> Result<axum::Json<Vec<DataUsageSummary>>> {
     let db = app_ctx.session_context(session).db();
     let data_usage = db
         .quota_used_on_data_summary(
@@ -557,7 +543,7 @@ pub(crate) async fn data_usage_summary_handler<C: ApplicationContext>(
         )
         .await?;
 
-    Ok(web::Json(data_usage))
+    Ok(axum::Json(data_usage))
 }
 
 /// Retrieves the available and used quota of a specific user.
@@ -581,12 +567,10 @@ pub(crate) async fn data_usage_summary_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn get_user_quota_handler<C: ApplicationContext<Session = UserSession>>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: UserSession,
-    user: web::Path<UserId>,
-) -> Result<web::Json<Quota>> {
-    let user = user.into_inner();
-
+    Path(user): Path<UserId>,
+) -> Result<axum::Json<Quota>> {
     if session.user.id != user && !session.is_admin() {
         return Err(error::Error::Unauthorized {
             source: Box::new(error::Error::OperationRequiresAdminPrivilige),
@@ -597,7 +581,7 @@ pub(crate) async fn get_user_quota_handler<C: ApplicationContext<Session = UserS
     let db = ctx.db();
     let available = db.quota_available_by_user(&user).await?;
     let used = db.quota_used_by_user(&user).await?;
-    Ok(web::Json(Quota { available, used }))
+    Ok(axum::Json(Quota { available, used }))
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -622,26 +606,23 @@ pub struct UpdateQuota {
     )
 )]
 pub(crate) async fn update_user_quota_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    user: web::Path<UserId>,
-    update: web::Json<UpdateQuota>,
-) -> Result<HttpResponse> {
-    let user = user.into_inner();
-
-    let update = update.into_inner();
-
+    Path(user): Path<UserId>,
+    Json(update): Json<UpdateQuota>,
+) -> Result<StatusCode> {
     app_ctx
         .session_context(session)
         .db()
         .update_quota_available_by_user(&user, update.available)
         .await?;
 
-    Ok(actix_web::HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
 pub struct RedirectUri {
     pub redirect_uri: String,
 }
@@ -667,21 +648,21 @@ pub struct RedirectUri {
     )
 )]
 pub(crate) async fn oidc_init<C: ApplicationContext>(
-    params: web::Query<RedirectUri>,
-    app_ctx: web::Data<C>,
-) -> Result<web::Json<AuthCodeRequestURL>> {
+    Query(params): Query<RedirectUri>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<axum::Json<AuthCodeRequestURL>> {
     ensure!(
         config::get_config_element::<crate::config::Oidc>()?.enabled,
         crate::users::OidcDisabled
     );
     let auth_code_request_url = app_ctx
         .oidc_manager()
-        .get_client_with_redirect_uri(params.into_inner().redirect_uri)
+        .get_client_with_redirect_uri(params.redirect_uri)
         .await?
         .generate_request()
         .await?;
 
-    Ok::<web::Json<AuthCodeRequestURL>, crate::error::Error>(web::Json(auth_code_request_url))
+    Ok::<axum::Json<AuthCodeRequestURL>, crate::error::Error>(axum::Json(auth_code_request_url))
 }
 
 /// Creates a session for a user via a login with Open Id Connect.
@@ -719,19 +700,22 @@ pub(crate) async fn oidc_init<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn oidc_login<C: ApplicationContext + UserAuth>(
-    response: web::Json<AuthCodeResponse>,
-    params: web::Query<RedirectUri>,
-    app_ctx: web::Data<C>,
-) -> Result<web::Json<UserSession>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    uri: Uri,
+    Json(response): Json<AuthCodeResponse>,
+) -> Result<axum::Json<UserSession>> {
+    // parsed after the body, so a bad body is reported first, as it always was
+    let params: RedirectUri = serde_urlencoded::from_str(uri.query().unwrap_or_default())?;
+
     ensure!(
         config::get_config_element::<crate::config::Oidc>()?.enabled,
         crate::users::OidcDisabled
     );
     let authentication_response = app_ctx
         .oidc_manager()
-        .get_client_with_redirect_uri(params.into_inner().redirect_uri)
+        .get_client_with_redirect_uri(params.redirect_uri)
         .await?
-        .resolve_request(response.into_inner())
+        .resolve_request(response)
         .await?;
 
     let session = app_ctx
@@ -741,7 +725,7 @@ pub(crate) async fn oidc_login<C: ApplicationContext + UserAuth>(
         )
         .await?;
 
-    Ok(web::Json(session))
+    Ok(axum::Json(session))
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -763,12 +747,10 @@ pub struct AddRole {
     )
 )]
 pub(crate) async fn add_role_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    add_role: web::Json<AddRole>,
-) -> Result<web::Json<IdResponse<RoleId>>> {
-    let add_role = add_role.into_inner();
-
+    Json(add_role): Json<AddRole>,
+) -> Result<axum::Json<IdResponse<RoleId>>> {
     let id = app_ctx
         .session_context(session)
         .db()
@@ -776,7 +758,7 @@ pub(crate) async fn add_role_handler<C: ApplicationContext>(
         .await
         .boxed_context(crate::error::RoleDb)?;
 
-    Ok(web::Json(IdResponse::from(id)))
+    Ok(axum::Json(IdResponse::from(id)))
 }
 
 /// Get role by name
@@ -795,12 +777,10 @@ pub(crate) async fn add_role_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn get_role_by_name_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    role_name: web::Path<String>,
-) -> Result<web::Json<IdResponse<RoleId>>> {
-    let role_name = role_name.into_inner();
-
+    Path(role_name): Path<String>,
+) -> Result<axum::Json<IdResponse<RoleId>>> {
     let role_id = app_ctx
         .session_context(session)
         .db()
@@ -808,7 +788,7 @@ pub(crate) async fn get_role_by_name_handler<C: ApplicationContext>(
         .await
         .boxed_context(crate::error::RoleDb)?;
 
-    Ok(web::Json(IdResponse::from(role_id)))
+    Ok(axum::Json(IdResponse::from(role_id)))
 }
 
 /// Remove a role. Requires admin privilige.
@@ -827,12 +807,10 @@ pub(crate) async fn get_role_by_name_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn remove_role_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    role: web::Path<RoleId>,
-) -> Result<HttpResponse> {
-    let role = role.into_inner();
-
+    Path(role): Path<RoleId>,
+) -> Result<StatusCode> {
     app_ctx
         .session_context(session)
         .db()
@@ -840,7 +818,7 @@ pub(crate) async fn remove_role_handler<C: ApplicationContext>(
         .await
         .boxed_context(crate::error::RoleDb)?;
 
-    Ok(actix_web::HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 /// Assign a role to a user. Requires admin privilige.
@@ -860,12 +838,10 @@ pub(crate) async fn remove_role_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn assign_role_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    user: web::Path<(UserId, RoleId)>,
-) -> Result<HttpResponse> {
-    let (user, role) = user.into_inner();
-
+    Path((user, role)): Path<(UserId, RoleId)>,
+) -> Result<StatusCode> {
     app_ctx
         .session_context(session)
         .db()
@@ -873,7 +849,7 @@ pub(crate) async fn assign_role_handler<C: ApplicationContext>(
         .await
         .boxed_context(crate::error::RoleDb)?;
 
-    Ok(actix_web::HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 /// Revoke a role from a user. Requires admin privilige.
@@ -893,12 +869,10 @@ pub(crate) async fn assign_role_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn revoke_role_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    user: web::Path<(UserId, RoleId)>,
-) -> Result<HttpResponse> {
-    let (user, role) = user.into_inner();
-
+    Path((user, role)): Path<(UserId, RoleId)>,
+) -> Result<StatusCode> {
     app_ctx
         .session_context(session)
         .db()
@@ -906,7 +880,7 @@ pub(crate) async fn revoke_role_handler<C: ApplicationContext>(
         .await
         .boxed_context(crate::error::RoleDb)?;
 
-    Ok(actix_web::HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 /// Query roles for the current user.
@@ -940,9 +914,9 @@ pub(crate) async fn revoke_role_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn get_role_descriptions<C: ApplicationContext<Session = UserSession>>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-) -> Result<web::Json<Vec<RoleDescription>>> {
+) -> Result<axum::Json<Vec<RoleDescription>>> {
     let user = session.user.id;
 
     let res = app_ctx
@@ -952,7 +926,7 @@ pub(crate) async fn get_role_descriptions<C: ApplicationContext<Session = UserSe
         .await
         .boxed_context(crate::error::RoleDb)?;
 
-    Ok(web::Json(res))
+    Ok(axum::Json(res))
 }
 
 #[cfg(test)]
@@ -970,15 +944,14 @@ mod tests {
         MockRefreshServerConfig, MockTokenConfig, SINGLE_STATE, mock_refresh_server,
         mock_token_response, mock_valid_provider_discovery,
     };
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body_json_as};
     use crate::util::tests::{
         admin_login, create_project_helper2, create_session_helper,
         register_ndvi_processing_graph_helper,
     };
     use crate::util::tests::{check_allowed_http_methods, read_body_string, send_test_request};
-    use actix_http::header::CONTENT_TYPE;
-    use actix_web::dev::ServiceResponse;
-    use actix_web::{http::Method, http::header, test};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header::CONTENT_TYPE;
+    use axum::http::{Method, header};
     use core::time::Duration;
     use geoengine_datatypes::operations::image::{Colorizer, RgbaColor};
     use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
@@ -998,7 +971,7 @@ mod tests {
         app_ctx: PostgresContext<NoTls>,
         method: Method,
         email: &str,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let user = UserRegistration {
             email: email.to_string(),
             password: "secret123".to_string(),
@@ -1006,7 +979,7 @@ mod tests {
         };
 
         // register user
-        let req = test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri("/user")
             .append_header((header::CONTENT_LENGTH, 0))
@@ -1020,7 +993,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let _user: IdResponse<UserId> = test::read_body_json(res).await;
+        let _user: IdResponse<UserId> = read_body_json_as(res).await;
     }
 
     #[ge_context::test]
@@ -1058,7 +1031,7 @@ mod tests {
     #[ge_context::test]
     async fn register_invalid_body(app_ctx: PostgresContext<NoTls>) {
         // register user
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/user")
             .append_header((header::CONTENT_LENGTH, 0))
             .set_payload("no json");
@@ -1081,7 +1054,7 @@ mod tests {
         });
 
         // register user
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/user")
             .append_header((header::CONTENT_LENGTH, 0))
             .set_json(&user);
@@ -1099,7 +1072,7 @@ mod tests {
     #[ge_context::test]
     async fn register_invalid_type(app_ctx: PostgresContext<NoTls>) {
         // register user
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/user")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::CONTENT_TYPE, "text/html"));
@@ -1118,7 +1091,7 @@ mod tests {
         app_ctx: PostgresContext<NoTls>,
         method: Method,
         password: &str,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let password = password.to_string();
 
         let user = UserRegistration {
@@ -1135,7 +1108,7 @@ mod tests {
             password,
         };
 
-        let req = test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri("/login")
             .append_header((header::CONTENT_LENGTH, 0))
@@ -1150,7 +1123,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let _id: UserSession = test::read_body_json(res).await;
+        let _id: UserSession = read_body_json_as(res).await;
     }
 
     #[ge_context::test]
@@ -1177,7 +1150,7 @@ mod tests {
 
     #[ge_context::test]
     async fn login_invalid_body(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::CONTENT_TYPE, mime::APPLICATION_JSON))
@@ -1208,7 +1181,7 @@ mod tests {
             "email": "foo@example.com",
         });
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_LENGTH, 0))
             .set_json(&credentials);
@@ -1223,10 +1196,7 @@ mod tests {
         .await;
     }
 
-    async fn logout_test_helper(
-        app_ctx: PostgresContext<NoTls>,
-        method: Method,
-    ) -> ServiceResponse {
+    async fn logout_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),
@@ -1243,7 +1213,7 @@ mod tests {
 
         let session = app_ctx.login(credentials).await.unwrap();
 
-        let req = test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri("/logout")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -1261,7 +1231,7 @@ mod tests {
 
     #[ge_context::test]
     async fn logout_missing_header(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post().uri("/logout");
+        let req = TestRequest::post().uri("/logout");
         let res = send_test_request(req, app_ctx).await;
 
         ErrorResponse::assert(
@@ -1275,7 +1245,7 @@ mod tests {
 
     #[ge_context::test]
     async fn logout_wrong_token(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post().uri("/logout").append_header((
+        let req = TestRequest::post().uri("/logout").append_header((
             header::AUTHORIZATION,
             Bearer::new("6ecff667-258e-4108-9dc9-93cb8c64793c"),
         ));
@@ -1292,7 +1262,7 @@ mod tests {
 
     #[ge_context::test]
     async fn logout_wrong_scheme(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/logout")
             .append_header((header::AUTHORIZATION, "7e855f3c-b0cd-46d1-b5b3-19e6e3f9ea5"));
         let res = send_test_request(req, app_ctx).await;
@@ -1308,7 +1278,7 @@ mod tests {
 
     #[ge_context::test]
     async fn logout_invalid_token(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/logout")
             .append_header((header::AUTHORIZATION, format!("Bearer {}", "no uuid")));
         let res = send_test_request(req, app_ctx).await;
@@ -1336,17 +1306,17 @@ mod tests {
         let session = create_session_helper(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/session")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let session: UserSession = test::read_body_json(res).await;
+        let session: UserSession = read_body_json_as(res).await;
         let db = ctx.db();
 
         db.logout().await.unwrap();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/session")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx).await;
@@ -1364,12 +1334,12 @@ mod tests {
         app_ctx: &PostgresContext<NoTls>,
         session: &UserSession,
     ) -> Vec<ProcessingGraphReadStatus> {
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/session/readStatus")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
-        test::read_body_json(res).await
+        read_body_json_as(res).await
     }
 
     #[ge_context::test]
@@ -1451,7 +1421,7 @@ mod tests {
     async fn session_view_project(app_ctx: PostgresContext<NoTls>) {
         let (session, project) = create_project_helper2(&app_ctx).await;
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/session/project/{project}"))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx.clone()).await;
@@ -1469,7 +1439,7 @@ mod tests {
 
         let rect =
             STRectangle::new_unchecked(SpatialReferenceOption::Unreferenced, 0., 0., 1., 1., 0, 1);
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .append_header((header::CONTENT_LENGTH, 0))
             .uri("/session/view")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -1490,14 +1460,14 @@ mod tests {
 
     #[ge_context::test(test_execution = "serial")]
     async fn it_disables_anonymous_access(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post().uri("/anonymous");
+        let req = TestRequest::post().uri("/anonymous");
         let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 200);
 
         config::set_config("session.anonymous_access", false).unwrap();
 
-        let req = test::TestRequest::post().uri("/anonymous");
+        let req = TestRequest::post().uri("/anonymous");
         let res = send_test_request(req, app_ctx.clone()).await;
 
         // required to not corrupt other tests
@@ -1520,7 +1490,7 @@ mod tests {
             real_name: "Foo Bar".to_owned(),
         };
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .append_header((header::CONTENT_LENGTH, 0))
             .uri("/user")
             .set_json(&user_reg);
@@ -1536,7 +1506,7 @@ mod tests {
             real_name: "Foo Bar".to_owned(),
         };
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .append_header((header::CONTENT_LENGTH, 0))
             .uri("/user")
             .set_json(&user_reg);
@@ -1568,8 +1538,8 @@ mod tests {
         OidcManager::from_oidc_with_static_tokens(oidc_config)
     }
 
-    async fn oidc_init_test_helper(method: Method, ctx: PostgresContext<NoTls>) -> ServiceResponse {
-        let req = test::TestRequest::default()
+    async fn oidc_init_test_helper(method: Method, ctx: PostgresContext<NoTls>) -> TestResponse {
+        let req = TestRequest::default()
             .method(method)
             .uri(&format!("/oidcInit?redirectUri={DUMMY_REDIRECT_URI}"))
             .append_header((header::CONTENT_LENGTH, 0));
@@ -1580,8 +1550,8 @@ mod tests {
         method: Method,
         ctx: PostgresContext<NoTls>,
         auth_code_response: AuthCodeResponse,
-    ) -> ServiceResponse {
-        let req = test::TestRequest::default()
+    ) -> TestResponse {
+        let req = TestRequest::default()
             .method(method)
             .uri(&format!("/oidcLogin?redirectUri={DUMMY_REDIRECT_URI}"))
             .append_header((header::CONTENT_LENGTH, 0))
@@ -1603,7 +1573,7 @@ mod tests {
         let res = oidc_init_test_helper(Method::POST, app_ctx).await;
 
         assert_eq!(res.status(), 200);
-        let _auth_code_url: AuthCodeRequestURL = test::read_body_json(res).await;
+        let _auth_code_url: AuthCodeRequestURL = read_body_json_as(res).await;
     }
 
     fn oidc_bad_server() -> (Server, impl Fn() -> OidcManager) {
@@ -1698,7 +1668,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let _id: UserSession = test::read_body_json(res).await;
+        let _id: UserSession = read_body_json_as(res).await;
     }
 
     fn oidc_login_illegal_request_oidc_db() -> (Server, impl Fn() -> OidcManager) {
@@ -1792,7 +1762,7 @@ mod tests {
 
     #[ge_context::test]
     async fn oidc_login_invalid_body(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/oidcLogin")
             .append_header((header::CONTENT_LENGTH, 0))
             .set_payload("no json");
@@ -1815,7 +1785,7 @@ mod tests {
         });
 
         // register user
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/oidcLogin")
             .append_header((header::CONTENT_LENGTH, 0))
             .set_json(&auth_code_response);
@@ -1833,7 +1803,7 @@ mod tests {
     #[ge_context::test]
     async fn oidc_login_invalid_type(app_ctx: PostgresContext<NoTls>) {
         // register user
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/oidcLogin")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::CONTENT_TYPE, "text/html"));
@@ -1889,22 +1859,20 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let original_session: UserSession = test::read_body_json(res).await;
+        let original_session: UserSession = read_body_json_as(res).await;
 
         //Access token duration oidc_login_refresh is 1 sec, i.e., session times out after 1 sec.
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
-        let req = actix_web::test::TestRequest::get()
-            .uri("/session")
-            .append_header((
-                header::AUTHORIZATION,
-                Bearer::new(original_session.id.to_string()),
-            ));
+        let req = TestRequest::get().uri("/session").append_header((
+            header::AUTHORIZATION,
+            Bearer::new(original_session.id.to_string()),
+        ));
         let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 200);
 
-        let updated_session: UserSession = test::read_body_json(res).await;
+        let updated_session: UserSession = read_body_json_as(res).await;
 
         assert!(original_session.valid_until < updated_session.valid_until);
     }
@@ -1954,17 +1922,15 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let original_session: UserSession = test::read_body_json(res).await;
+        let original_session: UserSession = read_body_json_as(res).await;
 
         //Access token duration oidc_login_refresh is 1 sec, i.e., session times out after 1 sec.
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
-        let req = actix_web::test::TestRequest::get()
-            .uri("/session")
-            .append_header((
-                header::AUTHORIZATION,
-                Bearer::new(original_session.id.to_string()),
-            ));
+        let req = TestRequest::get().uri("/session").append_header((
+            header::AUTHORIZATION,
+            Bearer::new(original_session.id.to_string()),
+        ));
         let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 401);
@@ -1996,37 +1962,37 @@ mod tests {
             .unwrap();
 
         // current user quota
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/quota")
             .append_header((header::AUTHORIZATION, format!("Bearer {}", session.id)));
         let res = send_test_request(req, app_ctx.clone()).await;
-        let quota: Quota = test::read_body_json(res).await;
+        let quota: Quota = read_body_json_as(res).await;
         assert_eq!(quota.used, 111);
 
         // specific user quota (self)
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/quotas/{}", session.user.id))
             .append_header((header::AUTHORIZATION, format!("Bearer {}", session.id)));
         let res = send_test_request(req, app_ctx.clone()).await;
-        let quota: Quota = test::read_body_json(res).await;
+        let quota: Quota = read_body_json_as(res).await;
         assert_eq!(quota.used, 111);
 
         // specific user quota (other)
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/quotas/{}", uuid::Uuid::new_v4()))
             .append_header((header::AUTHORIZATION, format!("Bearer {}", session.id)));
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 401);
 
         // specific user quota as admin
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/quotas/{}", session.user.id))
             .append_header((
                 header::AUTHORIZATION,
                 format!("Bearer {}", admin_session.id()),
             ));
         let res = send_test_request(req, app_ctx).await;
-        let quota: Quota = test::read_body_json(res).await;
+        let quota: Quota = read_body_json_as(res).await;
         assert_eq!(quota.used, 111);
     }
 
@@ -2042,14 +2008,14 @@ mod tests {
 
         let admin_session = admin_login(&app_ctx).await;
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/quotas/{user_id}"))
             .append_header((
                 header::AUTHORIZATION,
                 format!("Bearer {}", admin_session.id),
             ));
         let res = send_test_request(req, app_ctx.clone()).await;
-        let quota: Quota = test::read_body_json(res).await;
+        let quota: Quota = read_body_json_as(res).await;
         assert_eq!(
             quota.available,
             crate::config::get_config_element::<crate::config::Quota>()
@@ -2059,7 +2025,7 @@ mod tests {
 
         let update = UpdateQuota { available: 123 };
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/quotas/{user_id}"))
             .append_header((
                 header::AUTHORIZATION,
@@ -2070,14 +2036,14 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/quotas/{user_id}"))
             .append_header((
                 header::AUTHORIZATION,
                 format!("Bearer {}", admin_session.id),
             ));
         let res = send_test_request(req, app_ctx.clone()).await;
-        let quota: Quota = test::read_body_json(res).await;
+        let quota: Quota = read_body_json_as(res).await;
         assert_eq!(quota.available, 123);
     }
 
@@ -2135,7 +2101,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -2157,7 +2123,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -2181,7 +2147,7 @@ mod tests {
             name: "foo".to_string(),
         };
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri("/roles")
             .set_json(add)
             .append_header((
@@ -2191,9 +2157,9 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 200);
-        let role_id: IdResponse<RoleId> = test::read_body_json(res).await;
+        let role_id: IdResponse<RoleId> = read_body_json_as(res).await;
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/roles/{}", role_id.id))
             .append_header((
                 header::AUTHORIZATION,
@@ -2221,7 +2187,7 @@ mod tests {
             name: "foo".to_string(),
         };
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri("/roles")
             .set_json(add)
             .append_header((
@@ -2231,10 +2197,10 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 200);
-        let role_id: IdResponse<RoleId> = test::read_body_json(res).await;
+        let role_id: IdResponse<RoleId> = read_body_json_as(res).await;
 
         // assign role
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/users/{}/roles/{}", user_id, role_id.id))
             .append_header((
                 header::AUTHORIZATION,
@@ -2245,7 +2211,7 @@ mod tests {
         assert_eq!(res.status(), 200);
 
         // revoke role
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/users/{}/roles/{}", user_id, role_id.id))
             .append_header((
                 header::AUTHORIZATION,
@@ -2302,7 +2268,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/user/roles/descriptions")
             .append_header((
                 header::AUTHORIZATION,
@@ -2311,7 +2277,7 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 200);
-        let role_descriptions: Vec<RoleDescription> = test::read_body_json(res).await;
+        let role_descriptions: Vec<RoleDescription> = read_body_json_as(res).await;
         assert_eq!(
             vec![
                 expected_foo_role_description,
@@ -2356,23 +2322,23 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/quota/computations?offset=0&limit=10")
             .append_header((header::AUTHORIZATION, format!("Bearer {}", session.id)));
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let quota: Vec<ComputationQuota> = test::read_body_json(res).await;
+        let quota: Vec<ComputationQuota> = read_body_json_as(res).await;
         assert_eq!(quota.len(), 1);
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/quota/computations/{}", quota[0].computation_id))
             .append_header((header::AUTHORIZATION, format!("Bearer {}", session.id)));
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        // let json: serde_json::Value = test::read_body_json(res).await;
+        // let json: serde_json::Value = read_body_json_as(res).await;
         // dbg!(json);
 
-        let computation: Vec<OperatorQuota> = test::read_body_json(res).await;
+        let computation: Vec<OperatorQuota> = read_body_json_as(res).await;
 
         assert_eq!(
             computation,
@@ -2456,7 +2422,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/quota/dataUsage?offset=0&limit=10")
             .append_header((
                 header::AUTHORIZATION,
@@ -2464,7 +2430,7 @@ mod tests {
             ));
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let usage: Vec<DataUsage> = test::read_body_json(res).await;
+        let usage: Vec<DataUsage> = read_body_json_as(res).await;
 
         assert_eq!(usage.len(), 3);
         assert_eq!(usage[0].data, "foo");
@@ -2474,7 +2440,7 @@ mod tests {
         assert_eq!(usage[2].data, "foo");
         assert_eq!(usage[2].count, 2);
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/quota/dataUsage/summary?granularity=years&offset=0&limit=10")
             .append_header((
                 header::AUTHORIZATION,
@@ -2482,7 +2448,7 @@ mod tests {
             ));
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let usage: Vec<DataUsageSummary> = test::read_body_json(res).await;
+        let usage: Vec<DataUsageSummary> = read_body_json_as(res).await;
 
         assert_eq!(usage.len(), 2);
         assert_eq!(usage[0].data, "bar");
