@@ -32,7 +32,7 @@ class GdalMdMetaData(BaseModel):
     """ # noqa: E501
     type: StrictStr
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
-    variables: List[MdVariable] = Field(description="The variables of the dataset; the index of a variable is its output band.")
+    variables: Annotated[List[MdVariable], Field(min_length=1)] = Field(description="The variables of the dataset; the index of a variable is its output band.")
     wrap: StrictBool = Field(description="whether the stored 0..360 degree coverage is re-presented as -180..180")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, description="Dataset-level TTL fallback used when no tile-level TTL is provided.", alias="cacheTtl")
     __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "variables", "wrap", "cacheTtl"]

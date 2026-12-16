@@ -1527,6 +1527,7 @@ impl From<GdalMultiBand> for geoengine_operators::source::GdalMultiBand {
 pub struct GdalMdMetaData {
     pub result_descriptor: RasterResultDescriptor,
     /// The variables of the dataset; the index of a variable is its output band.
+    #[schema(min_items = 1)]
     pub variables: Vec<MdVariable>,
     /// whether the stored 0..360 degree coverage is re-presented as -180..180
     pub wrap: bool,
