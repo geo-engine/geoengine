@@ -30,7 +30,6 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::gdal::ResamplingMethod;
-use num::integer::div_floor;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 use std::path::{Path, PathBuf};
@@ -111,20 +110,6 @@ fn gdalwriter_path() -> &'static Path {
         .get_or_init(|| sibling_binary_path("gdalwriter-process", "GDALWRITER_PROCESS_PATH"))
 }
 
-/// Grows `bounds` to whole tiles of `tile_size` (`[y, x]`).
-fn snap_to_tiles(bounds: GridBoundingBox2D, tile_size: [usize; 2]) -> GridBoundingBox2D {
-    let [tile_y, tile_x] = tile_size.map(|s| s as isize);
-    let min = bounds.min_index();
-    let max = bounds.max_index();
-    GridBoundingBox2D::new_min_max(
-        div_floor(min.y(), tile_y) * tile_y,
-        (div_floor(max.y(), tile_y) + 1) * tile_y - 1,
-        div_floor(min.x(), tile_x) * tile_x,
-        (div_floor(max.x(), tile_x) + 1) * tile_x - 1,
-    )
-    .expect("snapped bounds contain the original bounds")
-}
-
 fn file_name(time: TimeInterval, band: u32) -> Result<String> {
     let time_string = time
         .start()
@@ -200,18 +185,26 @@ where
     let query_abort_trigger = query_ctx.abort_trigger()?;
 
     let result_descriptor = processor.raster_result_descriptor();
-    let tile_size = query_ctx.tiling_specification().tile_size;
-    let tile_size = [tile_size.axis_size_y(), tile_size.axis_size_x()];
-    let tiling_grid_definition =
-        result_descriptor.tiling_grid_definition(query_ctx.tiling_specification());
-    let tiling_geo_transform = tiling_grid_definition.tiling_geo_transform();
+    let tiling_strategy = result_descriptor
+        .tiling_grid_definition(query_ctx.tiling_specification())
+        .generate_data_tiling_strategy();
+    let tile_size = tiling_strategy.tile_size;
 
-    let file_bounds = snap_to_tiles(query_rect.spatial_bounds(), tile_size);
+    // the query bounds grown to whole tiles
+    let tile_bounds =
+        tiling_strategy.global_pixel_grid_bounds_to_tile_grid_bounds(query_rect.spatial_bounds());
+    let file_bounds = GridBoundingBox2D::new_unchecked(
+        tiling_strategy.tile_idx_to_global_pixel_idx(tile_bounds.min_index()),
+        tiling_strategy.tile_idx_to_global_pixel_idx(tile_bounds.max_index())
+            + [
+                tile_size.axis_size_y() as isize - 1,
+                tile_size.axis_size_x() as isize - 1,
+            ],
+    );
     let geo_transform = GdalDatasetGeoTransform {
-        origin_coordinate: tiling_geo_transform
-            .grid_idx_to_pixel_upper_left_coordinate_2d(file_bounds.min_index()),
-        x_pixel_size: tiling_geo_transform.x_pixel_size().into(),
-        y_pixel_size: tiling_geo_transform.y_pixel_size().into(),
+        origin_coordinate: tiling_strategy.tile_idx_to_spatial(tile_bounds.min_index()),
+        x_pixel_size: tiling_strategy.geo_transform.x_pixel_size().into(),
+        y_pixel_size: tiling_strategy.geo_transform.y_pixel_size().into(),
     };
 
     let bands = query_rect.attributes().as_vec();
@@ -228,8 +221,8 @@ where
         spatial_reference,
         // GTiff blocks must be multiples of 16; other tile sizes still work, just not block-aligned
         block_size: [
-            tile_size[1].next_multiple_of(16),
-            tile_size[0].next_multiple_of(16),
+            tile_size.axis_size_x().next_multiple_of(16),
+            tile_size.axis_size_y().next_multiple_of(16),
         ],
         band_resampling,
         options,
@@ -261,10 +254,7 @@ where
     });
 
     // per band, as `ToGeoTiffProgress` counts the tiles of the stream
-    let tiles_per_timestep = tiling_grid_definition
-        .generate_data_tiling_strategy()
-        .num_tiles_intersecting_grid_bounds(query_rect.spatial_bounds())
-        * bands.len();
+    let tiles_per_timestep = tile_bounds.num_tiles() * bands.len();
 
     let out_dir = out_dir.to_owned();
     let files =
@@ -612,14 +602,5 @@ mod tests {
         drop(write);
 
         assert!(!writer_runs());
-    }
-
-    #[test]
-    fn it_snaps_bounds_to_tiles() {
-        let bounds = GridBoundingBox2D::new([-3, 5], [20, 17]).unwrap();
-        assert_eq!(
-            snap_to_tiles(bounds, [16, 16]),
-            GridBoundingBox2D::new([-16, 0], [31, 31]).unwrap()
-        );
     }
 }
