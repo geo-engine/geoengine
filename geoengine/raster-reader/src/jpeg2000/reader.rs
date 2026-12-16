@@ -116,11 +116,6 @@ struct TileRead {
 }
 
 impl Jp2 {
-    /// The file it was opened from, in the version it had then.
-    pub fn file(&self) -> &OpenFile {
-        &self.file
-    }
-
     /// The bytes its header takes in memory, about: the main header and the tiles' positions.
     pub(crate) fn header_bytes(&self) -> u64 {
         let position = size_of::<OnceLock<PartAt>>() + size_of::<Positions>();

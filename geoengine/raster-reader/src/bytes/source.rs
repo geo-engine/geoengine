@@ -746,7 +746,7 @@ impl ByteSource {
         &self,
         location: &Location,
     ) -> tokio::sync::watch::Receiver<Option<RateLimited>> {
-        self.host(location).rate_limits()
+        self.host(location).rate_limit.subscribe()
     }
 
     /// The connections, hosts and stores it knows.

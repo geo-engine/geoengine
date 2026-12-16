@@ -28,8 +28,7 @@ mod test_data;
 pub mod test_server;
 
 pub use bytes::{
-    ByteSource, ByteSourceConfig, Fetch, Location, OpenFile, PacePer, RateLimited, ReadBudget,
-    ReadStats, Retries, StoreOptions,
+    ByteSourceConfig, Fetch, Location, PacePer, RateLimited, ReadStats, Retries, StoreOptions,
 };
 pub use cog::Cog;
 pub use error::{Error, Result};
