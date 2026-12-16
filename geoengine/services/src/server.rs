@@ -46,8 +46,9 @@ where
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
     tracing::info!(
-        workers = http_runtime.metrics().num_workers(),
-        "HTTP workers"
+        worker_threads = http_runtime.metrics().num_workers(),
+        max_blocking_threads = web_config.max_blocking_threads.get(),
+        "HTTP runtime"
     );
 
     let mut api = api_routes::<C>(web_config.version_api).merge(api_docs_routes());

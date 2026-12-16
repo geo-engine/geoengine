@@ -204,6 +204,8 @@ pub struct Web {
     pub version_api: bool,
     /// Worker threads of the runtime that serves HTTP requests, `0` for one per core
     pub workers: usize,
+    /// Max. threads of the blocking pool of that runtime, e.g. for encoding websocket results
+    pub max_blocking_threads: NonZeroUsize,
 }
 
 impl Web {
@@ -1441,9 +1443,12 @@ mod tests {
     }
 
     #[test]
-    fn it_uses_one_http_worker_per_core_by_default() {
+    fn it_http_runtime_defaults_are_the_tokio_defaults() {
         let config: Web = default_element();
         assert_eq!(config.workers, 0);
+        assert_eq!(config.max_blocking_threads.get(), 512);
+
+        assert!(rejects::<Web>("max_blocking_threads", 0));
     }
 
     #[test]

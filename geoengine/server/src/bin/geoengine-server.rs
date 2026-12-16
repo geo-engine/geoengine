@@ -283,8 +283,7 @@ struct RuntimeSpec {
     thread_prefix: &'static str,
     /// `0` for Tokio's default (one per core)
     worker_threads: usize,
-    /// `None` for Tokio's default (512)
-    max_blocking_threads: Option<NonZeroUsize>,
+    max_blocking_threads: NonZeroUsize,
 }
 
 impl RuntimeSpec {
@@ -292,7 +291,7 @@ impl RuntimeSpec {
         Self {
             thread_prefix: "ge-tokio",
             worker_threads: config.worker_threads,
-            max_blocking_threads: Some(config.max_blocking_threads),
+            max_blocking_threads: config.max_blocking_threads,
         }
     }
 
@@ -300,7 +299,7 @@ impl RuntimeSpec {
         Self {
             thread_prefix: "ge-http",
             worker_threads: config.workers,
-            max_blocking_threads: None,
+            max_blocking_threads: config.max_blocking_threads,
         }
     }
 }
@@ -315,12 +314,10 @@ fn build_runtime(spec: &RuntimeSpec) -> tokio::runtime::Runtime {
     if spec.worker_threads > 0 {
         builder.worker_threads(spec.worker_threads);
     }
-    if let Some(max_blocking_threads) = spec.max_blocking_threads {
-        builder.max_blocking_threads(max_blocking_threads.get());
-    }
     let thread_prefix = spec.thread_prefix;
     let runtime = builder
         .enable_all()
+        .max_blocking_threads(spec.max_blocking_threads.get())
         .thread_name_fn({
             let building = building.clone();
             let next_index = next_index.clone();
