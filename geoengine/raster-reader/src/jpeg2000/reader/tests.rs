@@ -3,7 +3,7 @@
 use super::Jp2;
 use super::index::{self, MainHeader, Parse};
 use crate::bytes::{ByteSourceConfig, Fetch};
-use crate::test_data::{location, serve, write_jpeg2000};
+use crate::test_data::{gdal_levels, location, serve, write_jpeg2000};
 use crate::{
     DecodedTile, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result,
     TileDecoder,
@@ -46,18 +46,6 @@ fn write(dir: &Path, name: &str, size: (usize, usize), bands: usize, options: &[
     let value = |x: usize, y: usize| ((y * size.0 + x) * 2_654_435_761 % 4096) as u16;
     let options = [options, &["PLT=YES"]].concat();
     write_jpeg2000(dir, name, size, bands, value, &options)
-}
-
-/// GDAL's sizes of the file and its overviews.
-fn gdal_levels(path: &Path) -> Vec<(u64, u64)> {
-    let dataset = Dataset::open(path).unwrap();
-    let band = dataset.rasterband(1).unwrap();
-    let level = |b: &gdal::raster::RasterBand| (b.size().0 as u64, b.size().1 as u64);
-    let mut levels = vec![level(&band)];
-    for i in 0..band.overview_count().unwrap() {
-        levels.push(level(&band.overview(i as usize).unwrap()));
-    }
-    levels
 }
 
 #[tokio::test]
@@ -114,7 +102,9 @@ async fn it_lists_the_levels_gdal_does_with_the_tiles_as_blocks() {
         let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
         let levels = &jp2.header().levels;
         let sizes: Vec<_> = levels.iter().map(|l| (l.width, l.height)).collect();
-        assert_eq!(sizes, gdal_levels(path), "{name}");
+        let gdal = gdal_levels(&Dataset::open(path).unwrap()).unwrap();
+        let gdal: Vec<_> = gdal.into_iter().map(|(w, h, _, _)| (w, h)).collect();
+        assert_eq!(sizes, gdal, "{name}");
         let (tile_width, tile_height) = (u64::from(jp2.main.tile.0), u64::from(jp2.main.tile.1));
         for (n, level) in levels.iter().enumerate() {
             let tile = (tile_width.div_ceil(1 << n), tile_height.div_ceil(1 << n));
@@ -459,48 +449,14 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
 mod decoded {
     use super::*;
     use crate::OpenJpeg;
-    use crate::test_data::values;
-    use gdal::DatasetOptions;
+    use crate::test_data::{difference, gdal_window};
 
-    /// GDAL's pixels of the whole `level` (0: full resolution).
-    fn gdal_level(path: &Path, level: usize) -> Vec<f64> {
-        gdal_band_level(path, level, 1)
-    }
-
-    /// The file at `path` as GDAL opens `level` (0: full resolution) of it.
-    fn gdal_open_level(path: &Path, level: usize) -> Dataset {
-        let open_level = format!("OVERVIEW_LEVEL={}", level.saturating_sub(1));
-        let open_level = [open_level.as_str()];
-        let options = DatasetOptions {
-            open_options: (level > 0).then_some(&open_level[..]),
-            ..DatasetOptions::default()
-        };
-        Dataset::open_ex(path, options).unwrap()
-    }
-
-    /// Where GDAL's mask of `band` (from 1) of `level` says a pixel is valid.
-    fn gdal_band_mask(path: &Path, level: usize, band: usize) -> Vec<bool> {
-        let dataset = gdal_open_level(path, level);
-        let band = dataset.rasterband(band).unwrap();
-        let mask = band.open_mask_band().unwrap();
-        let size = mask.size();
-        mask.read_as::<u8>((0, 0), size, size, None)
-            .unwrap()
-            .data()
-            .iter()
-            .map(|&m| m != 0)
-            .collect()
-    }
-
-    /// GDAL's pixels of `band` (from 1) of `level` of the file at `path`.
-    fn gdal_band_level(path: &Path, level: usize, band: usize) -> Vec<f64> {
-        let dataset = gdal_open_level(path, level);
-        let band = dataset.rasterband(band).unwrap();
-        let size = band.size();
-        band.read_as::<f64>((0, 0), size, size, None)
-            .unwrap()
-            .data()
-            .to_vec()
+    /// How `block`, a tile of the full resolution of `path` at `origin`, differs from GDAL's
+    /// pixels of it.
+    fn tile_difference(path: &Path, block: &crate::Block, origin: (u64, u64)) -> Option<String> {
+        let gdal = Dataset::open(path).unwrap();
+        let size = (block.width, block.height);
+        difference(block, &gdal_window(&gdal, 0, 0, origin, size).unwrap())
     }
 
     /// Reads every band and level of `name` whole and compares it with GDAL's pixels and mask.
@@ -511,6 +467,7 @@ mod decoded {
     ) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
         let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
+        let gdal = Dataset::open(path).unwrap();
         for band in 0..jp2.header().bands {
             for (level, info) in jp2.header().levels.iter().enumerate() {
                 let (columns, rows) = info.blocks();
@@ -522,17 +479,10 @@ mod decoded {
                     (block.width as u64, block.height as u64),
                     (info.width, info.height)
                 );
-                assert!(
-                    values(&block.pixels) == gdal_band_level(path, level, usize::from(band) + 1),
-                    "{name} band {band} level {level}"
-                );
-                let mask = block
-                    .mask
-                    .unwrap_or_else(|| vec![true; block.width * block.height]);
-                assert!(
-                    mask == gdal_band_mask(path, level, usize::from(band) + 1),
-                    "{name} band {band} level {level}: mask"
-                );
+                let size = (block.width, block.height);
+                let want = gdal_window(&gdal, band, level, (0, 0), size).unwrap();
+                let place = format!("{name} band {band} level {level}");
+                assert_eq!(difference(&block, &want), None, "{place}");
             }
         }
     }
@@ -819,33 +769,26 @@ mod decoded {
         assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
-    /// Reads single tiles of the full resolution of `name` (`width` wide), from the far end first,
+    /// Reads single tiles of the full resolution of `name`, from the far end first,
     /// and compares each with GDAL's pixels of the tile.
     async fn assert_tiles_equal_gdal(
         store: &RasterStore,
         server: &crate::test_server::RangeServer,
         path: &Path,
-        width: usize,
     ) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
         let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
         let level = &jp2.header().levels[0];
         let (columns, rows) = level.blocks();
-        let tile = level.block_width as usize;
-        let full = gdal_level(path, 0);
         for ty in (0..rows).rev() {
             for tx in (0..columns).rev().step_by(3) {
                 let (block, _) = jp2
                     .read_blocks(store, 0, 0, tx..tx + 1, ty..ty + 1)
                     .await
                     .unwrap();
-                let want: Vec<f64> = (0..block.height)
-                    .flat_map(|y| {
-                        let row = (ty as usize * tile + y) * width + tx as usize * tile;
-                        full[row..row + block.width].to_vec()
-                    })
-                    .collect();
-                assert!(values(&block.pixels) == want, "{name} tile {tx}, {ty}");
+                let place = format!("{name} tile {tx}, {ty}");
+                let origin = (tx * level.block_width, ty * level.block_height);
+                assert_eq!(tile_difference(path, &block, origin), None, "{place}");
             }
         }
     }
@@ -864,7 +807,7 @@ mod decoded {
         );
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
-        assert_tiles_equal_gdal(&store, &server, &path, 1000).await;
+        assert_tiles_equal_gdal(&store, &server, &path).await;
     }
 
     /// Without a tile index, tile-parts longer than a search window are found, too: the window
@@ -888,7 +831,7 @@ mod decoded {
         let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
         assert!(parts.iter().all(|part| part.2.len() > 300_000));
         let store = store(Arc::new(OpenJpeg::default()));
-        assert_tiles_equal_gdal(&store, &server, &path, 1536).await;
+        assert_tiles_equal_gdal(&store, &server, &path).await;
     }
 
     /// A tile out of order leaves the search for the tiles in order between the known ones intact:
@@ -915,14 +858,11 @@ mod decoded {
         // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
         // nearest known tile above
         let (block, _) = jp2.read_blocks(&store, 0, 0, 1..2, 3..4).await.unwrap();
-        let full = gdal_level(&path, 0);
-        let want: Vec<f64> = (0..128)
-            .flat_map(|y| {
-                let row = (3 * 128 + y) * 1000 + 128;
-                full[row..row + 128].to_vec()
-            })
-            .collect();
-        assert!(values(&block.pixels) == want, "tile 25");
+        assert_eq!(
+            tile_difference(&path, &block, (128, 3 * 128)),
+            None,
+            "tile 25"
+        );
     }
 
     /// Bytes of a tile-part's header that look like a tile-part whose end the window does not show
@@ -949,20 +889,17 @@ mod decoded {
         let from = parts.iter().find(|p| p.0 == 10).unwrap().2.start + 2;
         jp2.scan("comment.jp2", &file[from..from + 64 * 1024], from as u64)
             .unwrap();
-        let full = gdal_level(&path, 0);
         // tile 11, which the window found, then tile 50, which it did not
         for (tx, ty) in [(3, 1), (2, 6)] {
             let (block, _) = jp2
                 .read_blocks(&store, 0, 0, tx..tx + 1, ty..ty + 1)
                 .await
                 .unwrap();
-            let want: Vec<f64> = (0..128)
-                .flat_map(|y| {
-                    let row = (ty as usize * 128 + y) * 1000 + tx as usize * 128;
-                    full[row..row + 128].to_vec()
-                })
-                .collect();
-            assert!(values(&block.pixels) == want, "tile {tx}, {ty}");
+            assert_eq!(
+                tile_difference(&path, &block, (tx * 128, ty * 128)),
+                None,
+                "tile {tx}, {ty}"
+            );
         }
     }
 
@@ -980,7 +917,7 @@ mod decoded {
         add_false_tile_part(&path, 0);
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
-        assert_tiles_equal_gdal(&store, &server, &path, 1000).await;
+        assert_tiles_equal_gdal(&store, &server, &path).await;
     }
 
     const PARTS: [&str; 4] = [
@@ -1021,7 +958,7 @@ mod decoded {
         for path in [&indexed, &interleaved, &plain] {
             // a store of its own, so that single tiles are searched for in a file not yet read
             let tiles = store(Arc::new(OpenJpeg::default()));
-            assert_tiles_equal_gdal(&tiles, &server, path, size.0).await;
+            assert_tiles_equal_gdal(&tiles, &server, path).await;
             let levels = store(Arc::new(OpenJpeg::default()));
             assert_levels_equal_gdal(&levels, &server, path).await;
         }

@@ -24,7 +24,7 @@
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
-use crate::test_data::{location, values};
+use crate::test_data::{difference, gdal_levels, gdal_window, location};
 use crate::test_server::RangeServer;
 use crate::{
     Cog, Error, J2kNative, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig, TileDecoder,
@@ -147,50 +147,6 @@ fn leaves_to_gdal(error: &Error) -> bool {
             | Error::Invalid { .. }
             | Error::Tiff { .. }
     )
-}
-
-/// GDAL's pixels and, if it has a mask for all bands, mask of `band` (from 1) of `level`, in the
-/// window of pixels at `origin` of `size`.
-fn gdal_window(
-    dataset: &Dataset,
-    band: usize,
-    level: usize,
-    origin: (isize, isize),
-    size: (usize, usize),
-) -> Option<(Vec<f64>, Option<Vec<bool>>)> {
-    let full = dataset.rasterband(band).ok()?;
-    let band = if level == 0 {
-        full
-    } else {
-        full.overview(level - 1).ok()?
-    };
-    let pixels = band
-        .read_as::<f64>(origin, size, size, None)
-        .ok()?
-        .data()
-        .to_vec();
-    let mask = if band.mask_flags().is_ok_and(|flags| flags.is_per_dataset()) {
-        let mask = band.open_mask_band().ok()?;
-        let mask = mask.read_as::<u8>(origin, size, size, None).ok()?;
-        Some(mask.data().iter().map(|&v| v != 0).collect())
-    } else {
-        None
-    };
-    Some((pixels, mask))
-}
-
-/// GDAL's sizes and block sizes of the levels of band 1.
-fn gdal_levels(dataset: &Dataset) -> Option<Vec<(u64, u64, u64, u64)>> {
-    let first = dataset.rasterband(1).ok()?;
-    let level = |band: &gdal::raster::RasterBand| {
-        let ((w, h), (bw, bh)) = (band.size(), band.block_size());
-        (w as u64, h as u64, bw as u64, bh as u64)
-    };
-    let mut levels = vec![level(&first)];
-    for index in 0..first.overview_count().ok()? {
-        levels.push(level(&first.overview(usize::try_from(index).ok()?).ok()?));
-    }
-    Some(levels)
 }
 
 /// Reads the file at `location` as `F` and compares it with GDAL's reading of `gdal_path`.
@@ -328,7 +284,6 @@ async fn compare_bands<F: RasterFile>(
 }
 
 /// What was `read` of the blocks `columns` x `rows` of a level against the same pixels of GDAL.
-#[allow(clippy::float_cmp, reason = "the stored values, exactly")]
 fn compare_window(
     read: &Block,
     gdal: &Dataset,
@@ -346,32 +301,13 @@ fn compare_window(
         ((columns.end * level.block_width).min(level.width) - left) as usize,
         ((rows.end * level.block_height).min(level.height) - top) as usize,
     );
-    let origin = (left as isize, top as isize);
-    let Some((pixels, mask)) = gdal_window(gdal, usize::from(band) + 1, index, origin, size) else {
+    let Some(gdal) = gdal_window(gdal, band, index, (left, top), size) else {
         return Err(Outcome::NotForGdal(format!(
             "band {band} level {index} unreadable"
         )));
     };
-    let ours_values = values(&read.pixels);
-    let differ = ours_values
-        .iter()
-        .zip(&pixels)
-        .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
-        .count();
-    if ours_values.len() != pixels.len() || differ > 0 {
-        return Err(Outcome::Differs(format!(
-            "{differ} of {} pixels differ, sizes {} and {}",
-            pixels.len(),
-            ours_values.len(),
-            pixels.len()
-        )));
-    }
-    if read.mask != mask {
-        return Err(Outcome::Differs(format!(
-            "mask {}, GDAL {}",
-            read.mask.is_some(),
-            mask.is_some()
-        )));
+    if let Some(difference) = difference(read, &gdal) {
+        return Err(Outcome::Differs(difference));
     }
     Ok(())
 }

@@ -4,7 +4,7 @@
 use crate::bytes::{ByteSourceConfig, Fetch, Location, ReadStats, StoreOptions};
 use crate::raster::Block;
 use crate::raster::HeaderLimits;
-use crate::test_data::{location, serve, values};
+use crate::test_data::{difference, gdal_window, location, serve, values};
 use crate::test_server::RangeServer;
 use crate::{Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
@@ -49,36 +49,6 @@ async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> 
         .await
         .unwrap()
         .0
-}
-
-/// GDAL's pixels and, if the file has one, mask of `band` (from 0) of `level` (0: full
-/// resolution).
-fn gdal_level(path: &Path, band: u16, level: usize) -> (Vec<f64>, Option<Vec<bool>>) {
-    let dataset = Dataset::open(path).unwrap();
-    let full = dataset.rasterband(usize::from(band) + 1).unwrap();
-    let band = if level == 0 {
-        full
-    } else {
-        full.overview(level - 1).unwrap()
-    };
-    let (width, height) = band.size();
-    let pixels = band
-        .read_as::<f64>((0, 0), (width, height), (width, height), None)
-        .unwrap()
-        .data()
-        .to_vec();
-    let has_mask = band.mask_flags().is_ok_and(|flags| flags.is_per_dataset());
-    let mask = has_mask.then(|| {
-        band.open_mask_band()
-            .unwrap()
-            .read_as::<u8>((0, 0), (width, height), (width, height), None)
-            .unwrap()
-            .data()
-            .iter()
-            .map(|&v| v != 0)
-            .collect()
-    });
-    (pixels, mask)
 }
 
 /// Every level of `path`, read from the range server, equals GDAL's reading of the file. Equal
@@ -146,16 +116,10 @@ async fn assert_band_equal_to_gdal(
     );
     for level in 0..cog.header().levels.len() {
         let block = read_level(store, cog, band, level).await;
-        let (pixels, mask) = gdal_level(local, band, level);
+        let size = (block.width, block.height);
+        let want = gdal_window(gdal, band, level, (0, 0), size).unwrap();
+        assert_eq!(difference(&block, &want), None, "{name} level {level}");
         let ours = values(&block.pixels);
-        assert_eq!(ours.len(), pixels.len(), "{name} level {level}: size");
-        let differ = ours
-            .iter()
-            .zip(&pixels)
-            .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
-            .count();
-        assert_eq!(differ, 0, "{name} level {level}: pixels that differ");
-        assert_eq!(block.mask, mask, "{name} level {level}: mask");
 
         // one block alone, which is the decoded block itself where it is a whole one
         let (single, _) = cog
@@ -702,7 +666,10 @@ async fn it_reads_an_alpha_band_as_gdal_does() {
         let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
         assert_eq!(cog.header().mask_is_alpha, *alpha_is_mask, "{name}");
         if *alpha_is_mask {
-            let (_, mask) = gdal_level(path, 0, 0);
+            let size = cog.header().levels[0];
+            let size = (size.width as usize, size.height as usize);
+            let gdal = Dataset::open(path).unwrap();
+            let (_, mask) = gdal_window(&gdal, 0, 0, (0, 0), size).unwrap();
             let mask = mask.expect(name);
             assert!(mask.contains(&true) && mask.contains(&false), "{name}");
         }
