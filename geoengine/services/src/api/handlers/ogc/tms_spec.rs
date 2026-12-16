@@ -8,20 +8,23 @@ use crate::api::handlers::{
 };
 use float_cmp::approx_eq;
 use geoengine_datatypes::{
-    primitives::{Coordinate2D, SpatialResolution},
+    primitives::{AxisAlignedRectangle, Coordinate2D, SpatialPartition2D, SpatialResolution},
     raster::{
-        GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess, GridSize,
+        GeoTransform, GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess, GridSize,
         TilingSpatialGridDefinition, TilingSpecification,
     },
     spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
     util::PositiveFiniteF64,
 };
-use geoengine_operators::engine::{RasterResultDescriptor, ResultDescriptor};
+use geoengine_operators::engine::{
+    RasterResultDescriptor, ResultDescriptor, SpatialGridDescriptor,
+};
 use ogcapi_types::tiles::{CornerOfOrigin, TileMatrix, TileMatrixSet, TileMatrixSetId, TilesCrs};
 use snafu::OptionExt;
 use std::{
     f64,
     num::{NonZeroU16, NonZeroU64},
+    str::FromStr,
 };
 use tracing::warn;
 
@@ -109,8 +112,54 @@ pub trait TileMatrixSetProvider: Send + Sync {
 /// A wrapper Tile Matrix Set Provider
 pub enum TypedTileMatrixSetProvider {
     Custom(CustomNativeTMS),
-    CustomWebMercator(CustomWebMercatorTMS),
+    CustomInSpatialReference(CustomInSpatialReferenceTMS),
     WebMercatorQuad(WebMercatorQuadTMS),
+}
+
+/// The tile matrix sets of the API, as their id names them.
+///
+/// Besides the ones the API lists, `Custom:{srs}` names the grid of `Custom` in any spatial
+/// reference, e.g., `Custom:EPSG:3035`, for clients whose map is in that spatial reference.
+/// The lists of tile matrix sets and tilesets cannot enumerate all of them.
+#[derive(Debug, PartialEq)]
+enum KnownTileMatrixSet {
+    /// `Custom`: the grid of the layer in its spatial reference
+    Native,
+    /// `CustomWebMercator` or `Custom:{srs}`: the grid of the layer in `spatial_reference`,
+    /// which is the layer's grid if the layer is in it already
+    InSpatialReference {
+        spatial_reference: SpatialReference,
+    },
+    WebMercatorQuad,
+}
+
+impl KnownTileMatrixSet {
+    fn parse(tile_matrix_set_id: &TileMatrixSetId) -> OgcApiResult<Self> {
+        let not_found = || OgcApiError::TileMatrixSetNotFound {
+            tile_matrix_set_id: tile_matrix_set_id.to_string(),
+        };
+        match tile_matrix_set_id {
+            TileMatrixSetId::WebMercatorQuad => Ok(Self::WebMercatorQuad),
+            TileMatrixSetId::Custom(id) if id == CustomNativeTMS::TILE_MATRIX_SET_ID => {
+                Ok(Self::Native)
+            }
+            TileMatrixSetId::Custom(id)
+                if id == CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_ID =>
+            {
+                Ok(Self::InSpatialReference {
+                    spatial_reference: SpatialReference::web_mercator(),
+                })
+            }
+            TileMatrixSetId::Custom(id) => {
+                let srs_string = id
+                    .strip_prefix(CustomInSpatialReferenceTMS::TILE_MATRIX_SET_ID_PREFIX)
+                    .ok_or_else(not_found)?;
+                let spatial_reference =
+                    SpatialReference::from_str(srs_string).map_err(|_| not_found())?;
+                Ok(Self::InSpatialReference { spatial_reference })
+            }
+        }
+    }
 }
 
 impl TypedTileMatrixSetProvider {
@@ -120,88 +169,165 @@ impl TypedTileMatrixSetProvider {
         result_descriptor: &RasterResultDescriptor,
         tiling_specification: TilingSpecification,
     ) -> OgcApiResult<Self> {
-        match tile_matrix_set_id {
-            TileMatrixSetId::Custom(id) if id == CustomNativeTMS::TILE_MATRIX_SET_ID => {
-                let tms = CustomNativeTMS::new(result_descriptor.clone(), tiling_specification)?;
-                Ok(TypedTileMatrixSetProvider::Custom(tms))
+        match KnownTileMatrixSet::parse(tile_matrix_set_id)? {
+            KnownTileMatrixSet::Native => Ok(TypedTileMatrixSetProvider::Custom(
+                CustomNativeTMS::new(result_descriptor.clone(), tiling_specification)?,
+            )),
+            KnownTileMatrixSet::InSpatialReference { .. } => {
+                Ok(TypedTileMatrixSetProvider::CustomInSpatialReference(
+                    CustomInSpatialReferenceTMS::new(
+                        tile_matrix_set_id.clone(),
+                        result_descriptor.clone(),
+                        tiling_specification,
+                    )?,
+                ))
             }
-            TileMatrixSetId::Custom(id) if id == CustomWebMercatorTMS::TILE_MATRIX_SET_ID => {
-                let tms =
-                    CustomWebMercatorTMS::new(result_descriptor.clone(), tiling_specification)?;
-                Ok(TypedTileMatrixSetProvider::CustomWebMercator(tms))
-            }
-            TileMatrixSetId::WebMercatorQuad => Ok(TypedTileMatrixSetProvider::WebMercatorQuad(
+            KnownTileMatrixSet::WebMercatorQuad => Ok(TypedTileMatrixSetProvider::WebMercatorQuad(
                 WebMercatorQuadTMS,
             )),
-            TileMatrixSetId::Custom(_) => Err(OgcApiError::TileMatrixSetNotFound {
-                tile_matrix_set_id: tile_matrix_set_id.to_string(),
-            }),
         }
     }
 
-    /// Ensures that the tile matrix set exists. Returns an error if it does not exist.
-    pub fn ensure_exists(tile_matrix_set_id: &TileMatrixSetId) -> OgcApiResult<()> {
-        match tile_matrix_set_id {
-            TileMatrixSetId::Custom(id) if id == CustomNativeTMS::TILE_MATRIX_SET_ID => Ok(()),
-            TileMatrixSetId::Custom(id) if id == CustomWebMercatorTMS::TILE_MATRIX_SET_ID => Ok(()),
-            TileMatrixSetId::WebMercatorQuad => Ok(()),
-            TileMatrixSetId::Custom(_) => Err(OgcApiError::TileMatrixSetNotFound {
-                tile_matrix_set_id: tile_matrix_set_id.to_string(),
-            }),
+    /// Ensures that the tile matrix set exists. Returns an error if it does not exist, also for
+    /// `Custom:{srs}` with a spatial reference that is well-formed, but unknown, e.g.,
+    /// `Custom:EPSG:1`.
+    pub fn ensure_exists(
+        tile_matrix_set_id: &TileMatrixSetId,
+        spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<()> {
+        match KnownTileMatrixSet::parse(tile_matrix_set_id)? {
+            // the axis order needs no PROJ for an EPSG code and is cached for any other reference
+            KnownTileMatrixSet::InSpatialReference { spatial_reference } => spatial_reference_cache
+                .axis_order(spatial_reference.into())
+                .map(|_| ())
+                .map_err(|_| OgcApiError::TileMatrixSetNotFound {
+                    tile_matrix_set_id: tile_matrix_set_id.to_string(),
+                }),
+            KnownTileMatrixSet::Native | KnownTileMatrixSet::WebMercatorQuad => Ok(()),
         }
     }
 
     /// Returns the required spatial reference for a given tile matrix set ID, if applicable.
     pub fn required_srs(tile_matrix_set_id: &TileMatrixSetId) -> Option<SpatialReference> {
-        match tile_matrix_set_id {
-            TileMatrixSetId::WebMercatorQuad => Some(SpatialReference::web_mercator()),
-            TileMatrixSetId::Custom(id) if id == CustomWebMercatorTMS::TILE_MATRIX_SET_ID => {
-                Some(SpatialReference::web_mercator())
-            }
-            TileMatrixSetId::Custom(_) => None,
+        match KnownTileMatrixSet::parse(tile_matrix_set_id).ok()? {
+            KnownTileMatrixSet::WebMercatorQuad => Some(SpatialReference::web_mercator()),
+            KnownTileMatrixSet::InSpatialReference { spatial_reference } => Some(spatial_reference),
+            KnownTileMatrixSet::Native => None,
         }
     }
 
-    /// The layer's result descriptor as `tile_matrix_set_id` sees it, computed without operators:
-    /// for `CustomWebMercator` and a layer in another spatial reference, on the grid that a
-    /// `Reprojection` to EPSG:3857 with `DataBounds` derives; otherwise the layer's.
+    /// The layer as `tile_matrix_set_id` sees it, computed without operators: for
+    /// `CustomWebMercator` or `Custom:{srs}` and a layer in another spatial reference, on the grid
+    /// that a `Reprojection` to that spatial reference with `DataBounds` derives; otherwise the
+    /// layer's own.
+    ///
+    /// A layer outside of the area of use of that spatial reference has no grid in it, so it gets
+    /// [`LayerInTileMatrixSet::OutsideOfSpatialReference`].
     pub fn layer_descriptor(
         tile_matrix_set_id: &TileMatrixSetId,
         result_descriptor: &RasterResultDescriptor,
-    ) -> OgcApiResult<RasterResultDescriptor> {
+        tiling_specification: TilingSpecification,
+    ) -> OgcApiResult<LayerInTileMatrixSet> {
         let spatial_reference = result_descriptor
             .spatial_reference()
             .as_option()
             .context(error::MissingSpatialReference)?;
         // `WebMercatorQuad` has fixed tile matrices, only the custom ones derive them from the layer
         let custom = matches!(tile_matrix_set_id, TileMatrixSetId::Custom(_));
-        match Self::required_srs(tile_matrix_set_id) {
-            Some(web_mercator) if custom && spatial_reference != web_mercator => {
-                let projector =
-                    DefaultCoordinateProjector::from_known_srs(spatial_reference, web_mercator)
-                        .map_err(crate::error::Error::from)?;
-                let spatial_grid = result_descriptor
-                    .spatial_grid_descriptor()
-                    .reproject_clipped(&projector)
-                    .map_err(crate::error::Error::from)?
-                    .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
-                    .map_err(crate::error::Error::from)?;
-                Ok(RasterResultDescriptor {
-                    spatial_reference: web_mercator.into(),
-                    spatial_grid,
-                    ..result_descriptor.clone()
-                })
-            }
-            _ => Ok(result_descriptor.clone()),
+        let target = match Self::required_srs(tile_matrix_set_id) {
+            Some(target) if custom && spatial_reference != target => target,
+            _ => return Ok(LayerInTileMatrixSet::Data(result_descriptor.clone())),
+        };
+
+        let projector = DefaultCoordinateProjector::from_known_srs(spatial_reference, target)
+            .map_err(crate::error::Error::from)?;
+        let reprojected_grid = result_descriptor
+            .spatial_grid_descriptor()
+            .reproject_clipped(&projector)
+            .map_err(crate::error::Error::from)?;
+
+        Ok(match reprojected_grid {
+            Some(spatial_grid) => LayerInTileMatrixSet::Data(RasterResultDescriptor {
+                spatial_reference: target.into(),
+                spatial_grid,
+                ..result_descriptor.clone()
+            }),
+            None => LayerInTileMatrixSet::OutsideOfSpatialReference(RasterResultDescriptor {
+                spatial_reference: target.into(),
+                spatial_grid: one_tile_over_area_of_use(target, tiling_specification)?,
+                ..result_descriptor.clone()
+            }),
+        })
+    }
+}
+
+/// A layer as a tile matrix set sees it, see [`TypedTileMatrixSetProvider::layer_descriptor`]
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayerInTileMatrixSet {
+    /// The layer on the grid of the tile matrix set
+    Data(RasterResultDescriptor),
+    /// The layer lies outside of the area of use of the spatial reference of the tile matrix set.
+    /// Its grid is one tile over that area of use, and its tiles have no content.
+    OutsideOfSpatialReference(RasterResultDescriptor),
+}
+
+impl LayerInTileMatrixSet {
+    pub fn descriptor(&self) -> &RasterResultDescriptor {
+        match self {
+            Self::Data(descriptor) | Self::OutsideOfSpatialReference(descriptor) => descriptor,
         }
     }
+
+    pub fn has_data(&self) -> bool {
+        matches!(self, Self::Data(_))
+    }
+}
+
+/// How far a pixel count may exceed an integer from rounding, see [`one_tile_over_area_of_use`]
+const PIXEL_ROUNDING_TOLERANCE: f64 = 1e-6;
+
+/// A grid of one tile over the area of use of `spatial_reference`, or around its origin if the area
+/// of use is unknown, for a layer without data in it
+fn one_tile_over_area_of_use(
+    spatial_reference: SpatialReference,
+    tiling_specification: TilingSpecification,
+) -> OgcApiResult<SpatialGridDescriptor> {
+    let tile_shape = tiling_specification.grid_shape();
+    let tile_size_in_pixels = tile_shape.axis_size_x().max(tile_shape.axis_size_y());
+    // where the area of use is unknown, any tile will do, as all of its tiles have no content
+    let area_of_use: SpatialPartition2D =
+        spatial_reference
+            .area_of_use_projected()
+            .unwrap_or_else(|_| {
+                let size = tile_size_in_pixels as f64;
+                SpatialPartition2D::new_unchecked((0., size).into(), (size, 0.).into())
+            });
+    let resolution = area_of_use.size_x().max(area_of_use.size_y()) / tile_size_in_pixels as f64;
+    // the larger axis is exactly one tile, and rounding must not add a pixel to the other one
+    let pixels = |size: f64| {
+        let pixels = (size / resolution - PIXEL_ROUNDING_TOLERANCE).ceil() as isize;
+        pixels.clamp(1, tile_size_in_pixels as isize)
+    };
+
+    let geo_transform = GeoTransform::new(area_of_use.upper_left(), resolution, -resolution)
+        .map_err(crate::error::Error::from)?;
+    let grid_bounds = GridBoundingBox2D::new(
+        [0, 0],
+        [
+            pixels(area_of_use.size_y()) - 1,
+            pixels(area_of_use.size_x()) - 1,
+        ],
+    )
+    .map_err(crate::error::Error::from)?;
+
+    Ok(SpatialGridDescriptor::source_from_parts(geo_transform, grid_bounds).as_derived())
 }
 
 impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
     fn id(&self) -> TileMatrixSetId {
         match self {
             TypedTileMatrixSetProvider::Custom(provider) => provider.id(),
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => provider.id(),
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => provider.id(),
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => provider.id(),
         }
     }
@@ -214,7 +340,7 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
             TypedTileMatrixSetProvider::Custom(provider) => {
                 provider.tile_matrix_set_definition(spatial_reference_cache)
             }
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
                 provider.tile_matrix_set_definition(spatial_reference_cache)
             }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
@@ -226,7 +352,9 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
     fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>> {
         match self {
             TypedTileMatrixSetProvider::Custom(provider) => provider.tile_matrices(),
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => provider.tile_matrices(),
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
+                provider.tile_matrices()
+            }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => provider.tile_matrices(),
         }
     }
@@ -236,7 +364,7 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
             TypedTileMatrixSetProvider::Custom(provider) => {
                 provider.tiles_crs(spatial_reference_cache)
             }
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
                 provider.tiles_crs(spatial_reference_cache)
             }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
@@ -253,7 +381,7 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
             TypedTileMatrixSetProvider::Custom(provider) => {
                 provider.ordered_axes(spatial_reference_cache)
             }
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
                 provider.ordered_axes(spatial_reference_cache)
             }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
@@ -265,7 +393,9 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
     fn max_matrix_id(&self) -> u32 {
         match self {
             TypedTileMatrixSetProvider::Custom(provider) => provider.max_matrix_id(),
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => provider.max_matrix_id(),
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
+                provider.max_matrix_id()
+            }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => provider.max_matrix_id(),
         }
     }
@@ -273,7 +403,7 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
     fn spatial_resolution(&self, matrix_id: u8) -> SpatialResolution {
         match self {
             TypedTileMatrixSetProvider::Custom(provider) => provider.spatial_resolution(matrix_id),
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
                 provider.spatial_resolution(matrix_id)
             }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
@@ -287,7 +417,7 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
             TypedTileMatrixSetProvider::Custom(provider) => {
                 provider.grid_shape_and_origin(matrix_id)
             }
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
                 provider.grid_shape_and_origin(matrix_id)
             }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
@@ -299,7 +429,7 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
     fn tile_size_in_pixels(&self, matrix_id: u8) -> GridShape2D {
         match self {
             TypedTileMatrixSetProvider::Custom(provider) => provider.tile_size_in_pixels(matrix_id),
-            TypedTileMatrixSetProvider::CustomWebMercator(provider) => {
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
                 provider.tile_size_in_pixels(matrix_id)
             }
             TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
@@ -417,68 +547,95 @@ impl TileMatrixSetProvider for CustomNativeTMS {
     }
 }
 
-/// Custom tile matrix set implementation that computes TMS dynamically per layer
-/// as a perfect fit to Geo Engine's internal tiling.
+/// The grid of [`CustomNativeTMS`] in a given spatial reference: `CustomWebMercator` for
+/// EPSG:3857, and `Custom:{srs}` for any other, e.g., `Custom:EPSG:3035`.
 ///
-/// Requires that the layer is in EPSG:3857 (Web Mercator).
-pub struct CustomWebMercatorTMS(CustomNativeTMS);
+/// Its result descriptor is the layer's as [`TypedTileMatrixSetProvider::layer_descriptor`] sees
+/// it, so that it is the layer's own if the layer is in that spatial reference already.
+pub struct CustomInSpatialReferenceTMS {
+    id: TileMatrixSetId,
+    inner: CustomNativeTMS,
+}
 
-impl CustomWebMercatorTMS {
-    pub const TILE_MATRIX_SET_ID: &str = "CustomWebMercator";
-    pub const TILE_MATRIX_SET_TITLE: &str = "Custom Grid for Geo Engine (Web Mercator)";
+impl CustomInSpatialReferenceTMS {
+    pub const WEB_MERCATOR_TILE_MATRIX_SET_ID: &str = "CustomWebMercator";
+    pub const WEB_MERCATOR_TILE_MATRIX_SET_TITLE: &str =
+        "Custom Grid for Geo Engine (Web Mercator)";
+    /// The prefix of the id of the grid in a spatial reference, which follows it as SRS string
+    pub const TILE_MATRIX_SET_ID_PREFIX: &str = "Custom:";
 
     fn new(
+        id: TileMatrixSetId,
         result_descriptor: RasterResultDescriptor,
         tiling_specification: TilingSpecification,
     ) -> OgcApiResult<Self> {
-        Ok(CustomWebMercatorTMS(CustomNativeTMS::new(
-            result_descriptor,
-            tiling_specification,
-        )?))
+        Ok(Self {
+            id,
+            inner: CustomNativeTMS::new(result_descriptor, tiling_specification)?,
+        })
+    }
+
+    fn title(&self) -> String {
+        match &self.id {
+            TileMatrixSetId::Custom(id) if id == Self::WEB_MERCATOR_TILE_MATRIX_SET_ID => {
+                Self::WEB_MERCATOR_TILE_MATRIX_SET_TITLE.to_string()
+            }
+            _ => format!(
+                "{} ({})",
+                CustomNativeTMS::TILE_MATRIX_SET_TITLE,
+                self.inner.spatial_reference
+            ),
+        }
     }
 }
 
-impl TileMatrixSetProvider for CustomWebMercatorTMS {
+impl TileMatrixSetProvider for CustomInSpatialReferenceTMS {
     fn id(&self) -> TileMatrixSetId {
-        TileMatrixSetId::Custom(Self::TILE_MATRIX_SET_ID.into())
+        self.id.clone()
     }
 
     fn tile_matrix_set_definition(
         &self,
         spatial_reference_cache: &SpatialReferenceCache,
     ) -> OgcApiResult<TileMatrixSet> {
-        self.0.tile_matrix_set_definition(spatial_reference_cache)
+        Ok(TileMatrixSet {
+            id: self.id(),
+            title: Some(self.title()),
+            ..self
+                .inner
+                .tile_matrix_set_definition(spatial_reference_cache)?
+        })
     }
 
     fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>> {
-        self.0.tile_matrices()
+        self.inner.tile_matrices()
     }
 
     fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs> {
-        self.0.tiles_crs(spatial_reference_cache)
+        self.inner.tiles_crs(spatial_reference_cache)
     }
 
     fn ordered_axes(
         &self,
         spatial_reference_cache: &SpatialReferenceCache,
     ) -> OgcApiResult<Vec<String>> {
-        self.0.ordered_axes(spatial_reference_cache)
+        self.inner.ordered_axes(spatial_reference_cache)
     }
 
     fn max_matrix_id(&self) -> u32 {
-        self.0.max_matrix_id()
+        self.inner.max_matrix_id()
     }
 
     fn spatial_resolution(&self, matrix_id: u8) -> SpatialResolution {
-        self.0.spatial_resolution(matrix_id)
+        self.inner.spatial_resolution(matrix_id)
     }
 
     fn grid_shape_and_origin(&self, matrix_id: u8) -> (GridShape2D, Coordinate2D) {
-        self.0.grid_shape_and_origin(matrix_id)
+        self.inner.grid_shape_and_origin(matrix_id)
     }
 
     fn tile_size_in_pixels(&self, matrix_id: u8) -> GridShape2D {
-        self.0.tile_size_in_pixels(matrix_id)
+        self.inner.tile_size_in_pixels(matrix_id)
     }
 }
 
@@ -856,7 +1013,7 @@ mod tests {
         api::handlers::ogc::{
             test_util::{
                 calculate_number_of_tiles, session_and_3857_layer_id, session_and_4326_layer_id,
-                session_and_native_3857_layer_id,
+                session_and_native_3857_layer_id, session_and_utm32n_layer_id,
             },
             util::{get_initialized_raster_operator, load_layer, raster_processing_graph_metadata},
         },
@@ -1444,6 +1601,7 @@ mod tests {
         // Error case 1: Invalid TMS ID
         let result_invalid_tms = TypedTileMatrixSetProvider::ensure_exists(
             &TileMatrixSetId::Custom("NonExistent".to_string()),
+            &SpatialReferenceCache::default(),
         );
         assert!(
             result_invalid_tms.is_err(),
@@ -1484,7 +1642,7 @@ mod tests {
         );
     }
 
-    /// Test `GeoEngineCustomWebMercatorTMS` variant properties via `TypedTileMatrixSetProvider`
+    /// Test the `CustomWebMercator` variant properties via `TypedTileMatrixSetProvider`
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_validates_custom_web_mercator_tms_properties(app_ctx: PostgresContext<NoTls>) {
@@ -1499,7 +1657,8 @@ mod tests {
         let tms_id = TileMatrixSetId::Custom("CustomWebMercator".to_string());
 
         assert!(
-            TypedTileMatrixSetProvider::ensure_exists(&tms_id).is_ok(),
+            TypedTileMatrixSetProvider::ensure_exists(&tms_id, &SpatialReferenceCache::default())
+                .is_ok(),
             "CustomWebMercator should be recognized as valid TMS"
         );
 
@@ -1521,8 +1680,11 @@ mod tests {
         let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
             &tms_id,
             initialized_operator.result_descriptor(),
+            tiling_spec,
         )
-        .unwrap();
+        .unwrap()
+        .descriptor()
+        .clone();
 
         // the grid of a `Reprojection` with `DataBounds`, as the tile path reprojected the layer before
         let reprojection = RasterOperator::typed(geoengine_operators::processing::Reprojection {
@@ -1608,6 +1770,139 @@ mod tests {
             approx_eq!(f64, upper_left.x, origin.x, epsilon = 1e-6)
                 && approx_eq!(f64, upper_left.y, origin.y, epsilon = 1e-6),
             "Tile 0/0/0 should start at the origin of tile matrix 0, starts at {upper_left:?}"
+        );
+    }
+
+    #[test]
+    fn it_parses_the_tile_matrix_sets_of_the_api() {
+        let parse = |id: &str| KnownTileMatrixSet::parse(&TileMatrixSetId::Custom(id.to_string()));
+
+        assert_eq!(parse("Custom").unwrap(), KnownTileMatrixSet::Native);
+        assert_eq!(
+            parse("CustomWebMercator").unwrap(),
+            KnownTileMatrixSet::InSpatialReference {
+                spatial_reference: SpatialReference::web_mercator()
+            }
+        );
+        assert_eq!(
+            parse("Custom:EPSG:3035").unwrap(),
+            KnownTileMatrixSet::InSpatialReference {
+                spatial_reference: SpatialReference::from_str("EPSG:3035").unwrap()
+            }
+        );
+        assert_eq!(
+            parse("Custom:ESRI:102033").unwrap(),
+            KnownTileMatrixSet::InSpatialReference {
+                spatial_reference: SpatialReference::from_str("ESRI:102033").unwrap()
+            }
+        );
+        assert_eq!(
+            KnownTileMatrixSet::parse(&TileMatrixSetId::WebMercatorQuad).unwrap(),
+            KnownTileMatrixSet::WebMercatorQuad
+        );
+
+        for unknown in [
+            "Custom:",
+            "Custom:EPSG",
+            "Custom:FOO:1",
+            "CustomEPSG:4326",
+            "Unknown",
+        ] {
+            assert!(
+                matches!(
+                    parse(unknown),
+                    Err(OgcApiError::TileMatrixSetNotFound { tile_matrix_set_id })
+                        if tile_matrix_set_id == unknown
+                ),
+                "`{unknown}` should not be a tile matrix set"
+            );
+        }
+    }
+
+    /// `Custom:{srs}` is the grid of `Custom` in that spatial reference, the same as a
+    /// `Reprojection` with `DataBounds`, and it is the grid of `Custom` itself if the layer is
+    /// already in that spatial reference
+    #[ge_context::test]
+    async fn it_derives_the_custom_grid_in_a_spatial_reference(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, _data_connector_id, utm_layer_id) =
+            session_and_utm32n_layer_id(&app_ctx).await;
+        let (_, _, wgs84_layer_id) = session_and_4326_layer_id(&app_ctx).await;
+        let session = app_ctx.session_by_id(session_id).await.unwrap();
+        let ctx = app_ctx.session_context(session);
+        let execution_context = ctx.execution_context().unwrap();
+        let tms_id = TileMatrixSetId::Custom("Custom:EPSG:4326".to_string());
+
+        assert_eq!(
+            TypedTileMatrixSetProvider::required_srs(&tms_id),
+            Some(SpatialReference::epsg_4326())
+        );
+
+        let utm_layer = ctx.db().load_layer(&utm_layer_id.into()).await.unwrap();
+        let utm_operator = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
+            &utm_layer,
+            &execution_context,
+        )
+        .await
+        .unwrap();
+        let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
+            &tms_id,
+            utm_operator.result_descriptor(),
+            execution_context.tiling_specification(),
+        )
+        .unwrap()
+        .descriptor()
+        .clone();
+
+        let reprojection = RasterOperator::typed(geoengine_operators::processing::Reprojection {
+            params: geoengine_operators::processing::ReprojectionParams {
+                target_spatial_reference: SpatialReference::epsg_4326(),
+                derive_out_spec:
+                    geoengine_operators::processing::DeriveOutRasterSpecsSource::DataBounds,
+            },
+            sources: geoengine_operators::engine::SingleRasterOrVectorSource {
+                source: geoengine_operators::util::input::RasterOrVectorOperator::Raster(
+                    utm_layer.processing_graph.operator.get_raster().unwrap(),
+                ),
+            },
+        })
+        .initialize(
+            geoengine_operators::engine::ProcessingGraphOperatorPath::initialize_root(),
+            &execution_context,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            layer_descriptor.spatial_grid,
+            reprojection.result_descriptor().spatial_grid
+        );
+        assert_eq!(
+            layer_descriptor.spatial_reference,
+            SpatialReference::epsg_4326().into()
+        );
+
+        let tms = TypedTileMatrixSetProvider::resolve(
+            &tms_id,
+            &layer_descriptor,
+            execution_context.tiling_specification(),
+        )
+        .unwrap();
+        assert_eq!(tms.id(), tms_id);
+
+        let wgs84_layer = ctx.db().load_layer(&wgs84_layer_id.into()).await.unwrap();
+        let wgs84_operator = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
+            &wgs84_layer,
+            &execution_context,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            TypedTileMatrixSetProvider::layer_descriptor(
+                &tms_id,
+                wgs84_operator.result_descriptor(),
+                execution_context.tiling_specification(),
+            )
+            .unwrap(),
+            LayerInTileMatrixSet::Data(wgs84_operator.result_descriptor().clone())
         );
     }
 }

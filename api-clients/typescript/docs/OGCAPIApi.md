@@ -123,7 +123,7 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
-    // TileMatrixSetId | Tile matrix set identifier
+    // TileMatrixSetId | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
     tileMatrixSetId: ...,
   } satisfies CollectionCoverageTilesetRequest;
 
@@ -146,7 +146,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
-| **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **tileMatrixSetId** | [](.md) | Tile matrix set identifier. Besides the listed ones, &#x60;Custom:{srs}&#x60; is the grid of &#x60;Custom&#x60; in a spatial reference, e.g., &#x60;Custom:EPSG:3035&#x60;. | [Defaults to `undefined`] |
 
 ### Return type
 
@@ -276,7 +276,7 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
-    // TileMatrixSetId | Tile matrix set identifier
+    // TileMatrixSetId | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
     tileMatrixSetId: ...,
   } satisfies CollectionTilesetRequest;
 
@@ -299,7 +299,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
-| **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **tileMatrixSetId** | [](.md) | Tile matrix set identifier. Besides the listed ones, &#x60;Custom:{srs}&#x60; is the grid of &#x60;Custom&#x60; in a spatial reference, e.g., &#x60;Custom:EPSG:3035&#x60;. | [Defaults to `undefined`] |
 
 ### Return type
 
@@ -589,7 +589,7 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
-    // TileMatrixSetId | Tile matrix set identifier
+    // TileMatrixSetId | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
     tileMatrixSetId: ...,
     // number | Tile matrix level
     tileMatrix: 56,
@@ -624,7 +624,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
-| **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **tileMatrixSetId** | [](.md) | Tile matrix set identifier. Besides the listed ones, &#x60;Custom:{srs}&#x60; is the grid of &#x60;Custom&#x60; in a spatial reference, e.g., &#x60;Custom:EPSG:3035&#x60;. | [Defaults to `undefined`] |
 | **tileMatrix** | `number` | Tile matrix level | [Defaults to `undefined`] |
 | **tileRow** | `number` | Tile row | [Defaults to `undefined`] |
 | **tileCol** | `number` | Tile column | [Defaults to `undefined`] |
@@ -650,6 +650,7 @@ example().catch(console.error);
 | Status code | Description | Response headers |
 |-------------|-------------|------------------|
 | **200** | GeoTIFF Image |  -  |
+| **204** | The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set |  -  |
 | **400** | Invalid tile coordinates, datetime or field selection |  -  |
 | **404** | Collection or tile matrix set not found |  -  |
 
@@ -760,7 +761,7 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
-    // TileMatrixSetId | Tile matrix set identifier
+    // TileMatrixSetId | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
     tileMatrixSetId: ...,
     // number | Tile matrix level
     tileMatrix: 56,
@@ -791,7 +792,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
-| **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **tileMatrixSetId** | [](.md) | Tile matrix set identifier. Besides the listed ones, &#x60;Custom:{srs}&#x60; is the grid of &#x60;Custom&#x60; in a spatial reference, e.g., &#x60;Custom:EPSG:3035&#x60;. | [Defaults to `undefined`] |
 | **tileMatrix** | `number` | Tile matrix level | [Defaults to `undefined`] |
 | **tileRow** | `number` | Tile row | [Defaults to `undefined`] |
 | **tileCol** | `number` | Tile column | [Defaults to `undefined`] |
@@ -815,6 +816,7 @@ example().catch(console.error);
 | Status code | Description | Response headers |
 |-------------|-------------|------------------|
 | **200** | PNG Image |  -  |
+| **204** | The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set |  -  |
 | **400** | Invalid tile coordinates or datetime |  -  |
 | **404** | Collection or tile matrix set not found |  -  |
 
@@ -851,7 +853,7 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
-    // TileMatrixSetId | Tile matrix set identifier
+    // TileMatrixSetId | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
     tileMatrixSetId: ...,
   } satisfies TileMatrixSetRequest;
 
@@ -874,7 +876,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
-| **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **tileMatrixSetId** | [](.md) | Tile matrix set identifier. Besides the listed ones, &#x60;Custom:{srs}&#x60; is the grid of &#x60;Custom&#x60; in a spatial reference, e.g., &#x60;Custom:EPSG:3035&#x60;. | [Defaults to `undefined`] |
 
 ### Return type
 

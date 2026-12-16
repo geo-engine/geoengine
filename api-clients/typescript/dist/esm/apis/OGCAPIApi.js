@@ -490,7 +490,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
     coverageTile(requestParameters, initOverrides) {
         return __awaiter(this, void 0, void 0, function* () {
             const response = yield this.coverageTileRaw(requestParameters, initOverrides);
-            return yield response.value();
+            switch (response.raw.status) {
+                case 200:
+                    return yield response.value();
+                case 204:
+                    return null;
+                default:
+                    return yield response.value();
+            }
         });
     }
     /**
@@ -613,7 +620,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
     tile(requestParameters, initOverrides) {
         return __awaiter(this, void 0, void 0, function* () {
             const response = yield this.tileRaw(requestParameters, initOverrides);
-            return yield response.value();
+            switch (response.raw.status) {
+                case 200:
+                    return yield response.value();
+                case 204:
+                    return null;
+                default:
+                    return yield response.value();
+            }
         });
     }
     /**

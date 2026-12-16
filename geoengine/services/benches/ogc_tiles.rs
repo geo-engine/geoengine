@@ -153,7 +153,8 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
             let tile = tile_on_grid(graph, exec_ctx, &query, |_| Ok((WarpMethods::NEAREST, ())))
                 .instrument(tracing::debug_span!("initialize"))
                 .await
-                .unwrap();
+                .unwrap()
+                .expect("the NDVI should have data in the tile matrix set");
             (
                 tile.initialized_operator,
                 tile.grid_bounds,

@@ -2802,7 +2802,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -2861,7 +2861,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -2940,6 +2940,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/GeoTiffResponse"
+          },
+          "204": {
+            "description": "The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set"
           },
           "400": {
             "description": "Invalid tile coordinates, datetime or field selection"
@@ -3035,7 +3038,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3094,7 +3097,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3147,6 +3150,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/PngResponse"
+          },
+          "204": {
+            "description": "The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set"
           },
           "400": {
             "description": "Invalid tile coordinates or datetime"
@@ -3303,7 +3309,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
