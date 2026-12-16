@@ -674,7 +674,10 @@ fn check_md_tile_against_array(
     };
     let slices = tile.time_steps.len();
     // a variable without a z dimension is a single slice
-    let z_size = match axis_mapping.iter().position(|axis| axis.is_z()) {
+    let z_size = match axis_mapping
+        .iter()
+        .position(|&axis| axis == geoengine_operators::source::MdAxisMapping::Time)
+    {
         Some(index) => shape.axis_sizes[index],
         None => 1,
     };

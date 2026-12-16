@@ -64,14 +64,6 @@ pub enum MdAxisMapping {
     },
 }
 
-impl MdAxisMapping {
-    /// Whether this dimension is the z axis a read slices, i.e. `Time`.
-    #[must_use]
-    pub fn is_z(self) -> bool {
-        matches!(self, Self::Time)
-    }
-}
-
 /// Validates the roles of an axis mapping: exactly one X, exactly one Y, at most one Time.
 ///
 /// Needs no axis sizes, so it also runs where the array is not opened (e.g. external MD rows).
