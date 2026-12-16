@@ -756,7 +756,7 @@ mod tests {
             .collect::<Vec<_>>();
 
         let presented =
-            MdPresentation::from_wrap(wrap).presented_geo_transform(geo_transform, height);
+            MdPresentation::from_wrap(wrap).presented_geo_transform(geo_transform, height as isize);
         let result_descriptor = RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
@@ -790,26 +790,6 @@ mod tests {
             }),
         );
         named
-    }
-
-    async fn query_md_source(
-        exe_ctx: &MockExecutionContext,
-        query_ctx: &MockQueryContext,
-        name: NamedData,
-        spatial_query: GridBoundingBox2D,
-        time_interval: TimeInterval,
-        attributes: BandSelection,
-    ) -> Vec<RasterTile2D<f32>> {
-        query_md_level(
-            exe_ctx,
-            query_ctx,
-            name,
-            spatial_query,
-            time_interval,
-            attributes,
-            None,
-        )
-        .await
     }
 
     async fn query_md_level(
@@ -883,13 +863,14 @@ mod tests {
 
         // window over z-slices 2..6 (4 slices), one read per slice
         let time = TimeInterval::new_unchecked(EPOCH_2000 + 2 * DAY, EPOCH_2000 + 6 * DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -940,13 +921,14 @@ mod tests {
         // data at all -- so all four tile columns of that row come back empty.
         let spatial = GridBoundingBox2D::new_unchecked([-1000, -720], [-600, 719]);
         let time = TimeInterval::new_unchecked(EPOCH_2000, EPOCH_2000 + DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             spatial,
             time,
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -1012,13 +994,14 @@ mod tests {
                     NewRasterCacheEnum::new_lru(100_000_000).with_block_read_mode(mode),
                 ));
                 tiles.push(
-                    query_md_source(
+                    query_md_level(
                         &exe_ctx,
                         &query_ctx,
                         name.clone(),
                         spatial,
                         time,
                         BandSelection::first(),
+                        None,
                     )
                     .await,
                 );
@@ -1132,6 +1115,7 @@ mod tests {
     /// A coarser level takes the pixel of the full resolution under the center of each of its
     /// pixels, through blocks and without, also for a south-up array and for a wrapped one whose
     /// tiles read two windows.
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn test_query_overview_level_picks_the_center_pixels() {
         use crate::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
@@ -1160,13 +1144,14 @@ mod tests {
         for (name, dataset, spatial, time) in cases {
             let mut exe_ctx = MockExecutionContext::test_default();
             let name = add_md_dataset(&mut exe_ctx, name, dataset);
-            let full = query_md_source(
+            let full = query_md_level(
                 &exe_ctx,
                 &exe_ctx.mock_query_context_test_default(),
                 name.clone(),
                 spatial,
                 time,
                 BandSelection::first(),
+                None,
             )
             .await;
             for factor in [2_isize, 4] {
@@ -1263,13 +1248,14 @@ mod tests {
         // presented grid: world lon -180..180 (1440 columns at 0.25 deg), lat 0..-1 (4 rows)
         let spatial = GridBoundingBox2D::new_unchecked([-4, -720], [-1, 719]);
         let time = TimeInterval::new_unchecked(EPOCH_2000, EPOCH_2000 + DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             spatial,
             time,
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -1349,13 +1335,14 @@ mod tests {
         // cell column strip 100..257 entirely inside tile column 0
         let spatial = GridBoundingBox2D::new_unchecked([0, 100], [3, 257]);
         let time = TimeInterval::new_unchecked(EPOCH_2000, EPOCH_2000 + DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             spatial,
             time,
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -1396,13 +1383,14 @@ mod tests {
         // the cf fixture stores latitudes ASCENDING (array row 0 = south); the tile must
         // be presented north-up: tile row 0 = lat -0.5 (array row 7), tile row 7 = array row 0
         let time = TimeInterval::new_unchecked(-2_208_988_800_000, -2_208_988_800_000 + 60_000);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -1439,13 +1427,14 @@ mod tests {
             },
         );
 
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             TimeInterval::new_instant(0).unwrap(),
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -1464,13 +1453,14 @@ mod tests {
 
         // one variable per fixed index on the band dimension, each on its own output band;
         // `grid_value` panics on an empty tile, so no gap tiles may appear here
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name.clone(),
             ts_grid_bounds(),
             time,
             BandSelection::new(vec![0, 1, 2, 3]).unwrap(),
+            None,
         )
         .await;
 
@@ -1484,13 +1474,14 @@ mod tests {
         }
 
         // selecting only variable 2 reads exactly its fixed index
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::new_single(2),
+            None,
         )
         .await;
 
@@ -1507,13 +1498,14 @@ mod tests {
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(&mut exe_ctx, "md_mosaic", MdDataset::mosaic_halves());
 
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             TimeInterval::new_instant(EPOCH_2000).unwrap(),
             BandSelection::first(),
+            None,
         )
         .await;
 
@@ -1574,13 +1566,14 @@ mod tests {
         let name = add_md_dataset(&mut exe_ctx, "md_pressure_level", dataset);
 
         // time step 2, all four bands
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             pressure_level_grid_bounds(),
             TimeInterval::new_instant(EPOCH_2000 + 2 * DAY).unwrap(),
             BandSelection::first_n(4),
+            None,
         )
         .await;
 
@@ -1620,13 +1613,14 @@ mod tests {
 
         // slices t = 1, 2 (2 time steps) x bands [0, 1] x one spatial tile = 4 tiles
         let time = TimeInterval::new_unchecked(EPOCH_2000 + DAY, EPOCH_2000 + 3 * DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::first_n(2),
+            None,
         )
         .await;
 
@@ -1672,13 +1666,14 @@ mod tests {
         );
 
         let time = TimeInterval::new_unchecked(EPOCH_2000 + DAY, EPOCH_2000 + 2 * DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::first_n(2),
+            None,
         )
         .await;
 
@@ -1727,13 +1722,14 @@ mod tests {
         // three tile columns, two time steps, two bands
         let spatial = GridBoundingBox2D::new_unchecked([-4, -720], [-1, 719]);
         let time = TimeInterval::new_unchecked(EPOCH_2000, EPOCH_2000 + 2 * DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             spatial,
             time,
             BandSelection::first_n(2),
+            None,
         )
         .await;
 
@@ -1790,13 +1786,14 @@ mod tests {
         let name = add_md_dataset(&mut exe_ctx, "md_order_mismatched_splits", spec);
 
         let time = TimeInterval::new_unchecked(EPOCH_2000, EPOCH_2000 + 8 * DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::first_n(2),
+            None,
         )
         .await;
 
@@ -1830,13 +1827,14 @@ mod tests {
         let name = add_md_dataset(&mut exe_ctx, "md_order_gap", spec);
 
         let time = TimeInterval::new_unchecked(EPOCH_2000, EPOCH_2000 + 5 * DAY);
-        let tiles = query_md_source(
+        let tiles = query_md_level(
             &exe_ctx,
             &query_ctx,
             name,
             ts_grid_bounds(),
             time,
             BandSelection::first(),
+            None,
         )
         .await;
 

@@ -71,21 +71,11 @@ impl MdPresentation {
         Ok(())
     }
 
-    /// The transform the raw grid of `height` rows from row 0 is presented as. The y axis is
-    /// always north-up.
+    /// The presented transform of a raw grid whose rows `y_min..=y_max` add up to
+    /// `y_min + y_max + 1` = `flipped_rows`, the height for a grid from row 0. The y axis is
+    /// always north-up: a south-up grid is flipped around its own rows, which keep their indices.
     #[must_use]
     pub fn presented_geo_transform(
-        self,
-        raw: GdalDatasetGeoTransform,
-        height: usize,
-    ) -> GeoTransform {
-        self.presented_geo_transform_of_rows(raw, height as isize)
-    }
-
-    /// The presented transform of a raw grid whose rows `y_min..=y_max` add up to
-    /// `y_min + y_max + 1` = `flipped_rows`: a south-up grid is flipped around its own rows, which
-    /// keep their indices.
-    fn presented_geo_transform_of_rows(
         self,
         raw: GdalDatasetGeoTransform,
         flipped_rows: isize,
@@ -113,7 +103,7 @@ impl MdPresentation {
         let bounds = raw.grid_bounds();
         let flipped_rows = bounds.y_min() + bounds.y_max() + 1;
         SpatialGridDefinition::new(
-            self.presented_geo_transform_of_rows(raw_gt, flipped_rows),
+            self.presented_geo_transform(raw_gt, flipped_rows),
             bounds,
         )
     }
@@ -191,7 +181,7 @@ fn presented_west_edge(raw: GdalDatasetGeoTransform) -> f64 {
 
 /// The y coordinate of the presented origin: the raw origin for a north-up grid, else the raw
 /// origin moved by `flipped_rows` (the rows from 0, see
-/// [`MdPresentation::presented_geo_transform_of_rows`]).
+/// [`MdPresentation::presented_geo_transform`]).
 fn north_edge(raw: GdalDatasetGeoTransform, flipped_rows: isize) -> f64 {
     let dy = f64::from(raw.y_pixel_size);
     if dy < 0.0 {
@@ -408,7 +398,8 @@ mod tests {
     fn wrap_presents_the_grid_from_minus_180_whatever_the_stored_origin() {
         // south-up, lat −5..5: the presented north edge is 5°, the origin is at −180°
         let p = params((0., -5.), (1., 1.), 360, 10);
-        let presented = MdPresentation::Wrap180.presented_geo_transform(p.geo_transform, p.height);
+        let presented =
+            MdPresentation::Wrap180.presented_geo_transform(p.geo_transform, p.height as isize);
         assert_eq!(presented.origin_coordinate(), (-180., 5.).into());
         assert!((presented.x_pixel_size().get() - 1.).abs() < f64::EPSILON);
         assert!((presented.y_pixel_size().get() + 1.).abs() < f64::EPSILON);
@@ -455,7 +446,8 @@ mod tests {
     fn wrap_presents_pixel_centre_grids_half_a_pixel_west_of_minus_180() {
         // ERA5: lon centres 0, 0.25, .. 359.75, so the stored edges are −0.125 .. 359.875
         let p = params((-0.125, 90.125), (0.25, -0.25), 1440, 721);
-        let presented = MdPresentation::Wrap180.presented_geo_transform(p.geo_transform, p.height);
+        let presented =
+            MdPresentation::Wrap180.presented_geo_transform(p.geo_transform, p.height as isize);
         assert!((presented.origin_coordinate().x + 180.125).abs() < 1e-9);
 
         // the tile lattice is the presented grid's own: world col c has its west edge at
