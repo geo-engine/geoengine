@@ -477,7 +477,7 @@ struct Copies {
 /// Writes a copy of every JPEG 2000 file below `files_dir` that has a `GeoJP2` box before its
 /// codestream to the same path below `copies`, with the box's type `free`: GDAL and the reader
 /// skip it, so both see the file's other georeference or none.
-fn write_without_geojp2(files_dir: &Path, copies: &Path) {
+pub(crate) fn write_without_geojp2(files_dir: &Path, copies: &Path) {
     for (path, format) in files(files_dir) {
         if format != Format::Jp2 {
             continue;
