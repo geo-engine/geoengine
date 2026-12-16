@@ -53,15 +53,6 @@ pub struct MdVariable {
     pub axis_mapping: Vec<MdAxisMapping>,
 }
 
-impl MdVariable {
-    /// The time axis of this variable: its `Time` dimension, `None` when it has none - a fixed
-    /// index on the band or level dimension and no time of its own.
-    #[must_use]
-    pub fn z_axis(&self) -> Option<MdAxisMapping> {
-        self.axis_mapping.iter().copied().find(|axis| axis.is_z())
-    }
-}
-
 /// One MD array file together with its slice range within the concatenated z axis.
 /// `z_start`/`z_end` are *global* indices into `MdLoadingInfo::time_steps`; `output_band` is
 /// the Geo Engine output band this file's variable maps to (0 for single-variable datasets).
@@ -146,9 +137,11 @@ impl MdLoadingInfo {
         // shortcut: every variable's time axis is the one shared `time_steps`, so a variable
         // with a `Time` dimension cannot be mixed with one that has none, upgrade when each
         // variable can carry its own axis
-        let time_axes: std::collections::HashSet<Option<MdAxisMapping>> =
-            variables.iter().map(MdVariable::z_axis).collect();
-        if time_axes.len() > 1 {
+        let with_time = variables
+            .iter()
+            .filter(|variable| variable.axis_mapping.contains(&MdAxisMapping::Time))
+            .count();
+        if with_time != 0 && with_time != variables.len() {
             return Err(MultiDimensionalGdalSourceError::MixedZAxisKinds);
         }
 
