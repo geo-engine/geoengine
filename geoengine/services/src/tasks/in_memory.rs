@@ -6,8 +6,8 @@ use crate::{contexts::Db, error::Result};
 use futures::StreamExt;
 use futures::channel::oneshot;
 use geoengine_datatypes::{
-    error::ErrorSource,
-    util::{Identifier, helpers::ge_report},
+    error::{ErrorReport, ErrorSource},
+    util::Identifier,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -320,13 +320,9 @@ fn run_task(
                 remove_unique_key(&task_handle, &mut update_lock.unique_tasks);
             }
             Err(err) => {
-                let err = Arc::from(err);
+                let err: Arc<dyn ErrorSource> = Arc::from(err);
 
-                tracing::error!(
-                    "Task {} failed with: {}",
-                    task_id,
-                    ge_report(Arc::clone(&err))
-                );
+                tracing::error!("Task {} failed with: {}", task_id, ErrorReport::new(&*err));
                 *task_handle.status.write().await = TaskStatus::failed(
                     Arc::clone(&err),
                     TaskCleanUpStatus::Running(RunningTaskStatusInfo::new(

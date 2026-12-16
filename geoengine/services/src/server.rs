@@ -2,7 +2,7 @@ use crate::{
     api::{apidoc::ApiDoc, handlers},
     config::{self, get_config_element},
     contexts::{ApplicationContext, PostgresContext},
-    error::{Error, Result},
+    error::{self, Result},
     users::UserSession,
     util::{
         middleware::OutputRequestId,
@@ -22,21 +22,38 @@ use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
-use std::path::PathBuf;
+use snafu::{ResultExt, Snafu};
+use std::{net::SocketAddr, path::PathBuf};
 use tracing_actix_web::TracingLogger;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
+
+/// Errors of the web server.
+#[derive(Debug, Snafu)]
+#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+pub enum WebServerError {
+    /// The web server could not bind to its configured address, e.g. because it is in use.
+    #[snafu(display("Could not bind to address {address}"))]
+    BindAddress {
+        address: SocketAddr,
+        source: std::io::Error,
+    },
+    /// The web server could not run, e.g. because its workers could not start.
+    #[snafu(display("Could not run the web server"))]
+    Run { source: std::io::Error },
+}
 
 async fn start<C>(
     static_files_dir: Option<PathBuf>,
     web_config: config::Web,
     server_info: ServerInfo,
     app_ctx: C,
-) -> Result<(), Error>
+) -> Result<(), WebServerError>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: FromRequest,
 {
+    let address = web_config.bind_address;
     let workers = web_config.workers;
     let max_blocking_threads_per_worker = if web_config.max_blocking_threads_per_worker > 0 {
         web_config.max_blocking_threads_per_worker
@@ -142,10 +159,11 @@ where
     server
         .worker_max_blocking_threads(max_blocking_threads_per_worker)
         .on_connect(connection_init)
-        .bind(web_config.bind_address)?
+        .bind(address)
+        .context(BindAddress { address })?
         .run()
         .await
-        .map_err(Into::into)
+        .context(Run)
 }
 
 ///
@@ -232,6 +250,8 @@ async fn start_postgres(
         )
         .await?;
 
-        start(static_files_dir, web_config, server_info, ctx).await
+        start(static_files_dir, web_config, server_info, ctx)
+            .await
+            .context(error::WebServer)
     }
 }

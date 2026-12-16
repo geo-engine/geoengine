@@ -1,7 +1,70 @@
 @use '@angular/material' as mat;
 
+:host {
+    display: flex;
+    flex-direction: column;
+}
+
+// a box with the description of the collection between the breadcrumbs and the items, e.g. how a data connector accesses its data source
+.collection-description {
+    --description-line-height: 1.25rem;
+
+    flex-shrink: 0;
+    // centers a single line in the minimal height
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 48px;
+    // as wide as the items; with the padding below the breadcrumbs, as far from them as from the first item below
+    margin: 0.375rem 0.5rem 0;
+    // the text starts in the column of the icons of the items
+    padding: 0.75rem;
+    border-radius: var(--mat-sys-corner-large);
+    background: var(--mat-sys-surface-container-high);
+    color: var(--mat-sys-on-surface-variant);
+    font-size: var(--mat-list-list-item-supporting-text-size, 0.875rem);
+    line-height: var(--description-line-height);
+    letter-spacing: var(--mat-list-list-item-supporting-text-tracking, normal);
+    // takes the width of the list instead of widening the grid of the navigation around it
+    contain: inline-size;
+
+    .text {
+        margin: 0;
+        overflow-wrap: anywhere;
+        // long descriptions, e.g. of STAC collections, show their first lines until they are expanded
+        max-height: calc(4 * var(--description-line-height));
+        overflow: hidden;
+    }
+
+    // the last line fades out, so that the text does not end abruptly
+    &.overflows .text {
+        mask-image: linear-gradient(to bottom, black calc(100% - var(--description-line-height)), transparent);
+    }
+
+    // an expanded description takes at most half of the list and scrolls, so that the items stay reachable
+    &.expanded {
+        max-height: 50%;
+
+        .text {
+            max-height: none;
+            min-height: 0;
+            overflow-y: auto;
+        }
+    }
+
+    .toggle {
+        flex-shrink: 0;
+        align-self: flex-end;
+        // close to the text and to the corner of the box
+        margin: 0 -0.5rem -0.5rem 0;
+    }
+}
+
 cdk-virtual-scroll-viewport {
     height: 100%;
+    // shrinks to make room for the description
+    min-height: 0;
 }
 
 :host ::ng-deep .cdk-virtual-scroll-content-wrapper {
@@ -105,10 +168,10 @@ mat-list-item {
             letter-spacing: var(--mat-list-list-item-supporting-text-tracking, normal);
         }
     }
+}
 
-    .secondary-text {
-        color: var(--mat-sys-on-surface-variant);
-    }
+.secondary-text {
+    color: var(--mat-sys-on-surface-variant);
 }
 
 .selected {

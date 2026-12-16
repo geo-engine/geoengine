@@ -1,4 +1,17 @@
-use crate::{api::model::responses::ErrorResponse, config::get_config_element, error::Result};
+use crate::{
+    api::{
+        handlers::{ogc::error::OgcApiError, projects::ProjectHandlerError},
+        model::responses::{
+            ErrorResponse,
+            datasets::errors::{
+                AddDatasetTilesError, CreateDatasetError, GetDatasetError, UpdateDatasetError,
+            },
+        },
+    },
+    config::get_config_element,
+    error::Result,
+    machine_learning::error::MachineLearningError,
+};
 use actix_http::{
     Extensions, HttpMessage, StatusCode,
     body::{BoxBody, EitherBody, MessageBody},
@@ -12,7 +25,7 @@ use actix_web::{
     http, middleware, web,
 };
 use futures::future::BoxFuture;
-use geoengine_datatypes::primitives::CacheHint;
+use geoengine_datatypes::{error::ErrorReport, primitives::CacheHint};
 use std::{any::Any, fmt::Write, num::NonZeroUsize, time::Duration};
 use tracing::{Span, debug, info};
 use tracing_actix_web::{RequestId, RootSpanBuilder};
@@ -60,7 +73,71 @@ impl RootSpanBuilder for CustomRootSpanBuilder {
         span
     }
 
-    fn on_request_end<B>(_span: Span, _outcome: &Result<ServiceResponse<B>, actix_web::Error>) {}
+    fn on_request_end<B>(_span: Span, outcome: &Result<ServiceResponse<B>, actix_web::Error>) {
+        match outcome {
+            Ok(response) => {
+                if let Some(error) = response.response().error() {
+                    let request_id = response.request().extensions().get::<RequestId>().copied();
+                    log_request_error(error, response.status(), request_id);
+                }
+            }
+            // there is no request to read the id from, but the request span still carries it
+            Err(error) => log_request_error(error, error.as_response_error().status_code(), None),
+        }
+    }
+}
+
+/// Logs a failed request with its status and the full cause chain of its error:
+/// server errors at `ERROR` and all other statuses at `WARN` level.
+///
+/// The `request_id` is a field of the event itself, since the request span may be disabled
+/// at the event's level.
+/// The report is only built if the event is enabled.
+fn log_request_error(error: &actix_web::Error, status: StatusCode, request_id: Option<RequestId>) {
+    let status_code = status.as_u16();
+    let request_id = request_id.map(tracing::field::display);
+    if status.is_server_error() {
+        tracing::error!(
+            status = status_code,
+            request_id,
+            "Request failed: {}",
+            request_error_report(error)
+        );
+    } else {
+        // TODO: log client errors at `DEBUG` once errors are classified, because today many
+        // server-side faults are still reported as `400 Bad Request`
+        tracing::warn!(
+            status = status_code,
+            request_id,
+            "Request failed: {}",
+            request_error_report(error)
+        );
+    }
+}
+
+/// Creates the report of a request error.
+///
+/// An [`actix_web::Error`] hides the cause chain of its inner error, because
+/// [`actix_web::ResponseError`] is no [`std::error::Error`].
+/// So this downcasts it to our error types that implement [`actix_web::ResponseError`],
+/// and falls back to the display text of the [`actix_web::Error`] for all others.
+fn request_error_report(error: &actix_web::Error) -> ErrorReport {
+    fn report_of<E>(error: &actix_web::Error) -> Option<ErrorReport>
+    where
+        E: actix_web::ResponseError + std::error::Error + 'static,
+    {
+        error.as_error::<E>().map(|error| ErrorReport::new(error))
+    }
+
+    report_of::<crate::error::Error>(error)
+        .or_else(|| report_of::<OgcApiError>(error))
+        .or_else(|| report_of::<ProjectHandlerError>(error))
+        .or_else(|| report_of::<MachineLearningError>(error))
+        .or_else(|| report_of::<CreateDatasetError>(error))
+        .or_else(|| report_of::<GetDatasetError>(error))
+        .or_else(|| report_of::<UpdateDatasetError>(error))
+        .or_else(|| report_of::<AddDatasetTilesError>(error))
+        .unwrap_or_else(|| ErrorReport::new(error))
 }
 
 /// Calculate maximum number of blocking threads **per worker** for `workers` workers, `0` for
@@ -501,6 +578,7 @@ impl CacheControlHeader for CacheHint {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use indoc::indoc;
 
     #[test]
     fn it_splits_512_blocking_threads_over_the_workers_with_a_minimum_of_32() {
@@ -511,6 +589,34 @@ mod tests {
         );
         assert_eq!(calculate_max_blocking_threads_per_worker(4), 128);
         assert_eq!(calculate_max_blocking_threads_per_worker(64), 32);
+    }
+
+    #[test]
+    fn it_reports_the_cause_chain_of_request_errors() {
+        let error = actix_web::Error::from(crate::error::Error::WebServer {
+            source: crate::server::WebServerError::BindAddress {
+                address: ([127, 0, 0, 1], 3030).into(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    "Address already in use",
+                ),
+            },
+        });
+
+        assert_eq!(
+            request_error_report(&error).to_string(),
+            indoc! {"
+                The web server failed
+                  1: Could not bind to address 127.0.0.1:3030
+                  2: Address already in use"}
+        );
+    }
+
+    #[test]
+    fn it_reports_the_display_text_of_unknown_request_errors() {
+        let error = actix_web::error::ErrorBadRequest("Invalid input");
+
+        assert_eq!(request_error_report(&error).to_string(), "Invalid input");
     }
 
     #[test]
