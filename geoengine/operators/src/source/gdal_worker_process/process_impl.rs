@@ -59,7 +59,7 @@ const GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR: f64 = 2.;
 
 /// Returns a reference to the cached `gdalsource-process` path.
 /// The detection logic runs exactly once on the very first call.
-fn get_gdalsource_path() -> &'static Path {
+pub(crate) fn get_gdalsource_path() -> &'static Path {
     GDALSOURCE_PROCESS_PATH
         .get_or_init(|| sibling_binary_path("gdalsource-process", "GDALSOURCE_PROCESS_PATH"))
 }
@@ -285,30 +285,10 @@ impl Default for OpenTelemetryConfig {
     }
 }
 
-/// Spawns the IPC server process and establishes the communication channels.
+/// Spawns the helper binary `exe_path` and establishes the IPC channels with it.
 ///
 /// Returns a guard for the child process (which will automatically clean up on drop),
-/// as well as the sender and receiver for communication with the server.
-/// Assumes that the server executable is located at the path specified by the `GDAL_SOURCE_PROCESS_PATH` environment variable,
-/// or defaults to a sibling executable named `gdalsource-process` in the same directory as the current executable if the environment variable is not set.
-///
-/// # Errors
-/// Returns an `IpcProcessError` if the server process fails to start, or if the IPC channels fail to establish communication.
-///
-/// # Panics
-/// Panics if the current executable path cannot be determined, or if the executable has no parent directory, which should not happen under normal circumstances.
-pub fn spawn_ipc_server_process<S, R>(
-    worker_config: &WorkerConfig,
-) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError>
-where
-    S: for<'de> Deserialize<'de> + Serialize + Send + 'static,
-    R: for<'de> Deserialize<'de> + Serialize + Send + 'static,
-{
-    spawn_ipc_process(get_gdalsource_path(), worker_config)
-}
-
-/// Spawns the helper binary `exe_path` and establishes the IPC channels with it,
-/// like [`spawn_ipc_server_process`] does for the `gdalsource-process`.
+/// as well as the sender and receiver for communication with it.
 ///
 /// # Errors
 /// Returns an `IpcProcessError` if the process fails to start, or if the IPC channels fail to establish communication.
@@ -2000,7 +1980,8 @@ mod tests {
             .environment
             .push(("OPJ_TILE_INDEX_CACHE".to_string(), "NO".to_string()));
         let (child_guard, _sender, _receiver) =
-            spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config).unwrap();
+            spawn_ipc_process::<WorkerRequest, WorkerResponse>(get_gdalsource_path(), &config)
+                .unwrap();
 
         let environment =
             std::fs::read(format!("/proc/{}/environ", child_guard.child.id())).unwrap();
@@ -2074,9 +2055,11 @@ mod tests {
 
         let msg = IpcChannelMessage::new_request_tile_message(payload);
 
-        let (_child_guard, sender, receiver) =
-            spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&WorkerConfig::default())
-                .unwrap();
+        let (_child_guard, sender, receiver) = spawn_ipc_process::<WorkerRequest, WorkerResponse>(
+            get_gdalsource_path(),
+            &WorkerConfig::default(),
+        )
+        .unwrap();
 
         sender
             .send(WorkerRequest::Read {
