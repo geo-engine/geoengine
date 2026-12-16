@@ -24,7 +24,7 @@ use super::{
         GdalIpcPayload, GdalRequest, HandedBackRead, IpcChannelMessage, IpcChannelResult,
         IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
-    process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
+    process_impl::{ChildProcessGuard, WorkerConfig, get_gdalsource_path, spawn_ipc_process},
     throttle::{ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent},
 };
 
@@ -669,7 +669,8 @@ impl GdalProcessPool {
         let mut config = worker_config.clone();
         config.logging.worker_id = worker_id.index();
 
-        let (guard, tx, rx) = spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config)?;
+        let (guard, tx, rx) =
+            spawn_ipc_process::<WorkerRequest, WorkerResponse>(get_gdalsource_path(), &config)?;
 
         let (job_tx, mut job_rx) = mpsc::unbounded_channel();
 
