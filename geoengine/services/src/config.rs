@@ -11,6 +11,7 @@ use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
 use geoengine_operators::processing::ExpressionCacheConfig;
+use geoengine_operators::source::gdal_worker_process::WorkerRetryConfig;
 use geoengine_operators::source::native_read::{
     self, ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
     NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
@@ -744,7 +745,7 @@ pub struct GdalProcessPoolWorkerConfig {
     #[serde(default)]
     pub open_telemetry: OpenTelemetryConfig,
     #[serde(default)]
-    pub retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig,
+    pub retry: WorkerRetryConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1129,8 +1130,12 @@ impl NativeRasterReader {
         Ok(())
     }
 
-    /// The reader, or `None` if no format is listed.
-    pub fn reader(&self) -> Option<Arc<native_read::NativeRasterReader>> {
+    /// The reader, or `None` if no format is listed. It retries as the GDAL workers do, with
+    /// their `retry`.
+    pub fn reader(
+        &self,
+        retry: &WorkerRetryConfig,
+    ) -> Option<Arc<native_read::NativeRasterReader>> {
         const MB: u64 = 1024 * 1024;
         if self.formats.is_empty() {
             return None;
@@ -1185,7 +1190,7 @@ impl NativeRasterReader {
             remembered_files: self.remembered_files,
             local_files: self.local_files,
             // as the workers retry; each read takes the dataset's number of retries
-            retry: worker.retry.backoff(),
+            retry: retry.backoff(),
         };
         Some(Arc::new(native_read::NativeRasterReader::new(&config)))
     }
@@ -1775,8 +1780,6 @@ mod tests {
 
     #[test]
     fn it_reads_the_worker_retry_limits() {
-        use geoengine_operators::source::gdal_worker_process::WorkerRetryConfig;
-
         let retry = |local: Option<&str>, env: Option<&str>| {
             worker_config(local, "RETRY__MAX_DURATION_SECONDS", env).retry
         };
@@ -2097,10 +2100,10 @@ mod tests {
     fn it_builds_the_native_reader_only_with_formats() {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         assert!(settings.formats.is_empty(), "off by default");
-        assert!(settings.reader().is_none());
+        assert!(settings.reader(&WorkerRetryConfig::default()).is_none());
 
         settings.formats = vec![NativeFormat::Tif];
-        assert!(settings.reader().is_some());
+        assert!(settings.reader(&WorkerRetryConfig::default()).is_some());
     }
 
     #[test]

@@ -318,7 +318,7 @@ mod tests {
         settings.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
         settings.local_files = true;
         settings.jp2.trusted_hosts = vec!["local".to_string()];
-        let native = settings.reader();
+        let native = settings.reader(&Default::default());
 
         let gml = ["GMLJP2=YES", "GeoJP2=NO"];
         for (file_path, epsg, native_workers) in [
