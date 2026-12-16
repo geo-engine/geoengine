@@ -55,8 +55,8 @@ def read_data() -> list[xr.DataArray]:
     """Slice a raster into 4 parts"""
     whole = rioxarray.open_rasterio("tests/responses/ndvi.tiff")
 
-    if isinstance(whole, list):
-        raise TypeError("Expected Dataset not List")
+    if not isinstance(whole, xr.DataArray):
+        raise TypeError("Expected a DataArray")
 
     whole = whole.isel(band=0)
 
