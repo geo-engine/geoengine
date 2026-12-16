@@ -184,7 +184,7 @@ fn predictor(data_type: RasterDataType) -> &'static str {
 }
 
 fn create_file(begin: &WriterBegin, path: PathBuf) -> Result<OpenFile, IpcProcessError> {
-    let write_path = if begin.as_cog {
+    let write_path = if begin.options.as_cog {
         path.with_extension("tmp.tif")
     } else {
         path.clone()
@@ -198,7 +198,10 @@ fn create_file(begin: &WriterBegin, path: PathBuf) -> Result<OpenFile, IpcProces
         ("BLOCKYSIZE", begin.block_size[1].to_string()),
         ("SPARSE_OK", "TRUE".to_string()),
         ("BIGTIFF", "IF_SAFER".to_string()),
-        ("NUM_THREADS", begin.compression_num_threads.to_string()),
+        (
+            "NUM_THREADS",
+            begin.options.compression_num_threads.to_string(),
+        ),
     ])?;
 
     let driver = DriverManager::get_driver_by_name("GTiff")?;
@@ -244,7 +247,7 @@ fn finish_file(
         dataset.build_overviews(&resampling.to_string(), &levels, &[])?;
     }
 
-    if !begin.as_cog {
+    if !begin.options.as_cog {
         dataset.close()?;
         return Ok(());
     }
@@ -257,7 +260,10 @@ fn finish_file(
         ("OVERVIEWS", "FORCE_USE_EXISTING".to_string()),
         ("SPARSE_OK", "TRUE".to_string()),
         ("BIGTIFF", "IF_SAFER".to_string()),
-        ("NUM_THREADS", begin.compression_num_threads.to_string()),
+        (
+            "NUM_THREADS",
+            begin.options.compression_num_threads.to_string(),
+        ),
     ])?;
     let cog_driver = DriverManager::get_driver_by_name("COG")?;
     dataset.create_copy(&cog_driver, &path, &options)?.close()?;
@@ -287,6 +293,7 @@ fn overview_levels(begin: &WriterBegin) -> Vec<i32> {
 mod tests {
     use super::*;
     use crate::source::gdal_worker_process::GdalDatasetGeoTransform;
+    use crate::util::gdal_writer_process::GdalWriterOptions;
     use crate::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
     use geoengine_datatypes::primitives::Coordinate2D;
     use geoengine_datatypes::spatial_reference::SpatialReference;
@@ -306,8 +313,10 @@ mod tests {
             spatial_reference: SpatialReference::epsg_4326(),
             block_size: [16, 16],
             band_resampling: vec![ResamplingMethod::Nearest, ResamplingMethod::Average],
-            as_cog: false,
-            compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
+            options: GdalWriterOptions {
+                as_cog: false,
+                compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
+            },
         };
         assert_eq!(overview_levels(&begin), vec![2]);
 

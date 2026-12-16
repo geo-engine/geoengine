@@ -49,8 +49,7 @@ pub struct WriterBegin {
     pub block_size: [usize; 2],
     /// one entry per band, in band selection order
     pub band_resampling: Vec<ResamplingMethod>,
-    pub as_cog: bool,
-    pub compression_num_threads: GdalCompressionNumThreads,
+    pub options: GdalWriterOptions,
 }
 
 /// Resampling for the overviews of a band with `measurement`.
@@ -89,7 +88,7 @@ pub enum WriterRequest {
 pub type WriterResponse = Result<(), IpcProcessError>;
 
 /// Options for [`raster_stream_to_files`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct GdalWriterOptions {
     pub as_cog: bool,
     pub compression_num_threads: GdalCompressionNumThreads,
@@ -233,8 +232,7 @@ where
             tile_size[0].next_multiple_of(16),
         ],
         band_resampling,
-        as_cog: options.as_cog,
-        compression_num_threads: options.compression_num_threads,
+        options,
     };
 
     let mut worker_config = worker_config.clone();
