@@ -12,10 +12,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::primitives::DateTime;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
-use snafu::Snafu;
 use tokio_postgres::Transaction;
 
 #[async_trait]
@@ -197,31 +196,23 @@ pub trait UserDb: Send + Sync {
     ) -> Result<()>;
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)), context(suffix(RoleDbError)))]
+#[classified_error]
 pub enum RoleDbError {
-    #[snafu(display("Permission error: {source}"))]
-    #[classify(label)]
+    #[error(label, "Permission error: {source}")]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
     },
-    #[snafu(display("Role with id {role_id} does not exist."))]
-    #[classify(not_found)]
+    #[error(not_found, "Role with id {role_id} does not exist.")]
     RoleIdDoesNotExist { role_id: RoleId },
-    #[snafu(display("Role with name {role_name} does not exist."))]
-    #[classify(not_found)]
+    #[error(not_found, "Role with name {role_name} does not exist.")]
     RoleNameDoesNotExist { role_name: String },
-    #[snafu(display("Role with name {role_name} already exists."))]
-    #[classify(conflict)]
+    #[error(conflict, "Role with name {role_name} already exists.")]
     RoleAlreadyExists { role_name: String },
-    #[snafu(display("Cannot revoke role {role_id} because it is not assigned."))]
-    #[classify(conflict)]
+    #[error(conflict, "Cannot revoke role {role_id} because it is not assigned.")]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
-    #[snafu(display("An unexpected database error occurred."))]
-    #[classify(internal)]
+    #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
-    #[snafu(display("An unexpected database error occurred."))]
-    #[classify(with = crate::error::bb8_classification)]
+    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
     Bb8 {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },

@@ -1,9 +1,8 @@
 use crate::util::retry::RetryProgress;
 use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use lru::LruCache;
-use snafu::Snafu;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -80,22 +79,23 @@ const QUEUE_HINT_INTERVAL: Duration = Duration::from_secs(5);
 
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
-#[derive(Debug, Snafu, Clone, ClassifiedError)]
-#[snafu(visibility(pub))]
+#[classified_error(visibility = pub)]
+#[derive(Clone)]
 pub enum GdalProcessPoolError {
-    #[snafu(display("{source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "{source}")]
     IpcProcessError { source: IpcProcessError },
 
-    #[snafu(display("IpcError caused by: {error_str}"))]
-    #[classify(internal)]
+    #[error(internal, "IpcError caused by: {error_str}")]
     IpcError { error_str: String },
 
-    #[classify(internal)]
+    #[error(internal)]
     WorkerPanic,
 
-    #[snafu(display("Timed out waiting for GDAL worker caches to be cleared"))]
-    #[classify(internal, transient)]
+    #[error(
+        internal,
+        transient,
+        "Timed out waiting for GDAL worker caches to be cleared"
+    )]
     CacheClearTimeout,
 }
 

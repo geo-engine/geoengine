@@ -24,10 +24,9 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
-use geoengine_error::ClassifiedError;
 use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 
 /// Project the query rectangle to a new time interval.
 pub type TimeShift = Operator<TimeShiftParams, SingleRasterOrVectorSource>;
@@ -151,25 +150,34 @@ impl TimeShiftOperation for AbsoluteShift {
     }
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum TimeShiftError {
-    #[snafu(display("Output type must match the type of the source"))]
-    #[classify(internal)]
+    #[error(internal, "Output type must match the type of the source")]
     UnmatchedOutput,
-    #[snafu(display("Shifting the time led to an overflowing time interval"))]
-    #[classify(invalid_input, caused_by, recover(geoengine_datatypes::error::Error))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Shifting the time led to an overflowing time interval"
+    )]
     TimeOverflow { source: Box<dyn ErrorSource> },
-    #[snafu(display("Shifting the time to a faulty time interval: {t1} / {t2}"))]
-    #[classify(invalid_input, caused_by, recover(geoengine_datatypes::error::Error))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Shifting the time to a faulty time interval: {t1} / {t2}"
+    )]
     FaultyTimeInterval {
         source: Box<dyn ErrorSource>,
         t1: TimeInstance,
         t2: TimeInstance,
     },
-    #[snafu(display("Modifying the timestamps of the feature collection failed"))]
-    #[classify(internal, caused_by, recover(geoengine_datatypes::error::Error))]
+    #[error(
+        internal,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Modifying the timestamps of the feature collection failed"
+    )]
     FeatureCollectionTimeModification { source: Box<dyn ErrorSource> },
 }
 

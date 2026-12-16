@@ -4,7 +4,7 @@ use crate::{
     raster::RasterDataType,
     spatial_reference::{self, SpatialReference},
 };
-use geoengine_error::{ClassifiedError, ErrorSource};
+use geoengine_error::{ErrorSource, classified_error};
 use snafu::{ErrorCompat, IntoError, prelude::*};
 use std::{convert::Infallible, path::PathBuf};
 use strum::IntoStaticStr;
@@ -32,63 +32,60 @@ where
     }
 }
 
-#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
+#[derive(IntoStaticStr)]
 pub enum Error {
-    #[snafu(display("Arrow internal error: {:?}", source))]
-    #[classify(internal)]
+    #[error(internal, "Arrow internal error: {:?}", source)]
     ArrowInternal { source: arrow::error::ArrowError },
 
-    #[snafu(display("ProjInternal error: {:?}", source))]
-    #[classify(internal)]
+    #[error(internal, "ProjInternal error: {:?}", source)]
     ProjInternal { source: proj::ProjError },
 
-    #[snafu(display("ProjInternal error: {source}"))]
-    #[classify(internal)]
+    #[error(internal, "ProjInternal error: {source}")]
     ProjInternal2 { source: Box<dyn ErrorSource> },
 
-    #[snafu(display("No CoordinateProjector available for: {:?} --> {:?}", from, to))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "No CoordinateProjector available for: {:?} --> {:?}",
+        from,
+        to
+    )]
     NoCoordinateProjector {
         from: SpatialReference,
         to: SpatialReference,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Could not resolve a Proj string for this SpatialReference: {}",
         spatial_ref
-    ))]
-    #[classify(invalid_input)]
+    )]
     ProjStringUnresolvable { spatial_ref: SpatialReference },
 
-    #[snafu(display("Field is reserved or already in use: {}", name))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Field is reserved or already in use: {}", name)]
     ColumnNameConflict { name: String },
 
-    #[snafu(display("Start `{}` must be before end `{}`", start, end))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Start `{}` must be before end `{}`", start, end)]
     TimeIntervalEndBeforeStart { start: i64, end: i64 },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "{} cannot be unioned with {} since the intervals are neither intersecting nor contiguous",
         i1,
         i2
-    ))]
-    #[classify(internal)]
+    )]
     TimeIntervalUnmatchedIntervals { i1: TimeInterval, i2: TimeInterval },
 
-    #[snafu(display("Time step must be greater than zero, got: {}", step))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Time step must be greater than zero, got: {}", step)]
     TimeStepStepMustBeGreaterThanZero { step: u32 },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "{} must be larger than {} and {} must be smaller than {}",
         start.inner(),
         min.inner(),
         end.inner(),
         max.inner()
-    ))]
-    #[classify(invalid_input)]
+    )]
     TimeIntervalOutOfBounds {
         start: TimeInstance,
         end: TimeInstance,
@@ -96,268 +93,275 @@ pub enum Error {
         max: TimeInstance,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "{:?} is not a valid index in the bounds {:?}, {:?} ",
         index,
         min_index,
-        max_index,
-    ))]
-    #[classify(internal)]
+        max_index
+    )]
     GridIndexOutOfBounds {
         index: Vec<isize>,
         min_index: Vec<isize>,
         max_index: Vec<isize>,
     },
 
-    #[snafu(display("{:?} is not a valid index in the bounds 0, {:?} ", index, max_index,))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "{:?} is not a valid index in the bounds 0, {:?} ",
+        index,
+        max_index
+    )]
     LinearIndexOutOfBounds { index: usize, max_index: usize },
 
-    #[snafu(display("Invalid GridIndex ({:?}), reason: \"{}\".", grid_index, description))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Invalid GridIndex ({:?}), reason: \"{}\".",
+        grid_index,
+        description
+    )]
     InvalidGridIndex {
         grid_index: Vec<usize>,
         description: &'static str,
     },
 
-    #[snafu(display("Invalid raster operation. Reason: \"{}\".", description))]
-    #[classify(internal)]
+    #[error(internal, "Invalid raster operation. Reason: \"{}\".", description)]
     InvalidRasterOperation { description: &'static str },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Dimension capacity  ≠ data capacity ({} ≠ {})",
         dimension_cap,
         data_cap
-    ))]
-    #[classify(internal)]
+    )]
     DimensionCapacityDoesNotMatchDataCapacity {
         dimension_cap: usize,
         data_cap: usize,
     },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The conditions ll.x <= ur.x && ll.y <= ur.y are not met by ll:{} ur:{}",
         lower_left_coordinate,
         upper_right_coordinate
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidBoundingBox {
         lower_left_coordinate: Coordinate2D,
         upper_right_coordinate: Coordinate2D,
     },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Mask length ≠ collection length ({} ≠ {})",
         mask_length,
         collection_length
-    ))]
-    #[classify(internal)]
+    )]
     MaskLengthDoesNotMatchCollectionLength {
         mask_length: usize,
         collection_length: usize,
     },
 
-    #[snafu(display("Feature collection error: {source}"))]
-    #[classify(label)]
+    #[error(label, "Feature collection error: {source}")]
     FeatureCollection { source: FeatureCollectionError },
 
-    #[snafu(display("FeatureData exception: {}", details))]
-    #[classify(internal)]
+    #[error(internal, "FeatureData exception: {}", details)]
     FeatureData { details: String },
 
-    #[snafu(display("FeatureCollectionBuilder exception: {}", details))]
-    #[classify(internal)]
+    #[error(internal, "FeatureCollectionBuilder exception: {}", details)]
     FeatureCollectionBuilder { details: String },
 
-    #[snafu(display("Plot exception: {}", details))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Plot exception: {}", details)]
     Plot { details: String },
 
-    #[snafu(display("Colorizer exception: {}", details))]
-    #[classify(internal)]
+    #[error(internal, "Colorizer exception: {}", details)]
     Colorizer { details: String },
 
-    #[snafu(display("Primitives error: {source}"))]
-    #[classify(label)]
+    #[error(label, "Primitives error: {source}")]
     Primitives { source: PrimitivesError },
 
-    #[snafu(display("Blit exception: {}", details))]
-    #[classify(internal)]
+    #[error(internal, "Blit exception: {}", details)]
     Blit { details: String },
-    #[snafu(display("NonMatchingRasterTypes: a=\"{:?}\", b=\"{:?}\"", a, b))]
-    #[classify(internal)]
+    #[error(internal, "NonMatchingRasterTypes: a=\"{:?}\", b=\"{:?}\"", a, b)]
     NonMatchingRasterTypes {
         a: RasterDataType,
         b: RasterDataType,
     },
-    #[snafu(display(
+    #[error(
+        internal,
         "Invalid Grid bounds: Each eleemnt in {:?} must be <= the corresponding element in {:?}.",
         min,
         max
-    ))]
-    #[classify(internal)]
+    )]
     InvalidGridBounds { min: Vec<isize>, max: Vec<isize> },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Invalid GeoTransform: the origin ({origin_coordinate:?}) must be finite and the pixel sizes (x: {x_pixel_size}, y: {y_pixel_size}) must be finite and non-zero."
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidGeoTransform {
         origin_coordinate: Coordinate2D,
         x_pixel_size: f64,
         y_pixel_size: f64,
     },
-    #[snafu(display("Invalid tile size {y_size}x{x_size}: both axes must be non-zero."))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Invalid tile size {y_size}x{x_size}: both axes must be non-zero."
+    )]
     InvalidTileSize { y_size: usize, x_size: usize },
-    #[snafu(display("InvalidSpatialReferenceString: {}", spatial_reference_string))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "InvalidSpatialReferenceString: {}",
+        spatial_reference_string
+    )]
     InvalidSpatialReferenceString { spatial_reference_string: String },
 
-    #[snafu(display("ParseU32: {}", source))]
-    #[classify(invalid_input, internal_message)]
+    #[error(invalid_input, internal_message, "ParseU32: {}", source)]
     ParseU32 {
         source: <u32 as std::str::FromStr>::Err,
     },
-    #[classify(internal)]
+    #[error(internal)]
     InvalidTypedGridConversion,
-    #[classify(internal)]
+    #[error(internal)]
     InvalidTypedValueConversion,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     InvalidUuid,
 
-    #[snafu(display("NoDateTimeValid: {:?}", time_instance))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "NoDateTimeValid: {:?}", time_instance)]
     NoDateTimeValid { time_instance: TimeInstance },
 
-    #[snafu(display("The datetime {year}-{month:02}-{day:02} is out of bounds."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The datetime {year}-{month:02}-{day:02} is out of bounds."
+    )]
     DateTimeOutOfBounds { year: i32, month: u32, day: u32 },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The supplied spatial bounds are empty: {} {}",
         lower_left_coordinate,
         upper_right_coordinate
-    ))]
-    #[classify(invalid_input)]
+    )]
     EmptySpatialBounds {
         lower_left_coordinate: Coordinate2D,
         upper_right_coordinate: Coordinate2D,
     },
 
-    #[snafu(display("GdalError: {}", source))]
-    #[classify(internal)]
+    #[error(internal, "GdalError: {}", source)]
     Gdal { source: gdal::errors::GdalError },
 
-    #[classify(internal)]
+    #[error(internal)]
     GdalRasterDataTypeNotSupported,
 
-    #[classify(internal)]
+    #[error(internal)]
     NoMatchingVectorDataTypeForOgrGeometryType,
 
-    #[classify(internal)]
+    #[error(internal)]
     NoMatchingFeatureDataTypeForOgrFieldType,
 
-    #[snafu(display("The proj definition \"{proj_definition}\" is invalid."))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The proj definition \"{proj_definition}\" is invalid.")]
     InvalidProjDefinition { proj_definition: String },
-    #[snafu(display("The proj definition \"{proj_string}\" does not define an area of use."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The proj definition \"{proj_string}\" does not define an area of use."
+    )]
     NoAreaOfUseDefined { proj_string: String },
-    #[snafu(display("{bounds_a} does not intersect with {bounds_b}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "{bounds_a} does not intersect with {bounds_b}")]
     SpatialBoundsDoNotIntersect {
         bounds_a: BoundingBox2D,
         bounds_b: BoundingBox2D,
     },
 
-    #[snafu(display("The output box {bbox} is empty"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The output box {bbox} is empty")]
     OutputBboxEmpty { bbox: BoundingBox2D },
 
-    #[classify(internal)]
+    #[error(internal)]
     WrongMetadataType,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The conditions ul.x < lr.x && ul.y > lr.y are not met by ul:{} lr:{}",
         upper_left_coordinate,
         lower_right_coordinate
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidSpatialPartition {
         upper_left_coordinate: Coordinate2D,
         lower_right_coordinate: Coordinate2D,
     },
 
-    #[snafu(display("Missing raster property: {}", property))]
-    #[classify(internal)]
+    #[error(internal, "Missing raster property: {}", property)]
     MissingRasterProperty { property: String },
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     TimeStepIterStartMustNotBeBeginOfTime,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The number designated as minimum ({min}) is bigger than the maximum ({max})"
-    ))]
-    #[classify(invalid_input)]
+    )]
     MinMustBeSmallerThanMax { min: f64, max: f64 },
 
-    #[snafu(display("The colorizer cannot be rescaled: {colorizer}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The colorizer cannot be rescaled: {colorizer}")]
     ColorizerRescaleNotSupported { colorizer: String },
 
-    #[snafu(display("The spatial reference {a} does not intersect with {b}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The spatial reference {a} does not intersect with {b}")]
     SpatialReferencesDoNotIntersect {
         a: SpatialReference,
         b: SpatialReference,
     },
 
-    #[snafu(display("IO error"))]
-    #[classify(internal)]
+    #[error(internal, "IO error")]
     Io { source: std::io::Error },
 
-    #[snafu(display("The sub path '{}' escapes the base path '{}'", sub_path.display(), base.display()))]
-    #[classify(invalid_input, internal_message)]
+    #[error(
+        invalid_input,
+        internal_message,
+        "The sub path '{}' escapes the base path '{}'",
+        sub_path.display(),
+        base.display()
+    )]
     SubPathMustNotEscapeBasePath { base: PathBuf, sub_path: PathBuf },
 
-    #[classify(internal)]
+    #[error(internal)]
     UnexpectedInvalidDbTypeConversion,
 
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     DuplicateBandInQueryBandSelection,
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     QueryBandSelectionMustNotBeEmpty,
 
-    #[classify(internal)]
+    #[error(internal)]
     TilingGeoTransformOriginCoordinateMismatch,
-    #[classify(internal)]
+    #[error(internal)]
     TilingGeoTransformResolutionMissmatch,
-    #[snafu(display("Invalid number of suffixes, expected {} found {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid number of suffixes, expected {} found {}",
+        expected,
+        found
+    )]
     InvalidNumberOfSuffixes { expected: usize, found: usize },
-    #[snafu(display("Insufficient number of suffixes"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Insufficient number of suffixes")]
     InsufficientNumberOfSuffixes,
-    #[snafu(display("Duplicate suffixes are not allowed"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Duplicate suffixes are not allowed")]
     DuplicateSuffixesNotAllowed,
-    #[snafu(display("Empty name is not allowed"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Empty name is not allowed")]
     EmptyNameNotAllowed,
-    #[snafu(display("Duplicate name is not allowed"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Duplicate name is not allowed")]
     DuplicateNameNotAllowed,
-    #[snafu(display("Invalid number of new names, expected{} found {}", expected, found))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "Invalid number of new names, expected{} found {}",
+        expected,
+        found
+    )]
     InvalidNumberOfNewNames { expected: usize, found: usize },
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     NoIntersectionWithTargetProjection {
         srs_in: SpatialReference,
         srs_out: SpatialReference,
         bounds: BoundingBox2D,
     },
-    #[classify(label)]
+    #[error(label)]
     GeodesyProjector {
         source: spatial_reference::GeodesyProjectorError,
     },
@@ -402,6 +406,7 @@ impl From<crate::spatial_reference::GeodesyProjectorError> for Error {
 #[cfg(test)]
 mod classification_tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
     use geoengine_error::{ErrorKind, ErrorReport, Visibility};
 
     #[test]

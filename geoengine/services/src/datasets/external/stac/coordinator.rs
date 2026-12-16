@@ -28,7 +28,7 @@
 //! the rate limit. Requests whose attempts already run, or that back off from other
 //! failures, are not. Pacing by learned quota windows is not reported.
 use super::{StacProviderAuthentication, auth::StacAuthentication};
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 
 mod aggregation;
 mod collection;
@@ -42,7 +42,6 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde::de::DeserializeOwned;
-use snafu::Snafu;
 use std::{
     collections::VecDeque,
     fmt,
@@ -709,23 +708,27 @@ impl fmt::Debug for StacClient {
 }
 
 /// Failures of the STAC transport or its request coordinator.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
+#[classified_error(strict)]
 pub(crate) enum StacClientError {
-    #[snafu(transparent)]
-    #[classify(external, transience = crate::error::reqwest_transience, internal_message)]
+    #[error(external, transience = crate::error::reqwest_transience, internal_message, transparent)]
     Http { source: reqwest::Error },
-    #[snafu(display("STAC request coordinator stopped before completing the request"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "STAC request coordinator stopped before completing the request"
+    )]
     CoordinatorStopped,
-    #[snafu(display("STAC request registry has reached its coordinator limit"))]
-    #[classify(internal, transient)]
+    #[error(
+        internal,
+        transient,
+        "STAC request registry has reached its coordinator limit"
+    )]
     RegistryFull,
-    #[snafu(display("STAC requests must have replayable bodies"))]
-    #[classify(internal)]
+    #[error(internal, "STAC requests must have replayable bodies")]
     RequestNotReplayable,
-    #[snafu(display("STAC response contains a rate-limit duration that cannot form a deadline"))]
-    #[classify(external)]
+    #[error(
+        external,
+        "STAC response contains a rate-limit duration that cannot form a deadline"
+    )]
     InvalidRateLimitTiming,
 }
 

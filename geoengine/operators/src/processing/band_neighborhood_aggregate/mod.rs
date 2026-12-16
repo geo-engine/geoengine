@@ -1,4 +1,4 @@
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -23,7 +23,6 @@ use geoengine_datatypes::raster::{
 };
 use pin_project::pin_project;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use tokio::task::JoinHandle;
 
 const MAX_WINDOW_SIZE: u32 = 8;
@@ -61,34 +60,30 @@ impl OperatorName for BandNeighborhoodAggregate {
     const TYPE_NAME: &'static str = "BandNeighborhoodAggregate";
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)), // disables default `Snafu` suffix
-    module(error))
-]
+#[classified_error(module = error, strict)]
 pub enum BandNeighborhoodAggregateError {
-    #[snafu(display(
-        "First derivative needs at least two input bands. Input raster has only one band.",
-    ))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "First derivative needs at least two input bands. Input raster has only one band."
+    )]
     FirstDerivativeNeedsAtLeastTwoBands,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The distance of the bands for computing the first derivative must be positive, found {distance}."
-    ))]
-    #[classify(invalid_input)]
+    )]
     FirstDerivativeDistanceMustBePositive { distance: f64 },
 
-    #[snafu(display("The window size for the average must be odd, found {window_size}."))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The window size for the average must be odd, found {window_size}."
+    )]
     AverageWindowSizeMustBeOdd { window_size: u32 },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The window size for is too large (max. {MAX_WINDOW_SIZE}), found {window_size}."
-    ))]
-    #[classify(invalid_input)]
+    )]
     WindowSizeTooLarge { window_size: u32 },
 }
 

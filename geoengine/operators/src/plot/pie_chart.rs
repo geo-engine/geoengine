@@ -15,9 +15,8 @@ use geoengine_datatypes::primitives::{
     ColumnSelection, FeatureDataRef, Measurement, PlotQueryRectangle, SpatialResolution,
     VectorQueryRectangle,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::collections::{BTreeMap, HashMap};
 
 pub const PIE_CHART_OPERATOR_NAME: &str = "PieChart";
@@ -287,19 +286,14 @@ impl CountPieChartVectorQueryProcessor {
     }
 }
 
-#[derive(Debug, Snafu, Clone, PartialEq, Eq, ClassifiedError)]
-#[classify(strict)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)), // disables default `Snafu` suffix
-    module(error),
-)]
+#[classified_error(module = error, strict)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PieChartError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The number of slices is too high. Maximum is {}.",
         MAX_NUMBER_OF_SLICES
-    ))]
-    #[classify(invalid_input)]
+    )]
     TooManySlices,
 }
 

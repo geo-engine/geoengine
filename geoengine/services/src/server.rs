@@ -17,32 +17,28 @@ use actix_files::Files;
 use actix_web::{App, FromRequest, HttpServer, web};
 use bb8_postgres::tokio_postgres::NoTls;
 use geoengine_datatypes::raster::TilingSpecification;
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{net::SocketAddr, path::PathBuf};
 use tracing_actix_web::TracingLogger;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 /// Errors of the web server.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
 pub enum WebServerError {
     /// The web server could not bind to its configured address, e.g. because it is in use.
-    #[snafu(display("Could not bind to address {address}"))]
-    #[classify(internal)]
+    #[error(internal, "Could not bind to address {address}")]
     BindAddress {
         address: SocketAddr,
         source: std::io::Error,
     },
     /// The web server could not run, e.g. because its workers could not start.
-    #[snafu(display("Could not run the web server"))]
-    #[classify(internal)]
+    #[error(internal, "Could not run the web server")]
     Run { source: std::io::Error },
 }
 

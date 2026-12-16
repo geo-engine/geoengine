@@ -7,7 +7,7 @@ use crate::util::encryption::{
 };
 use geoengine_datatypes::primitives::Duration;
 use geoengine_error::ErrorSource;
-use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
+use geoengine_error::{Classification, ErrorLevel, classified_error};
 use oauth2::basic::{BasicErrorResponseType, BasicRevocationErrorResponse};
 use oauth2::{
     AccessToken, ConfigurationError, EndpointMaybeSet, EndpointNotSet, EndpointSet, RefreshToken,
@@ -27,7 +27,7 @@ use openidconnect::{
     StandardErrorResponse, SubjectIdentifier, TokenResponse,
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 use url::{ParseError, Url};
@@ -286,54 +286,52 @@ impl From<MaybeEncryptedOidcTokens> for FlatMaybeEncryptedOidcTokens {
     }
 }
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))]
+#[classified_error]
 pub enum OidcError {
-    #[classify(invalid_input)]
+    #[error(invalid_input)]
     OidcDisabled,
-    #[classify(internal)]
+    #[error(internal)]
     IllegalProviderConfig { source: ParseError },
-    #[snafu(context(false), display("ProviderDiscoveryError: {}", source))]
-    #[classify(with = provider_discovery_classification)]
+    #[error(
+        with = provider_discovery_classification,
+        no_context,
+        "ProviderDiscoveryError: {}",
+        source
+    )]
     ProviderDiscovery {
         source: DiscoveryError<oauth2::HttpClientError<oauth2::reqwest::Error>>,
     },
-    #[snafu(context(false))]
-    #[classify(with = request_token_classification)]
+    #[error(with = request_token_classification, no_context)]
     IllegalRequestToken {
         source: RequestTokenError<
             oauth2::HttpClientError<oauth2::reqwest::Error>,
             StandardErrorResponse<BasicErrorResponseType>,
         >,
     },
-    #[snafu(display("Illegal OIDC Provider: {}", reason))]
-    #[classify(internal)]
+    #[error(internal, "Illegal OIDC Provider: {}", reason)]
     IllegalProvider { reason: String },
-    #[snafu(display("Verification failed: {}", reason))]
-    #[classify(with = token_exchange_classification)]
+    #[error(with = token_exchange_classification, "Verification failed: {}", reason)]
     TokenExchangeError {
         reason: String,
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("Response error regarding field: {}, reason: {}", field, reason))]
-    #[classify(external)]
+    #[error(
+        external,
+        "Response error regarding field: {}, reason: {}",
+        field,
+        reason
+    )]
     ResponseFieldError { field: String, reason: String },
-    #[snafu(display("Login failed: {}", reason))]
-    #[classify(unauthenticated)]
+    #[error(unauthenticated, "Login failed: {}", reason)]
     LoginFailed { reason: String },
-    #[snafu(display("Could not generate a unique state for the login"))]
-    #[classify(internal)]
+    #[error(internal, "Could not generate a unique state for the login")]
     UniqueStateGeneration,
-    #[snafu(context(false))]
-    #[classify(label)]
+    #[error(label, no_context)]
     Encryption { source: EncryptionError },
-    #[snafu(context(false), display("Configuration error: {source}"))]
-    #[classify(internal)]
+    #[error(internal, no_context, "Configuration error: {source}")]
     Configuration { source: ConfigurationError },
 
-    #[snafu(display("Cannot create HTTP client"))]
-    #[classify(internal)]
+    #[error(internal, "Cannot create HTTP client")]
     HttpClient { source: reqwest::Error },
 }
 
@@ -371,7 +369,7 @@ fn request_token_classification(
 /// if the identity provider was unreachable, and unauthenticated if the token did not verify.
 #[allow(
     clippy::borrowed_box,
-    reason = "`#[classify(with = ...)]` passes the boxed field by reference"
+    reason = "`with = ...` in `#[error(...)]` passes the boxed field by reference"
 )]
 fn token_exchange_classification(source: &Box<dyn ErrorSource>) -> ErrorLevel<'static> {
     let source: &(dyn std::error::Error + 'static) = source.as_ref();

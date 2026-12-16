@@ -19,7 +19,9 @@
 use crate::api::model::responses::ProblemDetails;
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, http::StatusCode, http::header};
 use convert_case::{Case, Casing, Converter, Pattern};
-use geoengine_error::{Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorReport};
+use geoengine_error::{
+    Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorReport, classified_error,
+};
 use snafu::Snafu;
 use uuid::Uuid;
 
@@ -342,61 +344,53 @@ pub(crate) use problem_response_error;
 
 /// Errors of a request that occur before a handler runs: the extractors could not read its
 /// path, query or body, or no route matches it.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(request_error))]
+#[classified_error(module = request_error, strict)]
 pub enum RequestError {
     /// The body could not be deserialized; the reason is its source.
-    #[snafu(display("The request body is invalid"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(invalid_input, caused_by, "The request body is invalid")]
     InvalidBody { source: InputRejection },
 
     /// The query string could not be deserialized; the reason is its source.
-    #[snafu(display("The query string is invalid"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(invalid_input, caused_by, "The query string is invalid")]
     InvalidQuery { source: InputRejection },
 
     /// The path parameters could not be deserialized; the reason is its source.
-    #[snafu(display("The path is invalid"))]
-    #[classify(invalid_input, caused_by)]
+    #[error(invalid_input, caused_by, "The path is invalid")]
     InvalidPath { source: InputRejection },
 
     /// The deserialized body or query does not pass its validation.
-    #[snafu(display("The request is invalid: {details}"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The request is invalid: {details}")]
     ValidationFailed { details: String },
 
-    #[snafu(display("The content type of the request body must be `application/json`"))]
-    #[classify(invalid_input)]
+    #[error(
+        invalid_input,
+        "The content type of the request body must be `application/json`"
+    )]
     UnsupportedMediaType,
 
     /// The body is larger than allowed: by the limit of the extractor, or of the payload stream,
     /// which does not name its limit.
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The request body is larger than allowed{}",
         limit.map_or_default(|limit| format!(" (limit: {limit} bytes)"))
-    ))]
-    #[classify(invalid_input)]
+    )]
     PayloadTooLarge { limit: Option<usize> },
 
-    #[snafu(display("Could not read the request body"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Could not read the request body")]
     UnreadablePayload {
         source: actix_web::error::PayloadError,
     },
 
-    #[snafu(display("Could not process the request body"))]
-    #[classify(internal)]
+    #[error(internal, "Could not process the request body")]
     UnprocessablePayload {
         source: actix_web::error::JsonPayloadError,
     },
 
-    #[snafu(display("The requested route does not exist"))]
-    #[classify(not_found)]
+    #[error(not_found, "The requested route does not exist")]
     RouteNotFound,
 
-    #[snafu(display("The HTTP method is not allowed for this route"))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "The HTTP method is not allowed for this route")]
     MethodNotAllowed,
 }
 
@@ -497,43 +491,39 @@ fn readable_message(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geoengine_error::ClassifiedError;
-    use snafu::Snafu;
+    use geoengine_error::classified_error;
 
-    #[derive(Debug, Snafu, ClassifiedError)]
+    #[classified_error]
     enum InnerError {
-        #[snafu(display("Band {band} does not exist"))]
-        #[classify(invalid_input)]
+        #[error(invalid_input, "Band {band} does not exist")]
         UnknownBand { band: u32 },
 
-        #[snafu(display("relation \"secrets\" does not exist at /srv/geoengine/db"))]
-        #[classify(internal)]
+        #[error(internal, "relation \"secrets\" does not exist at /srv/geoengine/db")]
         Database,
 
-        #[snafu(display("Permission check failed at /srv/geoengine/permissions"))]
-        #[classify(permission_denied, internal_message)]
+        #[error(
+            permission_denied,
+            internal_message,
+            "Permission check failed at /srv/geoengine/permissions"
+        )]
         HiddenPermission,
 
-        #[snafu(display("Pool timed out"))]
-        #[classify(internal, transient)]
+        #[error(internal, transient, "Pool timed out")]
         PoolTimeout,
 
-        #[classify(not_found)]
+        #[error(not_found)]
         UnnamedVariant,
     }
 
-    #[derive(Debug, Snafu, ClassifiedError)]
+    #[classified_error]
     enum OuterError {
-        #[snafu(transparent)]
-        #[classify(wrapping)]
+        #[error(transparent)]
         Inner { source: InnerError },
 
-        #[snafu(display("Could not initialize the operator"))]
-        #[classify(invalid_input, caused_by)]
+        #[error(invalid_input, caused_by, "Could not initialize the operator")]
         Initialize { source: InnerError },
 
-        #[snafu(display("Could not load the band"))]
-        #[classify(wrapping)]
+        #[error(wrapping, "Could not load the band")]
         LoadBand { source: InnerError },
     }
 
@@ -848,9 +838,8 @@ mod tests {
 
     #[test]
     fn it_logs_cancellations_not_as_errors() {
-        #[derive(Debug, Snafu, ClassifiedError)]
-        #[snafu(display("Query canceled"))]
-        #[classify(cancelled)]
+        #[classified_error]
+        #[error(cancelled, "Query canceled")]
         struct Canceled;
 
         let problem = Problem::from_error(&Canceled);
@@ -864,9 +853,8 @@ mod tests {
 
     #[test]
     fn it_logs_external_errors_as_errors() {
-        #[derive(Debug, Snafu, ClassifiedError)]
-        #[snafu(display("The STAC API is unreachable"))]
-        #[classify(external, transient)]
+        #[classified_error]
+        #[error(external, transient, "The STAC API is unreachable")]
         struct Unreachable;
 
         let problem = Problem::from_error(&Unreachable);

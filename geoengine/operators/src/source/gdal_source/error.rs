@@ -1,55 +1,47 @@
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use std::io;
 
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use ipc_channel::IpcError;
-use snafu::Snafu;
 
 use crate::source::gdal_worker_process::{GdalProcessPoolError, process_common::IpcProcessError};
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum GdalSourceError {
-    #[snafu(display("Unsupported raster type: {raster_type:?}"))]
-    #[classify(internal)]
+    #[error(internal, "Unsupported raster type: {raster_type:?}")]
     UnsupportedRasterType { raster_type: RasterDataType },
 
-    #[snafu(display("Unsupported spatial query: {spatial_query:?}"))]
-    #[classify(internal)]
+    #[error(internal, "Unsupported spatial query: {spatial_query:?}")]
     IncompatibleSpatialQuery { spatial_query: GridBoundingBox2D },
 
-    #[snafu(display("GdalProcess with an unknown error: {error}"))]
-    #[classify(internal)]
+    #[error(internal, "GdalProcess with an unknown error: {error}")]
     UnknownErrorHappenedWhileReading { error: String },
 
-    #[snafu(display("Encountered a poisoned ProcessData Mutex"))]
-    #[classify(internal)]
+    #[error(internal, "Encountered a poisoned ProcessData Mutex")]
     ProcessLockPoisoned { error: String },
 
-    #[snafu(display("Error while sending data through ipc_channel: {error}"))]
-    #[classify(internal)]
+    #[error(internal, "Error while sending data through ipc_channel: {error}")]
     IpcSendError { error: IpcError },
 
-    #[snafu(display("Error while receiving data through ipc_channel: {error}"))]
-    #[classify(internal)]
+    #[error(internal, "Error while receiving data through ipc_channel: {error}")]
     IpcReceiveError { error: IpcError },
 
-    #[snafu(display("Error while setting up the GdalSource reading process: {reason}"))]
-    #[classify(internal)]
+    #[error(
+        internal,
+        "Error while setting up the GdalSource reading process: {reason}"
+    )]
     ProcessSetupFailed { reason: io::Error },
 
-    #[snafu(display("Error in the GdalSource reading process: {source}"))]
-    #[classify(wrapping)]
+    #[error(wrapping, "Error in the GdalSource reading process: {source}")]
     IpcProcessError { source: IpcProcessError },
 
-    #[classify(internal)]
+    #[error(internal)]
     PoolInitializationError,
 
-    #[classify(internal)]
+    #[error(internal)]
     WorkerPanic,
 
-    #[classify(label)]
+    #[error(label)]
     GdalProcessPoolError { source: GdalProcessPoolError },
 }
 

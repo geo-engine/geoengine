@@ -1,19 +1,15 @@
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use num::Integer;
 use num_traits::AsPrimitive;
-use snafu::Snafu;
 use std::marker::PhantomData;
 use std::ops::Range;
 
 /// Enum for any errors encountered while creating statistics.
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
+#[classified_error(strict)]
 pub enum StatisticsError {
-    #[snafu(display("Error initializing statistics. Reason: {}", reason))]
-    #[classify(internal)]
+    #[error(internal, "Error initializing statistics. Reason: {}", reason)]
     Initialization { reason: String },
-    #[snafu(display("Cannot compute statistics on empty sample."))]
-    #[classify(invalid_input)]
+    #[error(invalid_input, "Cannot compute statistics on empty sample.")]
     Empty,
 }
 

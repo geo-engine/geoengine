@@ -22,33 +22,31 @@ use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridIntersection, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize,
     Pixel, RasterTile2D, TileIdxBandCrossProductIter, TilingSpecification,
 };
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[classify(strict)]
+#[classified_error(strict)]
 pub enum MockRasterSourceError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "A tile has a shape [y: {}, x: {}] which does not match the tiling speciications tile shape (y,x) [y: {}, x: {}].",
         tiling_specification_yx.axis_size()[0],
         tiling_specification_yx.axis_size()[1],
         tile_size_yx.axis_size()[0],
-        tile_size_yx.axis_size()[1],
-    ))]
-    #[classify(invalid_input)]
+        tile_size_yx.axis_size()[1]
+    )]
     TileSizeDiffersFromTilingSpecification {
         tiling_specification_yx: GridShape2D,
         tile_size_yx: GridShape2D,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "A tile has a time interval of {} with len {} which is not valid in the specified regular dimension {:?}",
         tile_time,
         tile_time.duration_ms(),
         time_dim
-    ))]
-    #[classify(invalid_input)]
+    )]
     InvalidTimeIntervalInRegularDim {
         tile_time: TimeInterval,
         time_dim: RegularTimeDimension,

@@ -1,4 +1,4 @@
-use geoengine_error::ClassifiedError;
+use geoengine_error::classified_error;
 use std::path::PathBuf;
 
 use crate::{
@@ -32,7 +32,7 @@ use geoengine_operators::{
 };
 
 use async_trait::async_trait;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use url::Url;
 
 use super::{
@@ -44,33 +44,31 @@ const CACHE_TTL_SECS: u32 = 60 * 60 * 24 * 30; // 30 days
 const FALLBACK_CACHE_TTL_SECS: u32 = 60 * 60 * 24; // 1 day, time to cache tiles that have no known successor
 const FALLBACK_TIME_SLICE_DURATION_MILLIS: i64 = 100; // validity of tiles that have no known successor
 
-#[derive(Debug, Snafu, ClassifiedError)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum CopernicusSentinel2Error {
-    #[classify(wrapping)]
+    #[error(wrapping)]
     CannotRetrieveStacItems { source: CopernicusStacError },
-    #[classify(internal)]
+    #[error(internal)]
     CannotParseStacUrl { source: url::ParseError },
-    #[classify(wrapping)]
+    #[error(wrapping)]
     CannotResolveDateTimeDuplicates { source: CopernicusStacError },
-    #[classify(label)]
+    #[error(label)]
     Stac { source: CopernicusStacError },
-    #[classify(external, embedding)]
+    #[error(external, embedding)]
     InvalidTimeInterval {
         source: geoengine_datatypes::error::Error,
     },
-    #[classify(external, caused_by)]
+    #[error(external, caused_by)]
     CouldNotOpenDataset {
         source: geoengine_operators::error::Error,
     },
-    #[classify(external, caused_by)]
+    #[error(external, caused_by)]
     CouldNotGenerateGdalParameters {
         source: geoengine_operators::error::Error,
     },
-    #[classify(internal)]
+    #[error(internal)]
     Join { source: tokio::task::JoinError },
-    #[classify(wrapping)]
+    #[error(wrapping)]
     MissingAssetProductUrl { source: CopernicusStacError },
 }
 
