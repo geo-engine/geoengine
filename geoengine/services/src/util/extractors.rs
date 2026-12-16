@@ -325,6 +325,22 @@ impl<T: DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for Json
     }
 }
 
+/// `Option<Json<T>>` is `None` for a missing or invalid body, like actix' `Option<web::Json<T>>`.
+impl<T: DeserializeOwned, S: Send + Sync> axum::extract::OptionalFromRequest<S> for Json<T> {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request(
+        request: axum::extract::Request,
+        state: &S,
+    ) -> Result<Option<Self>, std::convert::Infallible> {
+        Ok(
+            <Self as axum::extract::FromRequest<S>>::from_request(request, state)
+                .await
+                .ok(),
+        )
+    }
+}
+
 pub(crate) fn validation_errors_to_string(
     validation_errors: &validator::ValidationErrors,
 ) -> String {
@@ -489,5 +505,24 @@ mod tests {
                 )
             )
         );
+    }
+
+    #[tokio::test]
+    async fn it_extracts_an_optional_json_body_like_actix() {
+        async fn optional(request: axum::extract::Request) -> Option<u32> {
+            let Ok(json) =
+                <Option<Json<Payload>> as FromRequest<()>>::from_request(request, &()).await;
+            json.map(|Json(payload)| payload.value)
+        }
+
+        assert_eq!(
+            optional(json_request("application/json", r#"{"value":1}"#)).await,
+            Some(1)
+        );
+        assert_eq!(
+            optional(json_request("text/plain", r#"{"value":1}"#)).await,
+            None
+        );
+        assert_eq!(optional(json_request("application/json", "")).await, None);
     }
 }

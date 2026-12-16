@@ -81,8 +81,6 @@ where
 
         // EBV endpoint
         {
-            api = api.service(web::scope("/ebv").configure(handlers::ebv::init_ebv_routes::<C>()));
-
             api = serve_openapi_json(
                 api,
                 &mut api_urls,
@@ -153,6 +151,7 @@ where
         .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
         .merge(handlers::tasks::init_task_routes::<C>())
         .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
+        .merge(handlers::ebv::init_ebv_routes::<C>())
         .route(
             "/available",
             axum::routing::get(crate::axum_spike::general::available_handler),
