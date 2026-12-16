@@ -10,6 +10,7 @@ use geoengine_datatypes::{
     },
 };
 use num::FromPrimitive;
+use snafu::ResultExt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tracing::{debug, trace};
@@ -21,6 +22,7 @@ use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
 };
+use crate::source::multi_dimensional_gdal_source::error::ReadTile;
 use crate::source::multi_dimensional_gdal_source::{
     MdDatasetFile, MdLoadingInfo, MdPresentation, MultiDimensionalGdalSourceError,
 };
@@ -181,13 +183,14 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
                             read_advise,
                             cache_hint,
                         )
-                        .await?
+                        .await
+                        .context(ReadTile)?
                 {
                     return Ok(read);
                 }
                 // the worker reads the window and answers only the picked pixels, the window's
                 // every `level_factor`-th row and column
-                Ok(reader
+                reader
                     .read_md_slice_data::<T>(
                         dataset_params.clone(),
                         GdalReadAdvise {
@@ -196,7 +199,8 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
                         },
                         slice.read(level_factor),
                     )
-                    .await?)
+                    .await
+                    .context(ReadTile)
             })
         })
         .collect()
