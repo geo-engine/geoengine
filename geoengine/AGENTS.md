@@ -13,12 +13,14 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
 - Build: `just backend build`.
   Run the server: `just backend run`.
   This also builds the `gdalsource-process` binary the server needs.
-- Lint: `just backend lint` (rustfmt check + Cargo.toml format check + clippy + sqlfluff).
+- Lint: `just backend lint` (rustfmt check + Cargo.toml format check + clippy + sqlfluff + cargo-deny).
   CI-strict clippy: `just backend lint-clippy --deny-warnings`.
   - Format: `just backend lint-rustfmt --write`.
   - Cargo.toml: `just backend lint-toml --write` (taplo, configured in `.taplo.toml`).
     Every dependency is one line, and dependency tables are sorted alphabetically.
   - SQL only: `just backend lint-sql`.
+  - Dependencies: `just backend lint-deny [checks]` (cargo-deny, configured in `deny.toml`): security advisories, licenses, duplicate versions and sources.
+    Allow a new license or git source only if it is compatible, and ignore an advisory only with a `reason`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
   Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only), `test-error` (both error crates, with the compile-fail tests of the derive).

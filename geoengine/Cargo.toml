@@ -18,7 +18,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 authors = [
     "Christian Beilschmidt <beilschmidt@mathematik.uni-marburg.de>",
     "Johannes Drönner <droenner@mathematik.uni-marburg.de>",
@@ -26,7 +26,7 @@ authors = [
 ]
 edition = "2024"
 publish = false
-license-file = "LICENSE"
+license-file = "../LICENSE" # Apache-2.0, in the root of the repository
 documentation = "https://docs.geoengine.io"
 repository = "https://github.com/geo-engine/geoengine"
 

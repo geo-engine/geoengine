@@ -243,9 +243,9 @@ impl TilingStrategy {
     }
 
     pub fn tile_grid_box(&self, partition: SpatialPartition2D) -> TileBounds {
-        let start = self.pixel_idx_to_tile_idx(self.geo_transform.upper_left_pixel_idx(&partition));
-        let end = self.pixel_idx_to_tile_idx(self.geo_transform.lower_right_pixel_idx(&partition));
-        TileBounds(GridBoundingBox2D::new_unchecked(start.0, end.0))
+        self.global_pixel_grid_bounds_to_tile_grid_bounds(
+            self.geo_transform.spatial_to_grid_bounds(&partition),
+        )
     }
 
     pub fn num_tiles_intersecting_partition(&self, partition: SpatialPartition2D) -> usize {
@@ -420,13 +420,8 @@ impl TileInformation {
 
 impl SpatialPartitioned for TileInformation {
     fn spatial_partition(&self) -> SpatialPartition2D {
-        let top_left_coord = self
-            .global_geo_transform
-            .grid_idx_to_pixel_upper_left_coordinate_2d(self.global_upper_left_pixel_idx());
-        let lower_right_coord = self
-            .global_geo_transform
-            .grid_idx_to_pixel_upper_left_coordinate_2d(self.global_lower_right_pixel_idx() + 1); // we need the border of the lower right pixel.
-        SpatialPartition2D::new_unchecked(top_left_coord, lower_right_coord)
+        self.global_geo_transform
+            .grid_to_spatial_bounds(&self.global_pixel_bounds())
     }
 }
 
