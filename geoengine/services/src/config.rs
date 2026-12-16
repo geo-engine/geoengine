@@ -934,6 +934,8 @@ pub struct NativeRasterReader {
     pub formats: Vec<NativeFormat>,
     /// threads that decode blocks at the same time, over all reads; 0 is one per core
     pub decode_threads: usize,
+    /// decoded blocks that several reads need, kept so that they are decoded once
+    pub decoded_cache_mb: u64,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl_seconds: u64,
     /// whether it also reads local files, which block reads send it with `block_reads = "on"`
@@ -1019,8 +1021,6 @@ pub struct NativeReaderCog {
     pub header_kb: u64,
     /// the least a miss of a read downloads
     pub fetch_kb: u64,
-    /// decoded blocks of files of several bands that are kept, so that a block's bands decode once
-    pub decoded_cache_mb: u64,
 }
 
 /// What the reads of a format fetch.
@@ -1044,8 +1044,6 @@ pub struct NativeReaderJp2 {
     pub decoder: Jp2DecoderSetting,
     /// threads of one tile decode with `OpenJPEG`
     pub decode_threads: NonZeroU16,
-    /// decoded tiles of files of several bands that are kept, so that a tile's bands decode once
-    pub decoded_cache_mb: u64,
     /// hosts whose files `OpenJPEG` decodes in the server; `*` is every remote host, `local` the
     /// local files
     pub trusted_hosts: Vec<String>,
@@ -1177,8 +1175,7 @@ impl NativeRasterReader {
                 },
                 header_cache_bytes: self.cache.headers_in_mb * MB,
                 decode_threads: self.decode_threads,
-                jp2_decoded_tiles_bytes: self.jp2.decoded_cache_mb * MB,
-                cog_decoded_blocks_bytes: self.cog.decoded_cache_mb * MB,
+                decoded_bytes: self.decoded_cache_mb * MB,
             },
             jp2_decoding: Jp2Decoding {
                 decoder: match self.jp2.decoder {
@@ -1751,8 +1748,6 @@ mod tests {
             .unwrap();
         let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
         assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
-        assert_eq!(reader.jp2.decoded_cache_mb, 64);
-        assert_eq!(reader.cog.decoded_cache_mb, 64);
         assert_eq!(reader.cog.fetch_kb, 256);
     }
 

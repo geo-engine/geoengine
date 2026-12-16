@@ -9,19 +9,16 @@ mod tiff_reader;
 
 use crate::bytes::{ByteSource, Fetch, Location, OpenFile, ReadStats};
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
-use crate::raster::{Block, Header, HeaderLimits, Pixels};
+use crate::jpeg2000::DecodedTile;
+use crate::raster::{Area, Block, Header, HeaderLimits, Pixels, copy_mask};
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
+use async_tiff::ImageFileDirectory;
 use async_tiff::error::AsyncTiffResult;
 use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
 use async_tiff::reader::Endianness;
 use async_tiff::tags::PlanarConfiguration;
-use async_tiff::{ImageFileDirectory, TypedArray};
-pub(crate) use blocks::array_bytes;
-use blocks::{
-    Area, Band, Kept, SharedBlocks, band_samples, copy_block, copy_mask, fetch_and_decode,
-    fetch_and_decode_band, fetch_and_decode_shared, into_pixels,
-};
+use blocks::{Band, Kept, fetch_and_decode, fetch_and_decode_band, fetch_and_decode_shared};
 use futures::FutureExt;
 pub(crate) use header::epsg_of_geo_keys;
 use header::{Image, Role};
@@ -247,7 +244,7 @@ impl Cog {
         level: usize,
         band: u16,
         blocks: &[(u64, u64)],
-    ) -> Result<Vec<((u64, u64), TypedArray)>> {
+    ) -> Result<Vec<((u64, u64), Pixels)>> {
         let (ifds, decode) = (&self.ifds[level], &store.decode);
         let location = self.file().location().to_string();
         let ifd = &ifds.data;
@@ -263,7 +260,7 @@ impl Cog {
                     .await?;
             return Ok(decoded
                 .into_iter()
-                .map(|(block, all)| (block, band_samples(&all, band, bands)))
+                .map(|(block, all)| (block, all.bands[usize::from(band)].clone()))
                 .collect());
         }
         let band = Band {
@@ -280,10 +277,7 @@ impl Cog {
         let ifds = &self.ifds[level];
         let file = if mask { ifds.mask_file } else { ifds.data_file };
         Some(Kept {
-            blocks: store
-                .cog_blocks
-                .as_ref()
-                .filter(|_| self.header.bands > 1)?,
+            blocks: store.decoded.as_ref().filter(|_| self.header.bands > 1)?,
             file: &self.files[file].file,
             level,
             mask,
@@ -384,14 +378,15 @@ impl RasterFile for Cog {
                     let reader = mask_reader.as_ref().unwrap_or(&reader);
                     let kept = self.kept(store, level, true);
                     let kept = kept.as_ref();
-                    fetch_and_decode_shared(reader, decode, ifd, &blocks, &location, kept)
-                        .await
-                        .map(Some)
+                    let shared =
+                        fetch_and_decode_shared(reader, decode, ifd, &blocks, &location, kept);
+                    let first =
+                        |(block, mask): (_, Arc<DecodedTile>)| (block, mask.bands[0].clone());
+                    Ok(Some(shared.await?.into_iter().map(first).collect()))
                 }
                 None if self.header.mask_is_alpha && band != alpha => {
                     let alpha = self.fetch_band(store, &reader, level, alpha, &blocks);
-                    let shared = |(block, decoded)| (block, Arc::new(decoded));
-                    Ok(Some(alpha.await?.into_iter().map(shared).collect()))
+                    alpha.await.map(Some)
                 }
                 None => Ok(None),
             }
@@ -418,8 +413,8 @@ impl Cog {
     /// The pixels and the mask of `area` from the decoded blocks of the data and of the mask.
     fn compose(
         &self,
-        mut data: Vec<((u64, u64), TypedArray)>,
-        mask: Option<SharedBlocks>,
+        mut data: Vec<((u64, u64), Pixels)>,
+        mask: Option<Vec<((u64, u64), Pixels)>>,
         area: &Area,
         location: &str,
     ) -> Result<Block> {
@@ -428,8 +423,14 @@ impl Cog {
         // a read of one whole block, the common case, is the decoded block itself
         let whole = (width, height) == (area.block_width, area.block_height) && data.len() == 1;
         let pixels = match whole.then(|| data.pop()).flatten() {
-            Some((_, decoded)) => {
-                let pixels = into_pixels(decoded, self.header.data_type, location)?;
+            Some((_, pixels)) => {
+                ensure!(
+                    pixels.data_type() == self.header.data_type,
+                    InvalidSnafu {
+                        location,
+                        message: "a block decoded to another type than the header's",
+                    }
+                );
                 ensure!(
                     pixels.len() == to_usize(width * height),
                     InvalidSnafu {
@@ -444,7 +445,13 @@ impl Cog {
                 let mut pixels =
                     Pixels::filled(self.header.data_type, to_usize(width * height), fill);
                 for (block, decoded) in &data {
-                    copy_block(&mut pixels, decoded, *block, area, location)?;
+                    ensure!(
+                        pixels.copy_block(decoded, *block, area),
+                        InvalidSnafu {
+                            location,
+                            message: "a block decoded to another type than the header's",
+                        }
+                    );
                 }
                 pixels
             }

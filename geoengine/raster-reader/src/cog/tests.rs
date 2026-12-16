@@ -1066,7 +1066,7 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
     let store = store();
     let cog = Cog::open(&store, &location).await.unwrap();
     let alone = RasterStore::new(RasterStoreConfig {
-        cog_decoded_blocks_bytes: 0,
+        decoded_bytes: 0,
         ..RasterStoreConfig::default()
     });
     let cog_alone = Cog::open(&alone, &location).await.unwrap();
@@ -1082,7 +1082,7 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
         assert_ne!(shared.pixels, first.pixels);
     }
     // of the bands' blocks and of the mask's
-    let kept = store.cog_blocks.as_ref().unwrap();
+    let kept = store.decoded.as_ref().unwrap();
     kept.run_pending_tasks().await;
     assert_eq!(kept.entry_count(), 2 * 4 * 3);
 }

@@ -875,8 +875,7 @@ mod tests {
                 },
                 header_cache_bytes: 64 << 20,
                 decode_threads: 0,
-                jp2_decoded_tiles_bytes: 64 << 20,
-                cog_decoded_blocks_bytes: 64 << 20,
+                decoded_bytes: 128 << 20,
             },
             jp2_decoding: Jp2Decoding {
                 decoder: Jp2Decoder::OpenJpeg,

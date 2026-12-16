@@ -28,12 +28,9 @@ pub struct RasterStoreConfig {
     /// The threads that decode blocks at the same time, over all reads; 0 is one per core. A
     /// JPEG 2000 decode counts with the threads its decoder uses.
     pub decode_threads: usize,
-    /// Bytes of decoded JPEG 2000 tiles of files with several bands that are kept, so that the
-    /// reads of a tile's bands decode it once; 0 keeps none.
-    pub jp2_decoded_tiles_bytes: u64,
-    /// Bytes of decoded blocks of COGs with several bands that are kept, so that the reads of the
-    /// bands decode a block of all bands, or their mask, once; 0 keeps none.
-    pub cog_decoded_blocks_bytes: u64,
+    /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
+    /// bands, a COG's mask, and the reads of a JPEG 2000 tile; 0 keeps none.
+    pub decoded_bytes: u64,
 }
 
 /// Values for tests; a server sets every field from its settings.
@@ -53,8 +50,7 @@ impl Default for RasterStoreConfig {
             limits: HeaderLimits::default(),
             header_cache_bytes: 64 * 1024 * 1024,
             decode_threads: 0,
-            jp2_decoded_tiles_bytes: 64 * 1024 * 1024,
-            cog_decoded_blocks_bytes: 64 * 1024 * 1024,
+            decoded_bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -63,8 +59,8 @@ impl Default for RasterStoreConfig {
 /// [`RasterFile::read_blocks`] of it. One per server; share it through the query context.
 ///
 /// What all formats share is here once: the byte source (one cache, one connection limit per
-/// host, one download budget) and the decode threads. Each format adds its open files and, for
-/// JPEG 2000, its decode state: the tile decoder and the decoded tiles of files of several bands.
+/// host, one download budget), the decode threads and the decoded blocks that reads share. Each
+/// format adds its open files and, for JPEG 2000, the tile decoder.
 pub struct RasterStore {
     pub(crate) source: Arc<ByteSource>,
     pub(crate) decode: DecodePool,
@@ -73,33 +69,19 @@ pub struct RasterStore {
     pub(crate) jp2s: OpenFiles<Jp2>,
     /// decodes JPEG 2000 tiles; without one, JPEG 2000 is unsupported
     pub(crate) jp2_decoder: Option<Arc<dyn TileDecoder>>,
-    /// Decoded tiles of JPEG 2000 files with several bands, so that the reads of a tile's bands
-    /// decode it once. It bridges the bands of one view; the raster cache keeps finished tiles.
-    pub(crate) jp2_tiles: Option<moka::future::Cache<DecodedTileKey, Arc<DecodedTile>>>,
-    /// Decoded blocks of COGs with several bands, as `jp2_tiles`: blocks that hold all bands,
-    /// and masks.
-    pub(crate) cog_blocks: Option<DecodedBlocks>,
+    /// Decoded blocks that several reads need, so that they decode them once. It bridges the
+    /// reads of one view; the raster cache keeps finished tiles.
+    pub(crate) decoded: Option<moka::future::Cache<DecodedKey, Arc<DecodedTile>>>,
 }
 
-pub(crate) type DecodedBlocks = moka::future::Cache<DecodedBlockKey, Arc<async_tiff::TypedArray>>;
-
-/// A block of a level of a COG, or of the level's mask, in the file of one version that holds it.
+/// A block of a level, or of the level's mask, in the file of one version that holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct DecodedBlockKey {
+pub(crate) struct DecodedKey {
     pub location: Location,
     pub version: String,
     pub level: usize,
     pub mask: bool,
     pub block: (u64, u64),
-}
-
-/// A tile of a file in one version, decoded without `reduce` resolutions.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct DecodedTileKey {
-    pub location: Location,
-    pub version: String,
-    pub tile: u32,
-    pub reduce: u8,
 }
 
 impl RasterStore {
@@ -112,11 +94,17 @@ impl RasterStore {
             cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
             jp2_decoder: None,
-            jp2_tiles: decoded_cache(config.jp2_decoded_tiles_bytes, |tile: &Arc<DecodedTile>| {
-                tile.bytes()
-            }),
-            cog_blocks: decoded_cache(config.cog_decoded_blocks_bytes, |block| {
-                crate::cog::array_bytes(block)
+            decoded: (config.decoded_bytes > 0).then(|| {
+                moka::future::Cache::builder()
+                    // weighed in KiB, as weights are `u32`
+                    .max_capacity(config.decoded_bytes / 1024)
+                    // rounded up, so that an entry of less than 1 KiB still counts
+                    .weigher(|_, tile: &Arc<DecodedTile>| {
+                        u32::try_from(tile.bytes().div_ceil(1024)).unwrap_or(u32::MAX)
+                    })
+                    // the reads of a view come within moments of each other
+                    .time_to_idle(std::time::Duration::from_secs(10))
+                    .build()
             }),
         }
     }
@@ -134,11 +122,24 @@ impl RasterStore {
         self.source.clear();
         self.cogs.headers.invalidate_all();
         self.jp2s.headers.invalidate_all();
-        if let Some(tiles) = &self.jp2_tiles {
-            tiles.invalidate_all();
+        if let Some(decoded) = &self.decoded {
+            decoded.invalidate_all();
         }
-        if let Some(blocks) = &self.cog_blocks {
-            blocks.invalidate_all();
+    }
+
+    /// `decode` of the block of `key`, once for the reads that need it at the same time and kept
+    /// for those that follow; without a cache, only `decode`.
+    pub(crate) async fn decode_shared(
+        &self,
+        key: DecodedKey,
+        decode: impl Future<Output = Result<Arc<DecodedTile>>>,
+    ) -> Result<Arc<DecodedTile>> {
+        match &self.decoded {
+            Some(decoded) => decoded
+                .try_get_with(key, decode)
+                .await
+                .map_err(|error| (*error).clone()),
+            None => decode.await,
         }
     }
 
@@ -221,25 +222,4 @@ pub trait RasterFile: Send + Sync + Sized + 'static {
         x: Range<u64>,
         y: Range<u64>,
     ) -> impl Future<Output = Result<(Block, ReadStats)>> + Send;
-}
-
-/// A cache of at most `bytes` of what the reads of a file's bands share of a decode, each entry
-/// of `bytes_of` bytes; none for 0 `bytes`.
-fn decoded_cache<K, V>(bytes: u64, bytes_of: fn(&V) -> usize) -> Option<moka::future::Cache<K, V>>
-where
-    K: std::hash::Hash + Eq + Send + Sync + 'static,
-    V: Clone + Send + Sync + 'static,
-{
-    (bytes > 0).then(|| {
-        moka::future::Cache::builder()
-            // weighed in KiB, as weights are `u32`
-            .max_capacity(bytes / 1024)
-            // rounded up, so that an entry of less than 1 KiB still counts
-            .weigher(move |_, value| {
-                u32::try_from(bytes_of(value).div_ceil(1024)).unwrap_or(u32::MAX)
-            })
-            // the bands of a view are read within moments of each other
-            .time_to_idle(std::time::Duration::from_secs(10))
-            .build()
-    })
 }

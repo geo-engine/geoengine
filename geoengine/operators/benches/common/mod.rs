@@ -863,8 +863,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             },
             header_cache_bytes: 64 * MIB,
             decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
-            jp2_decoded_tiles_bytes: env_number("GEOENGINE_BENCH_JP2_DECODED_MB", 64) * MIB,
-            cog_decoded_blocks_bytes: env_number("GEOENGINE_BENCH_COG_DECODED_MB", 64) * MIB,
+            decoded_bytes: env_number("GEOENGINE_BENCH_DECODED_MB", 128) * MIB,
         },
         jp2_decoding: Jp2Decoding {
             decoder: if std::env::var("GEOENGINE_BENCH_JP2_DECODER").as_deref() == Ok("j2k-native")

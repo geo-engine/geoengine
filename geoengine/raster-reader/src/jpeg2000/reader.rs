@@ -39,7 +39,7 @@ use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, DataType, Pixels};
 use crate::raster::{Header, HeaderLimits, Level};
-use crate::store::DecodedTileKey;
+use crate::store::DecodedKey;
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
 use bytes::Bytes;
@@ -370,8 +370,7 @@ impl RasterFile for Jp2 {
             .await?;
 
         let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
-            let tile = u32::try_from(block.1 * columns + block.0).unwrap_or(u32::MAX);
-            let decoded = self.decode_tile(store, decoder, &location, parts, tile, reduce);
+            let decoded = self.decode_tile(store, decoder, &location, parts, block, level);
             async move { Ok::<_, Error>((block, decoded.await?)) }
         });
         let decoded = futures::future::try_join_all(decodes).await?;
@@ -399,31 +398,33 @@ impl RasterFile for Jp2 {
 }
 
 impl Jp2 {
-    /// Tile `tile` without `reduce` resolutions, decoded from `parts`. The reads of the bands of a
-    /// file of several bands share one decode of each tile.
+    /// The tile at `block` of `level`, decoded from `parts`. The reads of a tile share one decode:
+    /// those of its bands, and those of the windows of a tile larger than a read's unit.
     async fn decode_tile(
         &self,
         store: &RasterStore,
         decoder: &Arc<dyn TileDecoder>,
         location: &str,
         parts: &[ReadPart],
-        tile: u32,
-        reduce: u8,
+        block: (u64, u64),
+        level: usize,
     ) -> Result<Arc<DecodedTile>> {
-        let cut = index::cut_out(
-            location,
-            &self.main,
-            &self.main_bytes,
-            self.main_base,
-            parts,
-        );
-        let (decoder, location_owned) = (decoder.clone(), location.to_string());
+        let (columns, _) = self.main.tiles();
+        let tile = u32::try_from(block.1 * u64::from(columns) + block.0).unwrap_or(u32::MAX);
+        let reduce = u32::try_from(level).unwrap_or(u32::MAX);
         let decoded = async move {
-            let cut = cut?;
+            let cut = index::cut_out(
+                location,
+                &self.main,
+                &self.main_bytes,
+                self.main_base,
+                parts,
+            )?;
+            let (decoder, location_owned) = (decoder.clone(), location.to_string());
             let decoded = store
                 .decode
                 .run(decoder.name(), decoder.threads(), move || {
-                    decoder.decode(&location_owned, &cut, tile, u32::from(reduce))
+                    decoder.decode(&location_owned, &cut, tile, reduce)
                 })
                 .await
                 .ok_or_else(|| Error::Invalid {
@@ -432,22 +433,14 @@ impl Jp2 {
                 })??;
             Ok(Arc::new(decoded))
         };
-        match store.jp2_tiles.as_ref().filter(|_| self.header.bands > 1) {
-            Some(tiles) => {
-                let key = DecodedTileKey {
-                    location: self.file.location().clone(),
-                    version: self.file.version().to_string(),
-                    tile,
-                    reduce,
-                };
-                // one decode for the reads of a key at the same time
-                tiles
-                    .try_get_with(key, decoded)
-                    .await
-                    .map_err(|error: Arc<Error>| (*error).clone())
-            }
-            None => decoded.await,
-        }
+        let key = DecodedKey {
+            location: self.file.location().clone(),
+            version: self.file.version().to_string(),
+            level,
+            mask: false,
+            block,
+        };
+        store.decode_shared(key, decoded).await
     }
 
     /// The pixels of `band` in the area `(x0, y0, width, height)` of `level` from its decoded

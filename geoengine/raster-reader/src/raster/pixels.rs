@@ -1,5 +1,7 @@
 //! Decoded pixels in the crate's own types, so its API does not depend on a decoder crate's.
 
+use crate::to_usize;
+
 /// The type of a raster's samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DataType {
@@ -67,6 +69,19 @@ macro_rules! for_sample_types {
                     $(Self::$variant(values) => values.len(),)*
                 }
             }
+
+            /// Copies the part of `block`, the decoded block at `at` (in blocks) of the area's
+            /// level, that lies in `area` into these pixels, the area's; false if the sample
+            /// types differ.
+            pub(crate) fn copy_block(&mut self, block: &Self, at: (u64, u64), area: &Area) -> bool {
+                match (self, block) {
+                    $((Self::$variant(out), Self::$variant(block)) => {
+                        copy_rows(out, block, at, area);
+                        true
+                    })*
+                    _ => false,
+                }
+            }
         }
     };
 }
@@ -95,4 +110,41 @@ pub struct Block {
     /// whether the file stores any of the read's blocks or their mask; `false` for an area of a
     /// sparse file that was never written, which GDAL reports as empty
     pub stored: bool,
+}
+
+/// The rectangle of a read in a level's pixels, and the level's block size.
+pub(crate) struct Area {
+    pub x0: u64,
+    pub y0: u64,
+    pub width: u64,
+    pub height: u64,
+    pub block_width: u64,
+    pub block_height: u64,
+}
+
+/// Marks the pixels of `area` whose sample in `block`, a decoded mask or alpha block at `at`,
+/// is not 0 as valid. A block of another type than 8 or 16 bits leaves them invalid.
+pub(crate) fn copy_mask(valid: &mut [bool], block: &Pixels, at: (u64, u64), area: &Area) {
+    let opaque: Vec<bool> = match block {
+        Pixels::U8(samples) => samples.iter().map(|&s| s != 0).collect(),
+        Pixels::U16(samples) => samples.iter().map(|&s| s != 0).collect(),
+        _ => return,
+    };
+    copy_rows(valid, &opaque, at, area);
+}
+
+/// Copies the rows of `block` (`block_width` by `block_height` samples) that lie in the area.
+fn copy_rows<T: Copy>(out: &mut [T], block: &[T], (bx, by): (u64, u64), area: &Area) {
+    let (left, top) = (bx * area.block_width, by * area.block_height);
+    let columns = to_usize(area.block_width.min(area.x0 + area.width - left));
+    for row in 0..area.block_height.min(area.y0 + area.height - top) {
+        let from = to_usize(row * area.block_width);
+        let to = to_usize((top + row - area.y0) * area.width + left - area.x0);
+        if let (Some(source), Some(target)) = (
+            block.get(from..from + columns),
+            out.get_mut(to..to + columns),
+        ) {
+            target.copy_from_slice(source);
+        }
+    }
 }

@@ -816,20 +816,21 @@ mod decoded {
     }
 
     /// The reads of the three bands of a tile at once decode it once; without the cache of decoded
-    /// tiles, once each. A file of one band leaves that cache empty.
+    /// tiles, once each. So do the reads of the windows of a file of one band and one tile.
     #[tokio::test]
-    async fn it_decodes_a_tile_once_for_the_reads_of_its_bands() {
+    async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
         let dir = tempfile::tempdir().unwrap();
         let value = |x: usize, y: usize| ((x * 7 + y * 13) % 251) as u8;
         let options = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PLT=YES", "YCC=YES"];
         let rgb = write_jpeg2000(dir.path(), "rgb.jp2", (300, 260), 3, value, &options);
-        let gray = write_jpeg2000(dir.path(), "gray.jp2", (300, 260), 1, value, &options);
+        let one_tile = ["BLOCKXSIZE=300", "BLOCKYSIZE=260", "PLT=YES"];
+        let gray = write_jpeg2000(dir.path(), "gray.jp2", (300, 260), 1, value, &one_tile);
         let (_served, server) = serve(&[rgb.as_path(), gray.as_path()]);
         for (cache_bytes, per_tile) in [(64 << 20, 1), (0, 3)] {
             let decoder = Arc::new(Counting::default());
             let decodes = || decoder.0.load(std::sync::atomic::Ordering::Relaxed);
             let store = RasterStore::new(RasterStoreConfig {
-                jp2_decoded_tiles_bytes: cache_bytes,
+                decoded_bytes: cache_bytes,
                 ..RasterStoreConfig::default()
             })
             .with_jp2_decoder(decoder.clone());
@@ -848,15 +849,17 @@ mod decoded {
             assert_eq!(decodes(), per_tile + 1, "cache of {cache_bytes} bytes");
         }
 
-        let store = RasterStore::new(RasterStoreConfig::default())
-            .with_jp2_decoder(Arc::new(OpenJpeg::default()));
+        let decoder = Arc::new(Counting::default());
+        let store =
+            RasterStore::new(RasterStoreConfig::default()).with_jp2_decoder(decoder.clone());
         let jp2 = Jp2::open(&store, &location(&server, "gray.jp2"))
             .await
             .unwrap();
+        // the windows of a view, at once and after each other
+        let windows = (0..4).map(|_| jp2.read_blocks(&store, 0, 0, 0..1, 0..1));
+        futures::future::try_join_all(windows).await.unwrap();
         jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap();
-        let tiles = store.jp2_tiles.as_ref().unwrap();
-        tiles.run_pending_tasks().await;
-        assert_eq!(tiles.entry_count(), 0);
+        assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     /// Reads single tiles of the full resolution of `name` (`width` wide), from the far end first,

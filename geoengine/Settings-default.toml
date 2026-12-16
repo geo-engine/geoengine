@@ -86,6 +86,8 @@ formats = []
 # process used about 28 of 32 cores, COG about 19; the bench runs no operators). Lower it to leave
 # cores to the operators.
 decode_threads = 0
+# decoded blocks that several reads share (bands, masks, a JPEG 2000 tile's windows); 0 keeps none
+decoded_cache_mb = 128
 # how long a file this reader cannot read is read with GDAL before it is tried again
 fallback_ttl_seconds = 3600
 # files the reader turned down that it remembers
@@ -192,11 +194,6 @@ header_kb = 256
 # level of a Sentinel-2 COG is its first 0.6 MB, and a zoomed-out view of 64 files downloaded
 # 36 MB with the same requests instead of 124 MB; zooming in then costs up to one request more
 fetch_kb = 2048
-# Decoded blocks of files of several bands (e.g. RGB) kept in memory, next to the cache of
-# downloaded bytes: a block that holds all bands, or the mask of all bands, is decoded once, and the
-# reads of the other bands take it from here. Files that store each band in blocks of its own need
-# it only for their mask. 0 keeps none.
-decoded_cache_mb = 64
 
 [raster.native_reader.jp2]
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are
@@ -216,10 +213,6 @@ decoder = "openjpeg"
 # threads of one JPEG 2000 tile decode with OpenJPEG, as GDAL_NUM_THREADS for the GDAL workers; a
 # full Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4. j2k-native decodes with 1.
 decode_threads = 4
-# Decoded tiles of files of several bands (e.g. Sentinel-2's TCI) kept in memory, next to the cache
-# of downloaded bytes: a decode yields all bands of a tile, and the reads of the other bands take
-# them from here instead of decoding the tile again. 0 keeps none.
-decoded_cache_mb = 64
 # With "openjpeg", the hosts whose JPEG 2000 files are decoded in the server, as "host" or
 # "host:port", e.g. ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket as
 # "s3://bucket"; ["*"] trusts every remote host.

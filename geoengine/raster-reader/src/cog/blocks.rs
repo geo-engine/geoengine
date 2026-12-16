@@ -5,8 +5,9 @@ use super::tiff_reader::{TiffReader, from_tiff};
 use crate::bytes::OpenFile;
 use crate::decode::DecodePool;
 use crate::error::{Error, InvalidSnafu, Result};
+use crate::jpeg2000::DecodedTile;
 use crate::raster::Pixels;
-use crate::store::{DecodedBlockKey, DecodedBlocks};
+use crate::store::DecodedKey;
 use crate::to_usize;
 use async_tiff::decoder::{Decoder, DecoderRegistry};
 use async_tiff::error::{AsyncTiffError, AsyncTiffResult};
@@ -164,31 +165,21 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
     registry
 }
 
-/// The rectangle of a read in a level's pixels, and the level's block size.
-pub(super) struct Area {
-    pub x0: u64,
-    pub y0: u64,
-    pub width: u64,
-    pub height: u64,
-    pub block_width: u64,
-    pub block_height: u64,
-}
-
-/// Fetches `blocks` of `ifd` with one read of the byte source and decodes each on a blocking
-/// thread. Blocks without bytes (a sparse file) are left out.
+/// Fetches `blocks` of `ifd`, a level of one band or its mask, with one read of the byte source
+/// and decodes each on a blocking thread. Blocks without bytes (a sparse file) are left out.
 pub(super) async fn fetch_and_decode(
     reader: &TiffReader,
     decode: &DecodePool,
     ifd: &ImageFileDirectory,
     blocks: &[(u64, u64)],
     location: &str,
-) -> Result<Vec<((u64, u64), TypedArray)>> {
+) -> Result<Vec<((u64, u64), Pixels)>> {
     let tiles = fetch(reader, ifd, blocks, location).await?;
-    let decoders = Arc::new(decoders(ifd, usize::from(ifd.samples_per_pixel())));
+    let decoders = Arc::new(decoders(ifd, 1));
     let decodes = tiles.into_iter().map(|tile| {
         let block = (tile.x() as u64, tile.y() as u64);
-        decode_block(decode, decoders.clone(), tile, location)
-            .map_ok(move |decoded| (block, decoded))
+        decode_block(decode, decoders.clone(), tile, 1, location)
+            .map_ok(move |mut decoded| (block, decoded.swap_remove(0)))
     });
     futures::future::try_join_all(decodes).await
 }
@@ -216,16 +207,19 @@ async fn fetch(
         .map_err(|e| from_tiff(location, e))
 }
 
-/// Decodes `tile` on a blocking thread.
+/// Decodes `tile`, whose pixels hold `bands` samples each, on a blocking thread, into one
+/// `Pixels` per band.
 async fn decode_block(
     decode: &DecodePool,
     decoders: Arc<DecoderRegistry>,
     tile: Tile,
+    bands: u16,
     location: &str,
-) -> Result<TypedArray> {
+) -> Result<Vec<Pixels>> {
     decode
         .run("cog", 1, move || {
-            tile.decode(&decoders).map(|array| array.into_inner().0)
+            tile.decode(&decoders)
+                .map(|array| into_bands(array.into_inner().0, bands))
         })
         .await
         .ok_or_else(|| {
@@ -239,11 +233,11 @@ async fn decode_block(
 }
 
 /// Decoded blocks by their column and row, each shared with the reads that need it too.
-pub(super) type SharedBlocks = Vec<((u64, u64), Arc<TypedArray>)>;
+pub(super) type SharedBlocks = Vec<((u64, u64), Arc<DecodedTile>)>;
 
 /// Where the decoded blocks of an IFD are kept for the reads that share them.
 pub(super) struct Kept<'a> {
-    pub blocks: &'a DecodedBlocks,
+    pub blocks: &'a moka::future::Cache<DecodedKey, Arc<DecodedTile>>,
     /// the file of the IFD
     pub file: &'a OpenFile,
     pub level: usize,
@@ -252,8 +246,8 @@ pub(super) struct Kept<'a> {
 }
 
 impl Kept<'_> {
-    fn key(&self, block: (u64, u64)) -> DecodedBlockKey {
-        DecodedBlockKey {
+    fn key(&self, block: (u64, u64)) -> DecodedKey {
+        DecodedKey {
             location: self.file.location().clone(),
             version: self.file.version().to_string(),
             level: self.level,
@@ -274,12 +268,28 @@ pub(super) async fn fetch_and_decode_shared(
     location: &str,
     kept: Option<&Kept<'_>>,
 ) -> Result<SharedBlocks> {
+    let (width, height) = (
+        ifd.tile_width().unwrap_or(0) as usize,
+        ifd.tile_height().unwrap_or(0) as usize,
+    );
+    let bands = ifd.samples_per_pixel();
+    let decoders = Arc::new(decoders(ifd, usize::from(bands)));
+    let decode_tile = |tile| {
+        decode_block(decode, decoders.clone(), tile, bands, location).map_ok(move |bands| {
+            Arc::new(DecodedTile {
+                width,
+                height,
+                bands,
+            })
+        })
+    };
     let Some(kept) = kept else {
-        let decoded = fetch_and_decode(reader, decode, ifd, blocks, location).await?;
-        return Ok(decoded
-            .into_iter()
-            .map(|(block, decoded)| (block, Arc::new(decoded)))
-            .collect());
+        let tiles = fetch(reader, ifd, blocks, location).await?;
+        let decodes = tiles.into_iter().map(|tile| {
+            let block = (tile.x() as u64, tile.y() as u64);
+            decode_tile(tile).map_ok(move |decoded| (block, decoded))
+        });
+        return futures::future::try_join_all(decodes).await;
     };
     let (mut decoded, mut missing) = (Vec::new(), Vec::new());
     for &block in blocks {
@@ -289,10 +299,9 @@ pub(super) async fn fetch_and_decode_shared(
         }
     }
     let tiles = fetch(reader, ifd, &missing, location).await?;
-    let decoders = Arc::new(decoders(ifd, usize::from(ifd.samples_per_pixel())));
     let decodes = tiles.into_iter().map(|tile| {
         let block = (tile.x() as u64, tile.y() as u64);
-        let decoding = decode_block(decode, decoders.clone(), tile, location).map_ok(Arc::new);
+        let decoding = decode_tile(tile);
         kept.blocks
             .try_get_with(kept.key(block), decoding)
             .map_ok(move |array| (block, array))
@@ -300,20 +309,6 @@ pub(super) async fn fetch_and_decode_shared(
     });
     decoded.extend(futures::future::try_join_all(decodes).await?);
     Ok(decoded)
-}
-
-/// The bytes of a decoded block in memory.
-pub(crate) fn array_bytes(array: &TypedArray) -> usize {
-    macro_rules! bytes {
-        ($($variant:ident),*) => {
-            match array {
-                $(TypedArray::$variant(values) => size_of_val(values.as_slice()),)*
-            }
-        };
-    }
-    bytes!(
-        Bool, UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64, Float32, Float64
-    )
 }
 
 /// One band of a file that stores each band in blocks of its own (`PlanarConfiguration` 2).
@@ -334,7 +329,7 @@ pub(super) async fn fetch_and_decode_band(
     band: &Band,
     blocks: &[(u64, u64)],
     location: &str,
-) -> Result<Vec<((u64, u64), TypedArray)>> {
+) -> Result<Vec<((u64, u64), Pixels)>> {
     let invalid = |message: &str| {
         InvalidSnafu {
             location: location.to_string(),
@@ -418,28 +413,40 @@ pub(super) async fn fetch_and_decode_band(
                 .await
                 .ok_or_else(|| invalid("a decode panicked"))?
                 .map_err(|e| from_tiff(location, e))?;
-            Ok::<_, Error>((block, decoded))
+            Ok::<_, Error>((block, into_bands(decoded, 1).swap_remove(0)))
         }
     });
     futures::future::try_join_all(decodes).await
 }
 
-/// The samples of `band` (from 0) of a decoded block whose pixels hold `bands` samples each.
-pub(super) fn band_samples(decoded: &TypedArray, band: u16, bands: u16) -> TypedArray {
-    fn every<T: Copy>(values: &[T], band: u16, bands: u16) -> Vec<T> {
-        let (band, bands) = (usize::from(band), usize::from(bands));
-        values.iter().skip(band).step_by(bands).copied().collect()
+/// The samples of a decoded block whose pixels hold `bands` samples each, as one `Pixels` per
+/// band; a block of one band without a copy, one of 1 bit as 0 and 1.
+fn into_bands(decoded: TypedArray, bands: u16) -> Vec<Pixels> {
+    fn split<T: Copy>(values: Vec<T>, bands: u16, pixels: fn(Vec<T>) -> Pixels) -> Vec<Pixels> {
+        if bands <= 1 {
+            return vec![pixels(values)];
+        }
+        let bands = usize::from(bands);
+        (0..bands)
+            .map(|band| pixels(values.iter().skip(band).step_by(bands).copied().collect()))
+            .collect()
     }
-    macro_rules! pick {
-        ($($variant:ident),*) => {
-            match decoded {
-                $(TypedArray::$variant(values) => TypedArray::$variant(every(values, band, bands)),)*
-            }
-        };
+    match decoded {
+        TypedArray::Bool(values) => {
+            let values = values.into_iter().map(u8::from).collect();
+            split(values, bands, Pixels::U8)
+        }
+        TypedArray::UInt8(values) => split(values, bands, Pixels::U8),
+        TypedArray::UInt16(values) => split(values, bands, Pixels::U16),
+        TypedArray::UInt32(values) => split(values, bands, Pixels::U32),
+        TypedArray::UInt64(values) => split(values, bands, Pixels::U64),
+        TypedArray::Int8(values) => split(values, bands, Pixels::I8),
+        TypedArray::Int16(values) => split(values, bands, Pixels::I16),
+        TypedArray::Int32(values) => split(values, bands, Pixels::I32),
+        TypedArray::Int64(values) => split(values, bands, Pixels::I64),
+        TypedArray::Float32(values) => split(values, bands, Pixels::F32),
+        TypedArray::Float64(values) => split(values, bands, Pixels::F64),
     }
-    pick!(
-        Bool, UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64, Float32, Float64
-    )
 }
 
 fn tiff_type(data_type: crate::DataType) -> DataType {
@@ -507,114 +514,6 @@ fn undo_float_predictor(buffer: &mut [u8], width: usize, size: usize) {
         row.copy_from_slice(&samples);
     }
     to_native(buffer, true, size);
-}
-
-/// Copies the part of a decoded block that lies in the read into `pixels`.
-pub(super) fn copy_block(
-    pixels: &mut Pixels,
-    decoded: &TypedArray,
-    (bx, by): (u64, u64),
-    area: &Area,
-    location: &str,
-) -> Result<()> {
-    macro_rules! copy {
-        ($($ours:ident = $theirs:ident),*) => {
-            match (pixels, decoded) {
-                $((Pixels::$ours(out), TypedArray::$theirs(block)) => {
-                    copy_rows(out, block, (bx, by), area);
-                    Ok(())
-                })*
-                (out, _) => InvalidSnafu {
-                    location: location.to_string(),
-                    message: format!("a block decoded to another type than {:?}", out.data_type()),
-                }
-                .fail(),
-            }
-        };
-    }
-    copy!(
-        U8 = UInt8,
-        U16 = UInt16,
-        U32 = UInt32,
-        U64 = UInt64,
-        I8 = Int8,
-        I16 = Int16,
-        I32 = Int32,
-        I64 = Int64,
-        F32 = Float32,
-        F64 = Float64
-    )
-}
-
-/// A decoded block as the pixels of a read, without a copy.
-pub(super) fn into_pixels(
-    decoded: TypedArray,
-    data_type: crate::DataType,
-    location: &str,
-) -> Result<Pixels> {
-    macro_rules! take {
-        ($($ours:ident = $theirs:ident),*) => {
-            match decoded {
-                $(TypedArray::$theirs(block) => Some(Pixels::$ours(block)),)*
-                TypedArray::Bool(_) => None,
-            }
-        };
-    }
-    let pixels = take!(
-        U8 = UInt8,
-        U16 = UInt16,
-        U32 = UInt32,
-        U64 = UInt64,
-        I8 = Int8,
-        I16 = Int16,
-        I32 = Int32,
-        I64 = Int64,
-        F32 = Float32,
-        F64 = Float64
-    );
-    pixels
-        .filter(|pixels| pixels.data_type() == data_type)
-        .ok_or_else(|| {
-            InvalidSnafu {
-                location: location.to_string(),
-                message: format!("a block decoded to another type than {data_type:?}"),
-            }
-            .build()
-        })
-}
-
-/// Copies a decoded mask block into `valid`; any non-zero value is valid.
-pub(super) fn copy_mask(valid: &mut [bool], decoded: &TypedArray, block: (u64, u64), area: &Area) {
-    match decoded {
-        TypedArray::Bool(values) => copy_rows(valid, values, block, area),
-        TypedArray::UInt8(values) => {
-            let values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
-            copy_rows(valid, &values, block, area);
-        }
-        // an alpha band of 16 bits
-        TypedArray::UInt16(values) => {
-            let values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
-            copy_rows(valid, &values, block, area);
-        }
-        // a mask of another type is ignored: every pixel stays invalid
-        _ => {}
-    }
-}
-
-/// Copies the rows of `block` (`block_width` by `block_height` samples) that lie in the area.
-fn copy_rows<T: Copy>(out: &mut [T], block: &[T], (bx, by): (u64, u64), area: &Area) {
-    let (left, top) = (bx * area.block_width, by * area.block_height);
-    let columns = to_usize(area.block_width.min(area.x0 + area.width - left));
-    for row in 0..area.block_height.min(area.y0 + area.height - top) {
-        let from = to_usize(row * area.block_width);
-        let to = to_usize((top + row - area.y0) * area.width + left - area.x0);
-        if let (Some(source), Some(target)) = (
-            block.get(from..from + columns),
-            out.get_mut(to..to + columns),
-        ) {
-            target.copy_from_slice(source);
-        }
-    }
 }
 
 #[cfg(test)]

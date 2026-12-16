@@ -196,7 +196,7 @@ mod tests {
                 max_decoded_bytes_per_read: 16 * 1024 * 1024,
                 ..HeaderLimits::default()
             },
-            jp2_decoded_tiles_bytes: 0,
+            decoded_bytes: 0,
             ..RasterStoreConfig::default()
         })
         .with_jp2_decoder(decoder)
