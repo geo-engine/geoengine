@@ -167,11 +167,9 @@ impl NativeRasterReader {
         let alone = self
             .option(params, READDIR_ON_OPEN)
             .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
-        // a local file is always read alone: the workers' GDAL may take its directory as empty or
-        // not, so one with files next to it is the workers' (`without_sidecars`)
-        if alone || local {
+        if alone {
             location = location.alone();
-        } else {
+        } else if remote {
             // looking for them costs requests per file, which this reader does not send
             return Err(left(
                 "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone",
@@ -363,27 +361,32 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
         )
 }
 
-/// The header as the workers report it.
-/// GDAL may read files next to a local file as part of it (overviews, masks, nodata values, the
-/// georeference), depending on whether the workers take its directory as empty. The reader reads
-/// a local file alone, so one with such a file next to it is the workers'.
+/// GDAL reads the files next to a local file that it finds as part of it (gdalopeninfo.cpp). This
+/// reader reads the overviews and masks of a COG (`.ovr`, `.msk`, `.msk.ovr`) and no others: a
+/// local file with another one next to it is the workers'.
 pub(super) async fn without_sidecars(
     params: &GdalDatasetParameters,
-    location: &Location,
+    target: &Target,
 ) -> Result<(), LevelReadError> {
-    // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have, in
-    // lower case; list the directory as GDAL does if files with other names turn up
-    const AFTER_NAME: [&str; 7] = ["aux.xml", "wld", "ovr", "OVR", "msk", "MSK", "msk.ovr"];
+    // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have; list
+    // the directory as GDAL does if files with other names turn up
+    const AFTER_NAME: [&str; 4] = ["aux.xml", "wld", "OVR", "MSK"];
+    const READ_WITH_A_COG: [&str; 3] = ["ovr", "msk", "msk.ovr"];
     const FOR_EXTENSION: [&str; 10] = [
         "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
     ];
-    // a local file has no host
-    if !location.host().is_empty() {
+    if !target.location.with_neighbours() {
         return Ok(());
     }
+    // this reader reads them only with a COG
+    let unread = if target.format == NativeFormat::Tif {
+        &[][..]
+    } else {
+        &READ_WITH_A_COG[..]
+    };
     let path = params.file_path.clone();
     let found = crate::util::spawn_blocking(move || {
-        let after_name = AFTER_NAME.iter().map(|suffix| {
+        let after_name = AFTER_NAME.iter().chain(unread).map(|suffix| {
             let mut name = path.clone().into_os_string();
             name.push(".");
             name.push(suffix);

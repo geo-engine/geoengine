@@ -350,7 +350,7 @@ impl NativeRasterReader {
         );
         async {
             let location = target.location.clone();
-            without_sidecars(params, &location).await?;
+            without_sidecars(params, target).await?;
             self.retrying(params, || {
                 let location = location.clone();
                 async move {
@@ -1362,8 +1362,9 @@ mod tests {
             assert_eq!(native_tile.properties, gdal_tile.properties);
         }
 
-        // With a file next to it, here one that sets a nodata value, the file is the workers',
-        // whether the dataset takes the directory as empty or not.
+        // With a file next to it, here one that sets a nodata value: GDAL does not look for it
+        // where it takes the directory as empty, and neither does the reader. Where GDAL looks,
+        // the file is the workers'.
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("with_sidecar.tiff");
         std::fs::copy(&path, &copy).unwrap();
@@ -1376,7 +1377,11 @@ mod tests {
         let with_gdal = tiles(&alone, 1, &pool(), None).await;
         let natively_pool = pool();
         let natively = tiles(&alone, 1, &natively_pool, Some(local.clone())).await;
-        assert_eq!(natively_pool.request_stats().headers, 1, "a worker read it");
+        assert_eq!(
+            natively_pool.request_stats().headers,
+            0,
+            "no worker read it"
+        );
         for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
             assert_eq!(native_tile.grid_array, gdal_tile.grid_array);
         }
@@ -2324,38 +2329,42 @@ mod tests {
         );
     }
 
-    /// A local file is read alone whatever its dataset says, as the workers' GDAL may take the
-    /// directory as empty or not: with overviews or a mask next to it, it is the workers'.
+    /// GDAL reads the overviews next to a local file unless it takes the directory as empty, and
+    /// so does the reader.
     #[tokio::test]
-    async fn it_leaves_a_local_file_with_overviews_next_to_it_to_gdal() {
+    async fn it_reads_the_overviews_next_to_a_local_file_as_gdal_does() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.tif");
-        let file = test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff").to_path_buf();
-        std::fs::copy(&file, &path).unwrap();
-        let mut params = at(path.to_str().unwrap(), (600, 600));
-        // as an upload states
-        params.gdal_config_options = None;
-        let local = NativeRasterReader::new(&NativeReaderConfig {
+        std::fs::copy(
+            test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff"),
+            &path,
+        )
+        .unwrap();
+        // a file opened read-only gets its overviews next to it
+        gdal::Dataset::open(&path)
+            .unwrap()
+            .build_overviews("NEAREST", &[2], &[])
+            .unwrap();
+        assert!(dir.path().join("a.tif.ovr").exists());
+        let local = Arc::new(NativeRasterReader::new(&NativeReaderConfig {
             local_files: true,
             ..config()
-        });
-        let target = local.target(&params).unwrap();
-        assert!(local.raster_info(&target, &params).await.is_ok());
-
-        for sidecar in ["a.tif.ovr", "a.tif.msk"] {
-            std::fs::copy(&file, dir.path().join(sidecar)).unwrap();
-            let local = NativeRasterReader::new(&NativeReaderConfig {
-                local_files: true,
-                ..config()
-            });
-            let target = local.target(&params).unwrap();
-            let read = local.raster_info(&target, &params).await;
-            assert!(
-                matches!(read, Err(LevelReadError::NotRead { .. })),
-                "{sidecar}: {:?}",
-                read.map(|info| info.is_some())
-            );
-            std::fs::remove_file(dir.path().join(sidecar)).unwrap();
+        }));
+        let alone = at(path.to_str().unwrap(), (600, 600));
+        let mut looking = alone.clone();
+        looking.gdal_config_options = Some(vec![(READDIR_ON_OPEN.to_string(), "NO".to_string())]);
+        for (params, levels) in [(&alone, 1), (&looking, 2)] {
+            let target = local.target(params).unwrap();
+            let info = local.raster_info(&target, params).await.unwrap().unwrap();
+            assert_eq!(info.levels.len(), levels);
+            let with_gdal = tiles(params, 2, &pool(), None).await;
+            let natively_pool = pool();
+            let natively = tiles(params, 2, &natively_pool, Some(local.clone())).await;
+            assert_eq!(natively_pool.request_stats().headers, 0, "{levels}");
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "{levels}");
+            }
         }
     }
 
