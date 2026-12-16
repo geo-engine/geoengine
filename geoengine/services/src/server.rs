@@ -63,7 +63,6 @@ where
     let server = HttpServer::new(move || {
         let mut api = web::scope(&web_config.api_prefix)
             .configure(configure_extractors)
-            .configure(handlers::datasets::init_dataset_routes::<C>)
             .configure(handlers::upload::init_upload_routes::<C>)
             .configure(handlers::processing_graphs::init_processing_graph_routes::<C>)
             .configure(handlers::ogc::init_ogc_routes::<C>)
@@ -149,6 +148,7 @@ where
         .merge(handlers::users::init_user_routes::<C>())
         .merge(handlers::projects::init_project_routes::<C>())
         .merge(handlers::layers::init_layer_routes::<C>())
+        .merge(handlers::datasets::init_dataset_routes::<C>())
         .merge(handlers::plots::init_plot_routes::<C>())
         .merge(handlers::machine_learning::init_ml_routes::<C>())
         .merge(handlers::permissions::init_permissions_routes::<C>())

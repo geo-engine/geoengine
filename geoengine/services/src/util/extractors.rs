@@ -243,6 +243,11 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
 /// The maximum size of a JSON body, actix' default
 const JSON_LIMIT: usize = 2_097_152;
 
+/// A maximum size of JSON bodies other than [`JSON_LIMIT`] for the routes of a router, set as
+/// `router.layer(axum::Extension(JsonLimit(bytes)))`.
+#[derive(Debug, Clone, Copy)]
+pub struct JsonLimit(pub usize);
+
 /// A JSON body extractor that answers errors with an [`ErrorResponse`].
 pub struct Json<T>(pub T);
 
@@ -257,20 +262,16 @@ fn is_json_content_type(headers: &HeaderMap) -> bool {
         })
 }
 
-/// A body that is larger than [`JSON_LIMIT`] is an `Overflow`, any other read error a `Payload` error.
-fn body_rejection(rejection: axum::extract::rejection::BytesRejection) -> ErrorRejection {
-    use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-
-    match rejection {
-        BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_)) => {
-            ErrorRejection {
-                status: StatusCode::PAYLOAD_TOO_LARGE,
-                error: "Overflow",
-                message: format!("JSON payload has exceeded limit ({JSON_LIMIT} bytes)."),
-            }
-        }
-        rejection => ErrorRejection::bad_request("Payload", rejection.body_text()),
+/// A body that is larger than `limit` is an `Overflow`, any other read error a `Payload` error.
+fn body_rejection(error: &(dyn std::error::Error + 'static), limit: usize) -> ErrorRejection {
+    if error.is::<http_body_util::LengthLimitError>() {
+        return ErrorRejection {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            error: "Overflow",
+            message: format!("JSON payload has exceeded limit ({limit} bytes)."),
+        };
     }
+    ErrorRejection::bad_request("Payload", "Failed to buffer the request body".to_string())
 }
 
 impl<T: DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for Json<T> {
@@ -278,7 +279,7 @@ impl<T: DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for Json
 
     async fn from_request(
         request: axum::extract::Request,
-        state: &S,
+        _state: &S,
     ) -> Result<Self, ErrorRejection> {
         if !is_json_content_type(request.headers()) {
             return Err(ErrorRejection {
@@ -288,26 +289,32 @@ impl<T: DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for Json
             });
         }
 
+        let limit = request
+            .extensions()
+            .get::<JsonLimit>()
+            .map_or(JSON_LIMIT, |JsonLimit(limit)| *limit);
         let content_length = request
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
-        if let Some(length) = content_length.filter(|length| *length > JSON_LIMIT) {
+        if let Some(length) = content_length.filter(|length| *length > limit) {
             return Err(ErrorRejection {
                 status: StatusCode::PAYLOAD_TOO_LARGE,
                 error: "Overflow",
                 message: format!(
-                    "JSON payload ({length} bytes) is larger than allowed (limit: {JSON_LIMIT} bytes)."
+                    "JSON payload ({length} bytes) is larger than allowed (limit: {limit} bytes)."
                 ),
             });
         }
 
-        let request = request
-            .map(|body| axum::body::Body::new(http_body_util::Limited::new(body, JSON_LIMIT)));
-        let bytes =
-            <axum::body::Bytes as axum::extract::FromRequest<S>>::from_request(request, state)
-                .await
-                .map_err(body_rejection)?;
+        // not axum's `Bytes` extractor: it would apply axum's own default limit of 2 MiB first
+        let bytes = http_body_util::BodyExt::collect(http_body_util::Limited::new(
+            request.into_body(),
+            limit,
+        ))
+        .await
+        .map_err(|error| body_rejection(error.as_ref(), limit))?
+        .to_bytes();
 
         serde_json::from_slice(&bytes).map(Json).map_err(|err| {
             ErrorRejection::bad_request(
@@ -458,6 +465,27 @@ mod tests {
                 error(
                     "Overflow",
                     "JSON payload has exceeded limit (2097152 bytes)."
+                )
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn it_applies_the_json_limit_of_the_router() {
+        let body = r#"{"value":1}"#;
+        let mut request = json_request("application/json", body);
+        request
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, body.len().into());
+        request.extensions_mut().insert(JsonLimit(body.len() - 1));
+
+        assert_eq!(
+            rejection::<Payload>(request).await,
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                error(
+                    "Overflow",
+                    "JSON payload (11 bytes) is larger than allowed (limit: 10 bytes)."
                 )
             )
         );
