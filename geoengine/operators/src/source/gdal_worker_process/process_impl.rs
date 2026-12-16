@@ -341,16 +341,20 @@ where
             break None;
         }
         match child.child.try_wait() {
-            Ok(Some(status)) => break Some(format!("worker exited before connecting: {status}")),
-            Err(e) => break Some(format!("cannot check the worker: {e}")),
+            Ok(Some(status)) => {
+                break Some(IpcProcessError::WorkerExitedBeforeConnecting {
+                    status: status.to_string(),
+                });
+            }
+            Err(e) => break Some(IpcProcessError::from(e)),
             Ok(None) if Instant::now() >= deadline => {
-                break Some(format!("worker did not connect within {timeout:?}"));
+                break Some(IpcProcessError::WorkerConnectTimeout { timeout });
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
         }
     };
 
-    if let Some(msg) = failure {
+    if let Some(error) = failure {
         drop(child);
         // the child is gone, so connect ourselves with dummy channels to end the `accept`
         let unblocked = accept.is_finished()
@@ -362,7 +366,7 @@ where
         if unblocked {
             let _ = accept.join();
         }
-        return Err(IpcProcessError::IpcOther { msg });
+        return Err(error);
     }
 
     let (_rx, channels) = accept
@@ -1430,8 +1434,17 @@ mod tests {
                 Duration::from_millis(200),
             );
 
-            assert!(matches!(result, Err(IpcProcessError::IpcOther { .. })));
             assert!(start.elapsed() < Duration::from_secs(5), "{program}");
+            match program {
+                "true" => assert!(matches!(
+                    result,
+                    Err(IpcProcessError::WorkerExitedBeforeConnecting { .. })
+                )),
+                _ => assert!(matches!(
+                    result,
+                    Err(IpcProcessError::WorkerConnectTimeout { .. })
+                )),
+            }
         }
     }
 
