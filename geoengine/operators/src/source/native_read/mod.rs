@@ -450,18 +450,6 @@ pub struct Target {
     format: NativeFormat,
 }
 
-#[cfg(test)]
-impl Target {
-    /// A COG at `url`, for tests of who reads a file.
-    pub(crate) fn for_tests(url: &str) -> Self {
-        Self {
-            location: Location::parse(url, geoengine_raster_reader::StoreOptions::default())
-                .expect("a valid URL"),
-            format: NativeFormat::Tif,
-        }
-    }
-}
-
 impl NativeRasterReader {
     /// Runs `attempt`, a read of the file of `params`, again after a temporary failure (see
     /// [`is_temporary`]) within the dataset's retries, with the workers' pauses and time limit.

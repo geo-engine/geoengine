@@ -294,22 +294,20 @@ impl BlockIo {
                 );
                 // another read of the file may have read it already
                 let headers = self.sources.headers();
-                let (header, newly_cached) = match headers.gdal_header(&file) {
-                    Some(header) => (header, false),
+                let header = match headers.gdal_header(&file) {
+                    Some(header) => header,
                     None => {
                         let Some(header) = self.sources.gdal_raster_info(params).await? else {
                             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
                         };
                         let hint = block_cache_hint(cache_hint, self.min_ttl);
-                        headers.replace_native(file.clone(), header, hint)
+                        headers.put(file.clone(), header.clone(), hint);
+                        header
                     }
                 };
-                if newly_cached {
-                    self.log_min_ttl(params, cache_hint);
-                }
                 read(Header {
                     header,
-                    newly_cached,
+                    newly_cached: false,
                 })
                 .await
             }
