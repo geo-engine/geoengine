@@ -7,7 +7,9 @@
 //! per file, when it reads the file's header: whoever read the header reads every unit of it
 //! ([`HeaderReader`]).
 
-use crate::source::gdal_worker_process::{GdalDatasetGeoTransform, GdalProcessPoolError};
+use crate::source::gdal_worker_process::{
+    GdalDatasetGeoTransform, GdalDatasetParameters, GdalProcessPoolError,
+};
 use crate::source::grid_and_properties::GridAndProperties;
 use crate::source::native_read::Target;
 use crate::util::safe_lock_mutex;
@@ -215,22 +217,22 @@ impl HeaderCache {
 impl LevelReadError {
     /// See [`LevelReadError::NotRead`].
     pub fn not_read(
-        file: String,
+        file: &GdalDatasetParameters,
         cause: impl Into<Box<dyn std::error::Error + Send + Sync>>,
     ) -> Self {
         Self::NotRead {
-            file,
+            file: file.file_path.display().to_string(),
             source: cause.into().into(),
         }
     }
 
     /// See [`LevelReadError::Failed`].
     pub fn failed(
-        file: String,
+        file: &GdalDatasetParameters,
         cause: impl Into<Box<dyn std::error::Error + Send + Sync>>,
     ) -> Self {
         Self::Failed {
-            file,
+            file: file.file_path.display().to_string(),
             source: cause.into().into(),
         }
     }

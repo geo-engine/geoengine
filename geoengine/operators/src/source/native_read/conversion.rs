@@ -111,7 +111,7 @@ pub(super) fn grid<T: Pixel>(
     let (block, crop) = (&read.block, &read.crop);
     let mismatch = |error: geoengine_datatypes::error::Error| {
         LevelReadError::failed(
-            file_name(params),
+            params,
             format!("the read pixels do not form its grid: {error}"),
         )
     };

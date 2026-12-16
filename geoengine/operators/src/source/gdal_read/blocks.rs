@@ -350,13 +350,13 @@ impl BlockIo {
             .or_else(|| finer_level(&info, own_factor))
         else {
             return Err(LevelReadError::MissingLevel {
-                file: file_name(params),
+                file: params.file_path.display().to_string(),
                 factor,
             });
         };
         let not_inside = || {
             LevelReadError::failed(
-                file_name(params),
+                params,
                 format!(
                     "read {:?} is not inside its level {factor}",
                     read_advise.gdal_read_widow
@@ -423,10 +423,7 @@ impl BlockIo {
         })
         .await
         .map_err(|source| {
-            LevelReadError::failed(
-                file_name(params),
-                format!("could not compose blocks: {source}"),
-            )
+            LevelReadError::failed(params, format!("could not compose blocks: {source}"))
         })?;
         let grid = grid.map_err(|source| grid_error(params, source))?;
 
@@ -551,8 +548,7 @@ impl BlockIo {
         }
 
         let this = self.clone();
-        let name = file_name(params);
-        let (params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
+        let (file_params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
         let unit_key = UnitKey {
             unit: block_key::<T>(file, &level_window, level_window.unit_of(piece)),
             unit_size: level_window.block_size,
@@ -564,14 +560,21 @@ impl BlockIo {
             .block_reads()
             .read(unit_key, async move {
                 T::map_unit_to_enum(
-                    this.read_unit::<T>(params, file_id, reader, level_window, piece, cache_hint)
-                        .await,
+                    this.read_unit::<T>(
+                        file_params,
+                        file_id,
+                        reader,
+                        level_window,
+                        piece,
+                        cache_hint,
+                    )
+                    .await,
                 )
             })
             .await
-            .map_err(|source| LevelReadError::failed(name.clone(), source.to_string()))?;
+            .map_err(|source| LevelReadError::failed(params, source.to_string()))?;
         T::map_enum_to_unit(unit)
-            .map_err(|source| LevelReadError::failed(name, source.to_string()))?
+            .map_err(|source| LevelReadError::failed(params, source.to_string()))?
     }
 
     /// Reads the unit of `piece` and caches all its pieces.
@@ -872,14 +875,9 @@ fn source_pixels(
 /// The pixels read from a file do not form the grid of the read.
 fn grid_error(params: &GdalDatasetParameters, source: impl std::fmt::Display) -> LevelReadError {
     LevelReadError::failed(
-        file_name(params),
+        params,
         format!("could not build the grid of a read: {source}"),
     )
-}
-
-/// The file as errors name it.
-fn file_name(params: &GdalDatasetParameters) -> String {
-    params.file_path.display().to_string()
 }
 
 /// Identifies a file and everything that changes how its pixels and properties are read.

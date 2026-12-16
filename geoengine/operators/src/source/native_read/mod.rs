@@ -425,7 +425,7 @@ impl NativeRasterReader {
             let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop, read.block.width)
             else {
                 return Err(LevelReadError::failed(
-                    file_name(params),
+                    params,
                     "pixels of another type than the read's",
                 ));
             };
@@ -582,7 +582,7 @@ impl NativeRasterReader {
     ) -> LevelReadError {
         let reason = "it kept changing while it was read";
         self.turn_down(location, &reason).await;
-        LevelReadError::not_read(file_name(params), reason)
+        LevelReadError::not_read(params, reason)
     }
 
     /// Leaves `location` to GDAL until it is forgotten, and says why, once per file: of reads
@@ -635,14 +635,14 @@ fn plan(
     let band = band_of(header, params)?;
     if data_type(header.data_type) != request.data_type {
         return Err(LevelReadError::not_read(
-            file_name(params),
+            params,
             "its sample type is not the dataset's, which needs a conversion",
         ));
     }
     // the native reader read the header that planned the read, which lists only its levels
     let Some(level) = raster_info(header).level_of_factor(request.factor) else {
         return Err(LevelReadError::failed(
-            file_name(params),
+            params,
             format!("no level {} in its own header", request.factor),
         ));
     };
@@ -657,7 +657,7 @@ fn plan(
         request.window.axis_size_y() as u64,
     );
     if width == 0 || height == 0 {
-        return Err(LevelReadError::failed(file_name(params), "an empty read"));
+        return Err(LevelReadError::failed(params, "an empty read"));
     }
     let columns = x0 / level_info.block_width..(x0 + width - 1) / level_info.block_width + 1;
     let rows = y0 / level_info.block_height..(y0 + height - 1) / level_info.block_height + 1;
@@ -725,7 +725,7 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
         location: &Location,
     ) -> Result<(), LevelReadError> {
-        let file = file_name(params);
+        let file = params.file_path.display().to_string();
         match error {
             ReaderError::NotFound { .. }
                 if params.file_not_found_handling == FileNotFoundHandling::NoData =>
@@ -743,13 +743,13 @@ impl NativeRasterReader {
             | ReaderError::InvalidPath { .. }
             | ReaderError::InvalidStore { .. } => {
                 self.turn_down(location.clone(), &error).await;
-                Err(LevelReadError::not_read(file, error))
+                Err(LevelReadError::not_read(params, error))
             }
             // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`), not of the file
             ReaderError::Changed { .. }
             | ReaderError::LimitExceeded { .. }
             | ReaderError::Store { .. }
-            | ReaderError::Transient { .. } => Err(LevelReadError::failed(file, error)),
+            | ReaderError::Transient { .. } => Err(LevelReadError::failed(params, error)),
         }
     }
 }
@@ -768,11 +768,6 @@ fn is_temporary(error: &LevelReadError) -> bool {
     }
 }
 
-/// The file as errors name it.
-fn file_name(params: &GdalDatasetParameters) -> String {
-    params.file_path.display().to_string()
-}
-
 /// The band of `params` in the file, from 0. A band the file does not have is left to GDAL,
 /// which tells of it as it does for its other reads.
 fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, LevelReadError> {
@@ -781,7 +776,7 @@ fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, Level
         .checked_sub(1)
         .and_then(|band| u16::try_from(band).ok())
         .filter(|&band| band < header.bands)
-        .ok_or_else(|| LevelReadError::not_read(file_name(params), "a band the file does not have"))
+        .ok_or_else(|| LevelReadError::not_read(params, "a band the file does not have"))
 }
 
 /// A mask from an alpha band only where the dataset allows it; else the workers read the file
@@ -792,7 +787,7 @@ fn alpha_mask_allowed(
 ) -> Result<(), LevelReadError> {
     if header.mask_is_alpha && !params.allow_alphaband_as_mask {
         return Err(LevelReadError::not_read(
-            file_name(params),
+            params,
             "an alpha band as mask, which the dataset does not allow",
         ));
     }

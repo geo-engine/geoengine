@@ -318,14 +318,17 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
         erodes,
         file_factor,
     } = file;
-    let file = params.file_path.display().to_string();
     let read = match path {
         ReadPath::Blocks(blocks) => {
             blocks
                 .read::<T>(&params, read_advise, factor, file_factor, cache_hint)
                 .await?
         }
-        ReadPath::Gdal => reader.read_tile_data::<T>(params, read_advise).await?,
+        ReadPath::Gdal => {
+            reader
+                .read_tile_data::<T>(params.clone(), read_advise)
+                .await?
+        }
     };
     let read = match read {
         GdalProcessReadResult::Grid(read) if erodes => read,
@@ -341,7 +344,7 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
         .await
         .map_err(|source| {
             LevelReadError::failed(
-                file,
+                &params,
                 format!("could not split off the pixels next to no data: {source}"),
             )
         })?;

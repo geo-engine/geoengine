@@ -65,7 +65,7 @@ impl LevelSources {
             return Ok(());
         }
         Err(LevelReadError::not_read(
-            file.file_path.display().to_string(),
+            file,
             format!(
                 "{reason}, and there are no GDAL workers ([gdal_process_pool] \
                  number_of_processes = 0) to read it instead"
@@ -134,7 +134,7 @@ impl LevelSources {
             // turned down in a read of another dataset on the file since its header was read
             if native.has_turned_down(target) {
                 return Err(LevelReadError::not_read(
-                    file.file_path.display().to_string(),
+                    file,
                     "a file it turned down in an earlier read",
                 ));
             }

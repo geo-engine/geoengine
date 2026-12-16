@@ -308,7 +308,7 @@ pub(super) async fn without_sidecars(
     .unwrap_or(true);
     if found {
         return Err(LevelReadError::not_read(
-            file_name(params),
+            params,
             "files next to it that GDAL reads with it",
         ));
     }
