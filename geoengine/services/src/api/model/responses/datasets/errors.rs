@@ -68,7 +68,10 @@ pub enum GetDatasetError {
 
 impl GetDatasetError {
     /// The HTTP status code of the error response.
-    #[allow(clippy::unused_self)] // every error type of the API has this method
+    #[expect(
+        clippy::unused_self,
+        reason = "every error type of the API has this method"
+    )]
     pub fn status_code(&self) -> StatusCode {
         StatusCode::BAD_REQUEST
     }
@@ -98,7 +101,10 @@ pub enum UpdateDatasetError {
 
 impl UpdateDatasetError {
     /// The HTTP status code of the error response.
-    #[allow(clippy::unused_self)] // every error type of the API has this method
+    #[expect(
+        clippy::unused_self,
+        reason = "every error type of the API has this method"
+    )]
     pub fn status_code(&self) -> StatusCode {
         StatusCode::BAD_REQUEST
     }
@@ -177,7 +183,10 @@ pub enum AddDatasetTilesError {
 
 impl AddDatasetTilesError {
     /// The HTTP status code of the error response.
-    #[allow(clippy::unused_self)] // every error type of the API has this method
+    #[expect(
+        clippy::unused_self,
+        reason = "every error type of the API has this method"
+    )]
     pub fn status_code(&self) -> StatusCode {
         StatusCode::BAD_REQUEST
     }

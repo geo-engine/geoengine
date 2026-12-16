@@ -119,7 +119,6 @@ where
         ("session_token" = [])
     )
 )]
-#[allow(clippy::unused_async)]
 pub async fn list_volumes_handler<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,

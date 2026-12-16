@@ -172,7 +172,6 @@ pub(crate) async fn logout_handler<C: ApplicationContext<Session = UserSession>>
         ("session_token" = [])
     )
 )]
-#[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn session_handler<C: ApplicationContext>(
     session: C::Session,
 ) -> impl IntoResponse {
@@ -242,7 +241,6 @@ fn seconds(duration: std::time::Duration) -> NonNegativeFiniteF64 {
         ("session_token" = [])
     )
 )]
-#[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn read_status_handler<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,

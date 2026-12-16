@@ -99,7 +99,10 @@ impl<T: DeserializeOwned + Validate, S: Send + Sync> axum::extract::FromRequest<
 impl<T: DeserializeOwned + Validate, S: Sync> FromRequestParts<S> for ValidatedQuery<T> {
     type Rejection = ErrorRejection;
 
-    #[allow(clippy::unused_async_trait_impl)] // the trait requires an async fn
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the trait requires an async fn"
+    )]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, ErrorRejection> {
         parse_query(parts).and_then(validate).map(ValidatedQuery)
     }
@@ -161,7 +164,10 @@ pub struct Query<T>(pub T);
 impl<T: DeserializeOwned, S: Sync> FromRequestParts<S> for Query<T> {
     type Rejection = ErrorRejection;
 
-    #[allow(clippy::unused_async_trait_impl)] // the trait requires an async fn
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the trait requires an async fn"
+    )]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, ErrorRejection> {
         parse_query(parts).map(Query)
     }

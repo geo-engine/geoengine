@@ -139,14 +139,12 @@ pub fn request_span(request: &axum::extract::Request) -> Span {
 }
 
 /// The fallback for unknown routes. Its body is replaced by [`render_404_405`] anyway.
-#[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub async fn not_found_handler() -> axum::http::StatusCode {
     axum::http::StatusCode::NOT_FOUND
 }
 
 /// The JSON bodies of 404 and 405 responses. Like actix' `ErrorHandlers` did, they replace the
 /// body of **every** 404/405 response, including ones a handler created itself.
-#[allow(clippy::unused_async)] // `axum::middleware::map_response` requires an async fn
 pub async fn render_404_405(response: axum::response::Response) -> axum::response::Response {
     use axum::http::{StatusCode, header};
     use axum::response::IntoResponse;
@@ -198,7 +196,6 @@ pub struct ServerInfo {
               }))
     )
 )]
-#[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn server_info_handler<C>(
     State(AppState { server_info, .. }): State<AppState<C>>,
 ) -> axum::Json<ServerInfo> {
@@ -214,7 +211,6 @@ pub(crate) async fn server_info_handler<C>(
         (status = 204, description = "Server availablity check")
     )
 )]
-#[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn available_handler() -> axum::http::StatusCode {
     axum::http::StatusCode::NO_CONTENT
 }

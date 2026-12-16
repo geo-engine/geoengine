@@ -291,7 +291,10 @@ fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T> {
 impl<T: DeserializeOwned, S: Sync> axum::extract::FromRequestParts<S> for OgcQueryExtractor<T> {
     type Rejection = crate::error::Error;
 
-    #[allow(clippy::unused_async_trait_impl)] // the trait requires an async fn
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the trait requires an async fn"
+    )]
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _state: &S,
