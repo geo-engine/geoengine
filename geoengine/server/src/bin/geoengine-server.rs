@@ -361,6 +361,9 @@ fn main() {
     });
 
     // `start_server` returns once the server has stopped; a hanging blocking task must not keep the process alive
-    http_runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
-    processing_runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    // one deadline for both runtimes, so a stop does not take twice as long
+    let deadline = std::time::Instant::now() + RUNTIME_SHUTDOWN_TIMEOUT;
+    http_runtime.shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+    processing_runtime
+        .shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
 }

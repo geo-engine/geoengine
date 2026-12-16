@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use bb8_postgres::tokio_postgres::NoTls;
+use futures::StreamExt;
 use geoengine_datatypes::raster::TilingSpecification;
 use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
@@ -72,7 +73,7 @@ where
 
 /// Serves `app` on `bind_address` until SIGINT or SIGTERM.
 async fn bind_and_serve(app: axum::Router, bind_address: SocketAddr) -> Result<()> {
-    let shutdown = shutdown_signal()?;
+    let shutdown = shutdown_signals()?;
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
     tracing::info!(address = %bind_address, "{STARTUP_MESSAGE}");
 
@@ -80,20 +81,30 @@ async fn bind_and_serve(app: axum::Router, bind_address: SocketAddr) -> Result<(
     Ok(())
 }
 
-/// Serves HTTP/1 connections of `listener` with `app` until `shutdown` resolves, then lets open
-/// requests finish for at most [`GRACEFUL_SHUTDOWN_TIMEOUT`].
+/// How the server shuts down, like actix: gracefully on SIGTERM, immediately on SIGINT.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shutdown {
+    /// Lets open requests finish for at most [`GRACEFUL_SHUTDOWN_TIMEOUT`].
+    Graceful,
+    /// Drops open requests.
+    Immediate,
+}
+
+/// Serves HTTP/1 connections of `listener` with `app` until the first item of `shutdown`. On a
+/// graceful shutdown, open requests may finish for at most [`GRACEFUL_SHUTDOWN_TIMEOUT`], unless
+/// an immediate shutdown follows.
 pub(crate) async fn serve(
     listener: tokio::net::TcpListener,
     app: axum::Router,
-    shutdown: impl Future<Output = ()>,
+    shutdown: impl futures::Stream<Item = Shutdown>,
 ) {
     let connections = hyper_util::server::graceful::GracefulShutdown::new();
     let mut shutdown = std::pin::pin!(shutdown);
 
-    loop {
+    let first_shutdown = loop {
         let stream = tokio::select! {
             stream = accept(&listener) => stream,
-            () = &mut shutdown => break,
+            Some(shutdown) = shutdown.next() => break shutdown,
         };
 
         let connection = connections.watch(serve_connection(stream, app.clone()));
@@ -102,8 +113,12 @@ pub(crate) async fn serve(
                 tracing::debug!(%error, "HTTP connection ended with an error");
             }
         });
-    }
+    };
     drop(listener);
+
+    if first_shutdown == Shutdown::Immediate {
+        return;
+    }
 
     tokio::select! {
         () = connections.shutdown() => {}
@@ -111,6 +126,7 @@ pub(crate) async fn serve(
             timeout = ?GRACEFUL_SHUTDOWN_TIMEOUT,
             "Closed open connections after the graceful shutdown timeout"
         ),
+        Some(Shutdown::Immediate) = shutdown.next() => {}
     }
 }
 
@@ -167,20 +183,25 @@ fn serve_connection(
         .into_owned()
 }
 
-/// Resolves on SIGINT or SIGTERM. The handlers are installed right away.
-fn shutdown_signal() -> Result<impl Future<Output = ()>> {
+/// A graceful shutdown for every SIGTERM, an immediate one for every SIGINT. The handlers are
+/// installed right away.
+fn shutdown_signals() -> Result<impl futures::Stream<Item = Shutdown>> {
     use tokio::signal::unix::{SignalKind, signal};
 
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
+    let terminate = signal(SignalKind::terminate())?;
+    let interrupt = signal(SignalKind::interrupt())?;
 
-    Ok(async move {
-        let signal = tokio::select! {
-            _ = terminate.recv() => "SIGTERM",
-            _ = interrupt.recv() => "SIGINT",
-        };
-        tracing::info!(signal, "Shutting down the server gracefully");
-    })
+    Ok(futures::stream::unfold(
+        (terminate, interrupt),
+        |(mut terminate, mut interrupt)| async move {
+            let shutdown = tokio::select! {
+                _ = terminate.recv() => Shutdown::Graceful,
+                _ = interrupt.recv() => Shutdown::Immediate,
+            };
+            tracing::info!(?shutdown, "Shutting down the server");
+            Some((shutdown, (terminate, interrupt)))
+        },
+    ))
 }
 
 /// A file of the Swagger UI, the index for an empty `file`. The axum integration of
@@ -687,6 +708,45 @@ mod tests {
                 elapsed >= super::HEADER_READ_TIMEOUT.saturating_sub(Duration::from_millis(500))
                     && elapsed < super::HEADER_READ_TIMEOUT + Duration::from_secs(2),
                 "closed after {elapsed:?}"
+            );
+        }
+    }
+
+    /// SIGTERM lets open requests finish, SIGINT stops at once, as with actix.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_waits_for_open_requests_only_on_a_graceful_shutdown() {
+        use super::Shutdown;
+        use tokio::io::AsyncWriteExt;
+
+        for (shutdown, waits) in [(Shutdown::Graceful, true), (Shutdown::Immediate, false)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let app = axum::Router::new().route(
+                "/slow",
+                axum::routing::get(|| async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    "done"
+                }),
+            );
+            let (signals, shutdowns) = futures::channel::mpsc::unbounded();
+            let server = tokio::spawn(super::serve(listener, app, shutdowns));
+
+            let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+            client
+                .write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+
+            let start = Instant::now();
+            signals.unbounded_send(shutdown).unwrap();
+            server.await.unwrap();
+            let elapsed = start.elapsed();
+
+            assert_eq!(
+                elapsed > Duration::from_secs(1),
+                waits,
+                "{shutdown:?} took {elapsed:?}"
             );
         }
     }

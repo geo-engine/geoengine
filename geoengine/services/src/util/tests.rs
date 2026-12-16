@@ -1035,7 +1035,11 @@ where
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = axum::Router::new().fallback_service(app);
-    tokio::spawn(crate::server::serve(listener, app, std::future::pending()));
+    tokio::spawn(crate::server::serve(
+        listener,
+        app,
+        futures::stream::pending(),
+    ));
     address
 }
 
