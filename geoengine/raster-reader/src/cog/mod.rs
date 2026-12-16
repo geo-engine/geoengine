@@ -381,6 +381,8 @@ impl Cog {
         location: &str,
     ) -> Result<Block> {
         let (width, height) = (area.width, area.height);
+        // decoded blocks are whole, also at the level's edges
+        let stride = to_usize(area.block_width);
         let stored = !data.is_empty() || mask.as_ref().is_some_and(|tiles| !tiles.is_empty());
         // a read of one whole block, the common case, is the decoded block itself
         let whole = (width, height) == (area.block_width, area.block_height) && data.len() == 1;
@@ -408,7 +410,7 @@ impl Cog {
                     Pixels::filled(self.header.data_type, to_usize(width * height), fill);
                 for (block, decoded) in &data {
                     ensure!(
-                        pixels.copy_block(decoded, *block, area),
+                        pixels.copy_block(decoded, stride, *block, area),
                         InvalidSnafu {
                             location,
                             message: "a block decoded to another type than the header's",
@@ -422,7 +424,7 @@ impl Cog {
             // missing mask blocks are invalid
             let mut valid = vec![false; to_usize(width * height)];
             for (block, decoded) in &tiles {
-                copy_mask(&mut valid, decoded, *block, area);
+                copy_mask(&mut valid, decoded, stride, *block, area);
             }
             valid
         });

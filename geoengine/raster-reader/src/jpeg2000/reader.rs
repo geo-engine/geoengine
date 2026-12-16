@@ -37,7 +37,7 @@ use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
-use crate::raster::{Block, DataType, Pixels};
+use crate::raster::{Area, Block, DataType, Pixels, copy_mask};
 use crate::raster::{Header, HeaderLimits, Level};
 use crate::store::DecodedKey;
 use crate::to_usize;
@@ -350,26 +350,7 @@ impl RasterFile for Jp2 {
         });
         let decoded = futures::future::try_join_all(decodes).await?;
 
-        let (width, height) = (area.width, area.height);
-        let area = (area.x0, area.y0, width, height);
-        let pixels = self.compose(&location, level, band, area, &decoded)?;
-        // the alpha band is the mask of the others, and has none itself
-        let mask = match self.alpha {
-            Some(alpha) if alpha != band && self.header.mask_is_alpha => Some(opaque(
-                &self.compose(&location, level, alpha, area, &decoded)?,
-            )),
-            _ => None,
-        };
-        Ok((
-            Block {
-                width: to_usize(width),
-                height: to_usize(height),
-                pixels,
-                mask,
-                stored: true,
-            },
-            stats,
-        ))
+        Ok((self.compose(&location, band, &area, &decoded)?, stats))
     }
 }
 
@@ -419,67 +400,68 @@ impl Jp2 {
         store.decode_shared(key, decoded).await
     }
 
-    /// The pixels of `band` in the area `(x0, y0, width, height)` of `level` from its decoded
-    /// tiles.
+    /// The pixels of `band` in `area` from its decoded tiles, and the mask of the alpha band.
     fn compose(
         &self,
         location: &str,
-        level: usize,
         band: u16,
-        (x0, y0, width, height): (u64, u64, u64, u64),
+        area: &Area,
         decoded: &[((u64, u64), Arc<DecodedTile>)],
-    ) -> Result<Pixels> {
-        let mut pixels = Pixels::filled(self.header.data_type, to_usize(width * height), 0.0);
+    ) -> Result<Block> {
+        let samples = to_usize(area.width * area.height);
+        let mut pixels = Pixels::filled(self.header.data_type, samples, 0.0);
+        // the alpha band is the mask of the others, and has none itself
+        let alpha = self
+            .alpha
+            .filter(|&alpha| alpha != band && self.header.mask_is_alpha);
+        let mut mask = alpha.map(|_| vec![false; samples]);
         for &((bx, by), ref tile) in decoded {
-            let (left, top, tile_width, tile_height) = self.tile_rect(level, (bx, by));
-            if (tile.width as u64, tile.height as u64) != (tile_width, tile_height) {
+            // the tile is the block, cut at the level's edges
+            let width =
+                (area.x0 + area.width).min((bx + 1) * area.block_width) - bx * area.block_width;
+            let height =
+                (area.y0 + area.height).min((by + 1) * area.block_height) - by * area.block_height;
+            if (tile.width as u64, tile.height as u64) != (width, height) {
                 let size = format!("{}x{}", tile.width, tile.height);
                 return invalid(
                     location,
-                    &format!("tile {bx}, {by} of level {level} decoded to {size} pixels"),
+                    &format!("tile {bx}, {by} decoded to {size} pixels"),
                 );
             }
-            // a tile may reach beyond the read's area
-            let at = (left as i64 - x0 as i64, top as i64 - y0 as i64);
-            let Some(samples) = tile.bands.get(usize::from(band)) else {
-                return invalid(
-                    location,
-                    &format!("tile {bx}, {by} decoded to {} bands", tile.bands.len()),
-                );
+            let band_of = |band: u16| {
+                let bands = tile.bands.len();
+                let wrong = || {
+                    invalid(
+                        location,
+                        &format!("tile {bx}, {by} decoded to {bands} bands"),
+                    )
+                };
+                tile.bands.get(usize::from(band)).map_or_else(wrong, Ok)
             };
+            let samples = band_of(band)?;
             // GDAL reads a 1-bit alpha band in the others' type, as 0 and 255 next to 8-bit bands
-            let widened;
-            let samples = if self.main.one_bit == Some(band) {
-                let scale = if self.main.precision == 8 { 255 } else { 1 };
-                widened = widen(samples, self.header.data_type, scale);
-                widened.as_ref().unwrap_or(samples)
-            } else {
-                samples
-            };
-            if !copy_tile(&mut pixels, to_usize(width), samples, tile.width, at) {
+            let scale = if self.main.precision == 8 { 255 } else { 1 };
+            let widened = (self.main.one_bit == Some(band))
+                .then(|| widen(samples, self.header.data_type, scale))
+                .flatten();
+            let samples = widened.as_ref().unwrap_or(samples);
+            if !pixels.copy_block(samples, tile.width, (bx, by), area) {
                 return invalid(
                     location,
                     "a tile decoded to another sample type than the header's",
                 );
             }
+            if let (Some(mask), Some(alpha)) = (&mut mask, alpha) {
+                copy_mask(mask, band_of(alpha)?, tile.width, (bx, by), area);
+            }
         }
-        Ok(pixels)
-    }
-
-    /// Left, top, width and height of the tile at `(column, row)` of the tile grid, in the pixels
-    /// of `level`.
-    fn tile_rect(&self, level: usize, (column, row): (u64, u64)) -> (u64, u64, u64, u64) {
-        let along = |at: u64, tile: u32, size: u32| {
-            let (tile, size) = (u64::from(tile), u64::from(size));
-            let from = (at * tile).div_ceil(1 << level);
-            (
-                from,
-                ((at + 1) * tile).min(size).div_ceil(1 << level) - from,
-            )
-        };
-        let (left, width) = along(column, self.main.tile.0, self.main.size.0);
-        let (top, height) = along(row, self.main.tile.1, self.main.size.1);
-        (left, top, width, height)
+        Ok(Block {
+            width: to_usize(area.width),
+            height: to_usize(area.height),
+            pixels,
+            mask,
+            stored: true,
+        })
     }
 
     /// The tile-parts a decode without `reduce` resolutions needs of each tile at `positions` (a
@@ -902,22 +884,6 @@ fn widen(bits: &Pixels, data_type: DataType, scale: u8) -> Option<Pixels> {
     })
 }
 
-/// Where the alpha band's samples are not 0: GDAL's mask of the other bands.
-fn opaque(alpha: &Pixels) -> Vec<bool> {
-    match alpha {
-        Pixels::U8(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::U16(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::U32(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::U64(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::I8(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::I16(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::I32(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::I64(v) => v.iter().map(|&s| s != 0).collect(),
-        Pixels::F32(v) => v.iter().map(|&s| s != 0.0).collect(),
-        Pixels::F64(v) => v.iter().map(|&s| s != 0.0).collect(),
-    }
-}
-
 /// The levels as GDAL lists them (`jp2opjlikedataset.cpp`): one per dropped resolution while the
 /// level before is larger than 128 pixels in either direction and the tiles halve evenly. GDAL
 /// does not ask the tiles to halve if they are under 32 pixels in an image of up to 1024, if one
@@ -961,51 +927,6 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
         levels.push(level(d));
     }
     Ok(levels)
-}
-
-/// Copies the part of `tile` (`tile_width` wide) that lies in `out` (`out_width` wide) into it,
-/// the tile's corner at `(x, y)` of `out`; false if the sample types differ.
-fn copy_tile(
-    out: &mut Pixels,
-    out_width: usize,
-    tile: &Pixels,
-    tile_width: usize,
-    (x, y): (i64, i64),
-) -> bool {
-    fn rows<T: Copy>(
-        out: &mut [T],
-        out_width: usize,
-        tile: &[T],
-        tile_width: usize,
-        (x, y): (i64, i64),
-    ) {
-        // the tile's columns that lie in `out`
-        let from = usize::try_from(-x).unwrap_or(0).min(tile_width);
-        let to = usize::try_from(out_width as i64 - x)
-            .unwrap_or(0)
-            .min(tile_width);
-        for (row, source) in tile.chunks_exact(tile_width.max(1)).enumerate() {
-            let Ok(out_row) = usize::try_from(y + row as i64) else {
-                continue;
-            };
-            let start = out_row * out_width + usize::try_from(x).unwrap_or(0);
-            if let Some(target) = out.get_mut(start..start + to.saturating_sub(from))
-                && from < to
-            {
-                target.copy_from_slice(&source[from..to]);
-            }
-        }
-    }
-    match (out, tile) {
-        (Pixels::U8(o), Pixels::U8(t)) => rows(o, out_width, t, tile_width, (x, y)),
-        (Pixels::I8(o), Pixels::I8(t)) => rows(o, out_width, t, tile_width, (x, y)),
-        (Pixels::U16(o), Pixels::U16(t)) => rows(o, out_width, t, tile_width, (x, y)),
-        (Pixels::I16(o), Pixels::I16(t)) => rows(o, out_width, t, tile_width, (x, y)),
-        (Pixels::U32(o), Pixels::U32(t)) => rows(o, out_width, t, tile_width, (x, y)),
-        (Pixels::I32(o), Pixels::I32(t)) => rows(o, out_width, t, tile_width, (x, y)),
-        _ => return false,
-    }
-    true
 }
 
 /// `ranges` of `file` with one read of the byte source within `budget`, adding its cost to
