@@ -807,7 +807,6 @@ pub fn create_actix_test_app(
         .configure(configure_extractors)
         .configure(handlers::datasets::init_dataset_routes::<PostgresContext<NoTls>>)
         .configure(handlers::layers::init_layer_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::projects::init_project_routes::<PostgresContext<NoTls>>)
         .configure(handlers::upload::init_upload_routes::<PostgresContext<NoTls>>)
         .configure(
             handlers::processing_graphs::init_processing_graph_routes::<PostgresContext<NoTls>>,
