@@ -76,7 +76,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Update it with `.scripts/update-expression-deps.rs`.
   `expression/build.rs` builds these dependencies once into `$OUT_DIR/expression-deps`, so at runtime the server only needs `rustc` of the toolchain in `rust-toolchain.toml`, not `cargo`.
   A deployment copies this directory with `just backend export-expression-deps <dir>` and sets `[expression] dependencies_path`; dev runs and tests use the one in the build directory.
-- **`services`**: the actix-web server.
+- **`services`**: the axum server.
   - `api/handlers/`: REST endpoints.
     `api/ogc/`: WMS/WFS/WCS and OGC API.
     `api/apidoc.rs`: utoipa OpenAPI registration.

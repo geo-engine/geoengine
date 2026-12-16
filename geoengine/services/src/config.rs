@@ -202,10 +202,8 @@ pub struct Web {
     #[serde(deserialize_with = "deserialize_api_prefix")]
     pub api_prefix: String,
     pub version_api: bool,
-    /// HTTP worker threads, `0` for actix' default (one per core)
+    /// Worker threads of the runtime that serves HTTP requests, `0` for one per core
     pub workers: usize,
-    /// Max. blocking threads of each HTTP worker, `0` for `max(512 / workers, 32)`
-    pub max_blocking_threads_per_worker: usize,
 }
 
 impl Web {
@@ -1443,10 +1441,9 @@ mod tests {
     }
 
     #[test]
-    fn it_web_pool_defaults_are_the_previous_values() {
+    fn it_uses_one_http_worker_per_core_by_default() {
         let config: Web = default_element();
         assert_eq!(config.workers, 0);
-        assert_eq!(config.max_blocking_threads_per_worker, 0);
     }
 
     #[test]

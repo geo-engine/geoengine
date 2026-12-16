@@ -2,9 +2,12 @@ use geoengine_services::{
     config::{self, get_config_element},
     error::Result,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+use std::{
+    num::NonZeroUsize,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 use tracing::Subscriber;
 use tracing_appender::{
@@ -23,7 +26,7 @@ use tracing_subscriber::{
     registry::LookupSpan,
 };
 
-/// Wait for blocking tasks at shutdown, as long as actix waits for its workers by default
+/// Wait for blocking tasks at shutdown, as long as actix waited for its workers by default
 const RUNTIME_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Starts the server.
@@ -31,7 +34,7 @@ const RUNTIME_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_
 ///  # Panics
 ///  - if the logging configuration is not valid
 ///
-pub async fn start_server() -> Result<()> {
+pub async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
     reroute_gdal_logging();
     let logging_config: config::Logging = get_config_element()?;
     configure_error_report_formatting(&logging_config);
@@ -96,7 +99,7 @@ pub async fn start_server() -> Result<()> {
         features: env!("VERGEN_CARGO_FEATURES"),
     };
 
-    match geoengine_services::server::start_server(None, server_info).await {
+    match geoengine_services::server::start_server(None, server_info, http_runtime).await {
         Ok(()) => tracing::info!("Server stopped successfully"),
         Err(err) => tracing::error!("Server stopped with error: {err}"),
     }
@@ -274,28 +277,59 @@ fn configure_error_report_formatting(logging_config: &config::Logging) {
     }
 }
 
-/// Builds the same runtime as `#[tokio::main]` with the sizes of `config`, but names worker threads `ge-tokio-w-N` and blocking threads `ge-tokio-b-N`.
-fn build_runtime(config: &config::ProcessingRuntime) -> tokio::runtime::Runtime {
+/// The sizes and thread names of a runtime.
+struct RuntimeSpec {
+    /// Worker threads are named `{thread_prefix}-w-N`, blocking threads `{thread_prefix}-b-N`.
+    thread_prefix: &'static str,
+    /// `0` for Tokio's default (one per core)
+    worker_threads: usize,
+    /// `None` for Tokio's default (512)
+    max_blocking_threads: Option<NonZeroUsize>,
+}
+
+impl RuntimeSpec {
+    fn processing(config: &config::ProcessingRuntime) -> Self {
+        Self {
+            thread_prefix: "ge-tokio",
+            worker_threads: config.worker_threads,
+            max_blocking_threads: Some(config.max_blocking_threads),
+        }
+    }
+
+    fn http(config: &config::Web) -> Self {
+        Self {
+            thread_prefix: "ge-http",
+            worker_threads: config.workers,
+            max_blocking_threads: None,
+        }
+    }
+}
+
+/// Builds the same runtime as `#[tokio::main]` with the sizes and thread names of `spec`.
+fn build_runtime(spec: &RuntimeSpec) -> tokio::runtime::Runtime {
     // the builder spawns all worker threads inside `build()`, so names generated before it returns belong to workers
     let building = Arc::new(AtomicBool::new(true));
     let next_index = Arc::new(AtomicUsize::new(0));
 
     let mut builder = tokio::runtime::Builder::new_multi_thread();
-    if config.worker_threads > 0 {
-        builder.worker_threads(config.worker_threads);
+    if spec.worker_threads > 0 {
+        builder.worker_threads(spec.worker_threads);
     }
+    if let Some(max_blocking_threads) = spec.max_blocking_threads {
+        builder.max_blocking_threads(max_blocking_threads.get());
+    }
+    let thread_prefix = spec.thread_prefix;
     let runtime = builder
         .enable_all()
-        .max_blocking_threads(config.max_blocking_threads.get())
         .thread_name_fn({
             let building = building.clone();
             let next_index = next_index.clone();
             move || {
                 let index = next_index.fetch_add(1, Ordering::Relaxed);
                 if building.load(Ordering::Relaxed) {
-                    format!("ge-tokio-w-{index}")
+                    format!("{thread_prefix}-w-{index}")
                 } else {
-                    format!("ge-tokio-b-{index}")
+                    format!("{thread_prefix}-b-{index}")
                 }
             }
         })
@@ -312,13 +346,21 @@ fn build_runtime(config: &config::ProcessingRuntime) -> tokio::runtime::Runtime 
 }
 
 fn main() {
-    // read before the runtime starts, since its sizes are fixed at build time
-    let runtime_config: config::ProcessingRuntime =
+    // read before the runtimes start, since their sizes are fixed at build time
+    let processing_config: config::ProcessingRuntime =
         get_config_element().expect("the processing runtime config must be valid");
-    let runtime = build_runtime(&runtime_config);
-    runtime.block_on(async {
-        start_server().await.expect("the server has to start");
+    let web_config: config::Web = get_config_element().expect("the web config must be valid");
+    let processing_runtime = build_runtime(&RuntimeSpec::processing(&processing_config));
+    let http_runtime = build_runtime(&RuntimeSpec::http(&web_config));
+
+    // queries run on the processing runtime, requests are served on the HTTP runtime
+    processing_runtime.block_on(async {
+        start_server(http_runtime.handle().clone())
+            .await
+            .expect("the server has to start");
     });
-    // `start_server` returns once actix has stopped; a hanging blocking task must not keep the process alive
-    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+
+    // `start_server` returns once the server has stopped; a hanging blocking task must not keep the process alive
+    http_runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    processing_runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
 }

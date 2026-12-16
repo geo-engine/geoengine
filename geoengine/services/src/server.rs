@@ -5,125 +5,185 @@ use crate::{
     error::{Error, Result},
     users::UserSession,
     util::{
-        middleware::{OutputRequestId, output_request_id, reject_head_requests},
+        middleware::{output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
         server::{
-            AppState, CustomRootSpanBuilder, ServerInfo, calculate_max_blocking_threads_per_worker,
-            configure_extractors, log_server_info, not_found_handler, render_404, render_404_405,
-            render_405, request_span, serve_openapi_json,
+            AppState, ServerInfo, log_server_info, not_found_handler, render_404_405, request_span,
         },
     },
 };
-use actix_files::Files;
-use actix_web::{App, FromRequest, HttpServer, http, middleware, web};
 use bb8_postgres::tokio_postgres::NoTls;
 use geoengine_datatypes::raster::TilingSpecification;
 use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
-use std::path::PathBuf;
-use tracing_actix_web::TracingLogger;
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use tokio::runtime::Handle;
 use utoipa::OpenApi;
-use utoipa_swagger_ui::SwaggerUi;
+
+/// How long open connections, e.g. websockets, may delay the shutdown, as long as actix waited
+const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn start<C>(
     static_files_dir: Option<PathBuf>,
     web_config: config::Web,
     server_info: ServerInfo,
     app_ctx: C,
+    http_runtime: Handle,
 ) -> Result<(), Error>
-where
-    C: ApplicationContext<Session = UserSession>,
-    C::Session: FromRequest,
-{
-    let workers = web_config.workers;
-    let max_blocking_threads_per_worker = if web_config.max_blocking_threads_per_worker > 0 {
-        web_config.max_blocking_threads_per_worker
-    } else {
-        calculate_max_blocking_threads_per_worker(workers)
-    };
-
-    tracing::info!(
-        workers = if workers > 0 {
-            workers
-        } else {
-            // actix' default
-            std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get)
-        },
-        max_blocking_threads_per_worker,
-        "HTTP workers"
-    );
-
-    let wrapped_ctx = web::Data::new(app_ctx);
-    let server_info = web::Data::new(server_info);
-
-    let openapi = ApiDoc::openapi();
-
-    let server = HttpServer::new(move || {
-        let mut api = web::scope(&web_config.api_prefix).configure(configure_extractors);
-
-        let mut api_urls = vec![];
-
-        api = serve_openapi_json(
-            api,
-            &mut api_urls,
-            "Geo Engine",
-            "../api-docs/openapi.json",
-            "/api-docs/openapi.json",
-            openapi.clone(),
-        );
-
-        // EBV endpoint
-        {
-            api = serve_openapi_json(
-                api,
-                &mut api_urls,
-                "EBV",
-                "../api-docs/ebv/openapi.json",
-                "/api-docs/ebv/openapi.json",
-                crate::api::handlers::ebv::ApiDoc::openapi(),
-            );
-        }
-
-        api = api.service(SwaggerUi::new("/swagger-ui/{_:.*}").urls(api_urls));
-
-        if let Some(static_files_dir) = static_files_dir.clone() {
-            api = api.service(Files::new("/static", static_files_dir));
-        }
-
-        App::new()
-            .app_data(wrapped_ctx.clone())
-            .app_data(server_info.clone())
-            .wrap(OutputRequestId)
-            .wrap(
-                middleware::ErrorHandlers::default()
-                    .handler(http::StatusCode::NOT_FOUND, render_404)
-                    .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-            )
-            .wrap(TracingLogger::<CustomRootSpanBuilder>::new())
-            .service(api)
-    });
-    let server = if workers > 0 {
-        server.workers(workers)
-    } else {
-        server
-    };
-    server
-        .worker_max_blocking_threads(max_blocking_threads_per_worker)
-        .bind(web_config.bind_address)?
-        .run()
-        .await
-        .map_err(Into::into)
-}
-
-/// The API routes on axum, without prefix and middleware, so tests can use them as well.
-pub fn api_routes<C>() -> axum::Router<AppState<C>>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
+    tracing::info!(
+        workers = http_runtime.metrics().num_workers(),
+        "HTTP workers"
+    );
+
+    let mut api = api_routes::<C>(web_config.version_api).merge(api_docs_routes());
+    if let Some(static_files_dir) = static_files_dir {
+        api = api.nest_service(
+            "/static",
+            tower_http::services::ServeDir::new(static_files_dir),
+        );
+    }
+    let app = app(
+        &web_config.api_prefix,
+        api,
+        AppState {
+            app_ctx,
+            server_info,
+        },
+    );
+
+    http_runtime
+        .spawn(serve(app, web_config.bind_address))
+        .await?
+}
+
+/// Serves `app` until SIGINT or SIGTERM, then lets open connections finish for at most
+/// [`GRACEFUL_SHUTDOWN_TIMEOUT`].
+async fn serve(app: axum::Router, bind_address: SocketAddr) -> Result<()> {
+    let listener = tokio::net::TcpListener::bind(bind_address).await?;
+
+    let (shutdown_started, shutdown_started_rx) = tokio::sync::watch::channel(false);
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        let _ = shutdown_started.send(true);
+    });
+
+    tokio::select! {
+        result = server => result?,
+        () = graceful_shutdown_timeout(shutdown_started_rx) => tracing::warn!(
+            timeout = ?GRACEFUL_SHUTDOWN_TIMEOUT,
+            "Closed open connections after the graceful shutdown timeout"
+        ),
+    }
+
+    Ok(())
+}
+
+/// Resolves on SIGINT or SIGTERM.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut terminate =
+        signal(SignalKind::terminate()).expect("the SIGTERM handler must be installable");
+    let mut interrupt =
+        signal(SignalKind::interrupt()).expect("the SIGINT handler must be installable");
+
+    let signal = tokio::select! {
+        _ = terminate.recv() => "SIGTERM",
+        _ = interrupt.recv() => "SIGINT",
+    };
+    tracing::info!(signal, "Shutting down the server gracefully");
+}
+
+/// Resolves [`GRACEFUL_SHUTDOWN_TIMEOUT`] after the graceful shutdown started.
+async fn graceful_shutdown_timeout(mut shutdown_started: tokio::sync::watch::Receiver<bool>) {
+    if shutdown_started.wait_for(|started| *started).await.is_err() {
+        // the server stopped without a shutdown signal
+        std::future::pending::<()>().await;
+    }
+    tokio::time::sleep(GRACEFUL_SHUTDOWN_TIMEOUT).await;
+}
+
+/// A file of the Swagger UI, the index for an empty `file`. Unlike the axum integration of
+/// `utoipa-swagger-ui`, this does not redirect `/swagger-ui` to an absolute path that misses the
+/// API prefix.
+fn swagger_ui_file(
+    file: &str,
+    config: Arc<utoipa_swagger_ui::Config<'static>>,
+) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+
+    match utoipa_swagger_ui::serve(file, config) {
+        Ok(Some(file)) => {
+            let content_encoding = file
+                .gzpipped
+                .then_some([(header::CONTENT_ENCODING, "gzip")]);
+            (
+                [(header::CONTENT_TYPE, file.content_type)],
+                content_encoding,
+                file.bytes.into_owned(),
+            )
+                .into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+/// The OpenAPI documents and the Swagger UI.
+fn api_docs_routes<S>() -> axum::Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let api_doc = ApiDoc::openapi();
+    let ebv_api_doc = handlers::ebv::ApiDoc::openapi();
+
+    // relative URLs, so the Swagger UI also finds the documents behind a proxy
+    let swagger_config = Arc::new(utoipa_swagger_ui::Config::new([
+        utoipa_swagger_ui::Url::new("Geo Engine", "../api-docs/openapi.json"),
+        utoipa_swagger_ui::Url::new("EBV", "../api-docs/ebv/openapi.json"),
+    ]));
+
     axum::Router::new()
+        .route(
+            "/api-docs/openapi.json",
+            axum::routing::get(move || std::future::ready(axum::Json(api_doc))),
+        )
+        .route(
+            "/api-docs/ebv/openapi.json",
+            axum::routing::get(move || std::future::ready(axum::Json(ebv_api_doc))),
+        )
+        .route(
+            "/swagger-ui/",
+            axum::routing::get({
+                let swagger_config = swagger_config.clone();
+                move || std::future::ready(swagger_ui_file("", swagger_config))
+            }),
+        )
+        .route(
+            "/swagger-ui/{*file}",
+            axum::routing::get(
+                move |axum::extract::Path(file): axum::extract::Path<String>| {
+                    std::future::ready(swagger_ui_file(&file, swagger_config))
+                },
+            ),
+        )
+        .route_layer(axum::middleware::from_fn(reject_head_requests))
+}
+
+/// The API routes on axum, without prefix and middleware, so tests can use them as well.
+pub fn api_routes<C>(version_api: bool) -> axum::Router<AppState<C>>
+where
+    C: ApplicationContext<Session = UserSession>,
+    C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
+{
+    let routes = axum::Router::new()
         .merge(handlers::cache::init_cache_routes::<C>())
         .merge(handlers::wcs::init_wcs_routes::<C>())
         .merge(handlers::wfs::init_wfs_routes::<C>())
@@ -143,23 +203,27 @@ where
         .route(
             "/available",
             axum::routing::get(crate::util::server::available_handler),
-        )
-        .route(
+        );
+    let routes = if version_api {
+        routes.route(
             "/info",
             axum::routing::get(crate::util::server::server_info_handler::<C>),
         )
+    } else {
+        routes
+    };
+
+    routes
         // actix answered `HEAD` only where a route has its own handler for it
         .route_layer(axum::middleware::from_fn(reject_head_requests))
         .merge(handlers::ogc::init_ogc_routes::<C>())
 }
 
-/// The whole app on axum: the API routes under `api_prefix`, with all middleware.
-pub fn app<C>(api_prefix: &str, state: AppState<C>) -> axum::Router
+/// The whole app: `api` under `api_prefix`, with all middleware.
+pub fn app<C>(api_prefix: &str, api: axum::Router<AppState<C>>, state: AppState<C>) -> axum::Router
 where
-    C: ApplicationContext<Session = UserSession>,
-    C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
+    C: Clone + Send + Sync + 'static,
 {
-    let api = api_routes::<C>();
     let api = if api_prefix.is_empty() || api_prefix == "/" {
         api
     } else {
@@ -176,9 +240,12 @@ where
 ///
 ///  Starts the webserver for the Geo Engine API.
 ///
+/// Requests are served on `http_runtime`, queries run on the current runtime.
+///
 pub async fn start_server(
     static_files_dir: Option<PathBuf>,
     server_info: ServerInfo,
+    http_runtime: Handle,
 ) -> Result<()> {
     log_server_info(&server_info)?;
 
@@ -209,6 +276,7 @@ pub async fn start_server(
         quota_config,
         gdal_process_pool_config,
         server_info,
+        http_runtime,
     )
     .await
 }
@@ -226,6 +294,7 @@ async fn start_postgres(
     quota_config: crate::config::Quota,
     gdal_process_pool_config: crate::config::GdalProcessPool,
     server_info: ServerInfo,
+    http_runtime: Handle,
 ) -> Result<()> {
     {
         let db_config: DatabaseConnectionConfig =
@@ -257,7 +326,7 @@ async fn start_postgres(
         )
         .await?;
 
-        start(static_files_dir, web_config, server_info, ctx).await
+        start(static_files_dir, web_config, server_info, ctx, http_runtime).await
     }
 }
 

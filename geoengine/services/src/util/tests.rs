@@ -813,6 +813,7 @@ pub fn create_test_app(
 
     let app = crate::server::app(
         "",
+        crate::server::api_routes(true),
         AppState {
             app_ctx: app_ctx.clone(),
             server_info: TEST_SERVER_INFO,

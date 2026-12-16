@@ -14,7 +14,7 @@ use actix_web::{
 use axum::extract::State;
 use futures::future::BoxFuture;
 use geoengine_datatypes::primitives::CacheHint;
-use std::{fmt::Write, num::NonZeroUsize, time::Duration};
+use std::{fmt::Write, time::Duration};
 use tracing::{Span, debug, info};
 use tracing_actix_web::{RequestId, RootSpanBuilder};
 use url::Url;
@@ -128,30 +128,6 @@ pub async fn render_404_405(response: axum::response::Response) -> axum::respons
     .into_body();
 
     axum::response::Response::from_parts(parts, body)
-}
-
-/// Calculate maximum number of blocking threads **per worker** for `workers` workers, `0` for
-/// actix' default.
-///
-/// By default set to 512 / workers.
-///
-/// TODO: use blocking threads globally instead of per worker.
-///
-pub(crate) fn calculate_max_blocking_threads_per_worker(workers: usize) -> usize {
-    const MIN_BLOCKING_THREADS_PER_WORKER: usize = 32;
-
-    // Taken from `actix_server::ServerBuilder`.
-    // By default, server uses number of available logical CPU as thread count.
-    let number_of_workers = if workers > 0 {
-        workers
-    } else {
-        std::thread::available_parallelism().map_or(1, NonZeroUsize::get)
-    };
-
-    // Taken from `actix_server::ServerWorkerConfig`.
-    let max_blocking_threads = std::cmp::max(512 / number_of_workers, 1);
-
-    std::cmp::max(max_blocking_threads, MIN_BLOCKING_THREADS_PER_WORKER)
 }
 
 pub(crate) fn configure_extractors(cfg: &mut web::ServiceConfig) {
@@ -438,17 +414,6 @@ fn cache_control_value(cache_hint: &CacheHint) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn it_splits_512_blocking_threads_over_the_workers_with_a_minimum_of_32() {
-        let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-        assert_eq!(
-            calculate_max_blocking_threads_per_worker(0),
-            calculate_max_blocking_threads_per_worker(cores)
-        );
-        assert_eq!(calculate_max_blocking_threads_per_worker(4), 128);
-        assert_eq!(calculate_max_blocking_threads_per_worker(64), 32);
-    }
 
     #[tokio::test]
     async fn it_serves_the_server_info_passed_in_by_the_binary() {
