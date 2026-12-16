@@ -70,7 +70,7 @@ impl GetDatasetError {
     /// The HTTP status code of the error response.
     #[expect(
         clippy::unused_self,
-        reason = "every error type of the API has this method"
+        reason = "same signature as `status_code` of the other API errors, whose code depends on the variant"
     )]
     pub fn status_code(&self) -> StatusCode {
         StatusCode::BAD_REQUEST
@@ -103,7 +103,7 @@ impl UpdateDatasetError {
     /// The HTTP status code of the error response.
     #[expect(
         clippy::unused_self,
-        reason = "every error type of the API has this method"
+        reason = "same signature as `status_code` of the other API errors, whose code depends on the variant"
     )]
     pub fn status_code(&self) -> StatusCode {
         StatusCode::BAD_REQUEST
@@ -185,7 +185,7 @@ impl AddDatasetTilesError {
     /// The HTTP status code of the error response.
     #[expect(
         clippy::unused_self,
-        reason = "every error type of the API has this method"
+        reason = "same signature as `status_code` of the other API errors, whose code depends on the variant"
     )]
     pub fn status_code(&self) -> StatusCode {
         StatusCode::BAD_REQUEST
