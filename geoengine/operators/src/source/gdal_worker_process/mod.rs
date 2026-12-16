@@ -12,6 +12,10 @@ use num::integer::div_floor;
 use std::num::NonZeroU32;
 
 pub use crate::source::grid_and_properties::GridAndProperties;
+pub use crate::source::read_status::{
+    NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles,
+    ThrottleEvent, noop_read_status_listener,
+};
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     GdalRetryOptions, GdalSourceTimePlaceholder, RateLimitDomain, TimeReference,
@@ -23,10 +27,6 @@ pub use process_pool::{
 };
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};
-pub use crate::source::read_status::{
-    NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles,
-    ThrottleEvent, noop_read_status_listener,
-};
 
 /// Computes a reduced-resolution spatial grid for a given overview level.
 ///

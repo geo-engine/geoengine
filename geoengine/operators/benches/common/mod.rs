@@ -814,6 +814,7 @@ impl QuotaCheck for NoQuota {
 /// 2000 read fetches; `GEOENGINE_BENCH_COG_DECODED_MB` and `GEOENGINE_BENCH_JP2_DECODED_MB` its
 /// caches of decoded blocks; `GEOENGINE_BENCH_PACE_PER` and `GEOENGINE_BENCH_JP2_DECODER` how it
 /// paces rate limits and decodes JPEG 2000.
+#[allow(clippy::too_many_lines, reason = "a line per setting")]
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
         ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
