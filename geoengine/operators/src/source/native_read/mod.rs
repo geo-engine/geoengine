@@ -675,7 +675,7 @@ fn plan(
     })
 }
 
-/// What a read cost: on its span for traces, and as an event for the log, which prints no spans.
+/// What a read cost: on its span, and a line for the log.
 fn report(location: &Location, plan: &Plan, stats: &ReadStats, started: Instant) {
     let level = plan.level;
     let blocks = (plan.columns.end - plan.columns.start) * (plan.rows.end - plan.rows.start);
@@ -688,17 +688,10 @@ fn report(location: &Location, plan: &Plan, stats: &ReadStats, started: Instant)
         .record("joined_bytes", stats.joined_bytes)
         .record("cached_chunks", stats.cached_chunks)
         .record("shared_chunks", stats.shared_chunks);
+    // the log prints the span's fields with the line
     tracing::debug!(
         target: "native_raster_read",
         file = %location,
-        level,
-        blocks,
-        requests = stats.requests,
-        bytes = stats.bytes,
-        joined_requests = stats.joined_requests,
-        joined_bytes = stats.joined_bytes,
-        cached_chunks = stats.cached_chunks,
-        shared_chunks = stats.shared_chunks,
         ms = started.elapsed().as_secs_f64() * 1000.,
         "native read"
     );
