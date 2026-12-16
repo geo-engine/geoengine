@@ -811,82 +811,114 @@ impl QuotaCheck for NoQuota {
 /// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
 /// connections per host, decode threads in all and threads per JPEG 2000 decode;
 /// `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG or JPEG
-/// 2000 read fetches; `GEOENGINE_BENCH_JP2_DECODER=j2k-native` decodes JPEG 2000 with `j2k-native`.
+/// 2000 read fetches; `GEOENGINE_BENCH_COG_DECODED_MB` and `GEOENGINE_BENCH_JP2_DECODED_MB` its
+/// caches of decoded blocks; `GEOENGINE_BENCH_PACE_PER` and `GEOENGINE_BENCH_JP2_DECODER` how it
+/// paces rate limits and decodes JPEG 2000.
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
         ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
         NativeRasterReader, NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
     };
-    const MIB: u64 = 1024 * 1024;
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    let settings = settings();
+    let native = |key: &str| -> u64 {
+        let key = format!("raster.native_reader.{key}");
+        settings.get(&key).unwrap_or_else(|e| panic!("{key}: {e}"))
+    };
+    let string = |variable: &str, key: &str| {
+        std::env::var(variable).unwrap_or_else(|_| {
+            let key = format!("raster.native_reader.{key}");
+            settings.get(&key).unwrap_or_else(|e| panic!("{key}: {e}"))
+        })
+    };
+    let jp2_decoder = string("GEOENGINE_BENCH_JP2_DECODER", "jp2.decoder");
     let config = NativeReaderConfig {
         formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
         store: RasterStoreConfig {
             bytes: ByteSourceConfig {
-                chunk_size: 64 * 1024,
-                merge_gap: MIB,
-                max_request_size: 16 * MIB,
-                cache_size: env_number("GEOENGINE_BENCH_NATIVE_CACHE_MB", 2048) * MIB,
+                chunk_size: native("cache.chunk_kb") * KB,
+                merge_gap: native("requests.merge_gap_kb") * KB,
+                max_request_size: native("requests.max_size_in_mb") * MB,
+                cache_size: env_number(
+                    "GEOENGINE_BENCH_NATIVE_CACHE_MB",
+                    native("cache.size_in_mb"),
+                ) * MB,
                 connections_per_host: std::num::NonZeroUsize::new(env_number(
                     "GEOENGINE_BENCH_CONNECTIONS",
-                    8,
+                    native("requests.connections_per_host"),
                 ) as usize)
                 .unwrap(),
-                pace_per: if std::env::var("GEOENGINE_BENCH_PACE_PER").as_deref() == Ok("endpoint")
-                {
+                pace_per: if string("GEOENGINE_BENCH_PACE_PER", "requests.pace_per") == "endpoint" {
                     PacePer::Endpoint
                 } else {
                     PacePer::Credentials
                 },
-                max_bytes_in_flight: 256 * MIB,
-                max_bytes_per_read: 256 * MIB,
-                version_check: Duration::from_secs(60),
-                idle_host: Duration::from_secs(3600),
+                max_bytes_in_flight: native("limits.max_download_mb") * MB,
+                max_bytes_per_read: native("limits.max_read_mb") * MB,
+                version_check: Duration::from_secs(native("cache.version_check_seconds")),
+                idle_host: Duration::from_secs(native("cache.idle_host_seconds")),
                 retries: Retries {
-                    max: 3,
-                    timeout: Duration::from_secs(30),
-                    rate_limit_timeout: Duration::from_secs(180),
-                    rate_limit_pause: Duration::from_secs(1),
+                    max: native("requests.retries") as usize,
+                    timeout: Duration::from_secs(native("requests.retry_timeout_seconds")),
+                    rate_limit_timeout: Duration::from_secs(native(
+                        "requests.rate_limit_retry_seconds",
+                    )),
+                    rate_limit_pause: Duration::from_millis(native("requests.rate_limit_pause_ms")),
                 },
             },
             cog: Fetch {
-                open_bytes: 64 * 1024,
-                miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", 2048) * 1024,
+                open_bytes: native("cog.header_kb") * KB,
+                miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", native("cog.fetch_kb")) * KB,
             },
             jp2: Fetch {
-                open_bytes: 64 * 1024,
-                miss_bytes: env_number("GEOENGINE_BENCH_JP2_FETCH_KB", 4096) * 1024,
+                open_bytes: native("jp2.header_kb") * KB,
+                miss_bytes: env_number("GEOENGINE_BENCH_JP2_FETCH_KB", native("jp2.fetch_kb")) * KB,
             },
             limits: HeaderLimits {
-                max_block_pixels: 4096 * 4096,
-                max_decoded_bytes_per_read: 512 * MIB,
-                max_header_values: 1024 * 1024,
+                max_block_pixels: native("limits.max_block_pixels"),
+                max_decoded_bytes_per_read: native("limits.max_decoded_mb_per_read") * MB,
+                max_header_values: native("limits.max_header_values"),
             },
-            header_cache_bytes: 64 * MIB,
-            decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
-            jp2_decoded_tiles_bytes: env_number("GEOENGINE_BENCH_JP2_DECODED_MB", 64) * MIB,
-            cog_decoded_blocks_bytes: env_number("GEOENGINE_BENCH_COG_DECODED_MB", 64) * MIB,
+            header_cache_bytes: native("cache.headers_in_mb") * MB,
+            decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", native("decode_threads"))
+                as usize,
+            jp2_decoded_tiles_bytes: env_number(
+                "GEOENGINE_BENCH_JP2_DECODED_MB",
+                native("jp2.decoded_cache_mb"),
+            ) * MB,
+            cog_decoded_blocks_bytes: env_number(
+                "GEOENGINE_BENCH_COG_DECODED_MB",
+                native("cog.decoded_cache_mb"),
+            ) * MB,
         },
         jp2_decoding: Jp2Decoding {
-            decoder: if std::env::var("GEOENGINE_BENCH_JP2_DECODER").as_deref() == Ok("j2k-native")
-            {
+            decoder: if jp2_decoder == "j2k-native" {
                 Jp2Decoder::J2kNative
             } else {
                 Jp2Decoder::OpenJpeg
             },
-            threads: std::num::NonZeroU16::new(env_number("GEOENGINE_BENCH_JP2_THREADS", 4) as u16)
-                .unwrap(),
+            threads: std::num::NonZeroU16::new(env_number(
+                "GEOENGINE_BENCH_JP2_THREADS",
+                native("jp2.decode_threads"),
+            ) as u16)
+            .unwrap(),
             trusted_hosts: vec!["*".to_string()],
         },
-        fallback_ttl: Duration::from_secs(3600),
-        remembered_files: 4096,
+        fallback_ttl: Duration::from_secs(native("fallback_ttl_seconds")),
+        remembered_files: native("remembered_files"),
         local_files: false,
-        retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig::default()
-            .backoff(),
+        retry: setting(
+            &settings,
+            "gdal_process_pool.worker.retry",
+            geoengine_operators::source::gdal_worker_process::WorkerRetryConfig::default(),
+        )
+        .backoff(),
     };
     // the workers' options as the server hands them to the reader: without
     // `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` it leaves every remote file to GDAL
     let worker_options: HashMap<String, String> = setting(
-        &settings(),
+        &settings,
         "gdal_process_pool.worker.gdal_config_options",
         HashMap::new(),
     );
