@@ -1451,7 +1451,7 @@ mod tests {
 
         let data_bounds = SpatialPartition2D::new_unchecked(
             (499_980., 9_804_800.).into(),
-            (499_990., 9_804_810.).into(),
+            (499_990., 9_804_790.).into(),
         );
 
         let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> =

@@ -1,6 +1,6 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
-    contexts::migrations::migration_0045_stac_time_bounds::Migration0045StacTimeBounds,
+    contexts::migrations::migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
     error::Result,
 };
 use async_trait::async_trait;
@@ -9,20 +9,20 @@ use tokio_postgres::Transaction;
 /// This migration adds an optional tile size to the meta data of GDAL datasets (static, regular,
 /// NetCDF-CF, list and multi-band) and to the datasets of STAC providers. Existing datasets get
 /// `NULL`, so they keep using the configured default tile size.
-pub struct Migration0046GdalTileSize;
+pub struct Migration0047GdalTileSize;
 
 #[async_trait]
-impl Migration for Migration0046GdalTileSize {
+impl Migration for Migration0047GdalTileSize {
     fn prev_version(&self) -> Option<DatabaseVersion> {
-        Some(Migration0045StacTimeBounds.version())
+        Some(Migration0046WildliveCacheAuthScope.version())
     }
 
     fn version(&self) -> DatabaseVersion {
-        "0046_gdal_tile_size".into()
+        "0047_gdal_tile_size".into()
     }
 
     async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
-        tx.batch_execute(include_str!("migration_0046_gdal_tile_size.sql"))
+        tx.batch_execute(include_str!("migration_0047_gdal_tile_size.sql"))
             .await?;
         Ok(())
     }
@@ -60,7 +60,7 @@ mod tests {
             &mut conn,
             &migrations_by_range(
                 &Migration0016MergeProviders.version(),
-                &Migration0045StacTimeBounds.version(),
+                &Migration0046WildliveCacheAuthScope.version(),
             ),
         )
         .await
@@ -72,7 +72,7 @@ mod tests {
             .unwrap();
 
         let tx = conn.transaction().await.unwrap();
-        Migration0046GdalTileSize.migrate(&tx).await.unwrap();
+        Migration0047GdalTileSize.migrate(&tx).await.unwrap();
         tx.commit().await.unwrap();
 
         let tile_sizes = |name: &'static str| {

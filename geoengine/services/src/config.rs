@@ -405,7 +405,6 @@ pub struct Logging {
     pub log_to_file: bool,
     pub filename_prefix: String,
     pub log_directory: Option<String>,
-    pub raw_error_messages: bool,
 }
 
 impl ConfigElement for Logging {
@@ -1039,6 +1038,31 @@ impl ConfigElement for ProviderCache {
 pub struct Wildlive {
     pub api_endpoint: Url,
     pub oidc: WildliveOidc,
+    pub token_cache: WildliveTokenCache,
+}
+
+/// How long the `WildLIVE!` connector keeps the tokens and failed logins of sessions.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(clippy::struct_field_names)] // the unit, as in the other durations of the config
+pub struct WildliveTokenCache {
+    /// Seconds until a failed or missing login of a session is tried again.
+    pub anonymous_retry_secs: u64,
+    /// Seconds before their expiry that access tokens are renewed, so that they are still valid
+    /// when they reach the API.
+    pub access_token_expiry_margin_secs: u64,
+    /// Seconds that tokens whose refresh token does not expire (offline tokens) are kept without
+    /// being refreshed, so that the entries of ended sessions are dropped.
+    pub non_expiring_tokens_idle_secs: u64,
+}
+
+impl TestDefault for WildliveTokenCache {
+    fn test_default() -> Self {
+        Self {
+            anonymous_retry_secs: 60,
+            access_token_expiry_margin_secs: 30,
+            non_expiring_tokens_idle_secs: 1_800,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

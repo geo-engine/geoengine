@@ -1,3 +1,25 @@
+@if (showDescription() && description(); as description) {
+    <div
+        class="collection-description"
+        [class.expanded]="descriptionExpanded()"
+        [class.overflows]="descriptionOverflows() && !descriptionExpanded()"
+    >
+        <p #descriptionText [id]="descriptionTextId" class="text">{{ description }}</p>
+        @if (descriptionOverflows() || descriptionExpanded()) {
+            <button
+                type="button"
+                mat-button
+                class="toggle"
+                [attr.aria-controls]="descriptionTextId"
+                [attr.aria-expanded]="descriptionExpanded()"
+                (click)="toggleDescription()"
+            >
+                {{ descriptionExpanded() ? 'Less' : 'More' }}
+            </button>
+        }
+    </div>
+}
+
 <cdk-virtual-scroll-viewport [itemSize]="itemSizePx" (scrolledIndexChange)="onScrolledIndexChange($event)">
     <mat-nav-list>
         <ng-container *cdkVirtualFor="let item of items().items(); trackBy: trackById">
