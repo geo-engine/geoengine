@@ -7230,7 +7230,7 @@ mod tests {
                 band,
                 axis_mapping: vec![
                     MdAxisMapping::Fixed {
-                        index: i64::from(band),
+                        index: u64::from(band),
                     },
                     MdAxisMapping::Y,
                     MdAxisMapping::X,

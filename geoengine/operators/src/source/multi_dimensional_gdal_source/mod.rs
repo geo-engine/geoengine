@@ -594,7 +594,7 @@ mod tests {
                         slices: 1,
                         axis_mapping: vec![
                             MdAxisMapping::Fixed {
-                                index: i64::from(band),
+                                index: u64::from(band),
                             },
                             MdAxisMapping::Y,
                             MdAxisMapping::X,
@@ -1525,7 +1525,7 @@ mod tests {
                 axis_mapping: vec![
                     MdAxisMapping::Time,
                     MdAxisMapping::Fixed {
-                        index: i64::from(level),
+                        index: u64::from(level),
                     },
                     MdAxisMapping::Y,
                     MdAxisMapping::X,

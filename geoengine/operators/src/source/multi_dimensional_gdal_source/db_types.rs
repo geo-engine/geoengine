@@ -44,7 +44,11 @@ impl From<&MdAxisMapping> for MdAxisMappingDbType {
             MdAxisMapping::Y => (MdAxisMappingDiscriminatorDbType::Y, None),
             MdAxisMapping::Time => (MdAxisMappingDiscriminatorDbType::Time, None),
             MdAxisMapping::Fixed { index } => {
-                (MdAxisMappingDiscriminatorDbType::Fixed, Some(index))
+                // the column is a signed `bigint`; the bit-preserving cast round-trips every `u64`
+                (
+                    MdAxisMappingDiscriminatorDbType::Fixed,
+                    Some(index.cast_signed()),
+                )
             }
         };
         Self {
@@ -65,7 +69,8 @@ impl TryFrom<MdAxisMappingDbType> for MdAxisMapping {
             MdAxisMappingDiscriminatorDbType::Fixed => MdAxisMapping::Fixed {
                 index: other
                     .fixed_index
-                    .ok_or(geoengine_datatypes::error::Error::UnexpectedInvalidDbTypeConversion)?,
+                    .ok_or(geoengine_datatypes::error::Error::UnexpectedInvalidDbTypeConversion)?
+                    .cast_unsigned(),
             },
         })
     }

@@ -60,7 +60,7 @@ pub enum MdAxisMapping {
     /// The z axis as time steps: every slice is one time step of the array.
     Time,
     Fixed {
-        index: i64,
+        index: u64,
     },
 }
 
@@ -109,15 +109,12 @@ pub fn validate_md_axis_mapping(
     }
 
     for (axis, (&role, &size)) in mapping.iter().zip(axis_sizes).enumerate() {
-        if let MdAxisMapping::Fixed { index } = role {
-            let index = usize::try_from(index).map_err(|_| {
-                format!("fixed index {index} for dimension {axis} must be non-negative")
-            })?;
-            if index >= size {
-                return Err(format!(
-                    "fixed index {index} for dimension {axis} is outside its size {size}"
-                ));
-            }
+        if let MdAxisMapping::Fixed { index } = role
+            && !usize::try_from(index).is_ok_and(|index| index < size)
+        {
+            return Err(format!(
+                "fixed index {index} for dimension {axis} is outside its size {size}"
+            ));
         }
     }
 

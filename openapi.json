@@ -10820,7 +10820,8 @@
             "properties": {
               "index": {
                 "type": "integer",
-                "format": "int64"
+                "format": "int64",
+                "minimum": 0
               },
               "role": {
                 "type": "string",

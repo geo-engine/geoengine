@@ -1558,7 +1558,7 @@ pub enum MdAxisMapping {
     Time,
     /// A fixed index into a dimension that is not sliced (a band or level dimension).
     #[schema(title = "MdAxisMappingFixed")]
-    Fixed { index: i64 },
+    Fixed { index: u64 },
 }
 
 impl From<MdAxisMapping> for geoengine_operators::source::MdAxisMapping {

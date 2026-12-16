@@ -17,8 +17,9 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List
+from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -27,7 +28,7 @@ class MdAxisMappingFixed(BaseModel):
     """
     A fixed index into a dimension that is not sliced (a band or level dimension).
     """ # noqa: E501
-    index: StrictInt
+    index: Annotated[int, Field(strict=True, ge=0)]
     role: StrictStr
     __properties: ClassVar[List[str]] = ["index", "role"]
 
