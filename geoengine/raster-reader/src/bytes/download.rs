@@ -13,12 +13,47 @@ use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
 use futures::StreamExt;
 use futures::future::{BoxFuture, Shared, WeakShared};
-use object_store::{GetOptions, GetRange, GetResult, ObjectStore, path::Path};
+use object_store::{GetOptions, GetRange, GetResult, ObjectMeta, ObjectStore};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// A request of `range` of `location` with the conditions of `options`, under the byte `budget`
+/// (the semaphore and all its permits), whose share it returns; records the wait since `waiting`
+/// on the current span. The body must have the bytes `expected` says for the answer's metadata.
+pub(super) async fn get(
+    store: &dyn ObjectStore,
+    location: &Location,
+    range: Range<u64>,
+    options: GetOptions,
+    (budget, budget_kib): (&Arc<Semaphore>, u32),
+    waiting: Instant,
+    expected: impl FnOnce(&ObjectMeta) -> u64,
+) -> Result<(ObjectMeta, Bytes, Option<OwnedSemaphorePermit>)> {
+    // The budget is taken with a connection and given back with it: a request that waits for a
+    // connection (again, at a host that rate limits) holds none, so it never waits for requests
+    // that wait for the budget.
+    let budget = budget
+        .clone()
+        .acquire_many_owned(kib(range.end - range.start).min(budget_kib))
+        .await
+        .ok();
+    // the time it waited for a connection to the host and for the byte budget
+    tracing::Span::current().record("wait_ms", millis(waiting));
+    let options = GetOptions {
+        range: Some(GetRange::Bounded(range)),
+        ..options
+    };
+    let answer = store
+        .get_opts(&location.path, options)
+        .await
+        .map_err(|e| Error::from_store(location, e))?;
+    let meta = answer.meta.clone();
+    let bytes = body(answer, expected(&meta), location).await?;
+    Ok((meta, bytes, budget))
+}
 
 /// The body of `answer`, which must have `expected` bytes. `object_store` checks the range a
 /// server states but not what it sends: a longer body would fill the memory, and a shorter one
@@ -96,8 +131,6 @@ pub(super) struct Waiting {
 /// it has a connection.
 pub(super) struct DownloadJob {
     pub store: Result<Arc<dyn ObjectStore>>,
-    pub location: Location,
-    pub path: Path,
     pub file: Arc<FileId>,
     pub file_size: u64,
     /// the conditions under which the request still reads the version of `file`
@@ -160,9 +193,10 @@ impl DownloadJob {
                 })
         });
         let connection = connection.ok().flatten();
+        let location = &self.file.location;
         let Some((chunks, keys)) = claimed else {
             return TransientSnafu {
-                location: self.location.to_string(),
+                location: location.to_string(),
                 message: "a download lost its chunks".to_string(),
             }
             .fail();
@@ -176,31 +210,21 @@ impl DownloadJob {
         span.record("offset", range.start);
         span.record("bytes", range.end - range.start);
 
-        let store_error = |e: object_store::Error| Error::from_store(&self.location, e);
         let request = || {
-            let options = GetOptions {
-                range: Some(GetRange::Bounded(range.clone())),
-                ..(*self.unchanged).clone()
-            };
-            async {
-                // The budget is taken with a connection and given back with it: a request that
-                // waits for a connection (again, at a host that rate limits) holds none, so it
-                // never waits for requests that wait for the budget.
-                let budget = self
-                    .budget
-                    .clone()
-                    .acquire_many_owned(kib(range.end - range.start).min(self.budget_kib))
-                    .await
-                    .ok();
-                // the time it waited for a connection to the host and for the byte budget
-                tracing::Span::current().record("wait_ms", millis(waiting));
-                let answer = store.get_opts(&self.path, options).await;
-                let expected = range.end - range.start;
-                let bytes = body(answer.map_err(store_error)?, expected, &self.location).await?;
-                Ok((budget, bytes))
-            }
+            let (options, budget) = ((*self.unchanged).clone(), (&self.budget, self.budget_kib));
+            let expected = |_: &ObjectMeta| range.end - range.start;
+            get(
+                &*store,
+                location,
+                range.clone(),
+                options,
+                budget,
+                waiting,
+                expected,
+            )
         };
-        let (_budget, bytes) = self.host.send(connection, &wanted, request).await?;
+        // the budget is given back once the chunks are in the cache
+        let (_, bytes, _budget) = self.host.send(connection, &wanted, request).await?;
 
         for index in keys {
             let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());

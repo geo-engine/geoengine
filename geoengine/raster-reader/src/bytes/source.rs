@@ -5,7 +5,7 @@
 //! per host and a budget of bytes in flight. It awaits the other reads' downloads while its own
 //! run, so sharing never costs an extra round trip.
 
-use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting, body};
+use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting, get};
 use super::host::{Host, RateLimited};
 use super::location::Location;
 use super::stores::{Retries, StoreRegistry};
@@ -15,7 +15,7 @@ use bytes::Bytes;
 use dashmap::DashSet;
 use futures::FutureExt;
 use futures::future::Shared;
-use object_store::{GetOptions, GetRange, ObjectStore};
+use object_store::{GetOptions, ObjectMeta, ObjectStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -194,7 +194,7 @@ struct FileVersion {
 /// A file in one version; chunks of another version never mix with it.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(super) struct FileId {
-    location: Location,
+    pub location: Location,
     tag: String,
 }
 
@@ -662,8 +662,6 @@ impl ByteSource {
                 store: self
                     .stores
                     .store(file.location(), self.config.retries, &host),
-                location: file.location().clone(),
-                path: file.location().path.clone(),
                 file: file.id.clone(),
                 file_size: file.size,
                 unchanged: file.unchanged.clone(),
@@ -800,27 +798,20 @@ impl FirstRequest {
             // an open always has a reader and no deadline
             let connection = self.host.connection(|| true, None).await.ok().flatten();
             let request = || async {
-                // with the connection, as a download takes it
-                let budget = self
-                    .budget
-                    .clone()
-                    .acquire_many_owned(kib(open_bytes).min(self.budget_kib))
-                    .await
-                    .ok();
-                tracing::Span::current().record("wait_ms", millis(waiting));
-                let options = GetOptions {
-                    range: Some(GetRange::Bounded(0..open_bytes)),
-                    ..GetOptions::default()
-                };
-                let result = self
-                    .store
-                    .get_opts(&location.path, options)
-                    .await
-                    .map_err(|e| Error::from_store(location, e))?;
-                let version = Arc::new(version_of(&result.meta));
-                let bytes = body(result, open_bytes.min(version.size), location).await?;
-                drop(budget);
-                Ok::<_, Error>((version, bytes))
+                let (range, options) = (0..open_bytes, GetOptions::default());
+                let budget = (&self.budget, self.budget_kib);
+                let expected = |meta: &ObjectMeta| open_bytes.min(meta.size);
+                let (meta, bytes, _) = get(
+                    &*self.store,
+                    location,
+                    range,
+                    options,
+                    budget,
+                    waiting,
+                    expected,
+                )
+                .await?;
+                Ok::<_, Error>((Arc::new(version_of(&meta)), bytes))
             };
             self.host.send(connection, || true, request).await
         }
