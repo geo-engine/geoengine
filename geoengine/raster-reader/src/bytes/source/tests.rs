@@ -1007,12 +1007,14 @@ async fn it_shares_the_connection_limit_of_an_endpoint_between_keys() {
     assert_eq!(server.peak_concurrent_requests(), 2);
 }
 
-/// A host without requests for its idle time is forgotten, with its connections and stores.
+/// A host without requests for its idle time is forgotten, with its connections and stores. The
+/// caches go by the real clock: the idle time is long enough that a busy machine does not end it
+/// before the first check, and the test waits for the forgetting instead of a fixed time.
 #[tokio::test]
 async fn it_forgets_hosts_that_were_idle() {
     let (_dir, server, _) = serve(Duration::ZERO);
     let source = ByteSource::new(ByteSourceConfig {
-        idle_host: Duration::from_millis(50),
+        idle_host: Duration::from_secs(2),
         ..config()
     });
     let file = source
@@ -1024,8 +1026,11 @@ async fn it_forgets_hosts_that_were_idle() {
         .await
         .unwrap();
     assert_eq!(source.known_hosts(), (1, 1, 1));
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(source.known_hosts(), (0, 0, 0));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while source.known_hosts() != (0, 0, 0) {
+        assert!(Instant::now() < deadline, "{:?}", source.known_hosts());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// A request that stays rate limited fails once its time is over, as a rate limit. This also
