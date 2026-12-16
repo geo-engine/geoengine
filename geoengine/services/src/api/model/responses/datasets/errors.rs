@@ -111,7 +111,7 @@ impl fmt::Debug for UpdateDatasetError {
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum AddDatasetTilesError {
-    #[snafu(display("Cannot load dataset for adding tiles: {source}"))]
+    #[snafu(display("Cannot load dataset for adding tiles"))]
     CannotLoadDatasetForAddingTiles { source: error::Error },
     #[snafu(display("Cannot add tiles to dataset: {source}"))]
     CannotAddTilesToDataset { source: error::Error },
@@ -180,23 +180,22 @@ impl fmt::Debug for AddDatasetTilesError {
 }
 
 #[derive(Snafu, IntoStaticStr)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[snafu(visibility(pub(crate)), context(suffix(false)))]
 pub enum AddDatasetMdTilesError {
-    #[snafu(display("Cannot load dataset for adding MD tiles: {source}"))]
+    #[snafu(display("Cannot load dataset for adding MD tiles"))]
     CannotLoadDatasetForAddingMdTiles { source: error::Error },
-    #[snafu(display("Cannot add MD tiles to dataset: {source}"))]
+    #[snafu(display("Cannot add MD tiles to dataset"))]
     CannotAddMdTilesToDataset { source: error::Error },
     #[snafu(display("Cannot add MD tiles to dataset that is not an MultiDimensionalGdalSource"))]
     DatasetIsNotMdGdal,
     #[snafu(display("Dataset is missing a data path"))]
     MdDatasetIsMissingDataPath,
-    #[snafu(display("MD tile '{file_path}' has an invalid file path: {source}"))]
+    #[snafu(display("MD tile '{file_path}' has an invalid file path"))]
     InvalidMdTileFile {
         source: AddDatasetTilesError,
         file_path: String,
     },
-    #[snafu(display("MD array '{array}' of '{file_path}' cannot be opened: {source}"))]
+    #[snafu(display("MD array '{array}' of '{file_path}' cannot be opened"))]
     CannotOpenMdTileFile {
         source: geoengine_operators::source::GdalProcessPoolError,
         file_path: String,
@@ -219,10 +218,11 @@ pub enum AddDatasetMdTilesError {
         found: geoengine_datatypes::raster::GeoTransform,
         file_path: String,
     },
-    #[snafu(display(
-        "MD tile '{file_path}' cannot be presented with the dataset's wrap setting: {message}"
-    ))]
-    MdTileUnpresentable { message: String, file_path: String },
+    #[snafu(display("MD tile '{file_path}' cannot be presented with the dataset's wrap setting"))]
+    MdTileUnpresentable {
+        source: geoengine_operators::source::MultiDimensionalGdalSourceError,
+        file_path: String,
+    },
     #[snafu(display(
         "MD tile '{file_path}' declares {expected} time steps, but its array has {found} z slices"
     ))]
@@ -277,7 +277,10 @@ pub enum AddDatasetMdTilesError {
 
 impl ResponseError for AddDatasetMdTilesError {
     fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+        // the display texts describe only their own level, so the message carries the chain
+        let mut response = ErrorResponse::from(self);
+        response.message = ErrorReport::new(self).single_line().to_string();
+        HttpResponse::build(self.status_code()).json(response)
     }
 
     fn status_code(&self) -> StatusCode {
