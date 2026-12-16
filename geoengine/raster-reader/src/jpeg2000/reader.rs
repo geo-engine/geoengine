@@ -343,6 +343,11 @@ impl RasterFile for Jp2 {
         let parts = self
             .tile_parts(source, &location, &positions, reduce, &budget, &mut stats)
             .await?;
+        // a refusal by a tile's own coding style, before its decode
+        for parts in &parts {
+            let coding = (self.main).coding_of(parts.iter().map(|read| &read.part));
+            decoder.supports(&location, coding)?;
+        }
 
         let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
             let decoded = self.decode_tile(store, decoder, &location, parts, block, level);

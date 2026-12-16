@@ -189,6 +189,21 @@ pub enum Wavelet {
     Irreversible,
 }
 
+impl MainHeader {
+    /// How a tile of `parts` is coded: as the main header states, with what its tile-parts add.
+    pub fn coding_of<'a>(&self, parts: impl IntoIterator<Item = &'a TilePart>) -> Coding {
+        let mut coding = self.coding;
+        for part in parts {
+            if part.wavelet == Some(Wavelet::Irreversible) {
+                coding.wavelet = Wavelet::Irreversible;
+            }
+            coding.quantized |= part.quantized;
+            coding.roi |= part.roi;
+        }
+        coding
+    }
+}
+
 impl TilePart {
     /// The bytes of the tile-part, from its start, that hold its first `packets` packets; all of
     /// it without packet lengths.
@@ -769,52 +784,6 @@ pub fn tile_part(
             position += 2 + segment;
         }
     })())
-}
-
-/// Checks a cut-out as a decoder gets it: its headers are those the reader reads, and it holds a
-/// tile-part of `tile`, without which a decoder may give a tile of one value and no error. Returns
-/// its main header and how the tile is coded: the 9/7 wavelet if a coding style of it uses that.
-pub fn check_cut_out(location: &str, codestream: &[u8], tile: u32) -> Result<(MainHeader, Coding)> {
-    let invalid = |message: String| Error::Invalid {
-        location: location.to_string(),
-        message: format!("JPEG 2000: {message}"),
-    };
-    let short = || invalid("a cut-out that ends inside a header".to_string());
-    // the reader checked the tile size against its limits; the main header uses no other
-    let limits = HeaderLimits {
-        max_block_pixels: u64::MAX,
-        max_decoded_bytes_per_read: u64::MAX,
-        max_tiles_per_read: u64::MAX,
-        max_header_values: u64::MAX,
-    };
-    let Parse::Done(header) = main_header(location, codestream, 0, 0, limits)? else {
-        return Err(short());
-    };
-    let (columns, rows) = header.tiles();
-    if u64::from(tile) >= u64::from(columns) * u64::from(rows) {
-        return Err(invalid(format!("no tile {tile}")));
-    }
-    let eoc = (codestream.len() as u64).saturating_sub(2);
-    let (mut coding, mut found) = (header.coding, false);
-    let mut at = header.first_tile_part;
-    while at < eoc {
-        let Parse::Done(part) = tile_part(location, codestream, 0, at, eoc)? else {
-            return Err(short());
-        };
-        found |= u32::from(part.tile) == tile;
-        if part.wavelet == Some(Wavelet::Irreversible) {
-            coding.wavelet = Wavelet::Irreversible;
-        }
-        coding.quantized |= part.quantized;
-        coding.roi |= part.roi;
-        at += u64::from(part.length);
-    }
-    if !found {
-        return Err(invalid(format!(
-            "a cut-out without a tile-part of tile {tile}"
-        )));
-    }
-    Ok((header, coding))
 }
 
 /// A tile-part for a cut-out: its header, how many of its bytes the cut-out takes, and its bytes
