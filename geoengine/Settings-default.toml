@@ -46,56 +46,35 @@ clear_database_on_start = false
 tile_shape_pixels_x = 512
 tile_shape_pixels_y = 512
 
-# Block reads (see `[cache] block_reads`) of remote files, and of local ones with `local_files`,
-# without the GDAL workers: the server reads byte ranges itself, with one cache and one connection
-# limit for all reads, and decodes the blocks.
-# Files with features this reader does not support are read with GDAL as before.
+# Block reads (see `[cache] block_reads`) without the GDAL workers: the server fetches the bytes
+# of remote files (and of local ones with `local_files`) itself, with one cache and one connection
+# limit for all reads, and decodes the blocks. Each read is a tracing span with what it cost;
+# `native_raster_read=debug` in the log spec logs a line per read, `geoengine_raster_reader=debug`
+# a span per request and decode.
+#
+# The reader follows these GDAL config options of a dataset, and else those of
+# `[gdal_process_pool.worker.gdal_config_options]`: GDAL_DISABLE_READDIR_ON_OPEN,
+# GTIFF_HONOUR_NEGATIVE_SCALEY, AWS_S3_ENDPOINT, AWS_REGION, AWS_DEFAULT_REGION, AWS_HTTPS,
+# AWS_VIRTUAL_HOSTING, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and
+# AWS_NO_SIGN_REQUEST. It reads no environment (except proxy variables such as HTTPS_PROXY), no
+# `~/.netrc` and no machine credentials. Other GDAL settings of the server are named in a warning
+# at start. GDAL reads instead: S3 files without keys (or AWS_NO_SIGN_REQUEST) and without an
+# endpoint or region, remote files without GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR, and files with
+# other GDAL config options (e.g. GDAL_HTTP_HEADERS) in their dataset.
 [raster.native_reader]
-# Tracing: each native read is a span (native_raster_read, native_raster_read_header) with what it
-# cost: requests, bytes, chunks from the cache; a read whose chunks another read's waiting request
-# took along has them as joined_requests and joined_bytes, not as its own. They go to the log and
-# to OpenTelemetry like the spans of the GDAL reads. With `geoengine_raster_reader=debug` in the log spec, every request
-# (raster_reader_request) and decode (raster_reader_decode) is a span below its read, with the
-# time it waited for a connection or for a decode thread; `native_raster_read=debug` logs a line
-# per read.
-# the formats of the remote files read this way: "tif" (COG; files named .tif or .tiff; of files
-# with several bands, a read of one band downloads only its blocks if each band has blocks of its
-# own, INTERLEAVE=BAND or TILE, and all bands if they are interleaved by pixel) and "jp2" (JPEG
-# 2000, files named .jp2, .j2k or .j2c, in layouts like Sentinel-2's: packets stored by resolution, packet lengths in PLT markers;
-# tiles may be split into tile-parts, e.g. one per resolution, of which a coarse level then
-# downloads only the first; of files with packets in another order, also a coarse level downloads
-# whole tiles; without a tile index (TLM), the parts of a tile must follow each
-# other); empty: none, every file is read with GDAL. A file of a listed format that the reader
-# cannot read is read with GDAL. This reader follows GDAL_DISABLE_READDIR_ON_OPEN,
-# GTIFF_HONOUR_NEGATIVE_SCALEY and the S3 options (AWS_S3_ENDPOINT, AWS_REGION, AWS_DEFAULT_REGION,
-# AWS_HTTPS, AWS_VIRTUAL_HOSTING, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
-# AWS_NO_SIGN_REQUEST) from the dataset's GDAL config options and else from
-# `[gdal_process_pool.worker.gdal_config_options]`, as GDAL does. It reads no environment (except
-# the HTTP client's proxy variables, e.g. HTTPS_PROXY, NO_PROXY), no files and no machine
-# credentials; other worker settings with which GDAL may read otherwise are named in a warning at
-# start. So a file on S3 without keys (or AWS_NO_SIGN_REQUEST) and endpoint or region in these
-# options is read with GDAL, as is a remote file without GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR
-# (GDAL would look for files next to it). A file over HTTP(S) that needs `~/.netrc` or GDAL_HTTP_*
-# variables of the environment is denied, not passed on to GDAL: state them in the dataset's GDAL
-# config options, or leave the format out here.
+# the formats read this way: "tif" (COG, .tif or .tiff) and "jp2" (JPEG 2000, .jp2, .j2k or
+# .j2c). Empty: GDAL reads every file. GDAL reads a file of these formats that the reader cannot.
 formats = []
-# threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
-# Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.
-# One per core fits next to rayon_threads and the GDAL workers: a file is read here or by a worker,
-# and the Rayon pool works on tiles once they are decoded (read_load, JPEG 2000, 32 users: the
-# process used about 28 of 32 cores, COG about 19; the bench runs no operators). Lower it to leave
-# cores to the operators.
+# threads that decode blocks, over all reads; 0 = one per core. A JPEG 2000 decode counts with its
+# jp2.decode_threads. Lower it to leave cores to the operators.
 decode_threads = 0
-# how long a file this reader cannot read is read with GDAL before it is tried again
+# how long GDAL reads a file the reader could not read, before the reader tries it again
 fallback_ttl_seconds = 3600
-# files the reader turned down that it remembers
+# how many such files it remembers
 remembered_files = 4096
-# whether it also reads local files (plain paths, not GDAL's /vsizip/ and the like) of the listed
-# formats. Block reads send it local files only with `[cache] block_reads = "on"`; with "auto",
-# local files are read in windows by GDAL. Local files are read from the disk, without the cache
-# of downloaded bytes. Unless GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR, GDAL reads the files next to
-# them: this reader reads the .ovr, .msk and .msk.ovr of a COG, and a file with any other one next
-# to it (.aux.xml, world files, ...) is read with GDAL.
+# whether it also reads local files (plain paths, not /vsizip/ and the like), only with
+# `[cache] block_reads = "on"`. Unless GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR, GDAL reads a file
+# with files next to it other than the .ovr, .msk and .msk.ovr of a COG (e.g. .aux.xml).
 local_files = false
 
 # the cache of downloaded bytes, shared by all reads
@@ -103,131 +82,84 @@ local_files = false
 size_in_mb = 2048
 # the unit of the cache and of sharing a download between reads
 chunk_kb = 64
-# how long a file's version (its ETag) is trusted before the next read checks it
+# how long a file's version (its ETag) is trusted before a read checks it again
 version_check_seconds = 60
-# how long the reader keeps what it knows of a host after its last request: its connection limit,
-# its pace after a rate limit, and the store client of each set of credentials. This bounds them to
-# the hosts and credentials of the last reads; one that left starts anew, unpaced. At least
-# rate_limit_retry_seconds + retry_timeout_seconds of [raster.native_reader.requests], the longest a
-# request waits for its turns.
+# how long the reader keeps a host's connection limit, pace and clients after its last request;
+# at least rate_limit_retry_seconds + retry_timeout_seconds of the requests below
 idle_host_seconds = 3600
-# memory for the headers of files, per format: where a file's blocks or tiles are. A header of a
-# Sentinel-2 file takes some KiB; the least recently used ones leave when the memory is full.
+# memory for the headers of files, per format
 headers_in_mb = 64
 
 # the requests to the stores
 [raster.native_reader.requests]
-# requests to one host (endpoint) at the same time, e.g. a provider's connection limit; all access
-# keys of the endpoint share them
+# requests to one host (endpoint) at the same time, e.g. a provider's connection limit; all
+# access keys of the host share them
 connections_per_host = 8
-# missing ranges of one read closer than this are fetched with one request. It joins only within a
-# read: what shares bytes across the many small reads of a map view is the read-ahead of a format
-# (`fetch_kb`), and requests that wait for a connection take touching ones along
+# missing ranges of one read closer than this are fetched with one request
 merge_gap_kb = 1024
-# the most one request asks for; longer runs of bytes are split and fetched in parallel
+# the most one request asks for; longer ranges are split and fetched in parallel
 max_size_in_mb = 16
-# retries of a failed request, and the time after which it is not retried any more; missing and
-# denied files are never retried
+# retries of a failed request, and the time after which it is not retried; missing and denied
+# files are never retried
 retries = 3
 retry_timeout_seconds = 30
-# A host that rate limits requests (HTTP 429 or 503): after the retries above, the host is paced.
-# Its requests are sent one after the other with a time between them, the rate limited ones again
-# among them. That time starts at rate_limit_pause_ms; each rate limit doubles it, up to 16 times
-# the start, and each answered request takes a fifth off, so the requests settle near the rate the
-# host allows. A change applies to the requests that already wait, too. A request is sent again
-# however often, for up to rate_limit_retry_seconds from its first attempt, and gives up as soon
-# as its turn would come later; after that time without a rate limit the host is not paced any
-# more. A host that says when it takes requests again (Retry-After or x-ratelimit-reset, as
-# CODE-DE does with its fixed window of 5000 requests per minute) is believed instead: no request
-# is sent to it before then, and after it they go on at once. A stated time that has already come
-# (a reset of 0 s) says nothing; the host is then paced as above. The reads of the host take longer
-# meanwhile and their users get the rate limit hint, as for reads of the GDAL workers
-# (`[gdal_process_pool.worker.retry] max_duration_seconds`); keep both at most a reverse proxy's
-# timeout.
+# A host that answers HTTP 429 or 503 is paced: its requests go one by one, rate_limit_pause_ms
+# apart at first, twice as far after each rate limit (up to 16 times), a fifth less after each
+# answer. A Retry-After or x-ratelimit-reset of the host is followed instead. A request gives up
+# after rate_limit_retry_seconds, and a host without a rate limit for as long is not paced any
+# more. Keep it at most a reverse proxy's timeout, like the workers'
+# `[gdal_process_pool.worker.retry] max_duration_seconds`.
 rate_limit_retry_seconds = 180
 rate_limit_pause_ms = 1000
-# Which requests to an endpoint a rate limit paces together. "credentials": those of each access
-# key on its own, for providers that count rate limits per key, so one key's rate limit does not slow
-# the reads of the others. "endpoint": those of all keys together, for providers that count per
-# client or address, where pacing per key would send every key's requests into one limit. Requests
-# without a key are paced per endpoint in both. The connections (connections_per_host) are the
-# endpoint's in both, shared by all keys: whether a provider counts them per key is not known.
+# which requests a rate limit paces together: "credentials", those of each access key, for
+# providers that count per key; "endpoint", those of all keys, for providers that count per client.
+# Requests without a key are paced per endpoint in both.
 pace_per = "credentials"
 
 # what bounds memory
 [raster.native_reader.limits]
-# megabytes of all requests under way together, which bounds the memory of downloads; further
-# requests wait
+# megabytes of all requests under way together; further requests wait
 max_download_mb = 256
-# the most one read (of one unit of one file) may need of the file, and the most it may decode to.
-# The bytes count every chunk (cache.chunk_kb) the read needs, once, whether cached or not, its
-# searches for the tiles of JPEG 2000 files without a tile index included; read-ahead (fetch_kb)
-# does not count, so the answer does not depend on the cache. The decoded size counts all bands of
-# blocks that hold several. A read over either fails; the file is not left to GDAL, whose read of
-# the same window would need as much. Measured: a zoomed-out read of 64 tiles of a Sentinel-2 file
-# without a tile index needs about 70 MB, one tile at full resolution 1 to 3 MB.
-# What a read downloads and holds until its step ends is more than it needs: each separate range it
-# needs is widened to fetch_kb, and ranges up to requests.merge_gap_kb apart are joined over the
-# gap, up to the size of the file. max_download_mb bounds only the bytes in flight, not these.
+# the most one read (one unit of one file) may need of the file and decode to. Each chunk it needs
+# counts once, cached or not, its search for the tiles of a JPEG 2000 file without tile index
+# too; read-ahead does not. A read over either fails and is not left to GDAL, which needs as much.
 max_read_mb = 256
 max_decoded_mb_per_read = 512
-# the most pixels a block of a file may have; files with larger blocks are read with GDAL
+# the most pixels a block may have; GDAL reads files with larger blocks
 max_block_pixels = 16777216
-# the most values the tags of a TIFF's header may have together, which bounds the memory of a
-# header; most of them are two per block of the file. Files with more are read with GDAL.
+# the most values the tags of a TIFF header may have together, about two per block; GDAL reads
+# files with more
 max_header_values = 1048576
 
 [raster.native_reader.cog]
-# what opening a COG fetches of its start, where its header is, and behind it the coarsest level.
-# With 256, a zoomed-out view of Sentinel-2 mosaics on CODE-DE took one request per file, with 64
-# two: the coarsest level ends before 192 KB, so its read needs no request of its own. The next
-# level ends at about 0.8 MB.
+# what opening a COG fetches of its start, where its header is (and often its coarsest level)
 header_kb = 256
-# the least a miss of a COG read downloads: more is fewer requests for more bytes. It reads ahead
-# for the next reads of the file. Measured at 100 ms per request and 8 requests at once: against
-# 1024, 2048 took a quarter to a half fewer requests and 5 to 10% less time for a fifth more bytes;
-# 4096 was no faster. 64 (the chunk size) fetches only the blocks' bytes and was 1.4 to 2.5 times
-# slower. Under load (32 users, 75 ms per request): 4096 as fast with 4% fewer requests for 27%
-# more bytes, 1024 11% slower. A miss is not widened beyond the level it reads: the coarsest
-# level of a Sentinel-2 COG is its first 0.6 MB, and a zoomed-out view of 64 files downloaded
-# 36 MB with the same requests instead of 124 MB; zooming in then costs up to one request more
+# the least a miss of a COG read fetches; more is fewer requests for more bytes
 fetch_kb = 2048
-# Decoded blocks of files of several bands (e.g. RGB) kept in memory, next to the cache of
-# downloaded bytes: a block that holds all bands, or the mask of all bands, is decoded once, and the
-# reads of the other bands take it from here. Files that store each band in blocks of its own need
-# it only for their mask. 0 keeps none.
+# memory for decoded blocks that hold several bands (or the mask of several bands), so that the
+# reads of the other bands do not decode them again; 0 keeps none
 decoded_cache_mb = 64
 
 [raster.native_reader.jp2]
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are
 header_kb = 64
-# the least a miss of a JPEG 2000 read downloads; its reads fetch a tile's header before they know
-# its bytes, so they read ahead. Requests count more than bytes, as hosts limit them (CODE-DE:
-# 5000 per minute). Against 1024, 4096 took half the requests for twice the bytes; on CODE-DE as
-# fast for one user, on a local server at 100 ms per request 7 to 11% slower with a tile index and
-# 11% faster when zooming into files without one. Under load (32 users, 75 ms per request): 2048 as
-# fast with 22% more requests, 1024 44% slower with 83% more
+# the least a miss of a JPEG 2000 read fetches; more is fewer requests for more bytes. Hosts often
+# limit requests, not bytes.
 fetch_kb = 4096
-# The decoder of JPEG 2000 tiles in the server: "openjpeg" (the system's OpenJPEG, the library GDAL
-# decodes with; C code, so only for files of `trusted_hosts`) or "j2k-native" (a decoder in Rust
-# without unsafe code, for files of every host, as COGs). j2k-native refuses files of the
-# irreversible 9/7 wavelet, whose pixels it rounds differently from OpenJPEG; GDAL reads those.
+# The decoder of JPEG 2000 tiles: "openjpeg" (OpenJPEG, which GDAL uses; C code, so only for files
+# of `trusted_hosts`) or "j2k-native" (Rust without unsafe code, for files of every host). GDAL reads
+# files that j2k-native refuses: those of the 9/7 wavelet, whose pixels it would round differently.
 decoder = "openjpeg"
-# threads of one JPEG 2000 tile decode with OpenJPEG, as GDAL_NUM_THREADS for the GDAL workers; a
-# full Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4. j2k-native decodes with 1.
+# threads of one tile decode with OpenJPEG, like GDAL_NUM_THREADS of the workers
 decode_threads = 4
-# Decoded tiles of files of several bands (e.g. Sentinel-2's TCI) kept in memory, next to the cache
-# of downloaded bytes: a decode yields all bands of a tile, and the reads of the other bands take
-# them from here instead of decoding the tile again. 0 keeps none.
+# memory for decoded tiles of files of several bands, so that the reads of the other bands do not
+# decode them again; 0 keeps none
 decoded_cache_mb = 64
-# With "openjpeg", the hosts whose JPEG 2000 files are decoded in the server, as "host" or
-# "host:port", e.g. ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket as
-# "s3://bucket"; ["*"] trusts every remote host.
-# "local" trusts local files (with `local_files`); "*" does not, as user uploads are local files.
-# JPEG 2000 is decoded by a C library (OpenJPEG) inside the server process, where a crash on a
-# crafted file would end the server and not only a worker. Files of hosts not listed here are read
-# with the GDAL workers. COGs need no trust: their decoders are Rust code. Neither does
-# "j2k-native", which ignores this list.
+# With "openjpeg", the hosts whose JPEG 2000 files the server decodes, as "host" or "host:port",
+# "s3://bucket" for S3 without an endpoint, "*" for every remote host, "local" for local files ("*"
+# does not include them: user uploads are local files). GDAL workers read the files of other hosts,
+# because a crash of OpenJPEG on a crafted file would end the server, not only a worker. COGs and
+# "j2k-native" are decoded in Rust and need no trust.
 trusted_hosts = []
 
 [query_context]
