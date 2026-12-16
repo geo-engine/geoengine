@@ -109,12 +109,16 @@ impl<T: DeserializeOwned + Validate, S: Sync> FromRequestParts<S> for ValidatedQ
 /// An [`ErrorResponse`] with a status code, the rejection of the extractors in this module.
 #[derive(Debug)]
 pub struct ErrorRejection {
+    /// The status code of the response.
     pub status: StatusCode,
+    /// The `error` of the [`ErrorResponse`], e.g. `BodyDeserializeError`.
     pub error: &'static str,
+    /// The `message` of the [`ErrorResponse`].
     pub message: String,
 }
 
 impl ErrorRejection {
+    /// A rejection with status `400 Bad Request`.
     pub fn bad_request(error: &'static str, message: String) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,

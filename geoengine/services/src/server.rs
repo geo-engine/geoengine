@@ -25,8 +25,13 @@ use utoipa::OpenApi;
 /// Logged once the server accepts requests; `check-successful-startup` waits for it.
 pub const STARTUP_MESSAGE: &str = "Server accepts requests";
 
-/// How long open connections, e.g. websockets, may delay the shutdown, as long as actix waited
+/// How long requests may delay the shutdown, as long as actix waited. Websockets are not waited
+/// for: hyper hands upgraded connections over and no longer tracks them.
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a client may take to send a request head, also the next one on an idle keep-alive
+/// connection, as actix' `client_request_timeout` and `keep_alive` did.
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 async fn start<C>(
     static_files_dir: Option<PathBuf>,
@@ -61,56 +66,121 @@ where
     );
 
     http_runtime
-        .spawn(serve(app, web_config.bind_address))
+        .spawn(bind_and_serve(app, web_config.bind_address))
         .await?
 }
 
-/// Serves `app` until SIGINT or SIGTERM, then lets open connections finish for at most
-/// [`GRACEFUL_SHUTDOWN_TIMEOUT`].
-async fn serve(app: axum::Router, bind_address: SocketAddr) -> Result<()> {
+/// Serves `app` on `bind_address` until SIGINT or SIGTERM.
+async fn bind_and_serve(app: axum::Router, bind_address: SocketAddr) -> Result<()> {
+    let shutdown = shutdown_signal()?;
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
     tracing::info!(address = %bind_address, "{STARTUP_MESSAGE}");
 
-    let (shutdown_started, shutdown_started_rx) = tokio::sync::watch::channel(false);
-    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
-        shutdown_signal().await;
-        let _ = shutdown_started.send(true);
-    });
+    serve(listener, app, shutdown).await;
+    Ok(())
+}
+
+/// Serves HTTP/1 connections of `listener` with `app` until `shutdown` resolves, then lets open
+/// requests finish for at most [`GRACEFUL_SHUTDOWN_TIMEOUT`].
+pub(crate) async fn serve(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    shutdown: impl Future<Output = ()>,
+) {
+    let connections = hyper_util::server::graceful::GracefulShutdown::new();
+    let mut shutdown = std::pin::pin!(shutdown);
+
+    loop {
+        let stream = tokio::select! {
+            stream = accept(&listener) => stream,
+            () = &mut shutdown => break,
+        };
+
+        let connection = connections.watch(serve_connection(stream, app.clone()));
+        tokio::spawn(async move {
+            if let Err(error) = connection.await {
+                tracing::debug!(%error, "HTTP connection ended with an error");
+            }
+        });
+    }
+    drop(listener);
 
     tokio::select! {
-        result = server => result?,
-        () = graceful_shutdown_timeout(shutdown_started_rx) => tracing::warn!(
+        () = connections.shutdown() => {}
+        () = tokio::time::sleep(GRACEFUL_SHUTDOWN_TIMEOUT) => tracing::warn!(
             timeout = ?GRACEFUL_SHUTDOWN_TIMEOUT,
             "Closed open connections after the graceful shutdown timeout"
         ),
     }
-
-    Ok(())
 }
 
-/// Resolves on SIGINT or SIGTERM.
-async fn shutdown_signal() {
+/// The next connection of `listener`. Errors of single connections are skipped, others, e.g. too
+/// many open files, are retried after a second.
+async fn accept(
+    listener: &tokio::net::TcpListener,
+) -> hyper_util::rt::TokioIo<tokio::net::TcpStream> {
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                // like actix, so small writes are not delayed until the client acknowledges
+                if let Err(error) = stream.set_nodelay(true) {
+                    tracing::debug!(%error, "Could not set TCP_NODELAY");
+                }
+                return hyper_util::rt::TokioIo::new(stream);
+            }
+            Err(error) if is_connection_error(&error) => {}
+            Err(error) => {
+                tracing::error!(%error, "Could not accept a connection");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+/// Whether `error` concerns only the connection that was accepted, not the listener.
+fn is_connection_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+    )
+}
+
+/// Serves the HTTP/1 requests of one connection, including websocket upgrades.
+fn serve_connection(
+    stream: hyper_util::rt::TokioIo<tokio::net::TcpStream>,
+    app: axum::Router,
+) -> impl hyper_util::server::graceful::GracefulConnection<
+    Error = Box<dyn std::error::Error + Send + Sync>,
+> {
+    let mut builder =
+        hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+            .http1_only();
+    builder
+        .http1()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(HEADER_READ_TIMEOUT);
+
+    builder
+        .serve_connection_with_upgrades(stream, hyper_util::service::TowerToHyperService::new(app))
+        .into_owned()
+}
+
+/// Resolves on SIGINT or SIGTERM. The handlers are installed right away.
+fn shutdown_signal() -> Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
 
-    let mut terminate =
-        signal(SignalKind::terminate()).expect("the SIGTERM handler must be installable");
-    let mut interrupt =
-        signal(SignalKind::interrupt()).expect("the SIGINT handler must be installable");
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
 
-    let signal = tokio::select! {
-        _ = terminate.recv() => "SIGTERM",
-        _ = interrupt.recv() => "SIGINT",
-    };
-    tracing::info!(signal, "Shutting down the server gracefully");
-}
-
-/// Resolves [`GRACEFUL_SHUTDOWN_TIMEOUT`] after the graceful shutdown started.
-async fn graceful_shutdown_timeout(mut shutdown_started: tokio::sync::watch::Receiver<bool>) {
-    if shutdown_started.wait_for(|started| *started).await.is_err() {
-        // the server stopped without a shutdown signal
-        std::future::pending::<()>().await;
-    }
-    tokio::time::sleep(GRACEFUL_SHUTDOWN_TIMEOUT).await;
+    Ok(async move {
+        let signal = tokio::select! {
+            _ = terminate.recv() => "SIGTERM",
+            _ = interrupt.recv() => "SIGINT",
+        };
+        tracing::info!(signal, "Shutting down the server gracefully");
+    })
 }
 
 /// A file of the Swagger UI, the index for an empty `file`. The axum integration of
@@ -241,6 +311,8 @@ where
 
     api.fallback(not_found_handler)
         .with_state(state)
+        // like actix, which decompressed request bodies with `gzip`, `br` or `zstd` encoding
+        .layer(tower_http::decompression::RequestDecompressionLayer::new())
         .layer(axum::middleware::map_response(render_404_405))
         .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(request_span))
         .layer(axum::middleware::from_fn(output_request_id))
@@ -545,5 +617,77 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "dropped after {elapsed:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn it_decompresses_request_bodies() {
+        use std::io::Write;
+        use tower::ServiceExt;
+
+        let echo = axum::Router::new().route(
+            "/echo",
+            axum::routing::post(
+                |crate::util::extractors::Json(value): crate::util::extractors::Json<
+                    serde_json::Value,
+                >| async move { axum::Json(value) },
+            ),
+        );
+        let app = super::app(
+            "",
+            echo,
+            crate::util::server::AppState {
+                app_ctx: (),
+                server_info: crate::util::tests::TEST_SERVER_INFO,
+            },
+        );
+
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(br#"{"answer":42}"#).unwrap();
+        let request = axum::http::Request::post("/echo")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_ENCODING, "gzip")
+            .body(axum::body::Body::from(gzip.finish().unwrap()))
+            .unwrap();
+
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body = crate::util::tests::TestResponse::new(response)
+            .into_bytes()
+            .await;
+        assert_eq!(&body[..], br#"{"answer":42}"#);
+    }
+
+    /// Waits until the server closes `client` and returns how long that took.
+    async fn time_until_closed(mut client: tokio::net::TcpStream) -> Duration {
+        use tokio::io::AsyncReadExt;
+
+        let start = Instant::now();
+        let mut buffer = [0; 1024];
+        let read = tokio::time::timeout(Duration::from_secs(10), client.read(&mut buffer))
+            .await
+            .expect("the server should close the connection");
+        assert!(matches!(read, Ok(0) | Err(_)), "unexpected data: {read:?}");
+        start.elapsed()
+    }
+
+    /// Slow or idle clients cannot keep connections open, as with actix.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_closes_connections_without_a_request_head_in_time() {
+        use tokio::io::AsyncWriteExt;
+
+        let address = spawn_test_server(axum::Router::new()).await;
+
+        let idle = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut slow = tokio::net::TcpStream::connect(address).await.unwrap();
+        slow.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+
+        let (idle, slow) = tokio::join!(time_until_closed(idle), time_until_closed(slow));
+        for elapsed in [idle, slow] {
+            assert!(
+                elapsed >= super::HEADER_READ_TIMEOUT.saturating_sub(Duration::from_millis(500))
+                    && elapsed < super::HEADER_READ_TIMEOUT + Duration::from_secs(2),
+                "closed after {elapsed:?}"
+            );
+        }
     }
 }

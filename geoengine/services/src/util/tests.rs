@@ -1028,13 +1028,14 @@ where
             Error = std::convert::Infallible,
         > + Clone
         + Send
+        + Sync
         + 'static,
-    S::Future: Send,
+    S::Future: Send + 'static,
 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let app = axum::ServiceExt::<axum::extract::Request>::into_make_service(app);
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let app = axum::Router::new().fallback_service(app);
+    tokio::spawn(crate::server::serve(listener, app, std::future::pending()));
     address
 }
 
