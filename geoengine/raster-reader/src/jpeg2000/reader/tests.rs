@@ -1141,6 +1141,69 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
     }
 }
 
+/// Tiles of noise, which does not compress, in a file without a tile index: their parts lie far
+/// apart, so that each search for one reads its own windows.
+fn write_noise_without_tile_index(dir: &Path, name: &str) -> PathBuf {
+    let noise = |x: usize, y: usize| (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8;
+    write_jpeg2000(
+        dir,
+        name,
+        (2048, 2048),
+        1,
+        noise,
+        &["BLOCKXSIZE=512", "BLOCKYSIZE=512", "TLM=NO", "PLT=YES"],
+    )
+}
+
+/// The limit per read holds for the sum of its requests: the searches for all tiles of a level
+/// and the reads of their parts, each of them well within it.
+#[tokio::test]
+async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_noise_without_tile_index(dir.path(), "noise.jp2");
+    let size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = || {
+        RasterStore::new(RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: 16 * KIB,
+                // one request per range, so that no request of the read comes near the limit
+                merge_gap: 0,
+                max_bytes_per_read: size / 2,
+                ..ByteSourceConfig::default()
+            },
+            jp2: Fetch {
+                open_bytes: 16 * KIB,
+                miss_bytes: 16 * KIB,
+            },
+            ..RasterStoreConfig::default()
+        })
+        .with_jp2_decoder(Arc::new(crate::OpenJpeg::default()))
+    };
+    let place = location(&server, "noise.jp2");
+
+    let store_of_level = store();
+    let jp2 = Jp2::open(&store_of_level, &place).await.unwrap();
+    let coarsest = jp2.header().levels.len() - 1;
+    let (columns, rows) = jp2.header().levels[coarsest].blocks();
+    let result = jp2
+        .read_blocks(&store_of_level, 0, coarsest, 0..columns, 0..rows)
+        .await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{:?} of a file of {size} bytes",
+        result.map(|(_, stats)| stats)
+    );
+
+    let store_of_tile = store();
+    let jp2 = Jp2::open(&store_of_tile, &place).await.unwrap();
+    let (_, stats) = jp2
+        .read_blocks(&store_of_tile, 0, 0, 2..3, 1..2)
+        .await
+        .unwrap();
+    assert!(stats.bytes < size / 2, "{stats:?}");
+}
+
 /// What it costs to reach tiles of real files without a tile index, with the server's sizes: a
 /// tile alone in a file not read before, all tiles of the coarsest level's first block, and every
 /// tile in order. Needs `GEOENGINE_BENCH_NO_TLM` with a folder of Sentinel-2 files of processing

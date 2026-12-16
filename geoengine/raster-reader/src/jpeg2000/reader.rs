@@ -35,7 +35,7 @@
 use super::gml;
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
-use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
+use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, DataType, Pixels};
 use crate::raster::{Header, HeaderLimits, Level};
@@ -132,6 +132,8 @@ impl Jp2 {
     async fn parse(source: &ByteSource, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
         let location = file.location().to_string();
         let mut stats = ReadStats::default();
+        // the header read is a read of its own
+        let budget = source.budget();
         let size = file.size();
         let mut have = Bytes::new();
         let mut want = file.fetch().open_bytes.min(size);
@@ -140,7 +142,7 @@ impl Jp2 {
                 return invalid(&location, "the file ends inside its header");
             }
             if want > have.len() as u64 {
-                have = read_one(source, &file, 0..want, &mut stats).await?;
+                have = read_one(source, &file, 0..want, &budget, &mut stats).await?;
             }
             let codestream = match index::codestream(&location, &have, size)? {
                 Parse::Done(codestream) => codestream,
@@ -330,6 +332,8 @@ impl RasterFile for Jp2 {
             }
         );
         let mut stats = ReadStats::default();
+        // of all requests of the read, its searches included
+        let budget = source.budget();
         // the tiles of the read: its blocks, or with small tiles, whose blocks are not the
         // tiles, those in its area
         let (columns, x, y) = if small_tiles(&self.main) {
@@ -352,12 +356,16 @@ impl RasterFile for Jp2 {
 
         // Without a tile index each tile is searched for. The searches run together: one after
         // the other, a read of a whole level waited for a window per tile row. Their windows lie
-        // all over the file, and what one finds, the others take from `parts`.
-        let location_ref = &location;
+        // all over the file, and what one finds, the others take from `parts`. They are not
+        // bounded: a bound saved no memory, which is the chunk cache's, and with many files the
+        // slower reads lost their read-ahead to the cache and downloaded it again.
+        let (location_ref, budget_ref) = (&location, &budget);
         let searches = blocks.iter().map(|&(bx, by)| async move {
             let tile = usize::try_from(by * columns + bx).unwrap_or(usize::MAX);
             let mut stats = ReadStats::default();
-            let at = self.locate(source, location_ref, tile, &mut stats).await?;
+            let at = self
+                .locate(source, location_ref, tile, budget_ref, &mut stats)
+                .await?;
             Ok::<_, Error>((tile, at, stats))
         });
         let mut positions = Vec::with_capacity(blocks.len());
@@ -368,7 +376,7 @@ impl RasterFile for Jp2 {
 
         let reduce = u8::try_from(level).unwrap_or(u8::MAX);
         let parts = self
-            .tile_parts(source, &location, &positions, reduce, &mut stats)
+            .tile_parts(source, &location, &positions, reduce, &budget, &mut stats)
             .await?;
 
         let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
@@ -524,6 +532,7 @@ impl Jp2 {
         location: &str,
         positions: &[(usize, PartAt)],
         reduce: u8,
+        budget: &ReadBudget,
         stats: &mut ReadStats,
     ) -> Result<Vec<Vec<ReadPart>>> {
         let size = self.file.size();
@@ -572,7 +581,7 @@ impl Jp2 {
                     start..(start + prefix).min(size)
                 })
                 .collect();
-            let prefix_bytes = read(source, &self.file, &prefixes, stats).await?;
+            let prefix_bytes = read(source, &self.file, &prefixes, budget, stats).await?;
             for (&(slot, start, length), mut bytes) in next.iter().zip(prefix_bytes) {
                 if tiles[slot].done {
                     // read ahead for a tile that needed fewer parts
@@ -587,7 +596,8 @@ impl Jp2 {
                             // at least twice as much: the header is parsed anew each time
                             let more = n.max(2 * bytes.len() as u64).min(limit);
                             bytes =
-                                read_one(source, &self.file, start..start + more, stats).await?;
+                                read_one(source, &self.file, start..start + more, budget, stats)
+                                    .await?;
                         }
                         Parse::Need(_) => {
                             return invalid(location, "a tile-part header beyond its tile-part");
@@ -622,7 +632,7 @@ impl Jp2 {
             .collect();
         if !missing.is_empty() {
             let ranges: Vec<Range<u64>> = missing.iter().map(|(_, _, r)| r.clone()).collect();
-            let fetched = read(source, &self.file, &ranges, stats).await?;
+            let fetched = read(source, &self.file, &ranges, budget, stats).await?;
             for (&(t, p, _), bytes) in missing.iter().zip(fetched) {
                 tiles[t].parts[p].bytes = bytes;
             }
@@ -741,6 +751,7 @@ impl Jp2 {
         source: &ByteSource,
         location: &str,
         tile: usize,
+        budget: &ReadBudget,
         stats: &mut ReadStats,
     ) -> Result<PartAt> {
         let size = self.file.size();
@@ -812,7 +823,7 @@ impl Jp2 {
                 step += 1;
                 continue;
             }
-            let bytes = read_one(source, &self.file, from..end, stats).await?;
+            let bytes = read_one(source, &self.file, from..end, budget, stats).await?;
             if self.scan(location, &bytes, from)? {
                 step += 1;
             } else {
@@ -1068,14 +1079,16 @@ fn copy_tile(
     true
 }
 
-/// `ranges` of `file` with one read of the byte source, adding its cost to `stats`.
+/// `ranges` of `file` with one read of the byte source within `budget`, adding its cost to
+/// `stats`.
 async fn read(
     source: &ByteSource,
     file: &OpenFile,
     ranges: &[Range<u64>],
+    budget: &ReadBudget,
     stats: &mut ReadStats,
 ) -> Result<Vec<Bytes>> {
-    let (bytes, cost) = source.read(file, ranges).await?;
+    let (bytes, cost) = source.read(file, ranges, budget).await?;
     *stats += cost;
     Ok(bytes)
 }
@@ -1085,9 +1098,10 @@ async fn read_one(
     source: &ByteSource,
     file: &OpenFile,
     range: Range<u64>,
+    budget: &ReadBudget,
     stats: &mut ReadStats,
 ) -> Result<Bytes> {
-    let mut bytes = read(source, file, std::slice::from_ref(&range), stats).await?;
+    let mut bytes = read(source, file, std::slice::from_ref(&range), budget, stats).await?;
     Ok(bytes.pop().unwrap_or_default())
 }
 

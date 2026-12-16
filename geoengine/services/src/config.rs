@@ -943,7 +943,8 @@ pub enum PaceRequestsPer {
 pub struct NativeReaderLimits {
     /// megabytes of all requests under way together; requests beyond it wait
     pub max_download_mb: u64,
-    /// the most one read may download
+    /// the most one read may need of its files: each chunk it needs counts once, cached or not;
+    /// read-ahead does not count
     pub max_read_mb: u64,
     /// the most megabytes one read may decode to
     pub max_decoded_mb_per_read: u64,

@@ -195,7 +195,9 @@ impl Cog {
         // The header is read in stretches as long as what the open fetched: one at the file's
         // start costs no request. An image further on, e.g. overviews added behind the blocks,
         // is read from where it is, so the blocks in between are not downloaded.
-        let reader = TiffReader::new(source, file.clone());
+        // the header read is a read of its own
+        let budget = Arc::new(source.budget());
+        let reader = TiffReader::new(source, file.clone(), budget);
         let cache = Window::new(reader, file.fetch().open_bytes);
         let location = file.location().to_string();
         // shortcut: async-tiff 0.4 panics on some broken headers (missing required tags, unknown
@@ -361,10 +363,12 @@ impl RasterFile for Cog {
             Some(span) => file.reading_ahead_within(span.clone()),
             None => file.clone(),
         };
-        let reader = TiffReader::new(source.clone(), file);
+        // one budget for the files of the read
+        let budget = Arc::new(source.budget());
+        let reader = TiffReader::new(source.clone(), file, budget.clone());
         // a mask in a file of its own
         let mask_reader = (ifds.mask_file != ifds.data_file)
-            .then(|| TiffReader::new(source, self.files[ifds.mask_file].file.clone()));
+            .then(|| TiffReader::new(source, self.files[ifds.mask_file].file.clone(), budget));
         let blocks: Vec<(u64, u64)> = y
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))

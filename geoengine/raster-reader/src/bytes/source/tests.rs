@@ -71,7 +71,11 @@ async fn it_reads_the_bytes_of_ranges() {
     assert_eq!(file.size(), 64 * KIB);
 
     let (read, stats) = source
-        .read(&file, &[10..20, 5000..7000, 65_000..70_000])
+        .read(
+            &file,
+            &[10..20, 5000..7000, 65_000..70_000],
+            &source.budget(),
+        )
         .await
         .unwrap();
     assert_eq!(read[0], bytes[10..20]);
@@ -79,7 +83,10 @@ async fn it_reads_the_bytes_of_ranges() {
     assert_eq!(read[2], bytes[65_000..], "clamped to the file");
     assert_eq!(stats.cached_chunks, 1, "the open fetched the first chunk");
 
-    let (again, stats) = source.read(&file, &[5000..7000]).await.unwrap();
+    let (again, stats) = source
+        .read(&file, &[5000..7000], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(again[0], bytes[5000..7000]);
     assert_eq!((stats.requests, stats.cached_chunks), (0, 3));
 }
@@ -94,7 +101,8 @@ async fn it_downloads_chunks_once_for_concurrent_readers() {
         .unwrap();
     let before = requests(&server);
 
-    let read = || source.read(&file, &[2048..4096]);
+    let budget = source.budget();
+    let read = || source.read(&file, &[2048..4096], &budget);
     let (a, b, c) = tokio::join!(read(), read(), read());
     for result in [a, b, c] {
         assert_eq!(result.unwrap().0[0], bytes[2048..4096]);
@@ -115,11 +123,14 @@ async fn it_requests_its_own_chunks_while_it_awaits_another_reads() {
 
     let first = {
         let (source, file) = (source.clone(), file.clone());
-        tokio::spawn(async move { source.read(&file, &[2048..3072]).await })
+        tokio::spawn(async move { source.read(&file, &[2048..3072], &source.budget()).await })
     };
     tokio::time::sleep(Duration::from_millis(50)).await;
     let started = Instant::now();
-    let (read, stats) = source.read(&file, &[2048..6144]).await.unwrap();
+    let (read, stats) = source
+        .read(&file, &[2048..6144], &source.budget())
+        .await
+        .unwrap();
     let took = started.elapsed();
 
     assert_eq!(read[0], bytes[2048..6144]);
@@ -143,14 +154,17 @@ async fn it_merges_nearby_ranges_and_caps_requests() {
         .unwrap();
 
     let (read, stats) = source
-        .read(&file, &[10_240..11_264, 12_288..13_312])
+        .read(&file, &[10_240..11_264, 12_288..13_312], &source.budget())
         .await
         .unwrap();
     assert_eq!(read, [&bytes[10_240..11_264], &bytes[12_288..13_312]]);
     assert_eq!(stats.requests, 1, "a gap of one chunk is merged");
 
     let before = requests(&server);
-    let (read, stats) = source.read(&file, &[20_480..53_248]).await.unwrap();
+    let (read, stats) = source
+        .read(&file, &[20_480..53_248], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(read[0], bytes[20_480..53_248]);
     assert_eq!(stats.requests, 4, "32 KiB in requests of at most 8 KiB");
     assert_eq!(requests(&server) - before, 4);
@@ -172,7 +186,7 @@ async fn it_limits_the_connections_per_host() {
 
     let ranges: Vec<Range<u64>> = (1..=6).map(|i| i * 8 * KIB..i * 8 * KIB + 100).collect();
     let started = Instant::now();
-    let (_, stats) = source.read(&file, &ranges).await.unwrap();
+    let (_, stats) = source.read(&file, &ranges, &source.budget()).await.unwrap();
 
     assert_eq!(stats.requests, 6);
     assert_eq!(server.peak_concurrent_requests(), 2);
@@ -193,7 +207,7 @@ async fn it_waits_for_the_byte_budget() {
     server.reset();
 
     let ranges: Vec<Range<u64>> = (1..=6).map(|i| i * 8 * KIB..i * 8 * KIB + 100).collect();
-    source.read(&file, &ranges).await.unwrap();
+    source.read(&file, &ranges, &source.budget()).await.unwrap();
     assert_eq!(
         server.peak_concurrent_requests(),
         2,
@@ -214,7 +228,10 @@ async fn it_reads_with_a_budget_smaller_than_a_chunk() {
         .open(&location(&server, "a.bin"), FETCH)
         .await
         .unwrap();
-    let (bytes, _) = source.read(&file, &[10 * KIB..30 * KIB]).await.unwrap();
+    let (bytes, _) = source
+        .read(&file, &[10 * KIB..30 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(bytes[0], data[10 * 1024..30 * 1024]);
 }
 
@@ -233,31 +250,17 @@ async fn it_forgets_downloads_whose_reads_went_before_they_started() {
     drop(downloads);
     drop(download);
 
-    source.read(&file, &[20 * KIB..21 * KIB]).await.unwrap();
+    source
+        .read(&file, &[20 * KIB..21 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert!(source.in_flight.is_empty());
 }
 
+/// Whether a read fits its limit depends on the chunks it needs, not on what the cache holds or
+/// what its requests read ahead.
 #[tokio::test]
-async fn it_refuses_a_read_beyond_the_limit() {
-    let (_dir, server, _) = serve(Duration::ZERO);
-    let source = ByteSource::new(ByteSourceConfig {
-        max_bytes_per_read: 4 * KIB,
-        ..config()
-    });
-    let file = source
-        .open(&location(&server, "a.bin"), FETCH)
-        .await
-        .unwrap();
-    let result = source.read(&file, &[0..8 * KIB]).await;
-    assert!(
-        matches!(result, Err(Error::LimitExceeded { .. })),
-        "{result:?}"
-    );
-}
-
-/// Two ranges within the limit, which one request over the gap between them would exceed.
-#[tokio::test]
-async fn it_refuses_a_read_that_downloads_more_than_the_limit() {
+async fn it_gives_the_same_answer_with_a_warm_chunk_cache() {
     let (_dir, server, bytes) = serve(Duration::ZERO);
     let source = ByteSource::new(ByteSourceConfig {
         merge_gap: 4 * KIB,
@@ -268,19 +271,57 @@ async fn it_refuses_a_read_that_downloads_more_than_the_limit() {
         .open(&location(&server, "a.bin"), FETCH)
         .await
         .unwrap();
-    let before = requests(&server);
-    let result = source
-        .read(&file, &[10 * KIB..11 * KIB, 14 * KIB..15 * KIB])
-        .await;
+    // two chunks, which one request over the gap between them downloads as five
+    let within = [10 * KIB..11 * KIB, 14 * KIB..15 * KIB];
+    let beyond = [20 * KIB..25 * KIB];
+    for cache in ["cold", "warm"] {
+        let (read, _) = source
+            .read(&file, &within, &source.budget())
+            .await
+            .unwrap_or_else(|e| panic!("{cache}: {e}"));
+        assert_eq!(read[0], bytes[10 * 1024..11 * 1024], "{cache}");
+        assert_eq!(read[1], bytes[14 * 1024..15 * 1024], "{cache}");
+
+        let before = requests(&server);
+        let result = source.read(&file, &beyond, &source.budget()).await;
+        assert!(
+            matches!(result, Err(Error::LimitExceeded { .. })),
+            "{cache}: {result:?}"
+        );
+        assert_eq!(requests(&server), before, "{cache}: nothing was requested");
+        assert!(source.in_flight.is_empty());
+
+        // the cache then holds every chunk of both reads
+        for range in [20 * KIB..23 * KIB, 23 * KIB..25 * KIB] {
+            source
+                .read(&file, &[range], &source.budget())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// The reads of a chunk within one read count once.
+#[tokio::test]
+async fn it_counts_a_chunk_once_per_read() {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        max_bytes_per_read: 4 * KIB,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let budget = source.budget();
+    for range in [0..4 * KIB, 1024..3000, 0..4 * KIB] {
+        source.read(&file, &[range], &budget).await.unwrap();
+    }
+    let result = source.read(&file, &[4 * KIB..4 * KIB + 1], &budget).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
     );
-    assert_eq!(requests(&server), before, "nothing was requested");
-    assert!(source.in_flight.is_empty());
-
-    let (read, _) = source.read(&file, &[10 * KIB..14 * KIB]).await.unwrap();
-    assert_eq!(read[0], bytes[10 * 1024..14 * 1024]);
 }
 
 #[tokio::test]
@@ -289,17 +330,25 @@ async fn it_notices_a_changed_file() {
     let source = ByteSource::new(config());
     let location = location(&server, "a.bin");
     let file = source.open(&location, FETCH).await.unwrap();
-    source.read(&file, &[5 * KIB..6 * KIB]).await.unwrap();
+    source
+        .read(&file, &[5 * KIB..6 * KIB], &source.budget())
+        .await
+        .unwrap();
 
     let replaced = content(65 * 1024, 7);
     std::fs::write(dir.path().join("a.bin"), &replaced).unwrap();
 
-    let result = source.read(&file, &[10 * KIB..11 * KIB]).await;
+    let result = source
+        .read(&file, &[10 * KIB..11 * KIB], &source.budget())
+        .await;
     assert!(matches!(result, Err(Error::Changed { .. })), "{result:?}");
 
     let file = source.open(&location, FETCH).await.unwrap();
     assert_eq!(file.size(), 65 * KIB);
-    let (read, _) = source.read(&file, &[5 * KIB..6 * KIB]).await.unwrap();
+    let (read, _) = source
+        .read(&file, &[5 * KIB..6 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(read[0], replaced[5 * 1024..6 * 1024], "not the old chunk");
 }
 
@@ -314,7 +363,11 @@ async fn it_keeps_a_shared_download_when_one_reader_is_dropped() {
     let before = requests(&server);
 
     let read = |source: Arc<ByteSource>, file: OpenFile| {
-        tokio::spawn(async move { source.read(&file, &[7 * KIB..8 * KIB]).await })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[7 * KIB..8 * KIB], &source.budget())
+                .await
+        })
     };
     let dropped = read(source.clone(), file.clone());
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -358,7 +411,10 @@ async fn it_keeps_the_cache_within_its_size() {
         .open(&location(&server, "a.bin"), FETCH)
         .await
         .unwrap();
-    source.read(&file, &[0..32 * KIB]).await.unwrap();
+    source
+        .read(&file, &[0..32 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert!(source.cached_bytes().await <= 8 * KIB);
 }
 
@@ -372,7 +428,10 @@ async fn it_reads_local_files_without_the_cache() {
 
     let location = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
     let file = source.open(&location, FETCH).await.unwrap();
-    let (read, _) = source.read(&file, &[100..5000]).await.unwrap();
+    let (read, _) = source
+        .read(&file, &[100..5000], &source.budget())
+        .await
+        .unwrap();
 
     assert_eq!(read[0], bytes[100..5000]);
     assert_eq!(source.cached_bytes().await, 0);
@@ -436,13 +495,22 @@ async fn it_keeps_read_ahead_in_a_full_cache() {
         .open(&location(&server, "a.bin"), ahead)
         .await
         .unwrap();
-    source.read(&file, &[0..32 * KIB]).await.unwrap();
+    source
+        .read(&file, &[0..32 * KIB], &source.budget())
+        .await
+        .unwrap();
     source.cached_bytes().await;
-    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    source
+        .read(&file, &[40 * KIB..41 * KIB], &source.budget())
+        .await
+        .unwrap();
     source.cached_bytes().await;
 
     let before = requests(&server);
-    source.read(&file, &[41 * KIB..44 * KIB]).await.unwrap();
+    source
+        .read(&file, &[41 * KIB..44 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(requests(&server), before);
 }
 
@@ -523,7 +591,12 @@ async fn it_waits_out_a_rate_limit() {
     let reads = (0..16_u64).map(|i| {
         let (source, file) = (source.clone(), file.clone());
         let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
-        tokio::spawn(async move { source.read(&file, &[range]).await.map(|(read, _)| read) })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[range], &source.budget())
+                .await
+                .map(|(read, _)| read)
+        })
     });
     for (i, read) in futures::future::join_all(reads)
         .await
@@ -572,7 +645,12 @@ async fn it_waits_for_the_window_the_host_names() {
     let reads = (0..50_u64).map(|i| {
         let (source, file) = (source.clone(), file.clone());
         let range = (8 * i + 2) * KIB..(8 * i + 3) * KIB;
-        tokio::spawn(async move { source.read(&file, &[range]).await.map(|(read, _)| read) })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[range], &source.budget())
+                .await
+                .map(|(read, _)| read)
+        })
     });
     for (i, read) in futures::future::join_all(reads)
         .await
@@ -631,7 +709,12 @@ async fn it_holds_no_byte_budget_while_it_waits_for_a_connection() {
     let reads = (0..12_u64).map(|i| {
         let (source, file) = (source.clone(), file.clone());
         let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
-        tokio::spawn(async move { source.read(&file, &[range]).await.map(|(read, _)| read) })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[range], &source.budget())
+                .await
+                .map(|(read, _)| read)
+        })
     });
     let all = tokio::time::timeout(Duration::from_secs(8), futures::future::join_all(reads))
         .await
@@ -670,7 +753,12 @@ async fn it_paces_the_requests_of_a_rate_limited_host() {
     let reads = (0..60_u64).map(|i| {
         let (source, file) = (source.clone(), file.clone());
         let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
-        tokio::spawn(async move { source.read(&file, &[range]).await.map(|_| ()) })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[range], &source.budget())
+                .await
+                .map(|_| ())
+        })
     });
     for read in futures::future::join_all(reads).await {
         read.unwrap().unwrap();
@@ -707,7 +795,12 @@ async fn paced_reads(per_second: u32, reads: u64) -> (Duration, u64) {
     let all = (0..reads).map(|i| {
         let (source, file) = (source.clone(), file.clone());
         let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
-        tokio::spawn(async move { source.read(&file, &[range]).await.map(|_| ()) })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[range], &source.budget())
+                .await
+                .map(|_| ())
+        })
     });
     for read in futures::future::join_all(all).await {
         read.unwrap().unwrap();
@@ -756,7 +849,12 @@ async fn it_sends_a_read_before_the_downloads_of_dropped_reads() {
         .map(|i| {
             let (source, file) = (source.clone(), file.clone());
             let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
-            tokio::spawn(async move { source.read(&file, &[range]).await.map(|_| ()) })
+            tokio::spawn(async move {
+                source
+                    .read(&file, &[range], &source.budget())
+                    .await
+                    .map(|_| ())
+            })
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -764,7 +862,10 @@ async fn it_sends_a_read_before_the_downloads_of_dropped_reads() {
         read.abort();
     }
     let started = Instant::now();
-    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    source
+        .read(&file, &[40 * KIB..41 * KIB], &source.budget())
+        .await
+        .unwrap();
     let took = started.elapsed();
     assert!(took < Duration::from_millis(900), "{took:?}");
     assert_eq!(
@@ -799,7 +900,12 @@ async fn it_takes_no_turn_for_a_download_nobody_waits_for_after_a_rate_limit() {
 
     let dropped = {
         let (source, file) = (source.clone(), file.clone());
-        tokio::spawn(async move { source.read(&file, &[2 * KIB..3 * KIB]).await.map(|_| ()) })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[2 * KIB..3 * KIB], &source.budget())
+                .await
+                .map(|_| ())
+        })
     };
     // the read was limited, and waits for its next turn
     rate_limits.changed().await.unwrap();
@@ -808,7 +914,10 @@ async fn it_takes_no_turn_for_a_download_nobody_waits_for_after_a_rate_limit() {
     let sent = || server.gets() + server.requests_answered_with_429();
     let before = sent();
     let started = Instant::now();
-    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    source
+        .read(&file, &[40 * KIB..41 * KIB], &source.budget())
+        .await
+        .unwrap();
     let took = started.elapsed();
     // its turn comes 300 ms after the rate limit, the dropped download's turn would take one more
     assert!(took < Duration::from_millis(450), "{took:?}");
@@ -846,7 +955,10 @@ async fn read_after_a_rate_limit_of_another_key(pace_per: PacePer) -> Duration {
         .unwrap();
     source.host(&one).limit_for_tests();
     let started = Instant::now();
-    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    source
+        .read(&file, &[40 * KIB..41 * KIB], &source.budget())
+        .await
+        .unwrap();
     started.elapsed()
 }
 
@@ -882,8 +994,11 @@ async fn it_shares_the_connection_limit_of_an_endpoint_between_keys() {
     // two requests of each key at once
     let reads = files.iter().flat_map(|file| {
         let source = &source;
-        (1..=2_u64)
-            .map(move |i| async move { source.read(file, &[i * 8 * KIB..i * 8 * KIB + 100]).await })
+        (1..=2_u64).map(move |i| async move {
+            source
+                .read(file, &[i * 8 * KIB..i * 8 * KIB + 100], &source.budget())
+                .await
+        })
     });
     for read in futures::future::join_all(reads).await {
         read.unwrap();
@@ -925,7 +1040,10 @@ async fn it_forgets_hosts_that_were_idle() {
         .open(&location(&server, "a.bin"), FETCH)
         .await
         .unwrap();
-    source.read(&file, &[8 * KIB..9 * KIB]).await.unwrap();
+    source
+        .read(&file, &[8 * KIB..9 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(source.known_hosts(), (1, 1, 1));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(source.known_hosts(), (0, 0, 0));
@@ -975,7 +1093,10 @@ async fn it_downloads_a_block_once_for_reads_that_start_together() {
                 let range = block * BLOCK + chunk * KIB..block * BLOCK + (chunk + 1) * KIB;
                 tokio::spawn(async move {
                     barrier.wait().await;
-                    (range.clone(), source.read(&file, &[range]).await)
+                    (
+                        range.clone(),
+                        source.read(&file, &[range], &source.budget()).await,
+                    )
                 })
             })
             .collect();
@@ -1009,7 +1130,10 @@ async fn it_joins_neighbouring_reads_while_they_wait_for_a_connection() {
         let (source, file) = (source.clone(), file.clone());
         tokio::spawn(async move {
             let range = chunk * KIB..(chunk + 1) * KIB;
-            (range.clone(), source.read(&file, &[range]).await)
+            (
+                range.clone(),
+                source.read(&file, &[range], &source.budget()).await,
+            )
         })
     };
     // the first takes the connection; 20, 21 and 19 wait and become one request, 40 another
@@ -1054,7 +1178,11 @@ async fn it_finishes_a_sent_download_and_drops_a_waiting_one_without_readers() {
 
     let read = |chunk: u64| {
         let (source, file) = (source.clone(), file.clone());
-        tokio::spawn(async move { source.read(&file, &[chunk * KIB..(chunk + 1) * KIB]).await })
+        tokio::spawn(async move {
+            source
+                .read(&file, &[chunk * KIB..(chunk + 1) * KIB], &source.budget())
+                .await
+        })
     };
     let sent = read(7);
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1069,7 +1197,10 @@ async fn it_finishes_a_sent_download_and_drops_a_waiting_one_without_readers() {
         "only the request that was sent"
     );
 
-    let (read, stats) = source.read(&file, &[7 * KIB..8 * KIB]).await.unwrap();
+    let (read, stats) = source
+        .read(&file, &[7 * KIB..8 * KIB], &source.budget())
+        .await
+        .unwrap();
     assert_eq!(read[0], bytes[7 * 1024..8 * 1024]);
     assert_eq!((stats.requests, stats.cached_chunks), (0, 1));
     assert!(
@@ -1100,7 +1231,7 @@ async fn it_reads_ahead_only_within_the_bound_of_a_read() {
                 file
             };
             let (read, stats) = source
-                .read(&file, std::slice::from_ref(&range))
+                .read(&file, std::slice::from_ref(&range), &source.budget())
                 .await
                 .unwrap();
             assert_eq!(read[0], bytes[to_usize(range.start)..to_usize(range.end)]);

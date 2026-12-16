@@ -710,6 +710,71 @@ async fn it_reads_an_alpha_band_as_gdal_does() {
     }
 }
 
+/// The data and the mask in a file of its own are read within one limit per read.
+#[tokio::test]
+async fn it_counts_a_mask_file_into_the_limit_of_the_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"];
+    // masks go to a file of their own; for this thread only, as other tests write masks
+    gdal::config::set_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK", "NO").unwrap();
+    // the same data, once with a mask next to it and once without
+    let with_mask = (512, 512);
+    let masked = write(
+        dir.path(),
+        "masked.tif",
+        "GTiff",
+        with_mask,
+        noise_u16,
+        &options,
+        None,
+        true,
+    );
+    let plain = write(
+        dir.path(),
+        "plain.tif",
+        "GTiff",
+        with_mask,
+        noise_u16,
+        &options,
+        None,
+        false,
+    );
+    gdal::config::clear_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK").unwrap();
+    assert!(dir.path().join("masked.tif.msk").exists());
+
+    // whether all blocks of the full resolution can be read with a limit of `bytes`
+    let fits = async |path: &Path, bytes: u64| {
+        let store = RasterStore::new(RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: 16 * KIB,
+                max_bytes_per_read: bytes,
+                ..ByteSourceConfig::default()
+            },
+            ..RasterStoreConfig::default()
+        });
+        let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
+        let cog = Cog::open(&store, &local).await.unwrap();
+        assert_eq!(cog.header().has_mask, path == masked);
+        match cog.read_blocks(&store, 0, 0, 0..2, 0..2).await {
+            Ok(_) => true,
+            Err(Error::LimitExceeded { .. }) => false,
+            Err(error) => panic!("{error}"),
+        }
+    };
+    // the least limit for the data alone
+    let (mut low, mut high) = (0, std::fs::metadata(&plain).unwrap().len());
+    while low < high {
+        let middle = u64::midpoint(low, high);
+        if fits(&plain, middle).await {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    assert!(fits(&plain, low).await);
+    assert!(!fits(&masked, low).await, "the mask counts too");
+}
+
 /// GDAL reads the files next to a local `GeoTIFF` with it: overviews from `.ovr`, the mask from
 /// `.msk` and the mask's overviews from `.msk.ovr`, each only if the file has none of its own.
 #[tokio::test]
