@@ -1536,8 +1536,6 @@ mod tests {
             "QUALITY=100",
             "PLT=YES",
             "TLM=YES",
-            // GDAL writes a GeoJP2 box too by default, which leaves the file to the workers
-            "GeoJP2=NO",
             option,
         ];
         dataset

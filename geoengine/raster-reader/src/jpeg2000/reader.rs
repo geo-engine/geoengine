@@ -56,6 +56,8 @@ const TILE_PART_PREFIX: u64 = 64 * 1024;
 const MIN_SEARCH_WINDOW: u64 = 256 * 1024;
 /// Guesses by the tile-parts' average size before the search halves the unknown range instead.
 const GUESSES: usize = 2;
+/// The most bytes of boxes after the codestream that an open fetches for their georeference.
+const MAX_TAIL_BYTES: u64 = 1 << 20;
 
 /// An opened JPEG 2000 file: its header and what is known of where its tiles are.
 #[derive(Debug)]
@@ -137,7 +139,7 @@ impl Jp2 {
         let size = file.size();
         let mut have = Bytes::new();
         let mut want = file.fetch().open_bytes.min(size);
-        let (main, main_base, eoc) = loop {
+        let (main, main_base, end) = loop {
             if want > size {
                 return invalid(&location, "the file ends inside its header");
             }
@@ -151,15 +153,8 @@ impl Jp2 {
                     continue;
                 }
             };
-            // GDAL reads the boxes after it too, which may hold a georeference
-            if codestream.end < size {
-                return unsupported(&location, "boxes after its codestream");
-            }
             match index::main_header(&location, &have, 0, codestream.start, limits)? {
-                // the codestream ends with its end marker
-                Parse::Done(main) => {
-                    break (main, codestream.start, codestream.end.saturating_sub(2));
-                }
+                Parse::Done(main) => break (main, codestream.start, codestream.end),
                 Parse::Need(n) => want = n.max(want * 2).min(size.max(n)),
             }
         };
@@ -180,9 +175,19 @@ impl Jp2 {
         let indexed = (main.tile_parts.as_ref())
             .map(|index| indexed(&location, index, main.first_tile_part, tiles, size))
             .transpose()?;
-        // the boxes before the codestream are in what was read to find it
+        // the boxes before the codestream are in what was read to find it; GDAL reads the boxes
+        // after it too, which may hold a georeference
+        let tail = if end >= size {
+            Bytes::new()
+        } else if size - end > MAX_TAIL_BYTES {
+            return unsupported(&location, "more than 1 MiB of boxes after its codestream");
+        } else if have.len() as u64 >= size {
+            have.slice(to_usize(end)..)
+        } else {
+            read_one(source, &file, end..size, &budget, &mut stats).await?
+        };
         let georeference =
-            gml::georeference(&have).or_else(|not_read| unsupported(&location, not_read))?;
+            gml::georeference(&have, &tail).or_else(|not_read| unsupported(&location, not_read))?;
         let alpha = alpha_component(&have, main.components);
         if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
@@ -201,7 +206,7 @@ impl Jp2 {
                 nodata: None,
                 geo_transform: georeference.map(|g| g.geo_transform),
                 geo_transform_of_negative_scale_y: None,
-                epsg: georeference.map(|g| g.epsg),
+                epsg: georeference.and_then(|g| g.epsg),
                 bands: main.components,
                 has_mask: mask_is_alpha,
                 mask_is_alpha,
@@ -217,7 +222,8 @@ impl Jp2 {
             indexed,
             longest: AtomicU32::new(0),
             most_parts: AtomicU32::new(1),
-            eoc,
+            // the codestream ends with its end marker
+            eoc: end.saturating_sub(2),
             alpha,
             main,
             file,

@@ -113,8 +113,6 @@ fn utm_band(format: Format, index: usize) -> PathBuf {
             "jp2",
             "JP2OpenJPEG",
             &[
-                // a GeoJP2 box leaves the file to GDAL; Sentinel-2 has none
-                ("GeoJP2", "NO"),
                 ("REVERSIBLE", "YES"),
                 ("QUALITY", "100"),
                 ("BLOCKXSIZE", "1024"),
@@ -124,8 +122,7 @@ fn utm_band(format: Format, index: usize) -> PathBuf {
         ),
     };
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    // `_gml`: JPEG 2000 files written before have a GeoJP2 box
-    let path = dir.join(format!("utm32n_band{index}_gml.{extension}"));
+    let path = dir.join(format!("utm32n_band{index}.{extension}"));
     if path.exists() {
         return path;
     }

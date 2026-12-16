@@ -282,9 +282,8 @@ mod tests {
         IpcProcessError, IpcProcessGdalErrorKind,
     };
 
-    /// A COG and JPEG 2000 files with a `GMLJP2` box are probed natively, without workers, as the
-    /// workers probe them, also in a reference system that lists northing first. A georeference
-    /// in a `GeoJP2` box is read by the workers.
+    /// A COG and JPEG 2000 files with a `GMLJP2` or `GeoJP2` box are probed natively, without
+    /// workers, as the workers probe them, also in a reference system that lists northing first.
     #[tokio::test]
     async fn it_probes_cogs_and_jpeg_2000_without_workers_where_it_reads_the_georeference() {
         use crate::config::{NativeRasterReader, get_config_element};
@@ -321,19 +320,17 @@ mod tests {
         let native = settings.reader(&Default::default());
 
         let gml = ["GMLJP2=YES", "GeoJP2=NO"];
-        for (file_path, epsg, native_workers) in [
+        for (file_path, epsg) in [
             (
                 crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
                     .to_path_buf(),
                 4326,
-                0,
             ),
-            (write_jp2("utm.jp2", 32632, gml), 32632, 0),
-            (write_jp2("laea.jp2", 3035, gml), 3035, 0),
+            (write_jp2("utm.jp2", 32632, gml), 32632),
+            (write_jp2("laea.jp2", 3035, gml), 3035),
             (
                 write_jp2("geojp2.jp2", 3035, ["GMLJP2=NO", "GeoJP2=YES"]),
                 3035,
-                1,
             ),
         ] {
             let probe = |prober: AssetProber| {
@@ -349,10 +346,7 @@ mod tests {
                     (probe, cached.reader.is_native())
                 }
             };
-            let pool = match native_workers {
-                0 => gdal_process_pool_without_workers(),
-                workers => gdal_process_pool_with_workers(workers),
-            };
+            let pool = gdal_process_pool_without_workers();
             let (natively, read_natively) = probe(AssetProber::new(pool).with_raster_io(
                 &geoengine_operators::source::RasterIo {
                     native: native.clone(),
@@ -361,12 +355,7 @@ mod tests {
             ))
             .await;
             // the header is cached with who read it, who then reads the file's tiles
-            assert_eq!(
-                read_natively,
-                native_workers == 0,
-                "{}",
-                file_path.display()
-            );
+            assert!(read_natively, "{}", file_path.display());
             let (with_gdal, _) = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
 
             assert_eq!(natively, with_gdal, "{}", file_path.display());

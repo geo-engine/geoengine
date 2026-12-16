@@ -137,9 +137,9 @@ async fn it_opens_a_small_file_with_one_request() {
     assert_eq!(server.totals().0, 1);
 }
 
-/// A georeference that is not read here leaves the file to GDAL; one that is read is GDAL's.
+/// The georeference of a GMLJP2 box, a `GeoJP2` box, or both, is GDAL's.
 #[tokio::test]
-async fn it_leaves_a_file_with_a_georeference_it_does_not_read_to_gdal() {
+async fn it_reads_the_georeference_of_gmljp2_and_geojp2_boxes() {
     use gdal::raster::{Buffer, RasterCreationOptions};
     use gdal::{DriverManager, spatial_ref::SpatialRef};
     let dir = tempfile::tempdir().unwrap();
@@ -159,10 +159,12 @@ async fn it_leaves_a_file_with_a_georeference_it_does_not_read_to_gdal() {
         .write((0, 0), (64, 64), &mut { data })
         .unwrap();
     let driver = DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
-    for (name, boxes) in [
-        ("gml.jp2", ["GMLJP2=YES", "GeoJP2=NO"]),
-        ("geojp2.jp2", ["GMLJP2=NO", "GeoJP2=YES"]),
-    ] {
+    let names = ["gml.jp2", "geojp2.jp2", "both.jp2"];
+    for (name, boxes) in names.into_iter().zip([
+        ["GMLJP2=YES", "GeoJP2=NO"],
+        ["GMLJP2=NO", "GeoJP2=YES"],
+        ["GMLJP2=YES", "GeoJP2=YES"],
+    ]) {
         let options = RasterCreationOptions::from_iter(boxes.map(str::to_string));
         drop(
             dataset
@@ -170,18 +172,14 @@ async fn it_leaves_a_file_with_a_georeference_it_does_not_read_to_gdal() {
                 .unwrap(),
         );
     }
-    let (_served, server) = serve(&[&dir.path().join("gml.jp2"), &dir.path().join("geojp2.jp2")]);
+    let paths = names.map(|name| dir.path().join(name));
+    let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
     let store = store(Arc::new(NoDecoder));
-
-    let gml = Jp2::open(&store, &location(&server, "gml.jp2"))
-        .await
-        .unwrap();
-    assert_eq!(gml.header().geo_transform, Some(geo_transform));
-    assert_eq!(gml.header().epsg, Some(32632));
-    let error = Jp2::open(&store, &location(&server, "geojp2.jp2"))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+    for name in names {
+        let file = Jp2::open(&store, &location(&server, name)).await.unwrap();
+        assert_eq!(file.header().geo_transform, Some(geo_transform), "{name}");
+        assert_eq!(file.header().epsg, Some(32632), "{name}");
+    }
 }
 
 #[tokio::test]

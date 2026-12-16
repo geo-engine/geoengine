@@ -145,7 +145,7 @@ fn tile_rect(header: &MainHeader, tile: u32, reduce: u8) -> Option<(u32, u32, u3
 mod tests {
     use super::*;
     use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
-    use crate::gdal_corpus::{Format, files, write_without_geojp2};
+    use crate::gdal_corpus::{Format, files};
     use crate::raster::HeaderLimits;
     use crate::test_data::write_jpeg2000;
     use crate::{Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig};
@@ -308,11 +308,8 @@ mod tests {
     async fn it_decodes_the_test_files_as_openjpeg_does() {
         let dir = tempfile::tempdir().unwrap();
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest/files");
-        // the reader refuses files with a GeoJP2 box: their copies without it are compared
-        let copies = tempfile::tempdir().unwrap();
-        write_without_geojp2(&corpus, copies.path());
-        let jp2s = (files(&corpus).into_iter())
-            .chain(files(copies.path()))
+        let jp2s = files(&corpus)
+            .into_iter()
             .filter(|(_, format)| *format == Format::Jp2)
             .map(|(path, _)| path);
         let (mut equal, mut refused) = (0, 0);
@@ -349,7 +346,7 @@ mod tests {
     #[tokio::test]
     async fn it_leaves_files_of_the_9_7_wavelet_to_gdal() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("test_data/gdal_autotest/files/gdrivers/data/jpeg2000/byte_nogeoref.jp2");
+            .join("test_data/gdal_autotest/files/gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2");
         let native = store(Arc::new(J2kNative));
         let error = Jp2::open(&native, &local(&path)).await.unwrap_err();
         assert!(
