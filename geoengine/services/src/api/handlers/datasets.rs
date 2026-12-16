@@ -736,7 +736,7 @@ pub async fn create_upload_dataset<C: ApplicationContext>(
     mut definition: DatasetDefinition,
 ) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
     let db = app_ctx.session_context(session).db();
-    let upload = db.load_upload(upload_id).await.context(UploadNotFound)?;
+    let upload = db.load_upload(upload_id).await.context(CannotLoadUpload)?;
 
     add_tag(&mut definition.properties, "upload".to_owned());
 

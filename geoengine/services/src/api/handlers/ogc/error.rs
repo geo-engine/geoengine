@@ -29,6 +29,16 @@ pub enum OgcApiError {
         source: crate::error::Error,
     },
 
+    #[error(
+        wrapping,
+        "Cannot load layer `{layer_id}` of data connector `{data_connector_id}`"
+    )]
+    LoadLayer {
+        data_connector_id: DataProviderId,
+        layer_id: LayerId,
+        source: crate::error::Error,
+    },
+
     #[error(not_found, "Collection `{collection_id}` does not exist")]
     CollectionNotFound { collection_id: LayerId },
 

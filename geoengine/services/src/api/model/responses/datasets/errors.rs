@@ -12,8 +12,8 @@ use strum::IntoStaticStr;
 #[classified_error(debug = false)]
 #[derive(IntoStaticStr)]
 pub enum CreateDatasetError {
-    #[error(not_found, caused_by)]
-    UploadNotFound { source: error::Error },
+    #[error(wrapping)]
+    CannotLoadUpload { source: error::Error },
     #[error(permission_denied)]
     OnlyAdminsCanCreateDatasetFromVolume,
     #[error(invalid_input)]
@@ -171,5 +171,27 @@ problem_response_error!(AddDatasetTilesError);
 impl fmt::Debug for AddDatasetTilesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", ErrorReport::new(self))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::ResponseError;
+    use actix_web::http::StatusCode;
+
+    #[test]
+    fn it_reports_an_upload_as_not_found_only_if_it_is() {
+        let unknown = CreateDatasetError::CannotLoadUpload {
+            source: error::Error::UnknownUploadId,
+        };
+        assert_eq!(unknown.status_code(), StatusCode::NOT_FOUND);
+
+        let unavailable = CreateDatasetError::CannotLoadUpload {
+            source: error::Error::Io {
+                source: std::io::Error::other("connection timed out"),
+            },
+        };
+        assert_eq!(unavailable.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
