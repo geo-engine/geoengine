@@ -2744,7 +2744,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-error"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "geoengine-error-macros",
  "indoc",
@@ -2754,7 +2754,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-error-macros"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "pretty_assertions",
  "prettyplease",
