@@ -232,8 +232,8 @@ fn proj_proj_string(srs_string: &str) -> Option<String> {
 )]
 pub(crate) async fn get_spatial_reference_specification_handler<C: ApplicationContext>(
     State(state): State<AppState<C>>,
-    _session: C::Session,
     Path(srs_string): Path<String>,
+    _session: C::Session,
 ) -> Result<Json<SpatialReferenceSpecification>> {
     let spatial_ref = SpatialReference::from_str(&srs_string)?;
     state

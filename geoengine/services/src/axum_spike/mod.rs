@@ -86,6 +86,12 @@ mod tests {
                 body: r#"{"error":"NotFound","message":"Not Found"}"#,
             },
             ErrorCase {
+                name: "invalid path parameter before missing session",
+                request: TestRequest::get().uri("/wms/no-uuid?request=GetMap"),
+                status: 404,
+                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+            },
+            ErrorCase {
                 name: "unknown task",
                 request: TestRequest::get()
                     .uri("/tasks/4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11/status")

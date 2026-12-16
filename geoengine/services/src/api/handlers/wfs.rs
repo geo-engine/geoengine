@@ -298,9 +298,9 @@ impl IntoParams for WfsQueryParams {
 
 async fn wfs_handler<C>(
     State(state): State<AppState<C>>,
-    session: C::Session,
     Path(processing_graph): Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WfsQueryParams>, // case insensitive query params
+    session: C::Session,
 ) -> Result<Response>
 where
     C: ApplicationContext,

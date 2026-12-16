@@ -199,9 +199,9 @@ impl IntoParams for WmsQueryParams {
 )]
 async fn wms_handler<C>(
     State(state): State<AppState<C>>,
-    session: C::Session,
     Path(processing_graph): Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WmsQueryParams>,
+    session: C::Session,
 ) -> Result<Response>
 where
     C: ApplicationContext,

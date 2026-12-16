@@ -113,9 +113,9 @@ pub(crate) struct GetPlot {
 )]
 async fn get_plot_handler<C: ApplicationContext>(
     State(state): State<AppState<C>>,
-    session: C::Session,
     Path(id): Path<Uuid>,
     Query(params): Query<GetPlot>,
+    session: C::Session,
 ) -> Result<impl IntoResponse> {
     let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
@@ -154,9 +154,9 @@ async fn get_plot_handler<C: ApplicationContext>(
 )]
 async fn get_layer_plot_handler<C: ApplicationContext>(
     State(state): State<AppState<C>>,
-    session: C::Session,
     Path((provider, layer)): Path<(DataProviderId, LayerId)>,
     Query(params): Query<GetPlot>,
+    session: C::Session,
 ) -> Result<impl IntoResponse> {
     let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
