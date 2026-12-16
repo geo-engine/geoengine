@@ -20,7 +20,7 @@
 >
 <div class="text" [matTooltip]="tooltip()" matTooltipPosition="after" [matTooltipShowDelay]="config.DELAYS.TOOLTIP">
     <div class="name">{{ basemap().name }}</div>
-    <div class="attribution">{{ basemap().basemap.ATTRIBUTION }}</div>
+    <div class="attribution">{{ attribution() }}</div>
 </div>
 <button
     type="button"

@@ -1,27 +1,27 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
-    contexts::migrations::migration_0046_gdal_tile_size::Migration0046GdalTileSize, error::Result,
+    contexts::migrations::migration_0047_gdal_tile_size::Migration0047GdalTileSize, error::Result,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
 /// This migration adds to the metadata of ML models whether a model may run on overview levels.
 /// Existing models get `true`, so layers that use them keep their behaviour.
-pub struct Migration0047MlModelResolutionIndependent;
+pub struct Migration0048MlModelResolutionIndependent;
 
 #[async_trait]
-impl Migration for Migration0047MlModelResolutionIndependent {
+impl Migration for Migration0048MlModelResolutionIndependent {
     fn prev_version(&self) -> Option<DatabaseVersion> {
-        Some(Migration0046GdalTileSize.version())
+        Some(Migration0047GdalTileSize.version())
     }
 
     fn version(&self) -> DatabaseVersion {
-        "0047_ml_model_resolution_independent".into()
+        "0048_ml_model_resolution_independent".into()
     }
 
     async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
         tx.batch_execute(include_str!(
-            "migration_0047_ml_model_resolution_independent.sql"
+            "migration_0048_ml_model_resolution_independent.sql"
         ))
         .await?;
         Ok(())
@@ -63,19 +63,19 @@ mod tests {
             &mut conn,
             &migrations_by_range(
                 &Migration0016MergeProviders.version(),
-                &Migration0046GdalTileSize.version(),
+                &Migration0047GdalTileSize.version(),
             ),
         )
         .await
         .unwrap();
 
-        conn.batch_execute(include_str!("migration_0047_test_data.sql"))
+        conn.batch_execute(include_str!("migration_0048_test_data.sql"))
             .await
             .unwrap();
 
         let tx = conn.transaction().await.unwrap();
 
-        Migration0047MlModelResolutionIndependent
+        Migration0048MlModelResolutionIndependent
             .migrate(&tx)
             .await
             .unwrap();

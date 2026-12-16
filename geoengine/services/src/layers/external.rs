@@ -1,5 +1,5 @@
 use super::listing::LayerCollectionProvider;
-use crate::contexts::GeoEngineDb;
+use crate::contexts::{GeoEngineDb, SessionId};
 use crate::datasets::dataset_listing_provider::DatasetLayerListingProviderDefinition;
 use crate::datasets::external::WildliveDataConnectorDefinition;
 use crate::datasets::external::edr::EdrDataProviderDefinition;
@@ -15,6 +15,7 @@ use crate::datasets::external::{
 };
 use crate::datasets::listing::ProvenanceOutput;
 use crate::error::Result;
+use crate::users::UserId;
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::dataset::DataProviderId;
@@ -27,6 +28,7 @@ use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
+use oauth2::AccessToken;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -57,12 +59,24 @@ pub trait DataProviderDefinition<D: GeoEngineDb>: Send + Sync + std::fmt::Debug 
     }
 }
 
+/// The session a request to a data connector is made in: who asks, and which credentials the
+/// request can offer to the external data source.
+///
+/// Data connectors are shared across users, so they must not keep anything of it beyond the
+/// request (see [`DataProvider::for_session`]).
+#[async_trait]
+pub trait DataConnectorSession: Send + Sync + std::fmt::Debug {
+    fn session_id(&self) -> SessionId;
+
+    fn user_id(&self) -> UserId;
+
+    /// The access token of the identity provider the user logged in with (SSO), refreshed if it
+    /// expired.
+    /// `None` if the session was not created by an OIDC login, e.g. anonymous sessions.
+    async fn oidc_access_token(&self) -> Result<Option<AccessToken>>;
+}
+
 /// A provider of layers that are not hosted by Geo Engine itself but some external party
-// TODO: Authorization: the provider needs to accept credentials for the external data source.
-//       The credentials should be generic s.t. they are independent of the Session type and
-//       extensible to new provider types. E.g. a key-value map of strings where the provider
-//       checks that the necessary information is present and how they are incorporated in
-//       the requests.
 #[async_trait]
 pub trait DataProvider: LayerCollectionProvider
     + MetaDataProvider<MockDatasetDataSourceLoadingInfo, VectorResultDescriptor, VectorQueryRectangle>
@@ -76,6 +90,18 @@ pub trait DataProvider: LayerCollectionProvider
 {
     /// Clear dataset metadata caches without reinitializing the connector.
     async fn clear_cache(&self) {}
+
+    /// A view of this shared connector for one request in the given session, for connectors whose
+    /// results depend on who asks, e.g. because they query the external data source with the
+    /// user's credentials.
+    ///
+    /// `None` (the default) means the shared connector serves the request directly.
+    fn for_session(
+        self: Arc<Self>,
+        _session: Arc<dyn DataConnectorSession>,
+    ) -> Option<Box<dyn DataProvider>> {
+        None
+    }
 
     // TODO: unify provenance method for internal and external provider as a separate trait. We need to figure out session handling before, though.
     async fn provenance(&self, id: &DataId) -> Result<ProvenanceOutput>;

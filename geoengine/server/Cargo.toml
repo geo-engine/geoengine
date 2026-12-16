@@ -30,11 +30,13 @@ runtime-metrics = ["dep:tokio-metrics"]
 anyhow = { workspace = true }
 clap = { workspace = true }
 gdal = { workspace = true }
+geoengine-datatypes = { path = "../datatypes" }
 geoengine-operators = { path = "../operators" }
 geoengine-services = { path = "../services" }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
+snafu = { workspace = true }
 tokio = { workspace = true }
 tokio-metrics = { workspace = true, optional = true }
 tracing = { workspace = true }
