@@ -262,10 +262,6 @@ pub enum AddDatasetMdTilesError {
         "MD tile '{file_path}' declares no time steps; one interval per z slice is required"
     ))]
     MdTileMissingTimeSteps { file_path: String },
-    #[snafu(display(
-        "MD tile '{file_path}' declares a time descriptor that does not describe its time steps"
-    ))]
-    MdTileTimeAxisInconsistent { file_path: String },
     #[snafu(display("MD tile '{file_path}' declares time steps that do not run in time order"))]
     MdTileTimeAxisUnordered { file_path: String },
     #[snafu(display(

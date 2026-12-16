@@ -1496,7 +1496,6 @@ CREATE TABLE dataset_md_tiles (
     z_index bigint NOT NULL,
     array_name text NOT NULL,
     array_group text,
-    time_descriptor "TimeDescriptor" NOT NULL,
     time_steps "TimeInterval"[] NOT NULL, -- noqa: rules.shorthands
     gdal_params "GdalDatasetParameters" NOT NULL
 );
@@ -1528,7 +1527,6 @@ CREATE TYPE "MdTileEntry" AS (
     z_index bigint,
     array_name text,
     array_group text,
-    time_descriptor "TimeDescriptor",
     time_steps "TimeInterval" [], -- noqa: rules.shorthands
     gdal_params "GdalDatasetParameters"
 );

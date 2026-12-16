@@ -60,7 +60,7 @@ mod reader;
 
 pub use error::MultiDimensionalGdalSourceError;
 pub use loading_info::{
-    GdalMdMetaData, MdDatasetFile, MdFileTimes, MdLoadingInfo, MdLoadingInfoQueryRectangle,
+    GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle,
     MdVariable,
 };
 pub use presentation::MdPresentation;
@@ -750,9 +750,7 @@ mod tests {
                 z_start: f.z_start,
                 z_end: f.z_start + f.slices,
                 local_offset: 0,
-                times: MdFileTimes::from_intervals(
-                    time_steps[f.z_start..f.z_start + f.slices].to_vec(),
-                ),
+                steps: time_steps[f.z_start..f.z_start + f.slices].to_vec(),
                 output_band: f.band,
             })
             .collect::<Vec<_>>();
@@ -762,7 +760,10 @@ mod tests {
         let result_descriptor = RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
-            MdFileTimes::from_intervals(time_steps.clone()).descriptor,
+            crate::engine::TimeDescriptor::new_irregular(Some(TimeInterval::new_unchecked(
+                time_steps[0].start(),
+                time_steps[time_steps.len() - 1].end(),
+            ))),
             SpatialGridDescriptor::source_from_parts(
                 presented,
                 GridBoundingBox2D::new_unchecked([0, 0], [height as isize - 1, width as isize - 1]),

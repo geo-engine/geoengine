@@ -1,12 +1,11 @@
 use geoengine_datatypes::primitives::{
-    CacheHint, CacheTtlSeconds, RasterQueryRectangle, RegularTimeDimension, TimeDimension,
-    TimeGranularity, TimeInstance, TimeInterval, TimeStep,
+    CacheHint, CacheTtlSeconds, RasterQueryRectangle, TimeInterval,
 };
 use serde::{Deserialize, Serialize};
 
 use super::error::MultiDimensionalGdalSourceError;
 use super::reader::MdTileRequest;
-use crate::engine::{RasterResultDescriptor, TimeDescriptor};
+use crate::engine::RasterResultDescriptor;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, MdAxisMapping};
 
 /// The dataset-level metadata of an `MultiDimensionalGdalSource`, mirroring `GdalMultiBand`: everything
@@ -63,159 +62,6 @@ impl MdVariable {
     }
 }
 
-/// The time axis of one MD array file: the explicit per-slice intervals plus a
-/// `TimeDescriptor` describing them.
-///
-/// Both are always stored. The descriptor is what the API advertises and it collapses a
-/// uniform axis to `origin + step`, but the intervals are never omitted, so reading a file's
-/// axis never has to expand a descriptor and there is exactly one representation to go wrong.
-/// `descriptor` is derived from `steps` by [`MdFileTimes::from_intervals`] and is checked for
-/// consistency on the way in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MdFileTimes {
-    /// how this axis is advertised: `Regular` with `origin + step` when the steps are
-    /// uniformly spaced, `Irregular` otherwise
-    pub descriptor: TimeDescriptor,
-    /// one interval per z slice, in slice order
-    pub steps: Vec<TimeInterval>,
-}
-
-impl MdFileTimes {
-    /// Builds the compact form from explicit per-slice intervals. An axis with a constant
-    /// spacing collapses to `Regular`, everything else stays `Irregular`.
-    ///
-    /// The round trip is verified against the regular axis itself, so a step that cannot
-    /// reproduce the input intervals exactly falls back to `Irregular` instead of silently
-    /// shifting slices.
-    #[must_use]
-    pub fn from_intervals(steps: Vec<TimeInterval>) -> Self {
-        Self {
-            descriptor: time_descriptor_for(&steps),
-            steps,
-        }
-    }
-
-    /// One interval per z slice, in slice order.
-    #[must_use]
-    pub fn intervals(&self) -> &[TimeInterval] {
-        &self.steps
-    }
-
-    /// The overall extent of this file's time axis.
-    #[must_use]
-    pub fn bounds(&self) -> TimeInterval {
-        TimeInterval::new_unchecked(
-            self.steps
-                .first()
-                .map_or(TimeInstance::MIN, TimeInterval::start),
-            self.steps
-                .last()
-                .map_or(TimeInstance::MAX, TimeInterval::end),
-        )
-    }
-
-    /// Reads a stored row back, rejecting a descriptor that disagrees with the intervals.
-    ///
-    /// Both columns come from outside the process, so this is the trust boundary: a stale or
-    /// hand-edited row would otherwise be read with `steps` and advertised with `descriptor`.
-    pub fn from_columns(
-        descriptor: TimeDescriptor,
-        steps: Vec<TimeInterval>,
-    ) -> Result<Self, MultiDimensionalGdalSourceError> {
-        let times = Self { descriptor, steps };
-        if !times.is_consistent() {
-            return Err(MultiDimensionalGdalSourceError::InconsistentTimeAxis);
-        }
-        if !times.is_ordered() {
-            return Err(MultiDimensionalGdalSourceError::UnorderedTimeAxis);
-        }
-        Ok(times)
-    }
-
-    /// Whether `descriptor` actually describes `steps`.
-    ///
-    /// Both are stored, so a hand-written or stale row can disagree; `time_steps` is what the
-    /// read path uses, `descriptor` is what the API advertises. Callers that accept a row
-    /// from outside should check this rather than trust either one.
-    #[must_use]
-    pub fn is_consistent(&self) -> bool {
-        time_descriptor_for(&self.steps) == self.descriptor
-    }
-
-    /// Whether the steps run in non-decreasing start order, i.e. slice order is time order.
-    ///
-    /// [`Self::bounds`] takes the extent from the first and last step, so an axis that is
-    /// out of order would describe the file as covering a window it does not and would
-    /// stamp slices with the wrong time. Gaps are fine, disorder is not.
-    #[must_use]
-    pub fn is_ordered(&self) -> bool {
-        self.steps
-            .windows(2)
-            .all(|pair| pair[0].start() <= pair[1].start())
-    }
-}
-
-/// The time descriptor for an axis of explicit per-slice intervals: `Regular` if a uniform
-/// step reproduces them exactly, `Irregular` otherwise. Bounds always span the whole axis,
-/// from the first slice's start to the last slice's end.
-fn time_descriptor_for(intervals: &[TimeInterval]) -> TimeDescriptor {
-    let bounds = TimeInterval::new(
-        intervals
-            .first()
-            .map_or(TimeInstance::MIN, TimeInterval::start),
-        intervals
-            .last()
-            .map_or(TimeInstance::MAX, TimeInterval::end),
-    )
-    .ok();
-
-    bounds
-        .and_then(|bounds| regular_descriptor(intervals, bounds))
-        .unwrap_or_else(|| TimeDescriptor::new_irregular(bounds))
-}
-
-/// The regular descriptor with `bounds` that reproduces `intervals` exactly, if there is one.
-fn regular_descriptor(intervals: &[TimeInterval], bounds: TimeInterval) -> Option<TimeDescriptor> {
-    let first = intervals.first()?;
-    let step = time_step_of_ms(first.duration_ms())?;
-    let regular = RegularTimeDimension::new(first.start(), step);
-
-    let reproduces = regular
-        .contained_intervals(bounds)
-        .ok()?
-        .is_some_and(|it| it.eq(intervals.iter().copied()));
-    if !reproduces {
-        return None;
-    }
-
-    Some(TimeDescriptor::new(
-        Some(bounds),
-        TimeDimension::Regular(regular),
-    ))
-}
-
-/// `delta_ms` as a `TimeStep`, preferring the coarsest unit that keeps the step count
-/// inside `u32` (`TimeStep` counts steps in `u32`, so 1 ms units overflow after ~49 days).
-fn time_step_of_ms(delta_ms: u64) -> Option<TimeStep> {
-    const UNITS: &[(u64, TimeGranularity)] = &[
-        (86_400_000, TimeGranularity::Days),
-        (3_600_000, TimeGranularity::Hours),
-        (60_000, TimeGranularity::Minutes),
-        (1_000, TimeGranularity::Seconds),
-        (1, TimeGranularity::Millis),
-    ];
-
-    UNITS
-        .iter()
-        .find(|(millis, _)| {
-            delta_ms.is_multiple_of(*millis) && u32::try_from(delta_ms / millis).is_ok()
-        })
-        .and_then(|(millis, granularity)| {
-            TimeStep::new(*granularity, (delta_ms / millis) as u32).ok()
-        })
-}
-
 /// One MD array file together with its slice range within the concatenated z axis.
 /// `z_start`/`z_end` are *global* indices into `MdLoadingInfo::time_steps`; `output_band` is
 /// the Geo Engine output band this file's variable maps to (0 for single-variable datasets).
@@ -235,7 +81,7 @@ pub struct MdDatasetFile {
     #[serde(default)]
     pub local_offset: usize,
     /// the file's own time axis, one interval per z slice
-    pub times: MdFileTimes,
+    pub steps: Vec<TimeInterval>,
     /// index into `GdalMdMetaData::variables` of the variable this file holds
     #[serde(default)]
     pub output_band: u32,
@@ -327,7 +173,7 @@ impl MdLoadingInfo {
             debug_assert!(
                 band_files.iter().all(|f| {
                     let slices = f.z_end - f.z_start;
-                    f.times.intervals().len() >= f.local_offset + slices
+                    f.steps.len() >= f.local_offset + slices
                 }),
                 "a file must have at least one time interval per z slice"
             );
@@ -452,72 +298,13 @@ mod tests {
     use super::*;
     use crate::source::gdal_worker_process::GdalDatasetParameters;
     use crate::source::gdal_worker_process::{FileNotFoundHandling, GdalDatasetGeoTransform};
+    use geoengine_datatypes::primitives::TimeInstance;
 
     fn interval(start: i64, end: i64) -> TimeInterval {
         TimeInterval::new_unchecked(
             TimeInstance::from_millis_unchecked(start),
             TimeInstance::from_millis_unchecked(end),
         )
-    }
-
-    #[test]
-    fn regular_axis_round_trips_through_the_descriptor() {
-        let intervals = vec![
-            interval(0, 86_400_000),
-            interval(86_400_000, 172_800_000),
-            interval(172_800_000, 259_200_000),
-        ];
-        let times = MdFileTimes::from_intervals(intervals.clone());
-
-        assert_eq!(
-            times.descriptor.dimension,
-            TimeDimension::Regular(RegularTimeDimension::new(
-                TimeInstance::from_millis_unchecked(0),
-                TimeStep::days(1).unwrap()
-            ))
-        );
-        assert_eq!(times.steps, intervals);
-        assert!(times.is_consistent());
-        assert_eq!(times.intervals(), intervals);
-        assert_eq!(times.steps.first().copied(), Some(interval(0, 86_400_000)));
-    }
-
-    #[test]
-    fn a_row_whose_descriptor_disagrees_with_its_steps_is_rejected() {
-        // the two columns come from the DB, so they can be stale or hand-edited; reading such
-        // a row with `steps` while advertising `descriptor` would shift every slice
-        let regular = MdFileTimes::from_intervals(vec![
-            interval(0, 86_400_000),
-            interval(86_400_000, 172_800_000),
-        ]);
-
-        assert!(MdFileTimes::from_columns(regular.descriptor, regular.steps.clone()).is_ok());
-
-        let wrong =
-            TimeDescriptor::new(Some(interval(0, 2 * 86_400_000)), TimeDimension::Irregular);
-        assert!(matches!(
-            MdFileTimes::from_columns(wrong, regular.steps),
-            Err(MultiDimensionalGdalSourceError::InconsistentTimeAxis)
-        ));
-    }
-
-    #[test]
-    fn unequal_spacing_stays_irregular() {
-        // the first gap is 10 ms, so a regular axis built from it would tile the whole
-        // [0, 100) bounds with 10 slices instead of the 3 given here
-        let intervals = vec![interval(0, 10), interval(10, 20), interval(20, 100)];
-        let times = MdFileTimes::from_intervals(intervals.clone());
-
-        assert_eq!(times.descriptor.dimension, TimeDimension::Irregular);
-        assert_eq!(times.intervals(), intervals);
-
-        // gaps of any size keep their explicit intervals and span the bounds
-        let gapped = vec![interval(0, 7), interval(9, 20), interval(100, 130)];
-        let times = MdFileTimes::from_intervals(gapped.clone());
-
-        assert_eq!(times.descriptor.dimension, TimeDimension::Irregular);
-        assert_eq!(times.intervals(), gapped);
-        assert_eq!(times.bounds(), interval(0, 130));
     }
 
     fn file(band: u32, z_start: usize, z_end: usize, slices: usize) -> MdDatasetFile {
@@ -548,7 +335,7 @@ mod tests {
             z_start,
             z_end,
             local_offset: 0,
-            times: MdFileTimes::from_intervals(intervals),
+            steps: intervals,
             output_band: band,
         }
     }

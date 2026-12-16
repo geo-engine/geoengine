@@ -28,8 +28,8 @@ pub use self::multi_band_gdal_source::{
     MultiBandGdalSource, StepFootprint, TileFile,
 };
 pub use self::multi_dimensional_gdal_source::{
-    GdalMdMetaData, MdDatasetFile, MdFileTimes, MdLoadingInfo, MdLoadingInfoQueryRectangle,
-    MdPresentation, MdVariable, MultiDimensionalGdalSource, MultiDimensionalGdalSourceError,
+    GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle, MdPresentation,
+    MdVariable, MultiDimensionalGdalSource, MultiDimensionalGdalSourceError,
     MultiDimensionalGdalSourceParameters, MultiDimensionalGdalSourceProcessor,
 };
 pub use self::ogr_source::{

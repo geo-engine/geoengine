@@ -2,11 +2,7 @@
 -- `MultiBandGdalSource` persists its tiles: in a table of rows, not inside the
 -- dataset's meta data.
 --
--- One row = one MD array file. The file's time axis is stored twice on purpose:
--- `time_steps` holds one interval per z slice and is what the read path uses,
--- while `time_descriptor` is the compact form the API advertises. Storing both
--- keeps a regular axis readable with a single row lookup and lets the DB keep
--- serving the descriptor even when the slice intervals are not needed.
+-- One row = one MD array file. `time_steps` holds one interval per z slice.
 -- `time` holds the file's overall bounds so that row filtering can keep using
 -- `time_interval_intersects`.
 
@@ -53,8 +49,6 @@ CREATE TABLE dataset_md_tiles (
     z_index bigint NOT NULL,
     array_name text NOT NULL,
     array_group text,
-    -- the compact form of `time_steps`, what the API advertises
-    time_descriptor "TimeDescriptor" NOT NULL,
     -- one interval per z slice, always populated
     time_steps "TimeInterval"[] NOT NULL,
     gdal_params "GdalDatasetParameters" NOT NULL
@@ -87,7 +81,6 @@ CREATE TYPE "MdTileEntry" AS (
     z_index bigint,
     array_name text,
     array_group text,
-    time_descriptor "TimeDescriptor",
     time_steps "TimeInterval" [],
     gdal_params "GdalDatasetParameters"
 );
