@@ -347,7 +347,9 @@ class WcsTests(unittest.TestCase):
 
             self.assertEqual(not_found.exception.status, 404)
             self.assertEqual(not_found.exception.name, "unknown-dataset-name")
-            self.assertEqual(not_found.exception.causes, ["Dataset with name 'ndvi' does not exist or is not accessible"])
+            self.assertEqual(
+                not_found.exception.causes, ["Dataset with name 'ndvi' does not exist or is not accessible"]
+            )
 
     def test_ndvi_xarray(self):
         with UrllibMocker() as m_urllib:

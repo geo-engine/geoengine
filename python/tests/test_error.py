@@ -95,7 +95,8 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.status, 404)
         self.assertEqual(
             str(exception),
-            f"Unknown dataset name: Dataset with name 'foo' does not exist or is not accessible\nRequest id: {REQUEST_ID}",
+            "Unknown dataset name: Dataset with name 'foo' does not exist or is not accessible\n"
+            f"Request id: {REQUEST_ID}",
         )
 
     def test_api_exception_string(self):
