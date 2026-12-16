@@ -403,7 +403,12 @@ mod tests {
     }
 
     /// Writes 2 time steps of a 2-band u8 raster: one pixel of t0/b0 is masked, t1/b1 is empty.
-    async fn write(out_dir: &Path, as_cog: bool) -> Result<WrittenRaster> {
+    async fn write(
+        out_dir: &Path,
+        as_cog: bool,
+        worker_config: &WorkerConfig,
+        progress: impl ToGeoTiffProgressConsumer + Send,
+    ) -> Result<WrittenRaster> {
         let shape = GridShape2D::new_2d(SIZE, SIZE);
         let t0 = TimeInterval::new(0, 10).unwrap();
         let t1 = TimeInterval::new(10, 20).unwrap();
@@ -473,9 +478,9 @@ mod tests {
                 as_cog,
                 compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
             },
-            &WorkerConfig::default(),
+            worker_config,
             Box::pin(futures::future::pending()),
-            (),
+            progress,
         )
         .await
     }
@@ -496,7 +501,9 @@ mod tests {
     #[tokio::test]
     async fn it_writes_masked_gtiffs_per_time_step_and_band() {
         let dir = tempfile::tempdir().unwrap();
-        let written = write(dir.path(), false).await.unwrap();
+        let written = write(dir.path(), false, &WorkerConfig::default(), ())
+            .await
+            .unwrap();
 
         assert_eq!(written.files.len(), 2);
         assert!(written.files.iter().all(|(_, paths)| paths.len() == 2));
@@ -533,7 +540,9 @@ mod tests {
     #[tokio::test]
     async fn it_writes_cogs() {
         let dir = tempfile::tempdir().unwrap();
-        let written = write(dir.path(), true).await.unwrap();
+        let written = write(dir.path(), true, &WorkerConfig::default(), ())
+            .await
+            .unwrap();
 
         let t0 = Dataset::open(&written.files[0].1[0]).unwrap();
         assert_eq!(
@@ -551,10 +560,12 @@ mod tests {
     async fn it_fails_without_hanging_if_the_writer_cannot_create_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
-        let result =
-            tokio::time::timeout(std::time::Duration::from_secs(30), write(&missing, false))
-                .await
-                .expect("the failing writer must not hang");
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            write(&missing, false, &WorkerConfig::default(), ()),
+        )
+        .await
+        .expect("the failing writer must not hang");
 
         // GDAL names the file it cannot create, which a missing writer binary would not
         let error = result.unwrap_err();
@@ -563,6 +574,53 @@ mod tests {
                 && error.to_string().contains(missing.to_str().unwrap()),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn it_kills_the_writer_when_the_write_is_dropped() {
+        /// signals the first tile, then stalls the write while its writer runs
+        struct StallAfterFirstTile(std::sync::Arc<tokio::sync::Notify>);
+
+        #[async_trait::async_trait]
+        impl ToGeoTiffProgressConsumer for StallAfterFirstTile {
+            async fn consume_progress(&self, _status: ToGeoTiffProgress) {
+                self.0.notify_one();
+                futures::future::pending::<()>().await;
+            }
+        }
+
+        let marker = uuid::Uuid::new_v4().to_string();
+        let writer_runs = || {
+            std::fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+                std::fs::read(entry.path().join("environ")).is_ok_and(|environ| {
+                    environ
+                        .split(|&byte| byte == 0)
+                        .any(|var| var == format!("WRITER_TEST_MARKER={marker}").as_bytes())
+                })
+            })
+        };
+        let mut worker_config = WorkerConfig::default();
+        worker_config
+            .environment
+            .push(("WRITER_TEST_MARKER".to_string(), marker.clone()));
+
+        let dir = tempfile::tempdir().unwrap();
+        let first_tile = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut write = Box::pin(write(
+            dir.path(),
+            false,
+            &worker_config,
+            StallAfterFirstTile(first_tile.clone()),
+        ));
+        tokio::select! {
+            result = &mut write => panic!("the write must stall, but returned {result:?}"),
+            () = first_tile.notified() => {}
+        }
+        assert!(writer_runs());
+
+        drop(write);
+
+        assert!(!writer_runs());
     }
 
     #[test]
