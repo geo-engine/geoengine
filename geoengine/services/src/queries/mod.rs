@@ -47,10 +47,7 @@ where
 
         let result = tokio::select! {
             result = task => result,
-            () = cancel => {
-                tracing::debug!("Query canceled");
-                Err(geoengine_operators::error::Error::QueryCanceled)
-            }
+            () = cancel => Err(geoengine_operators::error::Error::QueryCanceled),
         };
         cancellation_log.disarm();
 
