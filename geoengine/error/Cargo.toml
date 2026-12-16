@@ -13,7 +13,7 @@ repository.workspace = true
 bench = false
 
 [dependencies]
-geoengine-error-macros = { path = "../error-macros" }
+geoengine-macros = { path = "../macros" }
 snafu = { workspace = true }
 
 [dev-dependencies]

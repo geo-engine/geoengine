@@ -2744,23 +2744,12 @@ dependencies = [
 
 [[package]]
 name = "geoengine-error"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
- "geoengine-error-macros",
+ "geoengine-macros",
  "indoc",
  "snafu",
  "trybuild",
-]
-
-[[package]]
-name = "geoengine-error-macros"
-version = "0.10.0"
-dependencies = [
- "pretty_assertions",
- "prettyplease",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
