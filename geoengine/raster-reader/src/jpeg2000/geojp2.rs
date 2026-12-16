@@ -105,7 +105,7 @@ fn tags(tiff: &[u8]) -> Option<Tags> {
             GEO_KEYS => {
                 tags.geo_keys = values
                     .map(|v| u16::try_from(v?).ok())
-                    .collect::<Option<_>>()?
+                    .collect::<Option<_>>()?;
             }
             _ => {
                 let values = values
@@ -126,8 +126,8 @@ impl Tags {
     /// The value of the `GeoKey` `id`, if it is a number.
     fn key(&self, id: u16) -> Option<u16> {
         let keys = usize::from(*self.geo_keys.get(3)?);
-        let mut entries = self.geo_keys.get(4..)?.chunks_exact(4).take(keys);
-        entries
+        let entries = self.geo_keys.get(4..)?.as_chunks::<4>().0;
+        (entries.iter().take(keys))
             .find(|key| key[0] == id && key[1] == 0)
             .map(|key| key[3])
     }
@@ -151,6 +151,7 @@ impl Tags {
     /// The geo transform as GDAL reads it from a `GeoJP2` box, which differs from its `GeoTIFF`
     /// driver: the Y scale is always negative, and only a tiepoint is shifted for
     /// `PixelIsPoint`. `None` for none or the identity.
+    #[allow(clippy::float_cmp, reason = "GDAL compares with the identity exactly")]
     fn geo_transform(&self) -> Result<Option<[f64; 6]>, &'static str> {
         let tiepoint = self.tiepoints.get(..6);
         let transform = if let &[sx, sy, ..] = &self.pixel_scale[..] {

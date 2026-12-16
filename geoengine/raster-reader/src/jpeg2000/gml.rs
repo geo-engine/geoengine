@@ -99,12 +99,16 @@ fn with_jumbf_children<'a>(
 /// The world file of an `MSIG` box, of the pixels' centres, as GDAL reads it (`ParseMSIG`).
 fn from_msig(data: &[u8]) -> Georeference {
     let values = data[22..70].as_chunks::<8>().0;
-    let [a, d, b, e, c, f] = std::array::from_fn(|n| f64::from_le_bytes(values[n]));
+    // a world file's order: x size, y skew, x skew, y size, x and y of the first pixel's centre
+    let world: [f64; 6] = std::array::from_fn(|n| f64::from_le_bytes(values[n]));
+    let mut geo_transform = [world[4], world[0], world[2], world[5], world[1], world[3]];
     // GDAL's steps, so that the numbers are the same to the last bit
-    let x = c - 0.5 * a - 0.5 * b;
-    let y = f - 0.5 * d - 0.5 * e;
+    geo_transform[0] -= 0.5 * geo_transform[1];
+    geo_transform[0] -= 0.5 * geo_transform[2];
+    geo_transform[3] -= 0.5 * geo_transform[4];
+    geo_transform[3] -= 0.5 * geo_transform[5];
     Georeference {
-        geo_transform: [x, a, b, y, d, e],
+        geo_transform,
         epsg: None,
     }
 }
