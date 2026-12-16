@@ -22,6 +22,9 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
 use utoipa::OpenApi;
 
+/// Logged once the server accepts requests; `check-successful-startup` waits for it.
+pub const STARTUP_MESSAGE: &str = "Server accepts requests";
+
 /// How long open connections, e.g. websockets, may delay the shutdown, as long as actix waited
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -66,6 +69,7 @@ where
 /// [`GRACEFUL_SHUTDOWN_TIMEOUT`].
 async fn serve(app: axum::Router, bind_address: SocketAddr) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(bind_address).await?;
+    tracing::info!(address = %bind_address, "{STARTUP_MESSAGE}");
 
     let (shutdown_started, shutdown_started_rx) = tokio::sync::watch::channel(false);
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
