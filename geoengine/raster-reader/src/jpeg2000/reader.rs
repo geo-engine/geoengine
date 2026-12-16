@@ -177,16 +177,9 @@ impl Jp2 {
         let tiles = usize::try_from(u64::from(columns) * u64::from(rows)).unwrap_or(usize::MAX);
         let parts: Box<[OnceLock<PartAt>]> = (0..tiles).map(|_| OnceLock::new()).collect();
         let main_end = usize::try_from(main.first_tile_part).unwrap_or(usize::MAX);
-        let indexed = match &main.tile_parts {
-            Some(index) => Some(indexed(
-                &location,
-                index,
-                main.first_tile_part,
-                tiles,
-                size,
-            )?),
-            None => None,
-        };
+        let indexed = (main.tile_parts.as_ref())
+            .map(|index| indexed(&location, index, main.first_tile_part, tiles, size))
+            .transpose()?;
         // the boxes before the codestream are in what was read to find it
         let georeference =
             gml::georeference(&have).or_else(|not_read| unsupported(&location, not_read))?;
