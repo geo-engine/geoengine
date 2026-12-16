@@ -199,7 +199,13 @@ impl GdalPoolReader {
         &self,
         dataset_params: GdalDatasetParameters,
     ) -> Result<RasterInfo, GdalProcessPoolError> {
-        self.raster_header(dataset_params).await
+        match self
+            .read_header(dataset_params, GdalHeaderKind::Raster)
+            .await?
+        {
+            IpcChannelResult::RasterInfo(info) => Ok(info),
+            _ => Err(unexpected_header()),
+        }
     }
 
     /// Like [`Self::read_raster_info`], but `None` if the file is missing and its parameters say
@@ -211,7 +217,7 @@ impl GdalPoolReader {
         let file_not_found_as_no_data =
             dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
         read_result_or_no_data(
-            self.raster_header(dataset_params).await,
+            self.read_raster_info(dataset_params).await,
             file_not_found_as_no_data,
         )
     }
@@ -225,19 +231,6 @@ impl GdalPoolReader {
     /// of `file` was cached before.
     pub fn cache_header(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
         self.dispatcher().cache_header(file, info, cache_hint)
-    }
-
-    async fn raster_header(
-        &self,
-        dataset_params: GdalDatasetParameters,
-    ) -> Result<RasterInfo, GdalProcessPoolError> {
-        match self
-            .read_header(dataset_params, GdalHeaderKind::Raster)
-            .await?
-        {
-            IpcChannelResult::RasterInfo(info) => Ok(info),
-            _ => Err(unexpected_header()),
-        }
     }
 
     async fn read_header(

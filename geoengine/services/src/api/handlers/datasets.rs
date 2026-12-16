@@ -808,11 +808,11 @@ fn validate_md_tile(
             x_pixel_size: raw_grid.x_pixel_size().into(),
             y_pixel_size: raw_grid.y_pixel_size().into(),
         },
-        dataset_descriptor.spatial_grid.grid_shape().axis_size_y(),
+        dataset_descriptor.spatial_grid.grid_shape().axis_size_y() as isize,
     );
     let file_transform = MdPresentation::Raw.presented_geo_transform(
         geoengine_operators::source::GdalDatasetGeoTransform::from(tile.params.geo_transform),
-        tile.params.height,
+        tile.params.height as isize,
     );
     // a wrapped dataset reads its rows in raw windows from the dataset origin, so a file that
     // starts whole pixels further east would be missed there
