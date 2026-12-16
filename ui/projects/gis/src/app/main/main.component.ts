@@ -25,6 +25,7 @@ import {
     OlVectorLayerComponent,
     PanelContainerComponent,
     SheetComponent,
+    tileMatrixSetOfMap,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {APP_FLAVOR} from '../flavor';
@@ -85,6 +86,12 @@ export class MainComponent implements OnInit {
             .reverse(),
     );
     protected readonly panelOpen = computed(() => this.layoutService.panel() !== undefined);
+
+    /** The tile matrix set of the project's projection, so that the backend reprojects the raster tiles, not the browser */
+    protected readonly tileMatrixSet = computed(() => {
+        const spatialReference = this.projectService.spatialReference();
+        return spatialReference ? tileMatrixSetOfMap(spatialReference) : undefined;
+    });
 
     /** The height of the map, for the height of the layer detail view */
     protected readonly mapHeight = signal(window.innerHeight);

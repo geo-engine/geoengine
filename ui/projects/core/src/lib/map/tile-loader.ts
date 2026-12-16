@@ -52,6 +52,9 @@ interface ObsolescenceWatch {
 /** A tile is done, waiting for its retry, or given up on. */
 type LoadOutcome = 'ok' | 'retry' | 'failed';
 
+/** The status of a tile without content, which OGC API Tiles allows for a tile without data */
+const NO_CONTENT = 204;
+
 /**
  * The two things that go wrong with a tile without any loader noticing.
  *
@@ -458,6 +461,15 @@ export class TileLoader {
                     transient: TRANSIENT_STATUSES.has(response.status),
                     exception,
                 });
+            }
+
+            if (response.status === NO_CONTENT) {
+                // The tile has no content, e.g., because the layer lies outside of the area of use of
+                // the map's projection. OpenLayers draws nothing for an `EMPTY` tile and does not
+                // request it again.
+                tile.setState(TileState.EMPTY);
+                this.attempts.delete(tile);
+                return 'ok';
             }
 
             const blob = await response.blob();

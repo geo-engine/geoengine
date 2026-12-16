@@ -477,8 +477,19 @@ export function tileVersion(processingGraphId: UUID | undefined, symbology: Rast
 
 /**
  * All TMS ids that are supported by the backend. The TMS id is used to request the correct tile matrix set from the backend.
+ * `Custom` is the grid in the spatial reference of the data, and `Custom:{srs}` is the same grid in the spatial reference
+ * `srs`, e.g., `Custom:EPSG:4326`. The backend reprojects the data only if it is in another spatial reference.
  */
-export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
+export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad' | `Custom:${string}`;
+
+/**
+ * The tile matrix set for a map in `mapSpatialReference`, so that the backend delivers tiles in the projection of the
+ * map and OpenLayers does not reproject them.
+ */
+export function tileMatrixSetOfMap(mapSpatialReference: SpatialReference): TMSId {
+    const srsString = mapSpatialReference.srsString;
+    return srsString === 'EPSG:3857' ? 'CustomWebMercator' : `Custom:${srsString}`;
+}
 
 /**
  * The CRS of a tile matrix set, as OGC Two Dimensional Tile Matrix Set 2.0 allows it: a URI, or a definition
@@ -539,13 +550,14 @@ export class OlOgcApiMapTileLayerComponent
 
     readonly dataConnectorId = input.required<UUID>();
     readonly sessionToken = input.required<UUID>();
-    readonly spatialReference = input.required<SpatialReference>(); // TODO: do we need this?
+    /** The projection of the map, which the layer needs to know which tiles are in view and to zoom to its extent */
+    readonly spatialReference = input.required<SpatialReference>();
     readonly time = input.required<Time>();
     /**
-     * The tile matrix set. By default, the backend renders web mercator tiles for a web mercator
-     * map and tiles in the projection of the data otherwise, which OpenLayers reprojects.
+     * The tile matrix set. A tile matrix set in another projection than the map's makes OpenLayers reproject the tiles,
+     * so `tileMatrixSetOfMap` gives the one that matches the map.
      */
-    readonly tmsId = input<TMSId>();
+    readonly tmsId = input.required<TMSId>();
     /**
      * While it is true, no new tile requests start and cached imagery stays drawn, e.g. while a picked date waits to be
      * requested. A signal, so the layer reads it at every frame and request, not only after change detection.
@@ -578,10 +590,6 @@ export class OlOgcApiMapTileLayerComponent
         return processingGraph ? tileVersion(processingGraph, this.symbology()) : undefined;
     });
 
-    private readonly effectiveTmsId = computed<TMSId>(
-        () => this.tmsId() ?? (this.spatialReference().srsString === 'EPSG:3857' ? 'CustomWebMercator' : 'Custom'),
-    );
-
     /** Loads the tiles of the current source. */
     private loader?: TileLoader;
 
@@ -599,7 +607,7 @@ export class OlOgcApiMapTileLayerComponent
             sessionToken: this.sessionToken(),
             spatialReference: this.spatialReference(),
             time: this.time(), // no way to just update `context` field in OGCMapTile…
-            tmsId: this.effectiveTmsId(),
+            tmsId: this.tmsId(),
             layerVersion: this.layerVersion(),
         }),
         loader: async ({abortSignal: loadSignal, params}): Promise<OGCMapTile> => {
