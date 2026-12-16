@@ -1,0 +1,47 @@
+error: unknown argument `suffix`; expected `visibility = ...`, `module`, `module = name`, `debug = false` or `strict`
+ --> tests/compile-fail/classified_error_attribute.rs:3:20
+  |
+3 | #[classified_error(suffix = Snafu)]
+  |                    ^^^^^^
+
+error: `#[error(...)]` needs a classification, e.g. `#[error(not_found, "...")]`
+  --> tests/compile-fail/classified_error_attribute.rs:11:7
+   |
+11 |     #[error]
+   |       ^^^^^
+
+error: `#[error(...)]` starts with the classification, e.g. `#[error(not_found, "...")]`, or is `#[error(transparent)]`
+  --> tests/compile-fail/classified_error_attribute.rs:14:7
+   |
+14 |     #[error("Text only")]
+   |       ^^^^^
+
+error: the text of `#[error(...)]` must be a string literal, followed by its format arguments
+  --> tests/compile-fail/classified_error_attribute.rs:17:29
+   |
+17 |     #[error(internal, format!("{}", 1))]
+   |                             ^
+
+error: `Unclassified` has no `#[error(...)]`; give its classification and its text, e.g. `#[error(not_found, "Dataset '{name}' does not exist")]`
+  --> tests/compile-fail/classified_error_attribute.rs:20:5
+   |
+20 |     Unclassified,
+   |     ^^^^^^^^^^^^
+
+error: `#[classified_error]` generates this attribute; use `#[classified_error(...)]` on the type, `#[error(...)]` and `#[source]` instead
+  --> tests/compile-fail/classified_error_attribute.rs:22:7
+   |
+22 |     #[snafu(display("Old style"))]
+   |       ^^^^^
+
+error: unknown `classify` option `not_fund`; expected a kind (invalid_input, not_found, unauthenticated, permission_denied, conflict, external, internal, cancelled), a modifier (transient, internal_message, public_message, transience = path), wrapping, label, caused_by, embedding, recover(...), recover_with = path, fallback(...) or with = path
+  --> tests/compile-fail/classified_error_attribute.rs:29:13
+   |
+29 |     #[error(not_fund, "Typo in the kind")]
+   |             ^^^^^^^^
+
+error: the display text of `Embeds` must not embed its source; the report assembles the chain
+  --> tests/compile-fail/classified_error_attribute.rs:35:34
+   |
+35 |     #[error(internal, caused_by, "Embeds {source}")]
+   |                                  ^^^^^^^^^^^^^^^^^

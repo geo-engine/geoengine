@@ -6,6 +6,7 @@ _default:
 # Install dependencies such as llvm-cov.
 [group("install")]
 install: install-llvm-cov
+    cargo install --locked cargo-deny
     cargo install --locked cargo-edit
     cargo install --locked git-cliff
     cargo install --locked request-logging-proxy
@@ -29,7 +30,7 @@ generate-openapi-spec: common::_clear
 # Run lints. Automatically fix issues where possible with `--fix`.
 [arg('fix', long='fix', value='true', help='Automatically apply fixes where possible.')]
 [group("lint")]
-lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } else { "" })) (lint-toml (if fix == "true" { "--write" } else { "" })) (lint-clippy (if fix == "true" { "--fix --allow-dirty" } else { "" })) (lint-sql fix)
+lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } else { "" })) (lint-toml (if fix == "true" { "--write" } else { "" })) (lint-clippy (if fix == "true" { "--fix --allow-dirty" } else { "" })) (lint-sql fix) lint-deny
 
 # Run clippy for all features and all targets.
 [arg('fix', long='fix', value='--fix --allow-dirty', help='Automatically apply fixes where possible.')]
@@ -37,6 +38,11 @@ lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } e
 [group("lint")]
 lint-clippy fix="" deny-warnings="": common::_clear
     cargo clippy --all-features --all-targets {{ fix }} -- {{ deny-warnings }}
+
+# Check the dependencies with cargo-deny (`deny.toml`): advisories, licenses, bans and sources, or only the given checks.
+[group("lint")]
+lint-deny *checks: common::_clear
+    cargo deny --locked check {{ checks }}
 
 # Run rustfmt
 [arg('write', long='write', value='--write', help='Write changes to files instead of checking.')]
@@ -161,10 +167,11 @@ test-services filter="" lib="--lib": common::_clear build-gdalsource-process
 test-macros filter="": common::_clear
     cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
 
-# Run the tests for the geoengine-error and geoengine-error-macros packages, including the compile-fail tests of the derive. Optionally, a filter can be provided to run only a subset of the tests.
+# Run the tests for the geoengine-error package, including the compile-fail tests of the derive, and the unit tests of the derive in geoengine-macros. Optionally, a filter can be provided to run only a subset of the tests.
 [group("test")]
 test-error filter="": common::_clear
-    cargo test --package geoengine-error --package geoengine-error-macros -- {{ filter }} --nocapture
+    cargo test --package geoengine-error -- {{ filter }} --nocapture
+    cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
 
 # The operator topic benches of `operators/benches/`, one file per topic. A new topic goes here and
 # into `operators/Cargo.toml`; `no_data_tiles` stays out, it needs remote data.

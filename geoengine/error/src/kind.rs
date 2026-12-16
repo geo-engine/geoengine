@@ -408,13 +408,12 @@ impl std::fmt::Debug for ErrorLevel<'_> {
 ///
 /// ```
 /// use geoengine_error::{
-///     Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorSource, recover_classified,
+///     Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorSource, classified_error,
+///     recover_classified,
 /// };
-/// use snafu::Snafu;
 ///
-/// #[derive(Debug, Snafu, ClassifiedError)]
-/// #[snafu(display("Invalid UUID"))]
-/// #[classify(invalid_input)]
+/// #[classified_error]
+/// #[error(invalid_input, "Invalid UUID")]
 /// struct InvalidUuid;
 ///
 /// let boxed: Box<dyn ErrorSource> = Box::new(InvalidUuid);
@@ -476,13 +475,12 @@ impl<T> ClassifiedErrorSource for T where T: ClassifiedError + crate::ErrorSourc
 ///
 /// ```
 /// use geoengine_error::{
-///     Classification, ClassifiedBox, ClassifiedError, ErrorKind, ErrorLevel, recover_classified,
+///     Classification, ClassifiedBox, ClassifiedError, ErrorKind, ErrorLevel, classified_error,
+///     recover_classified,
 /// };
-/// use snafu::Snafu;
 ///
-/// #[derive(Debug, Snafu, ClassifiedError)]
-/// #[snafu(display("Invalid UUID"))]
-/// #[classify(invalid_input)]
+/// #[classified_error]
+/// #[error(invalid_input, "Invalid UUID")]
 /// struct InvalidUuid;
 ///
 /// // e.g. an error of `services` boxed into an error of `operators`
@@ -608,8 +606,8 @@ impl AsClassifiedError for dyn ClassifiedErrorSource {
 /// The [`Visibility`] is per level: [`ErrorReport::public`](crate::ErrorReport::public) walks
 /// the chain via [`ClassifiedError::classified_source`] and keeps the public messages.
 ///
-/// Derive it with `#[derive(ClassifiedError)]` and a `#[classify(...)]` attribute on every
-/// variant, which decides the classification and the classified source of the variant together.
+/// Implement it with `#[classified_error]` and an `#[error(...)]` attribute on every variant,
+/// which decides the classification and the classified source of the variant together.
 /// See the [crate documentation](crate) for the rules and the forms of the attribute.
 pub trait ClassifiedError: std::error::Error {
     /// The classification of this level and the next classified level of the chain.
