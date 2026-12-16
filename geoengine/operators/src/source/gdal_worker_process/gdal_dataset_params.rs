@@ -277,6 +277,16 @@ impl From<GdalDatasetGeoTransform> for GeoTransform {
     }
 }
 
+impl From<GeoTransform> for GdalDatasetGeoTransform {
+    fn from(geo_transform: GeoTransform) -> Self {
+        Self {
+            origin_coordinate: geo_transform.origin_coordinate(),
+            x_pixel_size: geo_transform.x_pixel_size().into(),
+            y_pixel_size: geo_transform.y_pixel_size().into(),
+        }
+    }
+}
+
 /// Fails if a pixel size is zero or not finite.
 impl TryFrom<gdal::GeoTransform> for GdalDatasetGeoTransform {
     type Error = typed_floats::InvalidNumber;
