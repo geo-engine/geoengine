@@ -245,11 +245,19 @@ impl DataPath {
                     || path_str.starts_with("https://")
                     || path_str.starts_with("s3://");
                 // only *remote* VSI handlers: /vsizip/, /vsigzip/, /vsitar/ and friends
-                // would let an external dataset read arbitrary local files
+                // would let an external dataset read arbitrary local files, as would /vsihdfs/
+                // and a `file:` URL behind a curl-based handler
                 let is_remote_vsi =
                     geoengine_operators::source::gdal_worker_process::is_remote_gdal_path(
                         &path_str,
-                    );
+                    ) && !path_str.starts_with("/vsihdfs/")
+                        && ["/vsicurl/", "/vsicurl_streaming/", "/vsiwebhdfs/"]
+                            .iter()
+                            .all(|prefix| {
+                                path_str.strip_prefix(prefix).is_none_or(|url| {
+                                    url.starts_with("http://") || url.starts_with("https://")
+                                })
+                            });
                 if !is_url && !is_remote_vsi {
                     return Err(Error::InvalidPath);
                 }
@@ -1825,10 +1833,21 @@ mod tests {
         SpatialResolution, StacDataProviderDefinition, StacProviderAuthentication,
         StacProviderS3Config, TypedDataProviderDefinition,
     };
-    use crate::api::model::services::SECRET_REPLACEMENT;
+    use crate::api::model::services::{DataPath, SECRET_REPLACEMENT};
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::PositiveFiniteF64;
     use std::fs;
+
+    #[test]
+    fn it_rejects_external_paths_that_read_local_files() {
+        let valid = |path: &str| DataPath::External.validate_file_path(path.as_ref()).is_ok();
+
+        assert!(!valid("/vsihdfs/file:/etc/passwd"));
+        assert!(!valid("/vsicurl/file:///etc/passwd"));
+        assert!(!valid("/vsicurl_streaming/FILE:///etc/passwd"));
+        assert!(valid("/vsicurl/https://example.invalid/data.nc"));
+        assert!(valid("/vsis3/bucket/data.nc"));
+    }
 
     #[test]
     #[allow(clippy::float_cmp)]
