@@ -31,7 +31,7 @@ use geoengine_datatypes::{
         RasterPropertiesEntryType,
     },
     spatial_reference::{SpatialReference, SpatialReferenceOption},
-    util::helpers::equals_or_both_nan,
+    util::{FiniteF64, helpers::equals_or_both_nan},
 };
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use num::FromPrimitive;
@@ -1494,7 +1494,7 @@ fn md_array_info(
     let coordinates = dimensions
         .iter()
         .map(|dimension| md_axis_coordinates(group, dimension))
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(MdArrayInfo {
         axis_sizes,
         crs,
@@ -1504,32 +1504,40 @@ fn md_array_info(
 
 /// The coordinate variable of `dimension`, by the CF/Zarr convention of an array with the
 /// dimension's name. Only degrees and metres are read, the units a geo transform is stated in;
-/// e.g. the scan angles of a geostationary product are skipped.
+/// e.g. the scan angles of a geostationary product are skipped. Fails if the first or last
+/// coordinate is not finite.
 fn md_axis_coordinates(
     group: &gdal::raster::Group<'_>,
     dimension: &gdal::raster::Dimension<'_>,
-) -> Option<MdAxisCoordinates> {
-    let coordinates = group
-        .open_md_array(&dimension.name(), CslStringList::new())
-        .ok()?;
+) -> Result<Option<MdAxisCoordinates>, IpcProcessError> {
+    let Ok(coordinates) = group.open_md_array(&dimension.name(), CslStringList::new()) else {
+        return Ok(None);
+    };
     let unit = coordinates.unit();
     if coordinates.num_dimensions() != 1 || !(unit.starts_with("degree") || unit == "m") {
-        return None;
+        return Ok(None);
     }
-    let values = coordinates
-        .read_as::<f64>(vec![0], vec![dimension.size()])
-        .ok()?;
-    let (first, last) = (*values.first()?, *values.last()?);
+    let Ok(values) = coordinates.read_as::<f64>(vec![0], vec![dimension.size()]) else {
+        return Ok(None);
+    };
+    let (Some(&first), Some(&last)) = (values.first(), values.last()) else {
+        return Ok(None);
+    };
+    let finite = |value: f64| {
+        FiniteF64::new(value).map_err(|_| IpcProcessError::NonFiniteMdCoordinate {
+            dimension: dimension.name(),
+        })
+    };
     let step = (last - first) / (values.len().max(2) - 1) as f64;
     // far above float32 rounding, far below the half pixel of a centre-vs-edge mix-up
     let uniform = values
         .windows(2)
         .all(|pair| (pair[1] - pair[0] - step).abs() <= 1e-3 * step.abs());
-    Some(MdAxisCoordinates {
-        first,
-        last,
+    Ok(Some(MdAxisCoordinates {
+        first: finite(first)?,
+        last: finite(last)?,
         uniform,
-    })
+    }))
 }
 
 /// Gathers every `step`-th row and column of the z-slice of a worker buffer, from the first,

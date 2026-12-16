@@ -767,8 +767,8 @@ fn check_md_tile_against_array(
         let (first, last) = (centre(0), centre(size - 1));
         let tolerance = 1e-3 * pixel.abs();
         if !found.uniform
-            || (found.first - first).abs() > tolerance
-            || (found.last - last).abs() > tolerance
+            || (found.first.get() - first).abs() > tolerance
+            || (found.last.get() - last).abs() > tolerance
         {
             return Err(AddDatasetMdTilesError::MdTileCoordinateMismatch {
                 axis: format!("{role:?}"),

@@ -335,8 +335,8 @@ pub struct MdArrayInfo {
 /// The cell-centre coordinates along one dimension of an MD array.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub struct MdAxisCoordinates {
-    pub first: f64,
-    pub last: f64,
+    pub first: geoengine_datatypes::util::FiniteF64,
+    pub last: geoengine_datatypes::util::FiniteF64,
     /// whether the spacing is constant, i.e. an affine transform can describe the axis
     pub uniform: bool,
 }
@@ -773,6 +773,9 @@ pub enum IpcProcessError {
 
     #[snafu(display("The dataset uses alpha mask but its not allowed in dataset params"))]
     AlphaBandAsMaskNotAllowed,
+
+    #[snafu(display("The coordinate variable of MD dimension `{dimension}` is not finite"))]
+    NonFiniteMdCoordinate { dimension: String },
 }
 
 impl std::fmt::Display for IpcProcessGdalErrorKind {
