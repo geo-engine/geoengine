@@ -726,7 +726,7 @@
         ]
       }
     },
-    "/dataset/{dataset}/md-tiles": {
+    "/dataset/{dataset}/mdTiles": {
       "post": {
         "tags": [
           "Datasets"

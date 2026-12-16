@@ -51,7 +51,7 @@ All URIs are relative to *https://geoengine.io/api*
 | ----- | ------ | ------------ | -------------
 *CacheApi* | [**clearHandler**](docs/CacheApi.md#clearhandler) | **POST** /cache/clear | Clear operator results, STAC query metadata and GDAL worker caches.
 *DatasetsApi* | [**addDatasetTilesHandler**](docs/DatasetsApi.md#adddatasettileshandler) | **POST** /dataset/{dataset}/tiles | Add a tile to a gdal dataset.
-*DatasetsApi* | [**addMdDatasetTilesHandler**](docs/DatasetsApi.md#addmddatasettileshandler) | **POST** /dataset/{dataset}/md-tiles | Adds MD array files to an &#x60;MultiDimensionalGdalSource&#x60; dataset.
+*DatasetsApi* | [**addMdDatasetTilesHandler**](docs/DatasetsApi.md#addmddatasettileshandler) | **POST** /dataset/{dataset}/mdTiles | Adds MD array files to an &#x60;MultiDimensionalGdalSource&#x60; dataset.
 *DatasetsApi* | [**autoCreateDatasetHandler**](docs/DatasetsApi.md#autocreatedatasethandler) | **POST** /dataset/auto | Creates a new dataset using previously uploaded files. The format of the files will be automatically detected when possible.
 *DatasetsApi* | [**createDatasetHandler**](docs/DatasetsApi.md#createdatasethandler) | **POST** /dataset | Creates a new dataset referencing files. Users can reference previously uploaded files. Admins can reference files from a volume.
 *DatasetsApi* | [**deleteDatasetHandler**](docs/DatasetsApi.md#deletedatasethandler) | **DELETE** /dataset/{dataset} | Delete a dataset

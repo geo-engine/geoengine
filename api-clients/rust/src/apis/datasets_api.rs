@@ -179,7 +179,7 @@ pub async fn add_md_dataset_tiles_handler(configuration: &configuration::Configu
     let p_path_dataset = dataset;
     let p_body_add_dataset_md_tile = add_dataset_md_tile;
 
-    let uri_str = format!("{}/dataset/{dataset}/md-tiles", configuration.base_path, dataset=crate::apis::urlencode(p_path_dataset));
+    let uri_str = format!("{}/dataset/{dataset}/mdTiles", configuration.base_path, dataset=crate::apis::urlencode(p_path_dataset));
     let mut req_builder = configuration.client.request(reqwest::Method::POST, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {

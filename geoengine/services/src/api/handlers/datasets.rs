@@ -108,7 +108,7 @@ where
                     .route(web::post().to(add_dataset_tiles_handler::<C>)),
             )
             .service(
-                web::resource("/{dataset}/md-tiles")
+                web::resource("/{dataset}/mdTiles")
                     .route(web::post().to(add_md_dataset_tiles_handler::<C>)),
             )
             .service(
@@ -504,7 +504,7 @@ impl AddDatasetMdTile {
 #[utoipa::path(
     tag = "Datasets",
     post,
-    path = "/dataset/{dataset}/md-tiles",
+    path = "/dataset/{dataset}/mdTiles",
     request_body = Vec<AddDatasetMdTile>,
     responses(
         (status = 200, description = "Tiles were added to the dataset"),
@@ -6797,7 +6797,7 @@ mod tests {
         tiles: &[AddDatasetMdTile],
     ) -> Result<actix_web::dev::ServiceResponse> {
         let req = actix_web::test::TestRequest::post()
-            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
+            .uri(&format!("/dataset/{dataset_name}/mdTiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
