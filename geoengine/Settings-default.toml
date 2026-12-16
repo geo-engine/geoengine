@@ -159,6 +159,9 @@ max_download_mb = 256
 # blocks that hold several. A read over either fails; the file is not left to GDAL, whose read of
 # the same window would need as much. Measured: a zoomed-out read of 64 tiles of a Sentinel-2 file
 # without a tile index needs about 70 MB, one tile at full resolution 1 to 3 MB.
+# What a read downloads and holds until its step ends is more than it needs: each separate range it
+# needs is widened to fetch_kb, and ranges up to requests.merge_gap_kb apart are joined over the
+# gap, up to the size of the file. max_download_mb bounds only the bytes in flight, not these.
 max_read_mb = 256
 max_decoded_mb_per_read = 512
 # the most pixels a block of a file may have; files with larger blocks are read with GDAL
