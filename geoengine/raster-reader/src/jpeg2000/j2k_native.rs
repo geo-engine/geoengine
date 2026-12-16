@@ -10,7 +10,7 @@ use super::index::{self, Coding, MainHeader, Parse, Wavelet};
 use crate::HeaderLimits;
 use crate::Pixels;
 use crate::error::{Error, Result};
-use crate::jpeg2000::{DecodedTile, TileDecoder};
+use crate::jpeg2000::{DecodedTile, TileDecoder, data_type};
 use j2k_native::{CpuDecodeParallelism, DecodeSettings, DecoderContext, Image};
 
 /// Decodes tiles with `j2k-native`, one thread per decode. Each call has its own image and
@@ -122,15 +122,7 @@ fn pixels(data: &[u8], n: usize, bits: u8, signed: bool) -> Option<Pixels> {
         if signed { (v << unused) >> unused } else { v }
     });
     // the casts keep the samples, which fit the precision
-    Some(match (bits, signed) {
-        (1..=8, false) => Pixels::U8(values.map(|v| v as u8).collect()),
-        (1..=8, true) => Pixels::I8(values.map(|v| v as i8).collect()),
-        (9..=16, false) => Pixels::U16(values.map(|v| v as u16).collect()),
-        (9..=16, true) => Pixels::I16(values.map(|v| v as i16).collect()),
-        (17..=31, false) => Pixels::U32(values.map(|v| v as u32).collect()),
-        (17..=32, true) => Pixels::I32(values.map(|v| v as i32).collect()),
-        _ => return None,
-    })
+    Some(Pixels::cast(data_type(bits.into(), signed)?, values))
 }
 
 /// `(x, y, width, height)` of `tile` in the image at `reduce` (T.800 B.5: `ceil(x / 2^reduce)`).

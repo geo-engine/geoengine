@@ -56,6 +56,13 @@ macro_rules! for_sample_types {
                 }
             }
 
+            /// `values` converted as `as` does.
+            pub(crate) fn cast(data_type: DataType, values: impl Iterator<Item = i64>) -> Self {
+                match data_type {
+                    $(DataType::$variant => Self::$variant(values.map(|v| v as $type).collect()),)*
+                }
+            }
+
             /// The type of the samples.
             pub fn data_type(&self) -> DataType {
                 match self {

@@ -10,7 +10,7 @@
 
 use crate::Pixels;
 use crate::error::{InvalidSnafu, Result, UnsupportedSnafu};
-use crate::jpeg2000::{DecodedTile, TileDecoder};
+use crate::jpeg2000::{DecodedTile, TileDecoder, data_type};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::num::NonZeroU16;
 use std::ptr::NonNull;
@@ -83,10 +83,6 @@ impl TileDecoder for OpenJpeg {
             Err(Failure::Setup) => Err(invalid("set up a decoder for")),
             Err(Failure::Header) => Err(invalid("read the header of")),
             Err(Failure::Decode) => Err(invalid("decode")),
-            Err(Failure::Precision(bits)) => UnsupportedSnafu {
-                what: format!("JPEG 2000 samples of {bits} bits ({location})"),
-            }
-            .fail(),
         }
     }
 
@@ -102,7 +98,6 @@ enum Failure {
     Setup,
     Header,
     Decode,
-    Precision(u32),
 }
 
 fn decode(
@@ -167,15 +162,13 @@ fn decode(
                 return Err(Failure::Decode);
             }
             let samples = std::slice::from_raw_parts(component.data, width * height);
-            bands.push(match (component.prec, component.sgnd != 0) {
-                (1..=8, false) => Pixels::U8(samples.iter().map(|&s| s as u8).collect()),
-                (1..=8, true) => Pixels::I8(samples.iter().map(|&s| s as i8).collect()),
-                (9..=16, false) => Pixels::U16(samples.iter().map(|&s| s as u16).collect()),
-                (9..=16, true) => Pixels::I16(samples.iter().map(|&s| s as i16).collect()),
-                (17..=31, false) => Pixels::U32(samples.iter().map(|&s| s as u32).collect()),
-                (17..=32, true) => Pixels::I32(samples.to_vec()),
-                (bits, _) => return Err(Failure::Precision(bits)),
-            });
+            // the header check refuses other precisions
+            let data_type =
+                data_type(component.prec, component.sgnd != 0).ok_or(Failure::Decode)?;
+            bands.push(Pixels::cast(
+                data_type,
+                samples.iter().map(|&s| i64::from(s)),
+            ));
         }
         Ok(DecodedTile {
             width,

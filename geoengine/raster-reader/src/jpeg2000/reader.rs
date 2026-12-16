@@ -153,14 +153,9 @@ impl Jp2 {
             }
         };
         let levels = levels(&location, &main)?;
-        let data_type = match (main.precision, main.signed) {
-            (1..=8, false) => DataType::U8,
-            (1..=8, true) => DataType::I8,
-            (9..=16, false) => DataType::U16,
-            (9..=16, true) => DataType::I16,
-            (17..=31, false) => DataType::U32,
-            (17..=32, true) => DataType::I32,
-            (bits, _) => return unsupported(&location, &format!("samples of {bits} bits")),
+        let Some(data_type) = super::data_type(main.precision.into(), main.signed) else {
+            let bits = main.precision;
+            return unsupported(&location, &format!("samples of {bits} bits"));
         };
         let (columns, rows) = main.tiles();
         let tiles = usize::try_from(u64::from(columns) * u64::from(rows)).unwrap_or(usize::MAX);

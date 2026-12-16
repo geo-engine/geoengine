@@ -20,8 +20,8 @@ pub use j2k_native::J2kNative;
 pub use openjpeg::OpenJpeg;
 pub use reader::Jp2;
 
-use crate::Pixels;
 use crate::error::Result;
+use crate::{DataType, Pixels};
 
 /// Decodes one tile of a JPEG 2000 codestream. A trait, so that decoding can move into another
 /// process without changing the reader.
@@ -55,6 +55,19 @@ pub trait TileDecoder: Send + Sync {
     fn name(&self) -> &'static str {
         "other"
     }
+}
+
+/// The type of samples of `bits` bits, which the header and the decoders agree on.
+pub(crate) fn data_type(bits: u32, signed: bool) -> Option<DataType> {
+    Some(match (bits, signed) {
+        (1..=8, false) => DataType::U8,
+        (1..=8, true) => DataType::I8,
+        (9..=16, false) => DataType::U16,
+        (9..=16, true) => DataType::I16,
+        (17..=31, false) => DataType::U32,
+        (17..=32, true) => DataType::I32,
+        _ => return None,
+    })
 }
 
 /// The samples of a decoded tile, row by row, per component.
