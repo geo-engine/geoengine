@@ -137,13 +137,13 @@ fn wcs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 async fn wcs_handler<C: ApplicationContext>(
     State(state): State<AppState<C>>,
     Path(processing_graph): Path<ProcessingGraphId>,
-    request: OgcQueryExtractor<WcsQueryParams>,
+    OgcQueryExtractor(request): OgcQueryExtractor<WcsQueryParams>,
     session: C::Session,
 ) -> Result<Response> {
     let processing_graph: ServicesProcessingGraphId = processing_graph.into();
     let app_ctx = state.app_ctx;
 
-    match request.into_inner() {
+    match request {
         WcsQueryParams::GetCapabilities(r) => {
             wcs_get_capabilities::<C>(processing_graph, r, session).await
         }

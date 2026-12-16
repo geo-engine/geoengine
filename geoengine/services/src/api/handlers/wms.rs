@@ -202,7 +202,7 @@ impl IntoParams for WmsQueryParams {
 async fn wms_handler<C>(
     State(state): State<AppState<C>>,
     Path(processing_graph): Path<ProcessingGraphId>,
-    request: OgcQueryExtractor<WmsQueryParams>,
+    OgcQueryExtractor(request): OgcQueryExtractor<WmsQueryParams>,
     session: C::Session,
 ) -> Result<Response>
 where
@@ -211,7 +211,7 @@ where
     let processing_graph: ServicesProcessingGraphId = processing_graph.into();
     let app_ctx = state.app_ctx;
 
-    match request.into_inner() {
+    match request {
         WmsQueryParams::GetCapabilities(_) => {
             wms_get_capabilities(processing_graph, app_ctx, session).await
         }

@@ -273,26 +273,6 @@ pub fn ogc_endpoint_url(
 /// A query extractor with lowercase keys, since OGC clients use varying casing for query parameter keys
 pub struct OgcQueryExtractor<T>(pub T);
 
-impl<T> OgcQueryExtractor<T> {
-    #[inline]
-    pub fn into_inner(self) -> T {
-        self.0
-    }
-}
-
-impl<T> std::ops::Deref for OgcQueryExtractor<T> {
-    type Target = T;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T> std::ops::DerefMut for OgcQueryExtractor<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 /// Parses `query` with lowercase keys, since OGC clients use varying casing for them.
 fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T> {
     let pairs: Vec<(String, String)> =
@@ -598,7 +578,7 @@ mod tests {
             .into_parts();
 
         let fut = OgcQueryExtractor::<TestQuery>::from_request_parts(&mut parts, &());
-        let result = futures::executor::block_on(fut).unwrap();
+        let OgcQueryExtractor(result) = futures::executor::block_on(fut).unwrap();
 
         assert_eq!(result.foo, "hello");
         assert_eq!(result.bar, "world");
