@@ -1198,3 +1198,34 @@ fn it_takes_the_status_of_a_rate_limit_and_not_one_in_the_body() {
     let shown = error("non-2xx status code: 400: <Token>secret</Token>").to_string();
     assert!(shown.ends_with("status code: 400"), "{shown}");
 }
+
+/// The HTTP client takes no proxy from the environment, as the reader reads no environment.
+#[tokio::test]
+async fn it_reads_no_proxy_from_the_environment() {
+    const CHILD: &str = "GEOENGINE_TEST_PROXY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        // in a process of its own, so that no other test sees the variables
+        let closed = "http://127.0.0.1:1";
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "bytes::source::tests::it_reads_no_proxy_from_the_environment",
+            ])
+            .env(CHILD, "1")
+            .envs(["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "ALL_PROXY"].map(|v| (v, closed)))
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let (_dir, server, bytes) = serve(Duration::ZERO);
+    let source = ByteSource::new(config());
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let (read, _) = source.read(&file, &[10..20]).await.unwrap();
+    assert_eq!(read[0], bytes[10..20]);
+}

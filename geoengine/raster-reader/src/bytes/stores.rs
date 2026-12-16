@@ -86,7 +86,13 @@ fn build_store(
         retry_timeout: retries.timeout,
         ..RetryConfig::default()
     };
-    let client = ClientOptions::new().with_allow_http(options.allow_http);
+    // A proxy of its own that no host goes through switches off reqwest's proxies from the
+    // environment (`HTTP_PROXY`, ...): the reader reads no environment. `object_store` offers no
+    // other way to turn them off.
+    let client = ClientOptions::new()
+        .with_allow_http(options.allow_http)
+        .with_proxy_url("http://127.0.0.1:1")
+        .with_proxy_excludes("*,0.0.0.0/0,::/0");
     let built: Result<Arc<dyn ObjectStore>, object_store::Error> = match &location.store.kind {
         StoreKind::Local => Ok(Arc::new(object_store::local::LocalFileSystem::new())),
         // a plain `http://` URL says itself that it is to be read over HTTP
