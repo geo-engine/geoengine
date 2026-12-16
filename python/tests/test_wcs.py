@@ -1,6 +1,8 @@
 """Tests for WCS calls"""
 
 import json
+import os
+import tempfile
 import unittest
 from datetime import datetime
 
@@ -350,6 +352,36 @@ class WcsTests(unittest.TestCase):
             self.assertEqual(
                 not_found.exception.causes, ["Dataset with name 'ndvi' does not exist or is not accessible"]
             )
+
+            # `owslib` returns the response of a status it does not know, e.g., 499 for a cancelled query
+            m_requests.get(
+                # pylint: disable=line-too-long
+                "http://mock-instance/wcs/8df9b0e6-e4b4-586e-90a3-6cf0f08c4e62?version=1.1.1&request=GetCoverage&service=WCS"
+                "&identifier=8df9b0e6-e4b4-586e-90a3-6cf0f08c4e62&boundingbox=-90.0,-180.0,90.0,180.0"
+                "&timesequence=2014-04-01T12%3A00%3A00.000%2B00%3A00&format=image/tiff&store=False&crs=urn:ogc:def:crs:EPSG::4326&resx=-5.625&resy=11.25",
+                json=problem_details(
+                    499,
+                    "query-cancelled",
+                    "Query cancelled",
+                    "The query was cancelled",
+                ),
+                status_code=499,
+                request_headers={"Authorization": "Bearer c4983c3e-9b53-47ae-bda9-382223bd5081"},
+            )
+
+            with tempfile.TemporaryDirectory() as directory:
+                file_path = os.path.join(directory, "raster.tif")
+
+                with self.assertRaises(ge.GeoEngineException) as cancelled:
+                    processing_graph.download_raster(
+                        query,
+                        file_path,
+                        spatial_resolution=ge.SpatialResolution(360.0 / 32, 180.0 / 32),
+                    )
+
+                self.assertEqual(cancelled.exception.status, 499)
+                self.assertEqual(cancelled.exception.name, "query-cancelled")
+                self.assertFalse(os.path.exists(file_path))
 
     def test_ndvi_xarray(self):
         with UrllibMocker() as m_urllib:
