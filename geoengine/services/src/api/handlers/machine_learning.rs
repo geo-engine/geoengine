@@ -12,13 +12,13 @@ use geoengine_operators::{
 use crate::{
     api::model::{
         datatypes::MlModelName as ApiMlModelName,
-        responses::{ErrorResponse, json_response, ml_models::MlModelNameResponse},
+        responses::{ErrorResponse, ml_models::MlModelNameResponse},
         services::MlModel,
     },
     contexts::{ApplicationContext, SessionContext},
     machine_learning::{MlModelDb, MlModelListOptions, error::MachineLearningError},
     util::extractors::{Json, Path, Query},
-    util::server::AppState,
+    util::server::{AppState, error_response},
 };
 
 pub(crate) fn init_ml_routes<C>() -> Router<AppState<C>>
@@ -48,7 +48,7 @@ impl MachineLearningError {
 
 impl axum::response::IntoResponse for MachineLearningError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &ErrorResponse::from(&self))
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 

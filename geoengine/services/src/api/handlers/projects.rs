@@ -1,5 +1,5 @@
 use crate::api::model::projects::{Project, UpdateProject};
-use crate::api::model::responses::{ErrorResponse, IdResponse, json_response};
+use crate::api::model::responses::{ErrorResponse, IdResponse};
 use crate::contexts::{ApplicationContext, SessionContext};
 use crate::error::Result;
 use crate::projects::error::ProjectDbError;
@@ -9,12 +9,13 @@ use crate::projects::{
 };
 use crate::util::extractors::{Path, ValidatedJson, ValidatedQuery};
 use crate::util::server::AppState;
+use crate::util::server::error_response;
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use geoengine_datatypes::util::helpers::ge_report;
+use geoengine_datatypes::error::ErrorReport;
 use snafu::ResultExt;
 use snafu::prelude::*;
 use std::fmt;
@@ -91,13 +92,13 @@ impl ProjectHandlerError {
 
 impl axum::response::IntoResponse for ProjectHandlerError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &ErrorResponse::from(&self))
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for ProjectHandlerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 

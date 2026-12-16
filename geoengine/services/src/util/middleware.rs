@@ -1,5 +1,5 @@
+use crate::util::server::{RequestErrorReport, log_request_error};
 use axum::response::IntoResponse;
-use tracing::{Level, event_enabled};
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -26,8 +26,10 @@ pub async fn reject_head_requests(
 }
 
 /// Attaches a [`RequestId`] to the request, which [`request_span`](crate::util::server::request_span)
-/// logs, and sends it in the `x-request-id` header of unsuccessful responses. The header is skipped
-/// if requests are not logged, because then there is nothing to correlate it with.
+/// logs, and sends it in the `x-request-id` header of every unsuccessful response, independent of
+/// the log levels.
+/// Responses that carry the report of their error are logged as "Request failed" with it, see
+/// [`log_request_error`].
 ///
 /// # Panics
 ///
@@ -41,13 +43,15 @@ pub async fn output_request_id(
 
     let mut response = next.run(request).await;
 
-    let requests_are_logged = event_enabled!(target: "HTTP request", Level::INFO) || cfg!(test);
-    if requests_are_logged && !response.status().is_success() {
+    if !response.status().is_success() {
         response.headers_mut().insert(
             REQUEST_ID_HEADER,
             axum::http::HeaderValue::from_str(&request_id.to_string())
                 .expect("uuid is always a valid header value"),
         );
+    }
+    if let Some(report) = response.extensions().get::<RequestErrorReport>() {
+        log_request_error(report, response.status(), request_id);
     }
 
     response

@@ -159,7 +159,11 @@ pub(crate) fn json_response(
 
 impl axum::response::IntoResponse for ErrorResponse {
     fn into_response(self) -> axum::response::Response {
-        json_response(axum::http::StatusCode::BAD_REQUEST, &self)
+        crate::util::server::error_response(
+            axum::http::StatusCode::BAD_REQUEST,
+            &self,
+            &crate::util::server::MessageError(&self),
+        )
     }
 }
 

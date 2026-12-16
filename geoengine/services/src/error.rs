@@ -1,16 +1,17 @@
 use crate::api::model::datatypes::{
     DatasetId, SpatialReference, SpatialReferenceOption, TimeInstance, TimeInterval,
 };
-use crate::api::model::responses::{ErrorResponse, json_response};
+use crate::api::model::responses::ErrorResponse;
 use crate::datasets::external::netcdfcf::NetCdfCf4DProviderError;
+use crate::util::server::error_response;
 use crate::{
     layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
 };
 use axum::http::StatusCode;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
+use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::RegularTimeDimension;
-use geoengine_datatypes::util::helpers::ge_report;
 use snafu::prelude::*;
 use std::fmt;
 use std::path::PathBuf;
@@ -40,6 +41,11 @@ pub enum Error {
     },
     Io {
         source: std::io::Error,
+    },
+    /// The web server failed to bind or to run.
+    #[snafu(display("The web server failed"))]
+    WebServer {
+        source: crate::server::WebServerError,
     },
     TokioJoin {
         source: tokio::task::JoinError,
@@ -619,16 +625,17 @@ impl Error {
 
 impl axum::response::IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
-        json_response(
+        error_response(
             self.status_code(),
             &ErrorResponse::from_service_error(&self),
+            &self,
         )
     }
 }
 
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 

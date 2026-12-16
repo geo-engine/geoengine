@@ -10,6 +10,10 @@ use strum::IntoStaticStr;
 
 use crate::util::Result;
 
+mod report;
+
+pub use report::{ErrorReport, SingleLineErrorReport};
+
 pub trait ErrorSource: std::error::Error + Send + Sync + Any + 'static + AsErrorSource {
     fn boxed(self) -> Box<dyn ErrorSource>
     where

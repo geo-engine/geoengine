@@ -1,7 +1,7 @@
 use crate::api::model::datatypes::{
     DataProviderId, LayerId, SpatialReference, SpatialReferenceAuthority,
 };
-use crate::api::model::responses::json_response;
+use crate::util::server::error_response;
 use axum::http::StatusCode;
 use geoengine_datatypes::error::ErrorSource;
 use ogcapi_types::common::Exception;
@@ -168,7 +168,7 @@ impl From<&OgcApiError> for Exception {
 
 impl axum::response::IntoResponse for OgcApiError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &Exception::from(&self))
+        error_response(self.status_code(), &Exception::from(&self), &self)
     }
 }
 

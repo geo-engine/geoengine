@@ -1,9 +1,12 @@
+use geoengine_datatypes::error::ErrorReport;
 use geoengine_services::{
-    config::{self, get_config_element},
+    config::{self, ConfigElement, get_config_element},
     error::Result,
 };
+use snafu::{ResultExt, Snafu};
 use std::{
     num::NonZeroUsize,
+    process::ExitCode,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -29,30 +32,91 @@ use tracing_subscriber::{
 /// Wait for blocking tasks at shutdown, as long as actix waited for its workers by default
 const RUNTIME_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Starts the server.
-///
-///  # Panics
-///  - if the logging configuration is not valid
-///
-pub async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
+/// Errors that end the server process.
+#[derive(Debug, Snafu)]
+#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+enum ServerError {
+    /// The config of a runtime could not be read, before logging is set up.
+    #[snafu(display("Could not read the config section `[{section}]`"))]
+    ReadRuntimeConfig {
+        section: &'static str,
+        source: geoengine_services::error::Error,
+    },
+    /// Logging could not be set up.
+    #[snafu(display("Could not set up logging"))]
+    SetUpLogging { source: LoggingError },
+    /// The server could not start, once logging is set up.
+    #[snafu(display("The server could not start"))]
+    Start {
+        source: geoengine_services::error::Error,
+    },
+}
+
+/// Errors of setting up logging.
+#[derive(Debug, Snafu)]
+#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+enum LoggingError {
+    /// A section of the config could not be read.
+    #[snafu(display("Could not read the config section `[{section}]`"))]
+    ReadConfig {
+        section: &'static str,
+        source: geoengine_services::error::Error,
+    },
+    /// The log spec is no valid filter.
+    #[snafu(display("Invalid log spec `{log_spec}`"))]
+    LogSpec {
+        log_spec: String,
+        source: tracing_subscriber::filter::ParseError,
+    },
+    /// The appender for the log files could not be created.
+    #[snafu(display(
+        "Could not create log files with prefix `{filename_prefix}` in directory `{log_directory}`"
+    ))]
+    LogFile {
+        filename_prefix: String,
+        log_directory: String,
+        source: tracing_appender::rolling::InitError,
+    },
+    /// The exporter for OpenTelemetry could not be created.
+    #[snafu(display("Could not create the OpenTelemetry exporter for endpoint `{endpoint}`"))]
+    OpenTelemetryExporter {
+        endpoint: String,
+        source: opentelemetry_otlp::ExporterBuildError,
+    },
+}
+
+impl ServerError {
+    /// Whether the error was already logged, because it occurred once logging was set up.
+    fn is_logged(&self) -> bool {
+        match self {
+            Self::ReadRuntimeConfig { .. } | Self::SetUpLogging { .. } => false,
+            Self::Start { .. } => true,
+        }
+    }
+}
+
+/// Sets up logging and starts the server, which serves requests on `http_runtime`.
+/// Errors that occur once logging is set up are logged.
+async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<(), ServerError> {
     reroute_gdal_logging();
-    let logging_config: config::Logging = get_config_element()?;
-    configure_error_report_formatting(&logging_config);
+    let logging_config: config::Logging = get_config_element()
+        .context(ReadConfig {
+            section: config::Logging::KEY,
+        })
+        .context(SetUpLogging)?;
 
     // get a new tracing subscriber registry to add all log and tracing layers to
     let registry = tracing_subscriber::Registry::default();
 
     // create a filter for the log message level in console output
-    let console_filter =
-        EnvFilter::try_new(&logging_config.log_spec).expect("to have a valid log spec");
+    let console_filter = log_filter(&logging_config.log_spec).context(SetUpLogging)?;
 
     // create a log layer for output to the console and add it to the registry
     let (console_layer, console_guard) = console_layer_with_filter(console_filter);
     let registry = registry.with(console_layer);
 
     // create a filter for the log message level in file output. Since the console_filter is not copy or clone, we have to create a new one. TODO: allow a different log level for file output.
-    let file_filter =
-        EnvFilter::try_new(&logging_config.log_spec).expect("to have a valid log spec");
+    let file_filter = log_filter(&logging_config.log_spec).context(SetUpLogging)?;
 
     // create a log layer for output to a file and add it to the registry
     let (file_layer, writer_drop_guard) = if logging_config.log_to_file {
@@ -60,7 +124,8 @@ pub async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
             &logging_config.filename_prefix,
             logging_config.log_directory.as_deref(),
             file_filter,
-        );
+        )
+        .context(SetUpLogging)?;
         (Some(file_layer), Some(writer_drop_guard))
     } else {
         (None, None)
@@ -68,12 +133,16 @@ pub async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
     let registry = registry.with(file_layer);
 
     // create a telemetry layer for output to opentelemetry and add it to the registry
-    let open_telemetry_config: geoengine_services::config::OpenTelemetry = get_config_element()?;
+    let open_telemetry_config: geoengine_services::config::OpenTelemetry = get_config_element()
+        .context(ReadConfig {
+            section: geoengine_services::config::OpenTelemetry::KEY,
+        })
+        .context(SetUpLogging)?;
     let opentelemetry_layer = if open_telemetry_config.enabled {
-        Some(open_telemetry_layer(
-            &open_telemetry_config,
-            &logging_config.log_spec,
-        )?)
+        Some(
+            open_telemetry_layer(&open_telemetry_config, &logging_config.log_spec)
+                .context(SetUpLogging)?,
+        )
     } else {
         None
     };
@@ -82,6 +151,19 @@ pub async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
     // initialize the registry as the global tracing subscriber
     registry.init();
 
+    let result = run_server(http_runtime).await.context(Start);
+    match &result {
+        Ok(()) => tracing::info!("Server stopped successfully"),
+        Err(error) => tracing::error!("{}", ErrorReport::new(error)),
+    }
+    drop(writer_drop_guard);
+    drop(console_guard);
+
+    result
+}
+
+/// Starts the server once logging is set up.
+async fn run_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
     let runtime_config: config::ProcessingRuntime = get_config_element()?;
     tracing::info!(
         worker_threads = tokio::runtime::Handle::current().metrics().num_workers(),
@@ -99,20 +181,18 @@ pub async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
         features: env!("VERGEN_CARGO_FEATURES"),
     };
 
-    match geoengine_services::server::start_server(None, server_info, http_runtime).await {
-        Ok(()) => tracing::info!("Server stopped successfully"),
-        Err(err) => tracing::error!("Server stopped with error: {err}"),
-    }
-    drop(writer_drop_guard);
-    drop(console_guard);
+    geoengine_services::server::start_server(None, server_info, http_runtime).await
+}
 
-    Ok(())
+/// Parses the `log_spec` into a filter.
+fn log_filter(log_spec: &str) -> Result<EnvFilter, LoggingError> {
+    EnvFilter::try_new(log_spec).context(LogSpec { log_spec })
 }
 
 fn open_telemetry_layer<S>(
     open_telemetry_config: &geoengine_services::config::OpenTelemetry,
     log_spec: &str,
-) -> Result<impl Layer<S>>
+) -> Result<impl Layer<S>, LoggingError>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
@@ -124,8 +204,9 @@ where
 
     let exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_tonic()
-        .with_endpoint(endpoint)
-        .build()?;
+        .with_endpoint(endpoint.clone())
+        .build()
+        .context(OpenTelemetryExporter { endpoint })?;
     let provider = SdkTracerProvider::builder()
         .with_batch_exporter(exporter)
         .with_sampler(Sampler::AlwaysOn)
@@ -137,7 +218,7 @@ where
         .build();
 
     let tracer = provider.tracer("Geo Engine");
-    let opentelemetry_filter = EnvFilter::new(log_spec);
+    let opentelemetry_filter = log_filter(log_spec)?;
 
     let opentelemetry = tracing_opentelemetry::layer()
         .with_tracer(tracer)
@@ -181,18 +262,22 @@ fn file_layer_with_filter<S, F: Filter<S> + 'static>(
     filename_prefix: &str,
     log_directory: Option<&str>,
     filter: F,
-) -> (impl Layer<S> + use<S, F>, WorkerGuard)
+) -> Result<(impl Layer<S> + use<S, F>, WorkerGuard), LoggingError>
 where
     S: Subscriber,
     for<'a> S: LookupSpan<'a>,
 {
+    let log_directory = log_directory.unwrap_or("./");
     let file_appender = RollingFileAppender::builder()
         .max_log_files(7)
         .filename_prefix(filename_prefix)
         .filename_suffix("log")
         .rotation(Rotation::DAILY)
-        .build(log_directory.unwrap_or("./"))
-        .expect("failed to initialize rolling file appender");
+        .build(log_directory)
+        .context(LogFile {
+            filename_prefix,
+            log_directory,
+        })?;
 
     let (non_blocking_writer, guard) = tracing_appender::non_blocking(file_appender);
 
@@ -204,7 +289,7 @@ where
         .with_ansi(false)
         .with_writer(non_blocking_writer)
         .with_filter(filter);
-    (layer, guard)
+    Ok((layer, guard))
 }
 
 /// Logs the metrics of the current Tokio runtime every second at target `runtime_metrics`.
@@ -268,13 +353,6 @@ fn reroute_gdal_logging() {
             }
         }
     });
-}
-
-fn configure_error_report_formatting(logging_config: &config::Logging) {
-    if logging_config.raw_error_messages {
-        // there is no way to configure snafu::Report other than through env variables
-        unsafe { std::env::set_var("SNAFU_RAW_ERROR_MESSAGES", "1") };
-    }
 }
 
 /// The sizes and thread names of a runtime.
@@ -342,20 +420,27 @@ fn build_runtime(spec: &RuntimeSpec) -> tokio::runtime::Runtime {
     runtime
 }
 
-fn main() {
+fn main() -> ExitCode {
     // read before the runtimes start, since their sizes are fixed at build time
-    let processing_config: config::ProcessingRuntime =
-        get_config_element().expect("the processing runtime config must be valid");
-    let web_config: config::Web = get_config_element().expect("the web config must be valid");
+    let runtime_configs = get_config_element::<config::ProcessingRuntime>()
+        .context(ReadRuntimeConfig {
+            section: config::ProcessingRuntime::KEY,
+        })
+        .and_then(|processing| {
+            let web = get_config_element::<config::Web>().context(ReadRuntimeConfig {
+                section: config::Web::KEY,
+            })?;
+            Ok((processing, web))
+        });
+    let (processing_config, web_config) = match runtime_configs {
+        Ok(configs) => configs,
+        Err(error) => return exit_with_error(&error),
+    };
     let processing_runtime = build_runtime(&RuntimeSpec::processing(&processing_config));
     let http_runtime = build_runtime(&RuntimeSpec::http(&web_config));
 
     // queries run on the processing runtime, requests are served on the HTTP runtime
-    processing_runtime.block_on(async {
-        start_server(http_runtime.handle().clone())
-            .await
-            .expect("the server has to start");
-    });
+    let result = processing_runtime.block_on(start_server(http_runtime.handle().clone()));
 
     // `start_server` returns once the server has stopped; a hanging blocking task must not keep the process alive
     // one deadline for both runtimes, so a stop does not take twice as long
@@ -363,4 +448,22 @@ fn main() {
     http_runtime.shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
     processing_runtime
         .shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => exit_with_error(&error),
+    }
+}
+
+/// Prints the report of `error` to stderr unless it was already logged, and returns a failure
+/// exit code.
+#[allow(
+    clippy::print_stderr,
+    reason = "logging is not set up yet, so this is the only way to report the error"
+)]
+fn exit_with_error(error: &ServerError) -> ExitCode {
+    if !error.is_logged() {
+        eprintln!("{}", ErrorReport::new(error));
+    }
+    ExitCode::FAILURE
 }

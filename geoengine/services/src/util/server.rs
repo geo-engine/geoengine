@@ -1,9 +1,15 @@
-use crate::{api::model::responses::ErrorResponse, config::get_config_element, error::Result};
-use axum::extract::State;
+use crate::{
+    api::model::responses::{ErrorResponse, json_response},
+    config::get_config_element,
+    error::Result,
+    util::middleware::RequestId,
+};
+use axum::{extract::State, http::StatusCode};
 use futures::future::BoxFuture;
-use geoengine_datatypes::primitives::CacheHint;
+use geoengine_datatypes::{error::ErrorReport, primitives::CacheHint};
+use serde::Serialize;
 use std::{fmt::Write, time::Duration};
-use tracing::{Span, info};
+use tracing::{Level, Span, info};
 use url::Url;
 use utoipa::ToSchema;
 
@@ -12,6 +18,76 @@ use utoipa::ToSchema;
 pub struct AppState<C> {
     pub app_ctx: C,
     pub server_info: ServerInfo,
+}
+
+/// The report of the error behind a failed response, which [`error_response`] attaches to the
+/// response and [`output_request_id`](crate::util::middleware::output_request_id) logs.
+#[derive(Clone, Debug)]
+pub struct RequestErrorReport(ErrorReport);
+
+/// A JSON error response with `status` and `body`, which carries the report of `error` for the
+/// request log.
+/// The report is only built if its log event is enabled, see [`log_request_error`].
+pub fn error_response(
+    status: StatusCode,
+    body: &impl Serialize,
+    error: &dyn std::error::Error,
+) -> axum::response::Response {
+    let mut response = json_response(status, body);
+    let logged = if status.is_server_error() {
+        tracing::enabled!(Level::ERROR)
+    } else {
+        tracing::enabled!(Level::WARN)
+    };
+    if logged {
+        response
+            .extensions_mut()
+            .insert(RequestErrorReport(ErrorReport::new(error)));
+    }
+    response
+}
+
+/// An error of only a message, for error responses that are no [`std::error::Error`], e.g.
+/// extractor rejections.
+pub struct MessageError<'m>(pub &'m dyn std::fmt::Display);
+
+impl std::fmt::Debug for MessageError<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MessageError({})", self.0)
+    }
+}
+
+impl std::fmt::Display for MessageError<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for MessageError<'_> {}
+
+/// Logs a failed request with its status and the full cause chain of its error:
+/// server errors at `ERROR` and all other statuses at `WARN` level.
+///
+/// The `request_id` is a field of the event itself, since the request span may be disabled
+/// at the event's level.
+pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, request_id: RequestId) {
+    let status_code = status.as_u16();
+    let report = &report.0;
+    if status.is_server_error() {
+        tracing::error!(
+            status = status_code,
+            %request_id,
+            "Request failed: {report}"
+        );
+    } else {
+        // TODO: log client errors at `DEBUG` once errors are classified, because today many
+        // server-side faults are still reported as `400 Bad Request`
+        tracing::warn!(
+            status = status_code,
+            %request_id,
+            "Request failed: {report}"
+        );
+    }
 }
 
 /// The root span of a request: carries the request id, so every log line of the request has it,
@@ -207,6 +283,82 @@ fn cache_control_value(cache_hint: &CacheHint) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use indoc::indoc;
+
+    /// The report that [`error_response`] attached to `response`.
+    fn attached_report(response: &axum::response::Response) -> String {
+        response
+            .extensions()
+            .get::<RequestErrorReport>()
+            .expect("the response should carry the report of its error")
+            .0
+            .to_string()
+    }
+
+    #[test]
+    fn it_reports_the_cause_chain_of_request_errors() {
+        let error = crate::error::Error::WebServer {
+            source: crate::server::WebServerError::BindAddress {
+                address: ([127, 0, 0, 1], 3030).into(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    "Address already in use",
+                ),
+            },
+        };
+
+        let response = {
+            let _subscriber = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(Level::WARN)
+                    .finish(),
+            );
+            axum::response::IntoResponse::into_response(error)
+        };
+
+        assert_eq!(
+            attached_report(&response),
+            indoc! {"
+                The web server failed
+                  1: Could not bind to address 127.0.0.1:3030
+                  2: Address already in use"}
+        );
+    }
+
+    #[test]
+    fn it_reports_the_display_text_of_errors_without_a_cause_chain() {
+        let response = {
+            let _subscriber = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(Level::WARN)
+                    .finish(),
+            );
+            axum::response::IntoResponse::into_response(ErrorResponse {
+                error: "InvalidInput".to_string(),
+                message: "Invalid input".to_string(),
+            })
+        };
+
+        assert_eq!(attached_report(&response), "InvalidInput: Invalid input");
+    }
+
+    #[test]
+    fn it_skips_the_report_if_failed_requests_are_not_logged() {
+        let response = {
+            let _subscriber = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(Level::ERROR)
+                    .finish(),
+            );
+            error_response(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({}),
+                &MessageError(&"ignored"),
+            )
+        };
+
+        assert!(response.extensions().get::<RequestErrorReport>().is_none());
+    }
 
     #[tokio::test]
     async fn it_serves_the_server_info_passed_in_by_the_binary() {

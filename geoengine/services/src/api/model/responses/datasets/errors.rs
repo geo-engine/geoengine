@@ -1,7 +1,8 @@
-use crate::api::model::responses::{ErrorResponse, json_response};
+use crate::api::model::responses::ErrorResponse;
 use crate::error;
+use crate::util::server::error_response;
 use axum::http::StatusCode;
-use geoengine_datatypes::util::helpers::ge_report;
+use geoengine_datatypes::error::ErrorReport;
 use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
@@ -48,13 +49,13 @@ impl CreateDatasetError {
 
 impl axum::response::IntoResponse for CreateDatasetError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &ErrorResponse::from(&self))
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for CreateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -75,13 +76,13 @@ impl GetDatasetError {
 
 impl axum::response::IntoResponse for GetDatasetError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &ErrorResponse::from(&self))
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for GetDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -105,13 +106,13 @@ impl UpdateDatasetError {
 
 impl axum::response::IntoResponse for UpdateDatasetError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &ErrorResponse::from(&self))
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for UpdateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -184,12 +185,12 @@ impl AddDatasetTilesError {
 
 impl axum::response::IntoResponse for AddDatasetTilesError {
     fn into_response(self) -> axum::response::Response {
-        json_response(self.status_code(), &ErrorResponse::from(&self))
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for AddDatasetTilesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }

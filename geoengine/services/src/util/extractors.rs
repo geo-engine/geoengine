@@ -3,7 +3,8 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use validator::Validate;
 
-use crate::api::model::responses::{ErrorResponse, json_response};
+use crate::api::model::responses::ErrorResponse;
+use crate::util::server::{MessageError, error_response};
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -130,13 +131,11 @@ impl ErrorRejection {
 
 impl IntoResponse for ErrorRejection {
     fn into_response(self) -> Response {
-        json_response(
-            self.status,
-            &ErrorResponse {
-                error: self.error.to_string(),
-                message: self.message,
-            },
-        )
+        let body = ErrorResponse {
+            error: self.error.to_string(),
+            message: self.message,
+        };
+        error_response(self.status, &body, &MessageError(&body))
     }
 }
 

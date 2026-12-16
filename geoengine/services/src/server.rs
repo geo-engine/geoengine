@@ -2,7 +2,7 @@ use crate::{
     api::{apidoc::ApiDoc, handlers},
     config::{self, get_config_element},
     contexts::{ApplicationContext, PostgresContext},
-    error::{Error, Result},
+    error::{self, Result},
     users::UserSession,
     util::{
         middleware::{output_request_id, reject_head_requests},
@@ -19,6 +19,7 @@ use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
+use snafu::{ResultExt, Snafu};
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
 use utoipa::OpenApi;
@@ -34,13 +35,31 @@ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 /// connection, as actix' `client_request_timeout` and `keep_alive` did.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Errors of the web server.
+#[derive(Debug, Snafu)]
+#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+pub enum WebServerError {
+    /// The web server could not bind to its configured address, e.g. because it is in use.
+    #[snafu(display("Could not bind to address {address}"))]
+    BindAddress {
+        address: SocketAddr,
+        source: std::io::Error,
+    },
+    /// The handlers of SIGINT and SIGTERM could not be installed.
+    #[snafu(display("Could not install the signal handlers"))]
+    SignalHandlers { source: std::io::Error },
+    /// The task that serves the requests on the HTTP runtime panicked or was cancelled.
+    #[snafu(display("The web server stopped unexpectedly"))]
+    ServerTask { source: tokio::task::JoinError },
+}
+
 async fn start<C>(
     static_files_dir: Option<PathBuf>,
     web_config: config::Web,
     server_info: ServerInfo,
     app_ctx: C,
     http_runtime: Handle,
-) -> Result<(), Error>
+) -> Result<(), WebServerError>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
@@ -69,14 +88,17 @@ where
 
     http_runtime
         .spawn(bind_and_serve(app, web_config.bind_address))
-        .await?
+        .await
+        .context(ServerTask)?
 }
 
 /// Serves `app` on `bind_address` until SIGINT or SIGTERM.
-async fn bind_and_serve(app: axum::Router, bind_address: SocketAddr) -> Result<()> {
-    let shutdown = shutdown_signals()?;
-    let listener = tokio::net::TcpListener::bind(bind_address).await?;
-    tracing::info!(address = %bind_address, "{STARTUP_MESSAGE}");
+async fn bind_and_serve(app: axum::Router, address: SocketAddr) -> Result<(), WebServerError> {
+    let shutdown = shutdown_signals().context(SignalHandlers)?;
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .context(BindAddress { address })?;
+    tracing::info!(%address, "{STARTUP_MESSAGE}");
 
     serve(listener, app, shutdown).await;
     Ok(())
@@ -186,7 +208,7 @@ fn serve_connection(
 
 /// A graceful shutdown for every SIGTERM, an immediate one for every SIGINT. The handlers are
 /// installed right away.
-fn shutdown_signals() -> Result<impl futures::Stream<Item = Shutdown>> {
+fn shutdown_signals() -> std::io::Result<impl futures::Stream<Item = Shutdown>> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let terminate = signal(SignalKind::terminate())?;
@@ -439,7 +461,9 @@ async fn start_postgres(
         )
         .await?;
 
-        start(static_files_dir, web_config, server_info, ctx, http_runtime).await
+        start(static_files_dir, web_config, server_info, ctx, http_runtime)
+            .await
+            .context(error::WebServer)
     }
 }
 
