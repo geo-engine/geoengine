@@ -5,11 +5,18 @@ use crate::contexts::ApplicationContext;
 use crate::{error::Error, error::Result};
 use actix_web::{FromRequest, Responder, web};
 use dashmap::DashMap;
-use geoengine_datatypes::spatial_reference::{StaticAxisOrder, StaticEpsgMetadataProvider};
+use geoengine_datatypes::error::ErrorReport;
+use geoengine_datatypes::operations::reproject::ReprojectClipped;
+use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
+use geoengine_datatypes::spatial_reference::{
+    CoordinateProjection, DefaultCoordinateProjector, StaticAxisOrder, StaticEpsgMetadataProvider,
+};
+use geoengine_datatypes::util::FiniteF64;
 use proj_sys::PJ_PROJ_STRING_TYPE_PJ_PROJ_4;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use std::sync::Arc;
+use tracing::warn;
 use utoipa::ToSchema;
 
 pub(crate) fn init_spatial_reference_routes<C>(cfg: &mut web::ServiceConfig)
@@ -247,12 +254,50 @@ pub(crate) async fn get_spatial_reference_specification_handler<C: ApplicationCo
 /// application context, so that requests do not ask PROJ again.
 ///
 /// It keeps successes only, so that an unknown spatial reference gives the same error every time.
-/// It needs no eviction: it holds at most one entry per CRS in PROJ's database.
+/// It needs no eviction: it holds at most one entry per CRS in PROJ's database, and one small
+/// entry per CRS and bounds of data in CRS84.
 #[derive(Clone, Debug, Default)]
 pub struct SpatialReferenceCache {
     specifications: Arc<DashMap<SpatialReference, SpatialReferenceSpecification>>,
     axis_orders: Arc<DashMap<SpatialReference, Option<AxisOrder>>>,
     projjsons: Arc<DashMap<SpatialReference, ProjJsonObject>>,
+    crs84_bounds: Arc<DashMap<Crs84BoundsKey, Option<SpatialPartition2D>>>,
+}
+
+/// Bounds in a spatial reference, as key of their bounds in CRS84.
+/// A [`SpatialPartition2D`] has `f64` coordinates, which are neither `Eq` nor `Hash`.
+// TODO: take the `SpatialPartition2D` as it is, once it is `Eq` and `Hash`
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Crs84BoundsKey {
+    spatial_reference: SpatialReference,
+    upper_left: FiniteCoordinate2D,
+    lower_right: FiniteCoordinate2D,
+}
+
+impl Crs84BoundsKey {
+    /// The key of `bounds`, unless one of their coordinates is not finite
+    fn new(spatial_reference: SpatialReference, bounds: SpatialPartition2D) -> Option<Self> {
+        Some(Self {
+            spatial_reference,
+            upper_left: FiniteCoordinate2D::new(bounds.upper_left())?,
+            lower_right: FiniteCoordinate2D::new(bounds.lower_right())?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct FiniteCoordinate2D {
+    x: FiniteF64,
+    y: FiniteF64,
+}
+
+impl FiniteCoordinate2D {
+    fn new(coordinate: geoengine_datatypes::primitives::Coordinate2D) -> Option<Self> {
+        Some(Self {
+            x: FiniteF64::new(coordinate.x).ok()?,
+            y: FiniteF64::new(coordinate.y).ok()?,
+        })
+    }
 }
 
 /// A CRS definition as PROJJSON object
@@ -303,6 +348,51 @@ impl SpatialReferenceCache {
 
         self.projjsons.insert(spatial_reference, projjson.clone());
         Ok(projjson)
+    }
+
+    /// Returns `bounds` in `spatial_reference`, reprojected to WGS 84 longitude/latitude (CRS84),
+    /// clipped to the area of use of the spatial reference.
+    ///
+    /// It is `None` if the bounds lie outside the area of use, or if they cannot be reprojected,
+    /// e.g., because they are not finite.
+    /// PROJ reprojects each spatial reference and bounds once. Since the result does not change,
+    /// failures are kept too, and logged only once.
+    pub fn crs84_bounds(
+        &self,
+        spatial_reference: geoengine_datatypes::spatial_reference::SpatialReference,
+        bounds: SpatialPartition2D,
+    ) -> Option<SpatialPartition2D> {
+        let key = Crs84BoundsKey::new(spatial_reference.into(), bounds)?;
+        if let Some(crs84_bounds) = self.crs84_bounds.get(&key).map(|bounds| *bounds) {
+            return crs84_bounds;
+        }
+
+        let crs84_bounds = match DefaultCoordinateProjector::from_known_srs(
+            spatial_reference,
+            geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326(),
+        )
+        .and_then(|projector| bounds.reproject_clipped(&projector))
+        {
+            Ok(Some(crs84_bounds)) => Some(crs84_bounds),
+            Ok(None) => {
+                warn!(
+                    spatial_reference = %spatial_reference,
+                    "The bounds lie outside the area of use of their CRS"
+                );
+                None
+            }
+            Err(error) => {
+                warn!(
+                    spatial_reference = %spatial_reference,
+                    error = %ErrorReport::new(&error),
+                    "Cannot reproject the bounds to CRS84"
+                );
+                None
+            }
+        };
+
+        self.crs84_bounds.insert(key, crs84_bounds);
+        crs84_bounds
     }
 
     /// Returns the axis order of a spatial reference, the same as its specification has, but
@@ -603,6 +693,30 @@ mod tests {
             ));
         }
         assert_eq!(cache.projjsons.len(), 2);
+    }
+
+    #[test]
+    fn it_caches_the_crs84_bounds_including_those_outside_the_area_of_use() {
+        use geoengine_datatypes::spatial_reference::SpatialReference as DataSpatialReference;
+
+        let cache = SpatialReferenceCache::default();
+        let esri_102033 = DataSpatialReference::from_str("ESRI:102033").unwrap();
+        let inside =
+            SpatialPartition2D::new_unchecked((-5_000., 5_000.).into(), (5_000., -5_000.).into());
+        let outside = SpatialPartition2D::new_unchecked(
+            (15_000_000., 15_000_000.).into(),
+            (15_010_000., 14_990_000.).into(),
+        );
+
+        // the origin of ESRI:102033 is at 60° W, 32° S
+        let crs84 = cache.crs84_bounds(esri_102033, inside).unwrap();
+        assert!(crs84.contains_coordinate(&(-60., -32.).into()), "{crs84:?}");
+        assert!(cache.crs84_bounds(esri_102033, outside).is_none());
+        assert_eq!(cache.crs84_bounds.len(), 2);
+
+        assert_eq!(cache.crs84_bounds(esri_102033, inside), Some(crs84));
+        assert!(cache.crs84_bounds(esri_102033, outside).is_none());
+        assert_eq!(cache.crs84_bounds.len(), 2);
     }
 
     /// The spatial references of the regression tests above, known and unknown
