@@ -29,6 +29,7 @@ use geoengine_datatypes::raster::{
     RasterDataType, RasterTile2D,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_datatypes::util::gdal::ResamplingMethod;
 use num::integer::div_floor;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
@@ -47,25 +48,17 @@ pub struct WriterBegin {
     /// block size `[x, y]`, equal to the tile size, so every tile is written as exactly one block
     pub block_size: [usize; 2],
     /// one entry per band, in band selection order
-    pub band_resampling: Vec<OverviewResampling>,
+    pub band_resampling: Vec<ResamplingMethod>,
     pub as_cog: bool,
     pub compression_num_threads: GdalCompressionNumThreads,
 }
 
-/// Resampling for the overviews of one band.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OverviewResampling {
-    Nearest,
-    Average,
-}
-
-impl From<&Measurement> for OverviewResampling {
-    fn from(measurement: &Measurement) -> Self {
-        match measurement {
-            Measurement::Continuous(_) => Self::Average,
-            // averaging classes or unknown values invents values that do not exist
-            Measurement::Classification(_) | Measurement::Unitless => Self::Nearest,
-        }
+/// Resampling for the overviews of a band with `measurement`.
+fn overview_resampling(measurement: &Measurement) -> ResamplingMethod {
+    match measurement {
+        Measurement::Continuous(_) => ResamplingMethod::Average,
+        // averaging classes or unknown values invents values that do not exist
+        Measurement::Classification(_) | Measurement::Unitless => ResamplingMethod::Nearest,
     }
 }
 
@@ -225,7 +218,7 @@ where
     let bands = query_rect.attributes().as_vec();
     let band_resampling = bands
         .iter()
-        .map(|band| OverviewResampling::from(&result_descriptor.bands[*band as usize].measurement))
+        .map(|band| overview_resampling(&result_descriptor.bands[*band as usize].measurement))
         .collect::<Vec<_>>();
 
     let begin = WriterBegin {

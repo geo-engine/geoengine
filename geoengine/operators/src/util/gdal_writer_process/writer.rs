@@ -1,6 +1,6 @@
 //! The GDAL side of the writer protocol. It runs inside the `gdalwriter-process` binary.
 
-use super::{OverviewResampling, WriterBegin, WriterRequest, WriterResponse};
+use super::{WriterBegin, WriterRequest, WriterResponse};
 use crate::source::gdal_worker_process::process_common::IpcProcessError;
 use gdal::{
     Dataset, DriverManager,
@@ -8,6 +8,7 @@ use gdal::{
     spatial_ref::SpatialRef,
 };
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
+use geoengine_datatypes::util::gdal::ResamplingMethod;
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use std::path::PathBuf;
 
@@ -229,7 +230,7 @@ fn create_file(begin: &WriterBegin, path: PathBuf) -> Result<OpenFile, IpcProces
 fn finish_file(
     file: OpenFile,
     begin: &WriterBegin,
-    resampling: OverviewResampling,
+    resampling: ResamplingMethod,
 ) -> Result<(), IpcProcessError> {
     let OpenFile {
         mut dataset,
@@ -240,7 +241,7 @@ fn finish_file(
     let levels = overview_levels(begin);
     if !levels.is_empty() {
         // also builds the overviews of the internal mask
-        dataset.build_overviews(resampling.as_gdal_str(), &levels, &[])?;
+        dataset.build_overviews(&resampling.to_string(), &levels, &[])?;
     }
 
     if !begin.as_cog {
@@ -282,15 +283,6 @@ fn overview_levels(begin: &WriterBegin) -> Vec<i32> {
     levels
 }
 
-impl OverviewResampling {
-    fn as_gdal_str(self) -> &'static str {
-        match self {
-            OverviewResampling::Nearest => "NEAREST",
-            OverviewResampling::Average => "AVERAGE",
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,7 +305,7 @@ mod tests {
             },
             spatial_reference: SpatialReference::epsg_4326(),
             block_size: [16, 16],
-            band_resampling: vec![OverviewResampling::Nearest, OverviewResampling::Average],
+            band_resampling: vec![ResamplingMethod::Nearest, ResamplingMethod::Average],
             as_cog: false,
             compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
         };
