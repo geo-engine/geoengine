@@ -745,7 +745,7 @@ where
                     }
                 })
             }
-            // MD datasets are only supported as internal datasets for now
+            // MD datasets exist only as internal datasets
             DataId::External(_) => Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
         }
     }

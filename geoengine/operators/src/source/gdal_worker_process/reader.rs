@@ -259,8 +259,7 @@ impl GdalPoolReader {
     /// and file-not-found handling as [`Self::read_tile_data`]. It reads every `step`-th row and
     /// column of the window, see `GdalReadKind::MdArray`.
     ///
-    /// This method intentionally does **not** blit the results into the final tile
-    /// bounds; callers composite the slices.
+    /// The result is not blitted into the final tile bounds; callers composite the slices.
     ///
     /// # Errors
     /// Returns a `GdalProcessPoolError` if the worker returns an error, or if a

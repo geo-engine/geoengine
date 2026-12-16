@@ -454,7 +454,8 @@ pub struct AddDatasetMdTile {
     /// the raw footprint, in the file's own longitudes (0..360 is not shifted)
     pub spatial_partition: SpatialPartition2D,
     pub band: u32,
-    /// position of this file in the concatenated z axis of `band`
+    /// orders the files of `band` that hold the same time step, e.g. overlapping spatial
+    /// pieces: where they overlap, the one with the higher `z_index` wins
     pub z_index: i64,
     pub array_name: String,
     /// "/"-separated path to the MD group below the root group; `None` = root group
@@ -763,8 +764,8 @@ fn check_md_tile_against_array(
 
 /// Validates the declared parts of one MD tile at the trust boundary, without opening it: the
 /// path must be valid, the band and its variable must exist, the time steps must be
-/// consecutive, and the raw grid must match the dataset's and be presentable with `wrap`. Returns the resolved path. The array itself is checked by
-/// [`check_md_tile_against_array`].
+/// consecutive, and the raw grid must match the dataset's and be presentable with `wrap`.
+/// Returns the resolved path. The array itself is checked by [`check_md_tile_against_array`].
 fn validate_md_tile(
     tile: &AddDatasetMdTile,
     wrap: bool,
@@ -831,10 +832,10 @@ fn validate_md_tile(
             file_path: file_path.clone(),
         })?;
 
-    // a file's slices must be consecutive, which also orders them: the reader maps a global z index onto a slice by
-    // offset (`gz - z_start + local_offset`), so a hole in the file's own steps would shift every
-    // slice after it and silently read the wrong data. The dataset axis fills the hole with an
-    // empty step, which no file's offset accounts for.
+    // a file's slices must be consecutive, which also orders them: the reader maps a global z
+    // index onto a slice by offset (`gz - z_start + local_offset`), so a hole in the file's own
+    // steps would shift every slice after it and silently read the wrong data. The dataset axis
+    // fills the hole with an empty step, which no file's offset accounts for.
     ensure!(
         tile.time_steps
             .windows(2)
@@ -6454,11 +6455,8 @@ mod tests {
 
         Ok(())
     }
-    /// One MD dataset row, declared the way an importer declares it.
-    ///
-    /// The probe lives on a stacked branch, so these tests state the metadata instead of
-    /// deriving it. Constants are transcribed from the fixture manifest in
-    /// `test_data/md/generate_md_fixtures.py`.
+    /// One MD dataset row, declared the way an importer declares it. Constants are transcribed
+    /// from the fixture manifest in `test_data/md/generate_md_fixtures.py`.
     struct MdRow {
         path: &'static str,
         array_name: &'static str,
