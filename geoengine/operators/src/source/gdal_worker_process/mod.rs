@@ -15,6 +15,7 @@ use std::num::NonZeroU32;
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     GdalRetryOptions, GdalSourceTimePlaceholder, RateLimitDomain, TimeReference,
+    is_remote_gdal_path,
 };
 pub use grid_and_properties::GridAndProperties;
 pub use process_common::{

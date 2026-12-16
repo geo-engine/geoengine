@@ -246,17 +246,10 @@ impl DataPath {
                     || path_str.starts_with("s3://");
                 // only *remote* VSI handlers: /vsizip/, /vsigzip/, /vsitar/ and friends
                 // would let an external dataset read arbitrary local files
-                let is_remote_vsi = [
-                    "/vsicurl/",
-                    "/vsicurl_streaming/",
-                    "/vsis3/",
-                    "/vsigs/",
-                    "/vsiaz/",
-                    "/vsioss/",
-                    "/vsiswift/",
-                ]
-                .iter()
-                .any(|prefix| path_str.starts_with(prefix));
+                let is_remote_vsi =
+                    geoengine_operators::source::gdal_worker_process::is_remote_gdal_path(
+                        &path_str,
+                    );
                 if !is_url && !is_remote_vsi {
                     return Err(Error::InvalidPath);
                 }

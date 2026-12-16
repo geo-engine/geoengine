@@ -405,6 +405,13 @@ const REMOTE_FILE_SYSTEM_PREFIXES: [&str; 15] = [
     "/vsihdfs/",
 ];
 
+/// Whether `path` starts with a GDAL virtual file system that reads over the network.
+pub fn is_remote_gdal_path(path: &str) -> bool {
+    REMOTE_FILE_SYSTEM_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
 /// Whether a GDAL config option holds credentials or an endpoint of a remote file system, so
 /// that datasets that differ in it are rate limited separately.
 fn is_credential_option(key: &str) -> bool {
