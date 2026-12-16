@@ -250,6 +250,8 @@ where
                 break; // the writer stopped; its reply says why
             }
         }
+        // a writer still waiting for requests then fails and replies instead of waiting forever
+        drop(sender);
         receiver.recv()?
     });
 
