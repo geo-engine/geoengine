@@ -1320,6 +1320,7 @@ fn with_md_array<R>(
     read(&group_h, &md_array)
 }
 
+// TODO: use MDArray::scale, MDArray::offset and MDArray::spatial_reference once georust/gdal releases them (branch feat/mdarray-scale-offset-srs)
 /// Runs `read` on the raw handle of an MD array, for what the `gdal` crate has no getter for
 /// or panics on. The crate keeps its handle private, so the array is opened again by full name.
 fn with_c_md_array<R>(
