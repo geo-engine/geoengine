@@ -144,7 +144,7 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 
 - Workspace clippy is `pedantic` plus `unwrap_used`, `print_stdout`/`print_stderr` and `dbg_macro` warnings.
   No `unwrap()`/`expect()` in production code: functions that can fail return `Result` and propagate with `?`.
-  Errors use `snafu`.
+  Errors use `snafu` underneath `#[classified_error]` (see "Errors").
 - `expect` is for tests, or where an error is truly impossible.
   Its message says why the value should be Ok, e.g. `.expect("env variable IMPORTANT_PATH should be set by wrapper_script.sh")`.
 - Test function names start with `it_`.
@@ -158,7 +158,7 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 
 These rules apply to new code; existing errors are migrated step by step.
 
-- Add no `From` impl and no `#[snafu(context(false))]` for errors from foreign crates.
+- Add no `From` impl and no `no_context` variant for errors from foreign crates.
   Add context with `.context(...)` at the call site, naming the action and the affected values (path, address, id).
 - Every variant has a `display` text that describes only its own level.
   It must not embed `{source}`, since the report assembles the chain.
@@ -169,18 +169,30 @@ These rules apply to new code; existing errors are migrated step by step.
   `anyhow` is only for the CLI, `build.rs` and tests.
 - Render errors for logs and humans with `ErrorReport` from `geoengine_error`.
   It walks the `source()` chain and prints one level per line, or all levels in one line with `single_line()`.
-- Every error type derives `ClassifiedError` from `geoengine_error` (`use geoengine_error::ClassifiedError;` imports the trait and the derive).
-  Every variant has a `#[classify(...)]` attribute next to its `#[snafu(display(...))]` that gives it its kind, transience and the visibility of its message; a variant without one does not compile:
+- Every error type is declared with `#[classified_error]` from `geoengine_error`, which derives `Debug`, `Snafu` and `ClassifiedError`.
+  Every variant has an `#[error(...)]` attribute with its classification (kind, transience and the visibility of its message), then its display text and the format arguments; a variant without one does not compile:
 
   ```rust
-  #[snafu(display("Dataset name '{name}' does not exist or is not accessible"))]
-  #[classify(not_found)]
-  UnknownDatasetName { name: String },
+  #[classified_error]
+  pub enum DatasetError {
+      #[error(not_found, "Dataset name '{name}' does not exist or is not accessible")]
+      UnknownDatasetName { name: String },
+
+      #[error(wrapping, "Cannot load the dataset")]
+      Load { #[source(from(GdalError, Box::new))] source: Box<GdalError> },
+
+      #[error(transparent)]
+      Db { source: DbError },
+  }
   ```
 
-  The forms are a kind (`invalid_input`, `not_found`, `unauthenticated`, `permission_denied`, `conflict`, `external`, `internal`, `cancelled`) with modifiers (`transient`, `internal_message`, `public_message`, `transience = path`), `wrapping` for variants that delegate to their source (`label` if their display text only names the category of the source, e.g. `Expression error` or `Cannot parse expression`, so that API responses leave it out and only the log shows it), `caused_by` and `embedding` for variants with a kind of their own over a classified source, `recover(Type, …)` or `recover_with = path` for boxed sources (with `fallback(...)` for `wrapping` and `label`), and the escape hatch `with = path` for a classification that depends on the source at run time.
+  Context selectors are `pub(crate)` and named like their variant, without a suffix (`UnknownDatasetName { name }.fail()`); `#[classified_error(visibility = pub, module = name, debug = false)]` change that.
+  The selector of a struct error keeps `snafu`'s default name (`ParseError` has `ParseSnafu`), since without a suffix it could be named like the struct.
+  Write no `#[derive(Snafu)]`, `#[snafu(...)]` or `#[classify(...)]` in application code: `#[error(transparent)]`, `no_context` in `#[error(...)]` and `#[source]`, `#[source(false)]`, `#[source(from(T, f))]` on fields replace the `snafu` attributes.
+  Only a type that implements `Display` and `Error` by hand, without `snafu`, derives `ClassifiedError` directly with `#[classify(...)]`.
+  The forms of the classification are a kind (`invalid_input`, `not_found`, `unauthenticated`, `permission_denied`, `conflict`, `external`, `internal`, `cancelled`) with modifiers (`transient`, `internal_message`, `public_message`, `transience = path`), `wrapping` for variants that delegate to their source (`label` if their display text only names the category of the source, e.g. `Expression error` or `Cannot parse expression`, so that API responses leave it out and only the log shows it), `caused_by` and `embedding` for variants with a kind of their own over a classified source, `recover(Type, …)` or `recover_with = path` for boxed sources (with `fallback(...)` for `wrapping` and `label`), and the escape hatch `with = path` for a classification that depends on the source at run time.
   The rules and an example of each form are in the crate docs of `error/src/lib.rs`.
-  `#[classify(strict)]` on the enum checks the display rules above at compile time; enable it on enums that follow them.
+  `#[classified_error(strict)]` checks the display rules above at compile time; enable it on enums that follow them.
   Startup errors that live only in a binary and never reach an API response or a retry decision (`ServerError` and `LoggingError` of `geoengine-server`) are exempt.
 
 - API error responses are RFC 9457 problem details (`ProblemDetails`), built in one place from the classification (`services/src/util/problem.rs`): the status from the kind, the type from the name of the variant that decides the classification, `detail` and `causes` from the public levels.

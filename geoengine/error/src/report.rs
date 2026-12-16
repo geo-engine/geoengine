@@ -22,7 +22,7 @@ use std::fmt;
 /// each cause in the report.
 /// Until these texts describe only their own level, the report removes a cause's message
 /// from the end of its parent's message if it follows a `":"` separator.
-/// A parent whose message is identical to its cause's, e.g. a `#[snafu(transparent)]` variant,
+/// A parent whose message is identical to its cause's, e.g. an `#[error(transparent)]` variant,
 /// is skipped.
 /// This de-duplication will be removed once display texts no longer embed `{source}`.
 #[derive(Debug, Clone, PartialEq, Eq)]

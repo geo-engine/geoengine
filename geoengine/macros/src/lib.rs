@@ -91,6 +91,24 @@ pub fn derive_classified_error(input: proc_macro::TokenStream) -> proc_macro::To
         .into()
 }
 
+/// Declares an error type: derives `Debug`, `snafu::Snafu` and `ClassifiedError`, and
+/// translates `#[error(...)]` on the variants (or the struct) and `#[source]` on fields.
+///
+/// Use it through `geoengine-error`, which re-exports it.
+/// See the documentation of `geoengine_error` for its arguments and attributes.
+#[proc_macro_attribute]
+pub fn classified_error(
+    attr: proc_macro::TokenStream,
+    item: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    match classified_error::classified_error(attr.into(), item.clone().into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => {
+            token_stream_with_error(classified_error::without_attributes(item.into()), e).into()
+        }
+    }
+}
+
 fn token_stream_with_error(mut tokens: TokenStream, error: syn::Error) -> TokenStream {
     tokens.extend(error.into_compile_error());
     tokens
