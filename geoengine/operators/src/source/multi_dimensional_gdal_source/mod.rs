@@ -13,6 +13,7 @@ use crate::source::gdal_read::{BlockIo, ensure_overview_level_exists, overview_s
 use crate::source::gdal_worker_process::{
     GdalReaderMode, ReaderState, overview_level_spatial_grid,
 };
+use crate::source::multi_dimensional_gdal_source::loading_info::ZSlice;
 use crate::source::multi_dimensional_gdal_source::reader::{
     MdTileRequest, load_md_tile_from_files_async,
 };
@@ -190,7 +191,7 @@ where
                 loading_info
                     .z_slices(&global_z, sel_band)
                     .into_iter()
-                    .map(|(gz, reads)| (gz, sel_band, reads)),
+                    .map(|ZSlice { z, reads }| (z, sel_band, reads)),
             );
         }
         // a stable sort of the bands' requests by global z keeps band order within a z, which

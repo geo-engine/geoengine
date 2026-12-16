@@ -395,11 +395,7 @@ impl MdLoadingInfo {
     /// Several files hold one z index when they are spatial pieces of the same time step;
     /// the reader blits them into one tile.
     #[must_use]
-    pub fn z_slices(
-        &self,
-        global_z: &[usize],
-        output_band: u32,
-    ) -> Vec<(usize, Vec<MdTileRequest>)> {
+    pub fn z_slices(&self, global_z: &[usize], output_band: u32) -> Vec<ZSlice> {
         // candidate files of the requested band, sorted by z_start.
         // `z_start == z_end` marks a file with no slice in the query window; such rows carry
         // a placeholder `z_start = 0` that would break the ascending order the search needs.
@@ -433,10 +429,20 @@ impl MdLoadingInfo {
                         }
                     })
                     .collect();
-                (gz, covering)
+                ZSlice {
+                    z: gz,
+                    reads: covering,
+                }
             })
             .collect()
     }
+}
+
+/// One global z index of a band and the file reads that fill it; no reads for a gap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZSlice {
+    pub z: usize,
+    pub reads: Vec<MdTileRequest>,
 }
 
 #[cfg(test)]
@@ -576,35 +582,35 @@ mod tests {
         assert_eq!(slices.len(), 8);
         assert_eq!(
             slices[0],
-            (
-                0,
-                vec![MdTileRequest {
+            ZSlice {
+                z: 0,
+                reads: vec![MdTileRequest {
                     file_idx: 0,
                     local_z: 0
-                }]
-            )
+                }],
+            }
         );
         assert_eq!(
             slices[4],
-            (
-                4,
-                vec![MdTileRequest {
+            ZSlice {
+                z: 4,
+                reads: vec![MdTileRequest {
                     file_idx: 1,
                     local_z: 0
-                }]
-            )
+                }],
+            }
         );
 
         let slices = loading_info.z_slices(&all_z, 1);
         assert_eq!(
             slices[7],
-            (
-                7,
-                vec![MdTileRequest {
+            ZSlice {
+                z: 7,
+                reads: vec![MdTileRequest {
                     file_idx: 2,
                     local_z: 7
-                }]
-            )
+                }],
+            }
         );
     }
 
@@ -618,9 +624,9 @@ mod tests {
 
         assert_eq!(
             slices[1],
-            (
-                1,
-                vec![
+            ZSlice {
+                z: 1,
+                reads: vec![
                     MdTileRequest {
                         file_idx: 0,
                         local_z: 1
@@ -629,10 +635,10 @@ mod tests {
                         file_idx: 1,
                         local_z: 1
                     },
-                ]
-            )
+                ],
+            }
         );
-        assert_eq!(slices[5].1.len(), 1);
+        assert_eq!(slices[5].reads.len(), 1);
     }
 
     #[test]
@@ -647,8 +653,8 @@ mod tests {
         let slices = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
 
         assert_eq!(slices.len(), 8);
-        assert!(slices[..4].iter().all(|(_, reads)| reads.len() == 1));
-        assert!(slices[4..].iter().all(|(_, reads)| reads.is_empty()));
+        assert!(slices[..4].iter().all(|slice| slice.reads.len() == 1));
+        assert!(slices[4..].iter().all(|slice| slice.reads.is_empty()));
     }
 
     /// A variable on a fixed (non-time) z dimension, e.g. one index of a band axis.
