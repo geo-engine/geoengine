@@ -22,7 +22,6 @@ from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
 from geoengine_api_client.models.gdal_dataset_parameters import GdalDatasetParameters
 from geoengine_api_client.models.spatial_partition2_d import SpatialPartition2D
-from geoengine_api_client.models.time_descriptor import TimeDescriptor
 from geoengine_api_client.models.time_interval import TimeInterval
 from typing import Optional, Set
 from typing_extensions import Self
@@ -34,13 +33,12 @@ class AddDatasetMdTile(BaseModel):
     """ # noqa: E501
     spatial_partition: SpatialPartition2D = Field(description="the raw footprint, in the file's own longitudes (0..360 is not shifted)")
     band: Annotated[int, Field(strict=True, ge=0)]
-    z_index: StrictInt = Field(description="position of this file in the concatenated z axis of `band`")
+    z_index: StrictInt = Field(description="orders the files of `band` that hold the same time step, e.g. overlapping spatial pieces: where they overlap, the one with the higher `z_index` wins")
     array_name: StrictStr
     array_group: Optional[StrictStr] = Field(default=None, description="\"/\"-separated path to the MD group below the root group; `None` = root group")
-    time_descriptor: TimeDescriptor
-    time_steps: List[TimeInterval] = Field(description="One interval per z slice, always required.  Both forms are stored on purpose: `time_descriptor` is the compact form the API advertises, `time_steps` says which slices exist and is what the read path derives the file's slice count from. Omitting it would make the file contribute zero slices and every later file come back at the wrong time.")
+    time_steps: List[TimeInterval] = Field(description="One interval per z slice, in slice order.")
     params: GdalDatasetParameters
-    __properties: ClassVar[List[str]] = ["spatial_partition", "band", "z_index", "array_name", "array_group", "time_descriptor", "time_steps", "params"]
+    __properties: ClassVar[List[str]] = ["spatial_partition", "band", "z_index", "array_name", "array_group", "time_steps", "params"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -84,9 +82,6 @@ class AddDatasetMdTile(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of spatial_partition
         if self.spatial_partition:
             _dict['spatial_partition'] = self.spatial_partition.to_dict()
-        # override the default output from pydantic by calling `to_dict()` of time_descriptor
-        if self.time_descriptor:
-            _dict['time_descriptor'] = self.time_descriptor.to_dict()
         # override the default output from pydantic by calling `to_dict()` of each item in time_steps (list)
         _items = []
         if self.time_steps:
@@ -118,7 +113,6 @@ class AddDatasetMdTile(BaseModel):
             "z_index": obj.get("z_index"),
             "array_name": obj.get("array_name"),
             "array_group": obj.get("array_group"),
-            "time_descriptor": TimeDescriptor.from_dict(obj["time_descriptor"]) if obj.get("time_descriptor") is not None else None,
             "time_steps": [TimeInterval.from_dict(_item) for _item in obj["time_steps"]] if obj.get("time_steps") is not None else None,
             "params": GdalDatasetParameters.from_dict(obj["params"]) if obj.get("params") is not None else None
         })

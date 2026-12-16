@@ -100,7 +100,7 @@ example().catch(console.error);
 
 Adds MD array files to an &#x60;MultiDimensionalGdalSource&#x60; dataset.
 
-One row per file, covering all of that file\&#39;s z slices. The per-slice times live in &#x60;timeDescriptor&#x60; plus &#x60;timeSteps&#x60;, and the file\&#39;s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+One row per file, covering all of that file\&#39;s z slices. The per-slice times live in &#x60;timeSteps&#x60;, and the file\&#39;s overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 
 ### Example
 

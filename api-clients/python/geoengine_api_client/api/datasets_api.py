@@ -353,7 +353,7 @@ class DatasetsApi:
     ) -> None:
         """Adds MD array files to an `MultiDimensionalGdalSource` dataset.
 
-        One row per file, covering all of that file's z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+        One row per file, covering all of that file's z slices. The per-slice times live in `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 
         :param dataset: Dataset Name (required)
         :type dataset: str
@@ -426,7 +426,7 @@ class DatasetsApi:
     ) -> ApiResponse[None]:
         """Adds MD array files to an `MultiDimensionalGdalSource` dataset.
 
-        One row per file, covering all of that file's z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+        One row per file, covering all of that file's z slices. The per-slice times live in `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 
         :param dataset: Dataset Name (required)
         :type dataset: str
@@ -499,7 +499,7 @@ class DatasetsApi:
     ) -> RESTResponseType:
         """Adds MD array files to an `MultiDimensionalGdalSource` dataset.
 
-        One row per file, covering all of that file's z slices. The per-slice times live in `timeDescriptor` plus `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
+        One row per file, covering all of that file's z slices. The per-slice times live in `timeSteps`, and the file's overall bounds are derived from them when the row is stored, so a request cannot describe a row as covering a window it does not.
 
         :param dataset: Dataset Name (required)
         :type dataset: str

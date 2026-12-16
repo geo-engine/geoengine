@@ -10,7 +10,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { TimeDescriptorFromJSON, TimeDescriptorToJSON, } from './TimeDescriptor';
 import { TimeIntervalFromJSON, TimeIntervalToJSON, } from './TimeInterval';
 import { GdalDatasetParametersFromJSON, GdalDatasetParametersToJSON, } from './GdalDatasetParameters';
 import { SpatialPartition2DFromJSON, SpatialPartition2DToJSON, } from './SpatialPartition2D';
@@ -25,8 +24,6 @@ export function instanceOfAddDatasetMdTile(value) {
     if ((!('zIndex' in value) && !('z_index' in value)) || (value['zIndex'] === undefined && value['z_index'] === undefined))
         return false;
     if ((!('arrayName' in value) && !('array_name' in value)) || (value['arrayName'] === undefined && value['array_name'] === undefined))
-        return false;
-    if ((!('timeDescriptor' in value) && !('time_descriptor' in value)) || (value['timeDescriptor'] === undefined && value['time_descriptor'] === undefined))
         return false;
     if ((!('timeSteps' in value) && !('time_steps' in value)) || (value['timeSteps'] === undefined && value['time_steps'] === undefined))
         return false;
@@ -47,7 +44,6 @@ export function AddDatasetMdTileFromJSONTyped(json, ignoreDiscriminator) {
         'zIndex': json['z_index'],
         'arrayName': json['array_name'],
         'arrayGroup': json['array_group'] === undefined ? undefined : json['array_group'] === null ? null : json['array_group'],
-        'timeDescriptor': TimeDescriptorFromJSON(json['time_descriptor']),
         'timeSteps': (json['time_steps'].map(TimeIntervalFromJSON)),
         'params': GdalDatasetParametersFromJSON(json['params']),
     };
@@ -65,7 +61,6 @@ export function AddDatasetMdTileToJSONTyped(value, ignoreDiscriminator = false) 
         'z_index': value['zIndex'],
         'array_name': value['arrayName'],
         'array_group': value['arrayGroup'],
-        'time_descriptor': TimeDescriptorToJSON(value['timeDescriptor']),
         'time_steps': (value['timeSteps'].map(TimeIntervalToJSON)),
         'params': GdalDatasetParametersToJSON(value['params']),
     };
