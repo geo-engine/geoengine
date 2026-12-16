@@ -11,22 +11,6 @@ use geoengine_raster_reader::{Location, StoreOptions};
 /// GDAL's `JP2OpenJPEG` driver, which takes a tile as a block anyway.
 pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 
-impl NativeFormat {
-    /// Why the reader leaves the file of `params` at `location` to GDAL although it could reach
-    /// it: by the rules of its format.
-    pub(super) fn left_to_gdal(
-        self,
-        reader: &NativeRasterReader,
-        params: &GdalDatasetParameters,
-        location: &Location,
-    ) -> Option<&'static str> {
-        match self {
-            Self::Tif => cog_left_to_gdal(params),
-            Self::Jp2 => jp2_left_to_gdal(reader, params, location),
-        }
-    }
-}
-
 /// An open option the format does not accept may change what GDAL reads.
 const OPEN_OPTIONS: &str = "open options";
 
@@ -86,15 +70,11 @@ impl NativeRasterReader {
     pub(super) fn target_or_reason(
         &self,
         params: &GdalDatasetParameters,
-    ) -> Result<(Location, NativeFormat), LeftToGdal> {
-        let other_file = |reason| LeftToGdal {
-            reason,
-            candidate: false,
-        };
+    ) -> Result<(Location, NativeFormat), &'static str> {
         let path = params
             .file_path
             .to_str()
-            .ok_or(other_file("a path that is not UTF-8"))?;
+            .ok_or("a path that is not UTF-8")?;
         let url = if let Some(rest) = path.strip_prefix("/vsis3/") {
             // a key is taken as it is, and the URL's path is percent-decoded
             format!("s3://{}", rest.replace('%', "%25"))
@@ -108,10 +88,10 @@ impl NativeRasterReader {
         // a plain absolute path; GDAL's other file systems (`/vsizip/`, ...) stay with GDAL
         let local = url.starts_with('/') && !url.starts_with("/vsi");
         if local && !self.local_files {
-            return Err(other_file("a local file"));
+            return Err("a local file");
         }
         if !remote && !local {
-            return Err(other_file("not a remote or local file"));
+            return Err("not a remote or local file");
         }
         let format = url
             .split(['?', '#'])
@@ -120,18 +100,13 @@ impl NativeRasterReader {
             .and_then(|name| name.rsplit_once('.'))
             .and_then(|(_, extension)| NativeFormat::of_extension(extension));
         let Some(format) = format.filter(|format| self.formats.contains(format)) else {
-            return Err(other_file("not a listed format"));
+            return Err("not a listed format");
         };
 
-        // from here on, a file this reader is meant for
-        let left = |reason| LeftToGdal {
-            reason,
-            candidate: true,
-        };
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !followed(key) && !harmless(key, value) {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
-                return Err(left("a GDAL config option it does not know"));
+                return Err("a GDAL config option it does not know");
             }
         }
         let option = |name| self.option(params, name);
@@ -173,17 +148,15 @@ impl NativeRasterReader {
             // metadata service. This reader uses only what the options say.
             let keys = store.access_key_id.is_some() && store.secret_access_key.is_some();
             if !store.skip_signature && !keys {
-                return Err(left("S3 credentials that the options do not state"));
+                return Err("S3 credentials that the options do not state");
             }
             // GDAL follows AWS to a bucket's region, this reader does not
             if store.endpoint.is_none() && store.region.is_none() {
-                return Err(left(
-                    "an S3 bucket without a region or endpoint in the options",
-                ));
+                return Err("an S3 bucket without a region or endpoint in the options");
             }
         }
         let mut location = Location::parse(&url, store)
-            .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
+            .map_err(|_| "a URL it does not read, e.g. one with a query")?;
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
         let alone = self
             .option(params, READDIR_ON_OPEN)
@@ -192,12 +165,16 @@ impl NativeRasterReader {
             location = location.alone();
         } else if remote {
             // looking for them costs requests per file, which this reader does not send
-            return Err(left(
+            return Err(
                 "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone",
-            ));
+            );
         }
-        if let Some(reason) = format.left_to_gdal(self, params, &location) {
-            return Err(left(reason));
+        let left = match format {
+            NativeFormat::Tif => cog_left_to_gdal(params),
+            NativeFormat::Jp2 => jp2_left_to_gdal(self, params, &location),
+        };
+        if let Some(reason) = left {
+            return Err(reason);
         }
         Ok((location, format))
     }
@@ -336,11 +313,4 @@ pub(super) async fn without_sidecars(
         ));
     }
     Ok(())
-}
-
-/// Why the native reader leaves a file to GDAL.
-pub(super) struct LeftToGdal {
-    pub(super) reason: &'static str,
-    /// whether it is a file of a listed format that it reaches, i.e. one the reader is meant for
-    pub(super) candidate: bool,
 }

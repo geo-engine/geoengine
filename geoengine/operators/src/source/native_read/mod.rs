@@ -325,17 +325,15 @@ impl NativeRasterReader {
                 Err("a file it turned down in an earlier read")
             }
             Ok((location, format)) => Ok(Target { location, format }),
-            Err(left) => {
-                if left.candidate {
-                    // how often and why remote files of its formats are read without it
-                    tracing::debug!(
-                        target: "native_raster_read",
-                        dataset = %params.file_path.display(),
-                        reason = left.reason,
-                        "left to GDAL"
-                    );
-                }
-                Err(left.reason)
+            Err(reason) => {
+                // how often and why files are read without it
+                tracing::debug!(
+                    target: "native_raster_read",
+                    dataset = %params.file_path.display(),
+                    reason,
+                    "left to GDAL"
+                );
+                Err(reason)
             }
         }
     }
@@ -2923,10 +2921,7 @@ mod tests {
             ..web.clone()
         };
         assert_eq!(
-            reader(&["*"])
-                .target_or_reason(&with_another)
-                .err()
-                .map(|left| left.reason),
+            reader(&["*"]).target_or_reason(&with_another).err(),
             Some("open options")
         );
         assert!(reads(&reader(&["*"]), &web));
@@ -2992,15 +2987,11 @@ mod tests {
         assert!(!reads(&rust(false), &file), "without local_files");
     }
 
-    /// A remote file of a listed format that is left to GDAL has a reason; other files are not
-    /// the reader's.
+    /// Why a file is left to GDAL.
     #[test]
     fn it_says_why_it_leaves_a_file_to_gdal() {
         let native = native();
-        let why = |params: &GdalDatasetParameters| {
-            let left = native.target_or_reason(params).err().unwrap();
-            (left.candidate, left.reason)
-        };
+        let why = |params: &GdalDatasetParameters| native.target_or_reason(params).err().unwrap();
         let remote = || GdalDatasetParameters {
             properties_mapping: None,
             ..at("https://h.example/a.tif", (1, 1))
@@ -3009,14 +3000,11 @@ mod tests {
 
         let mut options = remote();
         options.gdal_open_options = Some(vec!["NUM_THREADS=2".to_string()]);
-        assert_eq!(why(&options), (true, "open options"));
+        assert_eq!(why(&options), "open options");
         let mut headers = remote();
         headers.gdal_config_options =
             Some(vec![("GDAL_HTTP_HEADERS".to_string(), "X: y".to_string())]);
-        assert_eq!(
-            why(&headers),
-            (true, "a GDAL config option it does not know")
-        );
+        assert_eq!(why(&headers), "a GDAL config option it does not know");
         let mut readdir = remote();
         readdir.gdal_config_options = Some(vec![(
             "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
@@ -3024,19 +3012,13 @@ mod tests {
         )]);
         assert_eq!(
             why(&readdir),
-            (
-                true,
-                "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone"
-            )
+            "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone"
         );
         let s3 = GdalDatasetParameters {
             properties_mapping: None,
             ..at("/vsis3/bucket/a.tif", (1, 1))
         };
-        assert_eq!(
-            why(&s3),
-            (true, "S3 credentials that the options do not state")
-        );
+        assert_eq!(why(&s3), "S3 credentials that the options do not state");
         let keys = |path: &str, more: &[(&str, &str)]| GdalDatasetParameters {
             gdal_config_options: Some(
                 [
@@ -3052,10 +3034,7 @@ mod tests {
         };
         assert_eq!(
             why(&keys("/vsis3/bucket/a.tif", &[])),
-            (
-                true,
-                "an S3 bucket without a region or endpoint in the options"
-            )
+            "an S3 bucket without a region or endpoint in the options"
         );
         let region = [("AWS_REGION", "eu-central-1")];
         // an option that changes no byte GDAL reads
@@ -3103,12 +3082,12 @@ mod tests {
             properties_mapping: None,
             ..at("/data/a.tif", (1, 1))
         };
-        assert_eq!(why(&local), (false, "a local file"));
+        assert_eq!(why(&local), "a local file");
         let other = GdalDatasetParameters {
             properties_mapping: None,
             ..at("https://h.example/a.nc", (1, 1))
         };
-        assert_eq!(why(&other), (false, "not a listed format"));
+        assert_eq!(why(&other), "not a listed format");
     }
 
     /// GDAL's rules for the S3 options, the dataset's before the workers' (which the settings
