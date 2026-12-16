@@ -607,7 +607,7 @@ pub struct RasterFootprints {
         (status = 200, description = "The footprints per time step", body = RasterFootprints),
         (status = 400, description = "Bad request", body = crate::api::model::responses::ProblemDetails, content_type = "application/problem+json", examples(
             ("Needs too many catalog searches, query a smaller area or time range" = (value = json!({
-                "type": "https://geoengine.io/errors/footprint-query-too-large",
+                "type": "https://geoengine.io/errors/#footprint-query-too-large",
                 "title": "Footprint query too large",
                 "status": 400,
                 "detail": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range.",

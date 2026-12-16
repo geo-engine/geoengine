@@ -5,7 +5,7 @@ import {GeoEngineError, errorMessagePart, parseProblemDetails, problemCode} from
 const REQUEST_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
 
 const unknownBand: ProblemDetails = {
-    type: 'https://geoengine.io/errors/unknown-band',
+    type: 'https://geoengine.io/errors/#unknown-band',
     title: 'Unknown band',
     status: 400,
     detail: 'Could not initialize the operator',
@@ -16,7 +16,7 @@ const unknownBand: ProblemDetails = {
 };
 
 const internal: ProblemDetails = {
-    type: 'https://geoengine.io/errors/internal',
+    type: 'https://geoengine.io/errors/#internal',
     title: 'Internal server error',
     status: 500,
     detail: 'An internal error occurred. Please report the request id to the administrator.',
@@ -160,7 +160,7 @@ describe('GeoEngineError.reportableRequestId', () => {
     it('offers the request id of errors of the server and of external services', async () => {
         expect((await GeoEngineError.from(new ResponseError(problemResponse(internal)))).reportableRequestId).toBe(REQUEST_ID);
 
-        const external = GeoEngineError.fromProblem({...internal, type: 'https://geoengine.io/errors/stac-unreachable', status: 502});
+        const external = GeoEngineError.fromProblem({...internal, type: 'https://geoengine.io/errors/#stac-unreachable', status: 502});
         expect(external.reportableRequestId).toBe(REQUEST_ID);
 
         const withoutProblem = new Response('<html>Bad Gateway</html>', {status: 502, headers: [['x-request-id', REQUEST_ID]]});
@@ -194,7 +194,7 @@ describe('GeoEngineError.reportableRequestId', () => {
 describe('GeoEngineError.isCancelled', () => {
     it('is true for the status of a cancelled operation, also in a response with HTTP status 200', () => {
         const cancelled: ProblemDetails = {
-            type: 'https://geoengine.io/errors/query-canceled',
+            type: 'https://geoengine.io/errors/#query-canceled',
             title: 'Query canceled',
             status: 499,
             detail: 'Query canceled',
@@ -209,8 +209,12 @@ describe('GeoEngineError.isCancelled', () => {
 });
 
 describe('problemCode', () => {
-    it('is the last path segment of the problem type', () => {
-        expect(problemCode('https://geoengine.io/errors/unknown-dataset-name')).toBe('unknown-dataset-name');
+    it('is the fragment of the problem type', () => {
+        expect(problemCode('https://geoengine.io/errors/#unknown-dataset-name')).toBe('unknown-dataset-name');
+    });
+
+    it('is the last path segment of a problem type without fragment', () => {
+        expect(problemCode('https://example.com/problems/out-of-credit')).toBe('out-of-credit');
         expect(problemCode('about:blank')).toBe('about:blank');
     });
 });

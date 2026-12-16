@@ -7,7 +7,9 @@ Package errors and backend mapped error types
 
 #### PROBLEM\_TYPE\_BASE\_URI
 
-The base URI of the problem types of Geo Engine, followed by the name of the problem in kebab case.
+The base URI of the problem types of Geo Engine, `https://geoengine.io/errors/` with an empty fragment.
+The type of a problem appends its name in kebab case as the fragment, e.g. `unknown-dataset-name`, and
+points to the page that documents the errors.
 
 ## GeoEngineException Objects
 
@@ -26,7 +28,7 @@ Attributes
 ----------
 
 type : str
-The URI of the type of the problem, e.g. `https://geoengine.io/errors/unknown-dataset-name`.
+The URI of the type of the problem: `PROBLEM_TYPE_BASE_URI` followed by the name, e.g. `unknown-dataset-name`.
 title : str
 A short summary of the type of the problem.
 status : int | None

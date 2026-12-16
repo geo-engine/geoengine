@@ -27,7 +27,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         problem["operatorPath"] = "source"
         exception = GeoEngineException.from_http_response(400, ge_json(problem), reason="Bad Request")
 
-        self.assertEqual(exception.type, "https://geoengine.io/errors/unknown-band")
+        self.assertEqual(exception.type, "https://geoengine.io/errors/#unknown-band")
         self.assertEqual(exception.name, "unknown-band")
         self.assertEqual(exception.title, "Unknown band")
         self.assertEqual(exception.status, 400)

@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(
             exception_json,
             serde_json::json!({
-                "type": "https://geoengine.io/errors/tile-matrix-set-not-found",
+                "type": "https://geoengine.io/errors/#tile-matrix-set-not-found",
                 "title": "Tile matrix set not found",
                 "status": 404,
                 "detail": "Tile matrix set `TestTMS` does not exist",
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn it_keeps_all_extension_members_in_an_exception() {
         let details = ProblemDetails {
-            r#type: "https://geoengine.io/errors/unknown-band".to_string(),
+            r#type: "https://geoengine.io/errors/#unknown-band".to_string(),
             title: "Unknown band".to_string(),
             status: 400,
             detail: "Could not initialize the operator".to_string(),

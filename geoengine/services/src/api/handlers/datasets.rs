@@ -446,7 +446,7 @@ pub struct AddDatasetTile {
         ),
         (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "type": "https://geoengine.io/errors/unknown-dataset-name",
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
                 "title": "Unknown dataset name",
                 "status": 404,
                 "detail": "Cannot load dataset",
@@ -505,7 +505,7 @@ pub async fn get_dataset_handler<C: ApplicationContext>(
         (status = 200, description = "OK" ),
         (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "type": "https://geoengine.io/errors/unknown-dataset-name",
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
                 "title": "Unknown dataset name",
                 "status": 404,
                 "detail": "Cannot load dataset for update",
@@ -811,7 +811,7 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
         (status = 200, description = "Name of the created dataset", body = DatasetNameResponse),
         (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Body is invalid json" = (value = json!({
-                "type": "https://geoengine.io/errors/invalid-body",
+                "type": "https://geoengine.io/errors/#invalid-body",
                 "title": "Invalid body",
                 "status": 400,
                 "detail": "The request body is invalid",
@@ -820,7 +820,7 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Failed to read body" = (value = json!({
-                "type": "https://geoengine.io/errors/unreadable-payload",
+                "type": "https://geoengine.io/errors/#unreadable-payload",
                 "title": "Unreadable payload",
                 "status": 400,
                 "detail": "Could not read the request body",
@@ -828,7 +828,7 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Dataset name is empty" = (value = json!({
-                "type": "https://geoengine.io/errors/invalid-dataset-name",
+                "type": "https://geoengine.io/errors/#invalid-dataset-name",
                 "title": "Invalid dataset name",
                 "status": 400,
                 "detail": "Invalid dataset name",
@@ -836,7 +836,7 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Upload filename is invalid" = (value = json!({
-                "type": "https://geoengine.io/errors/invalid-upload-file-name",
+                "type": "https://geoengine.io/errors/#invalid-upload-file-name",
                 "title": "Invalid upload file name",
                 "status": 400,
                 "detail": "Invalid upload file name",
@@ -844,7 +844,7 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Dataset has no auto-importable layer" = (value = json!({
-                "type": "https://geoengine.io/errors/dataset-has-no-auto-importable-layer",
+                "type": "https://geoengine.io/errors/#dataset-has-no-auto-importable-layer",
                 "title": "Dataset has no auto importable layer",
                 "status": 400,
                 "detail": "Dataset has no auto importable layer",
@@ -854,7 +854,7 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
         )),
         (status = 404, description = "Unknown upload", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown upload" = (value = json!({
-                "type": "https://geoengine.io/errors/unknown-upload-id",
+                "type": "https://geoengine.io/errors/#unknown-upload-id",
                 "title": "Unknown upload id",
                 "status": 404,
                 "detail": "Unknown upload id",
@@ -955,7 +955,7 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
         ),
         (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Body is invalid json" = (value = json!({
-                "type": "https://geoengine.io/errors/invalid-body",
+                "type": "https://geoengine.io/errors/#invalid-body",
                 "title": "Invalid body",
                 "status": 400,
                 "detail": "The request body is invalid",
@@ -964,7 +964,7 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
                 "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("No suitable mainfile found" = (value = json!({
-                "type": "https://geoengine.io/errors/no-main-file-candidate-found",
+                "type": "https://geoengine.io/errors/#no-main-file-candidate-found",
                 "title": "No main file candidate found",
                 "status": 400,
                 "detail": "No main file candidate found",
@@ -974,7 +974,7 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
         )),
         (status = 404, description = "Unknown upload", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown upload" = (value = json!({
-                "type": "https://geoengine.io/errors/unknown-upload-id",
+                "type": "https://geoengine.io/errors/#unknown-upload-id",
                 "title": "Unknown upload id",
                 "status": 404,
                 "detail": "Unknown upload id",
@@ -1503,7 +1503,7 @@ fn column_map_to_column_vecs(columns: &HashMap<String, ColumnDataType>) -> Colum
         (status = 200, description = "OK"),
         (status = 403, description = "Permission denied", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Given dataset can only be deleted by owner" = (value = json!({
-                "type": "https://geoengine.io/errors/operation-requires-owner-permission",
+                "type": "https://geoengine.io/errors/#operation-requires-owner-permission",
                 "title": "Operation requires owner permission",
                 "status": 403,
                 "detail": "Operation requires owner permission",
@@ -1513,7 +1513,7 @@ fn column_map_to_column_vecs(columns: &HashMap<String, ColumnDataType>) -> Colum
         )),
         (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "type": "https://geoengine.io/errors/unknown-dataset-name",
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
                 "title": "Unknown dataset name",
                 "status": 404,
                 "detail": "Dataset name 'ndvi' does not exist or is not accessible",

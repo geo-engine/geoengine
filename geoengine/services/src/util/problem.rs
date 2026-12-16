@@ -26,8 +26,10 @@ use snafu::Snafu;
 use uuid::Uuid;
 
 /// The base URI of the problem types: the type of a problem is this URI followed by its name in
-/// kebab case, e.g. `https://geoengine.io/errors/unknown-dataset-name`.
-pub const PROBLEM_TYPE_BASE_URI: &str = "https://geoengine.io/errors/";
+/// kebab case as the fragment, e.g. `https://geoengine.io/errors/#unknown-dataset-name`.
+/// The URI resolves to the page of the website that documents the errors; the website is static,
+/// so all types share one page with an anchor each.
+pub const PROBLEM_TYPE_BASE_URI: &str = "https://geoengine.io/errors/#";
 
 /// The content type of a problem details response.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -554,7 +556,7 @@ mod tests {
         assert_eq!(
             details,
             ProblemDetails {
-                r#type: "https://geoengine.io/errors/unknown-band".to_string(),
+                r#type: "https://geoengine.io/errors/#unknown-band".to_string(),
                 title: "Unknown band".to_string(),
                 status: 400,
                 detail: "Could not load the band".to_string(),
@@ -574,7 +576,7 @@ mod tests {
 
         let details = Problem::from_error(&error).details(Uuid::nil());
 
-        assert_eq!(details.r#type, "https://geoengine.io/errors/unknown-band");
+        assert_eq!(details.r#type, "https://geoengine.io/errors/#unknown-band");
         assert_eq!(details.detail, "Band 3 does not exist");
         assert_eq!(details.causes, Vec::<String>::new());
     }
@@ -589,7 +591,7 @@ mod tests {
         let details = problem.details(Uuid::nil());
 
         assert_eq!(problem.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(details.r#type, "https://geoengine.io/errors/internal");
+        assert_eq!(details.r#type, "https://geoengine.io/errors/#internal");
         assert_eq!(details.title, "Internal server error");
         assert_eq!(
             details.detail,
@@ -618,7 +620,7 @@ mod tests {
         let details = problem.details(Uuid::nil());
 
         assert_eq!(details.status, 400);
-        assert_eq!(details.r#type, "https://geoengine.io/errors/initialize");
+        assert_eq!(details.r#type, "https://geoengine.io/errors/#initialize");
         assert_eq!(details.detail, "Could not initialize the operator");
         assert_eq!(details.causes, Vec::<String>::new());
         assert_eq!(problem.report().messages().len(), 2);
@@ -631,7 +633,7 @@ mod tests {
         assert_eq!(details.status, 403);
         assert_eq!(
             details.r#type,
-            "https://geoengine.io/errors/hidden-permission"
+            "https://geoengine.io/errors/#hidden-permission"
         );
         assert_eq!(
             details.detail,
@@ -674,7 +676,7 @@ mod tests {
         let details = problem.details(Uuid::nil());
 
         assert_eq!(problem.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(details.r#type, "https://geoengine.io/errors/invalid-body");
+        assert_eq!(details.r#type, "https://geoengine.io/errors/#invalid-body");
         assert_eq!(details.detail, "The request body is invalid");
         assert_eq!(
             details.causes,
@@ -730,7 +732,7 @@ mod tests {
         let not_found = Problem::unclassified(StatusCode::NOT_FOUND, None).details(Uuid::nil());
         assert_eq!(
             not_found.r#type,
-            "https://geoengine.io/errors/route-not-found"
+            "https://geoengine.io/errors/#route-not-found"
         );
         assert_eq!(not_found.status, 404);
 
@@ -738,14 +740,14 @@ mod tests {
             Problem::unclassified(StatusCode::METHOD_NOT_ALLOWED, None).details(Uuid::nil());
         assert_eq!(
             not_allowed.r#type,
-            "https://geoengine.io/errors/method-not-allowed"
+            "https://geoengine.io/errors/#method-not-allowed"
         );
         assert_eq!(not_allowed.status, 405);
 
         let foreign = actix_web::error::ErrorBadRequest("secret foreign text");
         let problem = Problem::unclassified(StatusCode::BAD_REQUEST, Some(&foreign));
         let details = problem.details(Uuid::nil());
-        assert_eq!(details.r#type, "https://geoengine.io/errors/bad-request");
+        assert_eq!(details.r#type, "https://geoengine.io/errors/#bad-request");
         assert_eq!(details.title, "Bad request");
         assert_eq!(details.detail, "The request is invalid.");
         assert_eq!(problem.report().to_string(), "secret foreign text");
@@ -754,7 +756,7 @@ mod tests {
             Problem::unclassified(StatusCode::NOT_IMPLEMENTED, None).details(Uuid::nil());
         assert_eq!(
             not_implemented.r#type,
-            "https://geoengine.io/errors/not-implemented"
+            "https://geoengine.io/errors/#not-implemented"
         );
         assert_eq!(not_implemented.status, 501);
     }

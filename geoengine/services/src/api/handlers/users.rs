@@ -2160,7 +2160,7 @@ mod tests {
         let problem: ProblemDetails = test::read_body_json(res).await;
         assert_eq!(
             problem.r#type,
-            "https://geoengine.io/errors/quota-exhausted"
+            "https://geoengine.io/errors/#quota-exhausted"
         );
         assert_eq!(problem.status, 403);
         assert_eq!(problem.detail, "Creating processor failed");

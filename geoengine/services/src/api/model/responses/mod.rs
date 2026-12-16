@@ -63,7 +63,7 @@ impl<'a, T> ToResponse<'a> for IdResponse<T> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(example = json!({
-    "type": "https://geoengine.io/errors/unknown-dataset-name",
+    "type": "https://geoengine.io/errors/#unknown-dataset-name",
     "title": "Unknown dataset name",
     "status": 404,
     "detail": "Dataset name 'ndvi' does not exist or is not accessible",
@@ -72,7 +72,7 @@ impl<'a, T> ToResponse<'a> for IdResponse<T> {
 }))]
 pub struct ProblemDetails {
     /// A URI that identifies the type of the problem, e.g.
-    /// `https://geoengine.io/errors/unknown-dataset-name`.
+    /// `https://geoengine.io/errors/#unknown-dataset-name`.
     #[serde(rename = "type")]
     #[schema(format = Uri)]
     pub r#type: String,
@@ -99,7 +99,7 @@ pub struct ProblemDetails {
 
 impl ProblemDetails {
     /// Asserts that `res` is a problem details response with `status`, the problem type
-    /// `https://geoengine.io/errors/<problem_type>` and `detail`, and returns the problem
+    /// `https://geoengine.io/errors/#<problem_type>` and `detail`, and returns the problem
     /// details for further assertions.
     ///
     /// # Panics
@@ -116,7 +116,7 @@ impl ProblemDetails {
     }
 
     /// Asserts that `res` is a problem details response with `status`, the problem type
-    /// `https://geoengine.io/errors/<problem_type>`, `detail` and `causes`, and returns the
+    /// `https://geoengine.io/errors/#<problem_type>`, `detail` and `causes`, and returns the
     /// problem details for further assertions.
     ///
     /// # Panics
@@ -134,7 +134,7 @@ impl ProblemDetails {
     }
 
     /// Asserts that `res` is a problem details response with `status`, the problem type
-    /// `https://geoengine.io/errors/<problem_type>` and a `detail` that starts with `detail`,
+    /// `https://geoengine.io/errors/#<problem_type>` and a `detail` that starts with `detail`,
     /// and returns the problem details for further assertions.
     ///
     /// # Panics
@@ -154,7 +154,7 @@ impl ProblemDetails {
     }
 
     /// Asserts that `res` is a problem details response with `status` and the problem type
-    /// `https://geoengine.io/errors/<problem_type>`, and returns the problem details for further
+    /// `https://geoengine.io/errors/#<problem_type>`, and returns the problem details for further
     /// assertions.
     ///
     /// # Panics
@@ -204,7 +204,7 @@ impl fmt::Display for ProblemDetails {
 
 #[derive(ToResponse)]
 #[response(description = "Media type of application/json is expected", content_type = "application/problem+json", example = json!({
-    "type": "https://geoengine.io/errors/unsupported-media-type",
+    "type": "https://geoengine.io/errors/#unsupported-media-type",
     "title": "Unsupported media type",
     "status": 415,
     "detail": "The content type of the request body must be `application/json`",
@@ -216,7 +216,7 @@ pub struct UnsupportedMediaTypeForJsonResponse(ProblemDetails);
 
 #[derive(ToResponse)]
 #[response(description = "Payload too large", content_type = "application/problem+json", example = json!({
-    "type": "https://geoengine.io/errors/payload-too-large",
+    "type": "https://geoengine.io/errors/#payload-too-large",
     "title": "Payload too large",
     "status": 413,
     "detail": "The request body is larger than allowed (limit: 2097152 bytes)",
@@ -229,7 +229,7 @@ pub struct PayloadTooLargeResponse(ProblemDetails);
 #[derive(ToResponse)]
 #[response(description = "Authorization failed", content_type = "application/problem+json", examples(
     ("Authorization Header is missing" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Header with authorization token not provided.",
@@ -237,7 +237,7 @@ pub struct PayloadTooLargeResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Authorization Scheme other than Bearer is used" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Authentication scheme must be Bearer.",
@@ -245,7 +245,7 @@ pub struct PayloadTooLargeResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Provided auth token has an invalid format" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Identifier does not have the right format.",
@@ -253,7 +253,7 @@ pub struct PayloadTooLargeResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Session id is invalid" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "The session id is invalid.",
@@ -261,7 +261,7 @@ pub struct PayloadTooLargeResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Auth token does not correspond to an admin" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Invalid admin token",
@@ -275,7 +275,7 @@ pub struct UnauthorizedAdminResponse(ProblemDetails);
 #[derive(ToResponse)]
 #[response(description = "Authorization failed", content_type = "application/problem+json", examples(
     ("Authorization Header is missing" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Header with authorization token not provided.",
@@ -283,7 +283,7 @@ pub struct UnauthorizedAdminResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Authorization Scheme other than Bearer is used" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Authentication scheme must be Bearer.",
@@ -291,7 +291,7 @@ pub struct UnauthorizedAdminResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Provided auth token has an invalid format" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "Identifier does not have the right format.",
@@ -299,7 +299,7 @@ pub struct UnauthorizedAdminResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Session id is invalid" = (value = json!({
-        "type": "https://geoengine.io/errors/unauthorized",
+        "type": "https://geoengine.io/errors/#unauthorized",
         "title": "Unauthorized",
         "status": 401,
         "detail": "The session id is invalid.",
@@ -313,7 +313,7 @@ pub struct UnauthorizedUserResponse(ProblemDetails);
 #[derive(ToResponse)]
 #[response(description = "Bad request", content_type = "application/problem+json", examples(
     ("Missing field in query string" = (value = json!({
-        "type": "https://geoengine.io/errors/invalid-query",
+        "type": "https://geoengine.io/errors/#invalid-query",
         "title": "Invalid query",
         "status": 400,
         "detail": "The query string is invalid",
@@ -322,7 +322,7 @@ pub struct UnauthorizedUserResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Number in query string contains letters" = (value = json!({
-        "type": "https://geoengine.io/errors/invalid-query",
+        "type": "https://geoengine.io/errors/#invalid-query",
         "title": "Invalid query",
         "status": 400,
         "detail": "The query string is invalid",

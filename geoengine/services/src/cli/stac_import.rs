@@ -2708,7 +2708,7 @@ mod tests {
                     .append_header("Content-Type", "application/problem+json")
                     .body(
                         serde_json::json!({
-                            "type": "https://geoengine.io/errors/unknown-dataset-name",
+                            "type": "https://geoengine.io/errors/#unknown-dataset-name",
                             "title": "Unknown dataset name",
                             "status": 404,
                             "detail": "Cannot load dataset",
@@ -2857,7 +2857,7 @@ mod tests {
                     .append_header("Content-Type", "application/problem+json")
                     .body(
                         serde_json::json!({
-                            "type": "https://geoengine.io/errors/unknown-dataset-name",
+                            "type": "https://geoengine.io/errors/#unknown-dataset-name",
                             "title": "Unknown dataset name",
                             "status": 404,
                             "detail": "Cannot load dataset",
