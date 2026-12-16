@@ -2536,6 +2536,10 @@ mod tests {
             "GDAL_DISABLE_READDIR_ON_OPEN",
             "OPJ_TILE_SEARCH",
             "LD_LIBRARY_PATH",
+            "GDAL_DATA",
+            "RUST_LOG",
+            "TMPDIR",
+            "GDAL_HTTP_MAX_CONNECTIONS",
         ]
         .map(|key| (key.to_string(), "x".to_string()));
         let ignored =

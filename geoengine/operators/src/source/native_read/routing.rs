@@ -232,7 +232,7 @@ impl Default for S3Options {
 
 impl S3Options {
     /// Takes `key` if it is an S3 setting. Returns whether it was one. Names are compared
-    /// ignoring case, as GDAL does: the server's settings spell the workers' options in lower case.
+    /// ignoring case, as GDAL does.
     pub(super) fn apply(&mut self, key: &str, value: &str) -> bool {
         match key.to_ascii_uppercase().as_str() {
             "AWS_S3_ENDPOINT" => self.endpoint = Some(value.to_string()),
@@ -303,8 +303,8 @@ pub(super) fn cpl_test_bool(value: &str) -> bool {
         .any(|no| value.eq_ignore_ascii_case(no))
 }
 
-/// GDAL config options of datasets that tune GDAL's I/O but do not change the bytes or pixels
-/// it reads, so the native reader may ignore them.
+/// GDAL config options and environment variables that tune GDAL's I/O or the process but do not
+/// change the bytes or pixels GDAL reads, so the native reader may ignore them.
 pub(super) fn harmless(key: &str, value: &str) -> bool {
     let key = key.to_ascii_uppercase();
     let key = key.as_str();
@@ -313,7 +313,17 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
         || key.starts_with("CPL_VSIL_CURL_")
         || key.starts_with("OPJ_")
         // environment variables of the workers that are no GDAL config options
-        || matches!(key, "LD_LIBRARY_PATH" | "OPENBLAS_NUM_THREADS" | "OMP_NUM_THREADS")
+        || matches!(
+            key,
+            "LD_LIBRARY_PATH"
+                | "OPENBLAS_NUM_THREADS"
+                | "OMP_NUM_THREADS"
+                | "RUST_LOG"
+                | "TMPDIR"
+                | "GDAL_DATA"
+                | "PROJ_DATA"
+                | "PROJ_LIB"
+        )
         || key.starts_with("VSI_CACHE")
         || matches!(
             key,
@@ -324,6 +334,7 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
                 | "GDAL_NUM_THREADS"
                 | "GDAL_CACHEMAX"
                 | "GDAL_PAM_ENABLED"
+                | "GDAL_HTTP_MAX_CONNECTIONS"
                 | "GDAL_HTTP_MAX_RETRY"
                 | "GDAL_HTTP_RETRY_DELAY"
                 | "GDAL_HTTP_TIMEOUT"
