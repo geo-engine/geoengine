@@ -14,6 +14,7 @@ use crate::{
     error,
     tasks::{Task, TaskId, TaskManager, TaskStatusInfo},
 };
+use geoengine_datatypes::dataset::DatasetId;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::{BandSelection, CacheTtlSeconds, TimeInterval};
 use geoengine_datatypes::raster::{BoundedGrid, GridShape2D, GridSize, SpatialGridDefinition};
@@ -37,7 +38,7 @@ use geoengine_operators::util::raster_stream_to_geotiff::{
 use serde::{Deserialize, Serialize};
 use snafu::{ResultExt, ensure};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::fs;
 use utoipa::ToSchema;
 
@@ -111,6 +112,8 @@ pub struct RasterDatasetFromProcessingGraphTask<C: SessionContext> {
     pub upload: UploadId,
     pub file_path: PathBuf,
     pub compression_num_threads: GdalCompressionNumThreads,
+    /// set once the dataset exists, so that a failed or aborted task deletes it
+    pub dataset_id: OnceLock<DatasetId>,
 }
 
 impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
@@ -206,6 +209,7 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             result_descriptor,
             self.ctx.as_ref(),
             DataPath::Upload(self.upload),
+            &self.dataset_id,
         )
         .await?;
 
@@ -234,12 +238,18 @@ impl<C: SessionContext> Task<C::TaskContext> for RasterDatasetFromProcessingGrap
         &self,
         _ctx: C::TaskContext,
     ) -> error::Result<(), Box<dyn ErrorSource>> {
+        if let Some(dataset_id) = self.dataset_id.get() {
+            self.ctx
+                .db()
+                .delete_dataset(*dataset_id)
+                .await
+                .map_err(ErrorSource::boxed)?;
+        }
+
         fs::remove_dir_all(&self.file_path)
             .await
             .context(crate::error::Io)
             .map_err(ErrorSource::boxed)?;
-
-        //TODO: an abort or a failed rollback delete between adding the dataset and its tiles still leaves a dataset without tiles.
 
         Ok(())
     }
@@ -297,6 +307,7 @@ pub async fn schedule_raster_dataset_from_processing_graph_task<C: SessionContex
         upload,
         file_path,
         compression_num_threads,
+        dataset_id: OnceLock::new(),
     }
     .boxed();
 
@@ -318,6 +329,7 @@ async fn create_dataset<C: SessionContext>(
     origin_result_descriptor: &RasterResultDescriptor,
     ctx: &C,
     data_path: DataPath,
+    dataset_id: &OnceLock<DatasetId>,
 ) -> error::Result<DatasetIdAndName> {
     ensure!(
         !written.files.is_empty(),
@@ -418,16 +430,52 @@ async fn create_dataset<C: SessionContext>(
     let result = db
         .add_dataset(properties.into(), meta_data, Some(data_path))
         .await?;
-    // a dataset without tiles is useless and would block its name
-    if let Err(error) = db.add_dataset_tiles(result.id, tiles).await {
-        if let Err(delete_error) = db.delete_dataset(result.id).await {
-            tracing::error!(
-                "Could not delete dataset {} after adding its tiles failed: {delete_error}",
-                result.id
-            );
-        }
-        return Err(error);
-    }
+    let _ = dataset_id.set(result.id);
+    db.add_dataset_tiles(result.id, tiles).await?;
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contexts::{ApplicationContext, PostgresContext};
+    use crate::ge_context;
+    use crate::tasks::util::test::wait_for_task_to_finish;
+    use crate::util::tests::{add_ndvi_to_datasets, admin_login};
+    use tokio_postgres::NoTls;
+
+    #[ge_context::test]
+    async fn it_deletes_the_created_dataset_when_the_task_fails(app_ctx: PostgresContext<NoTls>) {
+        // stands for the dataset the task created before it failed
+        let (dataset_id, _) = add_ndvi_to_datasets(&app_ctx).await;
+        let ctx = Arc::new(app_ctx.session_context(admin_login(&app_ctx).await));
+        let upload = UploadId::new();
+        let file_path = upload.root_path().unwrap();
+        fs::create_dir_all(&file_path).await.unwrap();
+
+        // the unknown processing graph makes the task fail
+        let task = RasterDatasetFromProcessingGraphTask {
+            source_name: String::new(),
+            processing_graph_id: ProcessingGraphId::new(),
+            ctx: ctx.clone(),
+            info: RasterDatasetFromProcessingGraphParams {
+                name: None,
+                display_name: String::new(),
+                description: None,
+                query: None,
+                as_cog: false,
+            },
+            upload,
+            file_path: file_path.clone(),
+            compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
+            dataset_id: OnceLock::from(dataset_id),
+        };
+        let tasks = Arc::new(ctx.tasks());
+        let task_id = tasks.schedule_task(task.boxed(), None).await.unwrap();
+        wait_for_task_to_finish(tasks, task_id).await;
+
+        assert!(ctx.db().load_dataset(&dataset_id).await.is_err());
+        assert!(!file_path.exists());
+    }
 }
