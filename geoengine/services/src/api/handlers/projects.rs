@@ -273,14 +273,14 @@ pub(crate) async fn delete_project_handler<C: ApplicationContext>(
     )
 )]
 pub(crate) async fn load_project_version_handler<C: ApplicationContext>(
-    Path(project): Path<(ProjectId, ProjectVersionId)>,
+    Path((project, version)): Path<(ProjectId, ProjectVersionId)>,
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
 ) -> Result<axum::Json<Project>, ProjectHandlerError> {
     let id = app_ctx
         .session_context(session)
         .db()
-        .load_project_version(project.0, LoadVersion::Version(project.1))
+        .load_project_version(project, LoadVersion::Version(version))
         .await
         .context(error::LoadProjectVersion)?;
     Ok(axum::Json(Project::from(id)))

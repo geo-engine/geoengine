@@ -1489,12 +1489,10 @@ pub struct VolumeFileLayersResponse {
     )
 )]
 pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
-    Path(path): Path<(VolumeName, String)>,
+    Path((volume_name, file_name)): Path<(VolumeName, String)>,
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
 ) -> Result<impl IntoResponse> {
-    let (volume_name, file_name) = path;
-
     let session_ctx = app_ctx.session_context(session);
     let volumes = session_ctx.volumes()?;
 

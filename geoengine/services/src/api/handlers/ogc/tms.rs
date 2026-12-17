@@ -45,10 +45,8 @@ use ogcapi_types::{
 pub async fn tile_matrix_sets<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
 ) -> OgcApiResult<axum::Json<TileMatrixSets>> {
-    let (data_connector_id, layer_id) = path;
-
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
@@ -132,10 +130,12 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
 pub async fn tile_matrix_set<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId, TileMatrixSetId)>,
+    Path((data_connector_id, layer_id, tile_matrix_set_id)): Path<(
+        DataProviderId,
+        LayerId,
+        TileMatrixSetId,
+    )>,
 ) -> OgcApiResult<axum::Json<TileMatrixSet>> {
-    let (data_connector_id, layer_id, tile_matrix_set_id) = path;
-
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
 

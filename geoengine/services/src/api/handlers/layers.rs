@@ -293,12 +293,10 @@ async fn get_layer_providers<C: ApplicationContext>(
 )]
 async fn list_collection_handler<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerCollectionId)>,
+    Path((provider, item)): Path<(DataProviderId, LayerCollectionId)>,
     ValidatedQuery(options): ValidatedQuery<LayerCollectionListOptions>,
     session: C::Session,
 ) -> Result<impl IntoResponse> {
-    let (provider, item) = path;
-
     if provider == ROOT_PROVIDER_ID && item == LayerCollectionId(ROOT_COLLECTION_ID.to_string()) {
         let collection = get_layer_providers(session.clone(), options, app_ctx).await?;
         return Ok(axum::Json(collection));
@@ -414,11 +412,9 @@ async fn provider_capabilities_handler<C: ApplicationContext>(
 async fn search_handler<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerCollectionId)>,
+    Path((provider, collection)): Path<(DataProviderId, LayerCollectionId)>,
     ValidatedQuery(options): ValidatedQuery<SearchParameters>,
 ) -> Result<axum::Json<LayerCollection>> {
-    let (provider, collection) = path;
-
     if provider == ROOT_PROVIDER_ID {
         return Err(NotImplemented {
             message: "Global search is not supported".to_string(),
@@ -457,11 +453,9 @@ async fn search_handler<C: ApplicationContext>(
 async fn autocomplete_handler<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerCollectionId)>,
+    Path((provider, collection)): Path<(DataProviderId, LayerCollectionId)>,
     ValidatedQuery(options): ValidatedQuery<SearchParameters>,
 ) -> Result<axum::Json<Vec<String>>> {
-    let (provider, collection) = path;
-
     if provider == ROOT_PROVIDER_ID {
         return Err(NotImplemented {
             message: "Global search is not supported".to_string(),
@@ -642,11 +636,9 @@ async fn autocomplete_handler<C: ApplicationContext>(
 )]
 async fn layer_handler<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((provider, item)): Path<(DataProviderId, LayerId)>,
     session: C::Session,
 ) -> Result<impl IntoResponse> {
-    let (provider, item) = path;
-
     let db = app_ctx.session_context(session).db();
 
     let layer = load_layer(&db, provider, &item.into()).await?;
@@ -672,11 +664,9 @@ async fn layer_handler<C: ApplicationContext>(
 )]
 async fn layer_to_processing_graph_id_handler<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((provider, item)): Path<(DataProviderId, LayerId)>,
     session: C::Session,
 ) -> Result<axum::Json<IdResponse<ProcessingGraphId>>> {
-    let (provider, item) = path;
-
     let db = app_ctx.session_context(session.clone()).db();
     let layer = load_layer(&db, provider, &item.into()).await?;
 
@@ -712,11 +702,9 @@ async fn layer_to_processing_graph_id_handler<C: ApplicationContext>(
 async fn layer_to_dataset<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((provider, item)): Path<(DataProviderId, LayerId)>,
 ) -> Result<impl IntoResponse> {
     let ctx = Arc::new(app_ctx.session_context(session));
-
-    let (provider, item) = path;
     let item: geoengine_datatypes::dataset::LayerId = item.into();
 
     let db = ctx.db();

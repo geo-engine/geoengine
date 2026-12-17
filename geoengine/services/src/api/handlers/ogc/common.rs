@@ -116,10 +116,8 @@ impl std::fmt::Display for CollectionItemType {
 pub async fn landing_page<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
 ) -> OgcApiResult<axum::Json<LandingPage>> {
-    let (data_connector_id, layer_id) = path;
-
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
@@ -145,9 +143,8 @@ pub async fn landing_page<C: ApplicationContext>(
 pub async fn landing_page_head<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
 ) -> OgcApiResult<Response> {
-    let (data_connector_id, layer_id) = path;
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
 
     // return 200 OK with no body
@@ -193,9 +190,8 @@ pub async fn landing_page_head<C: ApplicationContext>(
 pub async fn conformance<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
 ) -> OgcApiResult<axum::Json<Conformance>> {
-    let (data_connector_id, layer_id) = path;
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
 
     Ok(axum::Json(Conformance::new(&[
@@ -284,11 +280,9 @@ pub enum CollectionsResponseFormat {
 pub async fn collections<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId)>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
     Query(_query): Query<CollectionsQueryParams>,
 ) -> OgcApiResult<axum::Json<Collections>> {
-    let (data_connector_id, layer_id) = path;
-
     let ctx = app_ctx.session_context(session);
     let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
 
@@ -358,11 +352,9 @@ pub struct CollectionQueryParams {
 pub async fn collection<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Path(path): Path<(DataProviderId, LayerId, LayerId)>,
+    Path((data_connector_id, layer_id, collection_id)): Path<(DataProviderId, LayerId, LayerId)>,
     Query(_query): Query<CollectionQueryParams>,
 ) -> OgcApiResult<axum::Json<Collection>> {
-    let (data_connector_id, layer_id, collection_id) = path;
-
     if layer_id != collection_id {
         Err(OgcApiError::CollectionNotFound { collection_id })?;
     }
