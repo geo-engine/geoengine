@@ -784,8 +784,8 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
                 "message": "Invalid dataset name"
             }))),
             ("Upload filename is invalid" = (value = json!({
-                "error": "InvalidUploadFileName",
-                "message": "Invalid upload file name"
+                "error": "BodyDeserializeError",
+                "message": "Error in user input: Invalid upload file name \"data/file.gpkg\": it must be a single file name, not empty, `.` or `..`, and without `/`, `\\` or NUL characters at line 5 column 34"
             }))),
             ("File does not exist" = (value = json!({
                 "error": "GdalError",
@@ -5971,5 +5971,30 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_invalid_main_file_when_auto_creating(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let req = TestRequest::post()
+            .uri("/dataset/auto")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(json!({
+                "upload": UploadId::new(),
+                "datasetName": "foo",
+                "datasetDescription": "bar",
+                "mainFile": "data/file.gpkg",
+            }));
+        let res = send_test_request(req, app_ctx).await;
+
+        assert_eq!(res.status(), 400);
+        let error: ErrorResponse = read_body_json_as(res).await;
+        assert_eq!(error.error, "BodyDeserializeError");
+        assert!(
+            error.message.contains("Invalid upload file name"),
+            "unexpected message: {}",
+            error.message
+        );
     }
 }
