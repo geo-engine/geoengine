@@ -76,6 +76,7 @@ GET     /processingGraphs/{id}/footprints                                       
 GET     /processingGraphs/{id}/metadata                                                                                                get_processing_graph_metadata_handler
 GET     /processingGraphs/{id}/provenance                                                                                              get_processing_graph_provenance_handler
 GET     /processingGraphs/{id}/rasterStream                                                                                            raster_stream_websocket
+GET     /processingGraphs/{id}/vectorStream                                                                                            vector_stream_websocket
 POST    /project                                                                                                                       create_project_handler
 GET     /project/{project}                                                                                                             load_project_latest_handler
 DELETE  /project/{project}                                                                                                             delete_project_handler

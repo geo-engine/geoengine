@@ -4243,6 +4243,61 @@
         ]
       }
     },
+    "/processingGraphs/{id}/vectorStream": {
+      "get": {
+        "tags": [
+          "Processing Graphs"
+        ],
+        "summary": "Query a processing graph vector result as a stream of features via a websocket connection.",
+        "operationId": "vector_stream_websocket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Processing graph id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProcessingGraphId"
+            }
+          },
+          {
+            "name": "spatialBounds",
+            "in": "query",
+            "description": "`minX,minY,maxX,maxY` in the spatial reference of the processing graph.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeInterval",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resultType",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RasterStreamWebsocketResultType"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Upgrade to websocket connection"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/project": {
       "post": {
         "tags": [

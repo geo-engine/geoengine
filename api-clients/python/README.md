@@ -167,6 +167,7 @@ Class | Method | HTTP request | Description
 *ProcessingGraphsApi* | [**load_processing_graph_handler**](docs/ProcessingGraphsApi.md#load_processing_graph_handler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph.
 *ProcessingGraphsApi* | [**raster_stream_websocket**](docs/ProcessingGraphsApi.md#raster_stream_websocket) | **GET** /processingGraphs/{id}/rasterStream | Query a processing graph raster result as a stream of tiles via a websocket connection.
 *ProcessingGraphsApi* | [**register_processing_graph_handler**](docs/ProcessingGraphsApi.md#register_processing_graph_handler) | **POST** /processingGraphs | Registers a new processing graph.
+*ProcessingGraphsApi* | [**vector_stream_websocket**](docs/ProcessingGraphsApi.md#vector_stream_websocket) | **GET** /processingGraphs/{id}/vectorStream | Query a processing graph vector result as a stream of features via a websocket connection.
 *ProjectsApi* | [**create_project_handler**](docs/ProjectsApi.md#create_project_handler) | **POST** /project | Create a new project for the user.
 *ProjectsApi* | [**delete_project_handler**](docs/ProjectsApi.md#delete_project_handler) | **DELETE** /project/{project} | Deletes a project.
 *ProjectsApi* | [**list_projects_handler**](docs/ProjectsApi.md#list_projects_handler) | **GET** /projects | List all projects accessible to the user that match the selected criteria.

@@ -82,11 +82,8 @@ where
         get_processing_graph_provenance_handler,
         get_processing_graph_all_metadata_zip_handler,
         raster_stream_websocket,
+        vector_stream_websocket,
         dataset_from_processing_graph_handler,
-    )
-    .route(
-        "/processingGraphs/{id}/vectorStream",
-        axum::routing::get(vector_stream_websocket::<C>),
     )
 }
 
@@ -712,8 +709,9 @@ async fn raster_stream_websocket<C: ApplicationContext>(
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct VectorStreamWebsocketQuery {
+    /// `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
     #[serde(deserialize_with = "parse_bbox")]
-    #[param(value_type = crate::api::model::datatypes::BoundingBox2D)]
+    #[param(value_type = String)]
     pub spatial_bounds: BoundingBox2D,
     #[serde(deserialize_with = "parse_time")]
     #[param(value_type = String)]
