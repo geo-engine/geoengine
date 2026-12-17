@@ -2,7 +2,7 @@ use crate::api::model::responses::ErrorResponse;
 use crate::error;
 use actix_web::http::StatusCode;
 use actix_web::{HttpResponse, ResponseError};
-use geoengine_datatypes::util::helpers::ge_report;
+use geoengine_datatypes::error::ErrorReport;
 use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
@@ -52,7 +52,7 @@ impl ResponseError for CreateDatasetError {
 
 impl fmt::Debug for CreateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -75,7 +75,7 @@ impl ResponseError for GetDatasetError {
 
 impl fmt::Debug for GetDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -101,7 +101,7 @@ impl ResponseError for UpdateDatasetError {
 
 impl fmt::Debug for UpdateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -176,6 +176,6 @@ impl ResponseError for AddDatasetTilesError {
 
 impl fmt::Debug for AddDatasetTilesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }

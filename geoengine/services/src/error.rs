@@ -9,9 +9,9 @@ use crate::{
 use actix_web::HttpResponse;
 use actix_web::http::StatusCode;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
+use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::RegularTimeDimension;
-use geoengine_datatypes::util::helpers::ge_report;
 use snafu::prelude::*;
 use std::fmt;
 use std::path::PathBuf;
@@ -41,6 +41,11 @@ pub enum Error {
     },
     Io {
         source: std::io::Error,
+    },
+    /// The web server failed to bind or to run.
+    #[snafu(display("The web server failed"))]
+    WebServer {
+        source: crate::server::WebServerError,
     },
     TokioJoin {
         source: tokio::task::JoinError,
@@ -630,7 +635,7 @@ impl actix_web::error::ResponseError for Error {
 
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
