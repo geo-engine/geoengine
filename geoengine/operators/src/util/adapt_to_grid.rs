@@ -218,12 +218,8 @@ impl AdaptToGrid {
         exe_ctx: &dyn ExecutionContext,
     ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
         let mut params = *params;
-        let mut failed = false;
         loop {
             let Some(optimized) = source_at_overview_level(operator, &params)? else {
-                if failed {
-                    tracing::debug!("no overview level initialized, reading the full resolution");
-                }
                 return Ok(None);
             };
             match optimized
@@ -231,21 +227,12 @@ impl AdaptToGrid {
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
                 .await
             {
-                Ok(initialized) => {
-                    if failed {
-                        tracing::debug!(
-                            resolution = ?initialized.result_descriptor().spatial_grid.spatial_resolution(),
-                            "reading a finer overview level"
-                        );
-                    }
-                    return Ok(Some((optimized, initialized)));
-                }
+                Ok(initialized) => return Ok(Some((optimized, initialized))),
                 Err(
                     error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
                     | error::Error::OverviewLevelNotAvailable { .. }),
                 ) => {
                     tracing::debug!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
-                    failed = true;
                     // half the level; at full resolution `source_at_overview_level` gives `None`
                     params.output_resolution = params
                         .output_resolution
