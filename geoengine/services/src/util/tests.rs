@@ -3,10 +3,7 @@
 use geoengine_datatypes::util::NonZeroFiniteF64;
 
 use crate::{
-    api::{
-        handlers::{self},
-        model::responses::ErrorResponse,
-    },
+    api::model::responses::ErrorResponse,
     config::{Postgres, Quota, get_config_element},
     contexts::{
         ApplicationContext, ContextSpec, GeoEngineDb, PostgresContext, SessionContext, SessionId,
@@ -37,17 +34,11 @@ use crate::{
     },
     util::{
         Identifier,
-        middleware::OutputRequestId,
         postgres::DatabaseConnectionConfig,
-        server::{configure_extractors, render_404, render_405},
+        server::{AppState, ServerInfo},
     },
 };
-use actix_web::{
-    App, HttpResponse, Responder,
-    dev::ServiceResponse,
-    http::{self, Method, header},
-    middleware, test, web,
-};
+use axum::http::Method;
 use bb8_postgres::{PostgresConnectionManager, bb8::ManageConnection};
 use flexi_logger::Logger;
 use futures_util::Future;
@@ -99,7 +90,6 @@ use tokio::sync::RwLock;
 use tokio::sync::Semaphore;
 use tokio_postgres::NoTls;
 use tracing::debug;
-use tracing_actix_web::TracingLogger;
 
 /// A GDAL worker pool without workers, for tests that never read through GDAL. It works without a
 /// Tokio runtime; reads through it never finish.
@@ -716,6 +706,24 @@ pub async fn add_pro_file_definition_to_datasets_as_admin(
     add_file_definition_to_datasets(&ctx.db(), definition).await
 }
 
+/// All methods that `check_allowed_http_methods` tries.
+const ALL_METHODS: [Method; 9] = [
+    Method::GET,
+    Method::HEAD,
+    Method::POST,
+    Method::PUT,
+    Method::DELETE,
+    Method::CONNECT,
+    Method::OPTIONS,
+    Method::TRACE,
+    Method::PATCH,
+];
+
+/// Checks that every method but `allowed_methods` is answered with `405`.
+///
+/// # Panics
+///
+/// Panics if a method is not answered with `405`.
 pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
     test_helper: T,
     allowed_methods: &[Method],
@@ -723,114 +731,92 @@ pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
 ) where
     T: Fn(Method) -> TRes,
     TRes: futures::Future<Output = PParam>,
-    P: Fn(PParam) -> ServiceResponse,
+    P: Fn(PParam) -> TestResponse,
 {
-    const HTTP_METHODS: [Method; 9] = [
-        Method::GET,
-        Method::HEAD,
-        Method::POST,
-        Method::PUT,
-        Method::DELETE,
-        Method::CONNECT,
-        Method::OPTIONS,
-        Method::TRACE,
-        Method::PATCH,
-    ];
+    for method in ALL_METHODS {
+        if allowed_methods.contains(&method) {
+            continue;
+        }
 
-    for method in HTTP_METHODS {
-        if !allowed_methods.contains(&method) {
-            let res = test_helper(method).await;
-            let res = projector(res);
+        let is_head = method == Method::HEAD;
+        let res = projector(test_helper(method).await);
 
+        if is_head {
+            // the server drops the body of `HEAD` responses
+            assert_eq!(res.status(), 405);
+        } else {
             ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
         }
     }
 }
 
+/// Checks that every method but `allowed_methods` is answered with `405`.
 pub fn check_allowed_http_methods<'a, T, TRes>(
     test_helper: T,
     allowed_methods: &'a [Method],
 ) -> impl futures::Future + 'a
 where
     T: Fn(Method) -> TRes + 'a,
-    TRes: futures::Future<Output = ServiceResponse> + 'a,
+    TRes: futures::Future<Output = TestResponse> + 'a,
 {
     check_allowed_http_methods2(test_helper, allowed_methods, |res| res)
 }
 
-#[actix_web::get("/dummy")]
-#[allow(clippy::unused_async)]
-async fn dummy_handler() -> impl Responder {
-    HttpResponse::Ok().body("Hey there!")
+/// The app the tests send their requests to: all routes, all middleware, no prefix.
+pub fn create_test_app(app_ctx: PostgresContext<NoTls>) -> axum::Router {
+    crate::server::app(
+        "",
+        crate::server::api_routes(true),
+        AppState {
+            app_ctx,
+            server_info: TEST_SERVER_INFO,
+        },
+    )
 }
 
-pub fn create_test_app(
-    app_ctx: PostgresContext<NoTls>,
-) -> App<
-    impl actix_web::dev::ServiceFactory<
-        actix_web::dev::ServiceRequest,
-        Config = (),
-        Response = ServiceResponse<
-            tracing_actix_web::StreamSpan<actix_web::body::EitherBody<actix_web::body::BoxBody>>,
-        >,
-        Error = actix_web::Error,
-        InitError = (),
-    >,
-> {
-    App::new()
-        .app_data(web::Data::new(app_ctx))
-        .wrap(OutputRequestId)
-        .wrap(
-            middleware::ErrorHandlers::default()
-                .handler(http::StatusCode::NOT_FOUND, render_404)
-                .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-        )
-        .wrap(middleware::NormalizePath::trim())
-        .wrap(TracingLogger::default())
-        .configure(configure_extractors)
-        .configure(handlers::datasets::init_dataset_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::layers::init_layer_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::permissions::init_permissions_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::plots::init_plot_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::projects::init_project_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::users::init_user_routes::<PostgresContext<NoTls>>)
-        .configure(
-            handlers::spatial_references::init_spatial_reference_routes::<PostgresContext<NoTls>>,
-        )
-        .configure(handlers::upload::init_upload_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::tasks::init_task_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::cache::init_cache_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::wcs::init_wcs_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::wfs::init_wfs_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::wms::init_wms_routes::<PostgresContext<NoTls>>)
-        .configure(
-            handlers::processing_graphs::init_processing_graph_routes::<PostgresContext<NoTls>>,
-        )
-        .configure(handlers::machine_learning::init_ml_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::ogc::init_ogc_routes::<PostgresContext<NoTls>>)
-        .service(dummy_handler)
-}
+/// The server info in tests.
+pub const TEST_SERVER_INFO: ServerInfo = ServerInfo {
+    build_date: "test",
+    commit_hash: "test",
+    version: "test",
+    features: "test",
+};
 
-pub async fn send_test_request(
-    req: test::TestRequest,
-    app_ctx: PostgresContext<NoTls>,
-) -> ServiceResponse {
-    #[allow(unused_mut)]
-    let mut app = create_test_app(app_ctx);
+/// Sends `req` to an app with all routes and middleware, like the server.
+///
+/// # Panics
+///
+/// Never, the router is infallible.
+pub async fn send_test_request(req: TestRequest, app_ctx: PostgresContext<NoTls>) -> TestResponse {
+    use tower::ServiceExt;
 
-    let app = test::init_service(app).await;
-    test::call_service(&app, req.to_request())
+    create_test_app(app_ctx)
+        .oneshot(req.into_request())
         .await
-        .map_into_boxed_body()
+        .expect("the router is infallible")
+}
+
+/// The response body.
+///
+/// # Panics
+///
+/// Panics if the body cannot be read.
+pub async fn read_body(res: TestResponse) -> axum::body::Bytes {
+    use http_body_util::BodyExt;
+
+    res.into_body()
+        .collect()
+        .await
+        .expect("the body should be readable")
+        .to_bytes()
 }
 
 /// # Panics
 ///
 /// Panics if response string is not valid utf8
 ///
-pub async fn read_body_string(res: ServiceResponse) -> String {
-    let body = test::read_body(res).await;
-    String::from_utf8(body.to_vec()).expect("Body is utf 8 string")
+pub async fn read_body_string(res: TestResponse) -> String {
+    String::from_utf8(read_body(res).await.to_vec()).expect("Body is utf 8 string")
 }
 
 /// # Panics
@@ -838,10 +824,257 @@ pub async fn read_body_string(res: ServiceResponse) -> String {
 /// * Panics if response string is not valid utf8.
 /// * Panics if response body is not valid json.
 ///
-pub async fn read_body_json(res: ServiceResponse) -> serde_json::Value {
-    let body = test::read_body(res).await;
-    let s = String::from_utf8(body.to_vec()).expect("Body is utf 8 string");
-    serde_json::from_str(&s).expect("Body is valid json")
+pub async fn read_body_json(res: TestResponse) -> serde_json::Value {
+    serde_json::from_str(&read_body_string(res).await).expect("Body is valid json")
+}
+
+/// The response body as JSON of type `T`.
+///
+/// # Panics
+///
+/// Panics if the body is not a valid `T`.
+pub async fn read_body_json_as<T: serde::de::DeserializeOwned>(res: TestResponse) -> T {
+    serde_json::from_slice(&read_body(res).await).expect("the body should be valid JSON")
+}
+
+/// A request of the tests, built step by step and sent with [`send_test_request`].
+#[derive(Debug, Clone)]
+pub struct TestRequest {
+    method: axum::http::Method,
+    uri: String,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+}
+
+impl Default for TestRequest {
+    fn default() -> Self {
+        Self {
+            method: axum::http::Method::GET,
+            uri: "/".to_string(),
+            headers: axum::http::HeaderMap::new(),
+            body: axum::body::Bytes::new(),
+        }
+    }
+}
+
+impl TestRequest {
+    pub fn with_uri(uri: &str) -> Self {
+        Self::default().uri(uri)
+    }
+
+    pub fn get() -> Self {
+        Self::default().method(axum::http::Method::GET)
+    }
+
+    pub fn post() -> Self {
+        Self::default().method(axum::http::Method::POST)
+    }
+
+    pub fn put() -> Self {
+        Self::default().method(axum::http::Method::PUT)
+    }
+
+    pub fn patch() -> Self {
+        Self::default().method(axum::http::Method::PATCH)
+    }
+
+    pub fn delete() -> Self {
+        Self::default().method(axum::http::Method::DELETE)
+    }
+
+    #[must_use]
+    pub fn uri(mut self, uri: &str) -> Self {
+        uri.clone_into(&mut self.uri);
+        self
+    }
+
+    #[must_use]
+    pub fn method(mut self, method: axum::http::Method) -> Self {
+        self.method = method;
+        self
+    }
+
+    /// Adds a header, keeping other values of the same name.
+    #[must_use]
+    pub fn append_header(mut self, header: impl TestHeader) -> Self {
+        let (name, value) = header.into_pair();
+        self.headers.append(name, value);
+        self
+    }
+
+    /// Sets a header, replacing other values of the same name.
+    #[must_use]
+    pub fn insert_header(mut self, header: impl TestHeader) -> Self {
+        let (name, value) = header.into_pair();
+        self.headers.insert(name, value);
+        self
+    }
+
+    /// Sets `data` as JSON body, with its content type.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `data` cannot be serialized.
+    #[must_use]
+    pub fn set_json(mut self, data: impl serde::Serialize) -> Self {
+        self.body = serde_json::to_vec(&data)
+            .expect("the test data should serialize")
+            .into();
+        self.insert_header((
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json"),
+        ))
+    }
+
+    #[must_use]
+    pub fn set_payload(mut self, data: impl Into<axum::body::Bytes>) -> Self {
+        self.body = data.into();
+        self
+    }
+
+    /// # Panics
+    ///
+    /// Panics if the uri is not valid.
+    pub fn into_request(self) -> axum::extract::Request {
+        let mut request = axum::extract::Request::new(axum::body::Body::from(self.body));
+        *request.method_mut() = self.method;
+        *request.uri_mut() = self.uri.parse().expect("the test uri should be valid");
+        *request.headers_mut() = self.headers;
+        request
+    }
+}
+
+/// A header that [`TestRequest::append_header`] and [`TestRequest::insert_header`] accept.
+pub trait TestHeader {
+    fn into_pair(self) -> (axum::http::HeaderName, axum::http::HeaderValue);
+}
+
+impl<K, V> TestHeader for (K, V)
+where
+    K: TryInto<axum::http::HeaderName>,
+    K::Error: std::fmt::Debug,
+    V: TestHeaderValue,
+{
+    fn into_pair(self) -> (axum::http::HeaderName, axum::http::HeaderValue) {
+        let name = self
+            .0
+            .try_into()
+            .expect("the test header name should be valid");
+        (name, self.1.into_header_value())
+    }
+}
+
+/// A header value that a [`TestHeader`] accepts.
+pub trait TestHeaderValue {
+    fn into_header_value(self) -> axum::http::HeaderValue;
+}
+
+impl TestHeaderValue for axum::http::HeaderValue {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self
+    }
+}
+
+impl TestHeaderValue for &str {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        axum::http::HeaderValue::from_str(self).expect("the test header value should be valid")
+    }
+}
+
+impl TestHeaderValue for String {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.as_str().into_header_value()
+    }
+}
+
+impl TestHeaderValue for mime::Mime {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.as_ref().into_header_value()
+    }
+}
+
+impl TestHeaderValue for i32 {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.into()
+    }
+}
+
+impl TestHeaderValue for usize {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        self.into()
+    }
+}
+
+impl TestHeaderValue for Bearer {
+    fn into_header_value(self) -> axum::http::HeaderValue {
+        format!("Bearer {}", self.0).into_header_value()
+    }
+}
+
+/// The value of an `Authorization: Bearer <token>` header.
+#[derive(Debug, Clone)]
+pub struct Bearer(String);
+
+impl Bearer {
+    pub fn new(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+}
+
+/// A response of [`send_test_request`].
+pub type TestResponse = axum::response::Response;
+
+/// Serves `app` on a free local port, for tests that need a real connection, e.g. websockets.
+///
+/// # Panics
+///
+/// If no local port can be bound.
+pub async fn spawn_test_server<S>(app: S) -> std::net::SocketAddr
+where
+    S: tower::Service<
+            axum::extract::Request,
+            Response = axum::response::Response,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + Sync
+        + 'static,
+    S::Future: Send + 'static,
+{
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = axum::Router::new().fallback_service(app);
+    tokio::spawn(crate::server::serve(
+        listener,
+        app,
+        futures::stream::pending(),
+    ));
+    address
+}
+
+/// Opens a websocket to `path` of a server of [`spawn_test_server`], authenticated by `session_id`.
+///
+/// # Panics
+///
+/// If the handshake fails.
+#[cfg(test)]
+pub async fn connect_test_websocket(
+    address: std::net::SocketAddr,
+    path: &str,
+    session_id: impl std::fmt::Display,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let mut request = format!("ws://{address}{path}")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        axum::http::header::AUTHORIZATION,
+        format!("Bearer {session_id}").parse().unwrap(),
+    );
+    let (socket, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+    assert_eq!(response.status(), 101);
+    socket
 }
 
 /// Helper struct that removes all specified uploads on drop
@@ -893,27 +1126,32 @@ pub trait SetMultipartBody {
     }
 }
 
-impl SetMultipartBody for test::TestRequest {
+const MULTIPART_CONTENT_TYPE: &str = "multipart/form-data; boundary=10196671711503402186283068890";
+
+/// A multipart body with one `files[]` field per part.
+fn multipart_body<B: Into<Vec<u8>>>(parts: Vec<(&str, B)>) -> Vec<u8> {
+    let mut body: Vec<u8> = Vec::new();
+
+    for (file_name, content) in parts {
+        write!(body, "--10196671711503402186283068890\r\n").unwrap();
+        write!(
+            body,
+            "Content-Disposition: form-data; name=\"files[]\"; filename=\"{file_name}\"\r\n\r\n"
+        )
+        .unwrap();
+        body.append(&mut content.into());
+        write!(body, "\r\n").unwrap();
+    }
+    write!(body, "--10196671711503402186283068890--\r\n").unwrap();
+
+    body
+}
+
+impl SetMultipartBody for TestRequest {
     fn set_multipart<B: Into<Vec<u8>>>(self, parts: Vec<(&str, B)>) -> Self {
-        let mut body: Vec<u8> = Vec::new();
-
-        for (file_name, content) in parts {
-            write!(body, "--10196671711503402186283068890\r\n").unwrap();
-            write!(
-                body,
-                "Content-Disposition: form-data; name=\"files[]\"; filename=\"{file_name}\"\r\n\r\n"
-            )
-            .unwrap();
-            body.append(&mut content.into());
-            write!(body, "\r\n").unwrap();
-        }
-        write!(body, "--10196671711503402186283068890--\r\n").unwrap();
-
-        self.append_header((header::CONTENT_LENGTH, body.len()))
-            .append_header((
-                header::CONTENT_TYPE,
-                "multipart/form-data; boundary=10196671711503402186283068890",
-            ))
+        let body = multipart_body(parts);
+        self.append_header((axum::http::header::CONTENT_LENGTH, body.len()))
+            .append_header((axum::http::header::CONTENT_TYPE, MULTIPART_CONTENT_TYPE))
             .set_payload(body)
     }
 }
