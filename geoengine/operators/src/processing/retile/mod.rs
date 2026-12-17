@@ -44,11 +44,7 @@ impl OperatorName for ReTile {
 
 #[async_trait]
 impl RasterOperator for ReTile {
-    /// Initializes the `ReTile` operator.
-    ///
-    /// The output has the input's spatial grid and the tile size of `ReTileParams::tile_size`,
-    /// or the configured default tile size. Its tiles start at the pixel edge nearest to (0, 0),
-    /// as those of the input.
+    /// The output has the input's spatial grid with the tile size of the parameters.
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -69,10 +65,6 @@ impl RasterOperator for ReTile {
     span_fn!(ReTile);
 }
 
-/// The initialized (ready-to-execute) form of the `ReTile` operator.
-///
-/// Stores the output result descriptor, whose spatial grid defines the output
-/// tiling, and the source operator.
 pub struct InitializedReTile<O: InitializedRasterOperator> {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
@@ -155,9 +147,6 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTi
     }
 }
 
-/// The query-time processor for `ReTile`. Produces tiles on the tiling of its output
-/// result descriptor and delegates to `RasterSubQueryAdapter` for the actual
-/// tile-level re-mapping.
 pub struct ReTileProcessor<Q, P>
 where
     Q: RasterQueryProcessor<RasterType = P>,
@@ -284,11 +273,6 @@ where
     }
 }
 
-/// Sub-query implementation that bridges the output tile grid to input queries.
-///
-/// Input and output have the same pixel grid and tiles starting at the same pixel, so output
-/// pixel `p` is input pixel `p`: each output tile queries its bounds and `re_tile_fold` copies
-/// the input pixels, without interpolation.
 #[derive(Debug, Clone)]
 pub struct ReTileSubQuery<T> {
     _phantom_pixel_type: PhantomData<T>,
@@ -303,10 +287,6 @@ where
     type TileAccu = ReTileAccu<T>;
     type TileAccuFuture = BoxFuture<'a, Result<Self::TileAccu>>;
 
-    /// Creates a fresh accumulator for one output tile.
-    ///
-    /// The output grid starts empty (all no-data). As input tiles are folded in,
-    /// their values are mapped to the correct output pixel positions.
     fn new_fold_accu(
         &self,
         tile_info: TileInformation,
@@ -319,10 +299,7 @@ where
             Ok(ReTileAccu {
                 output_tile_info: tile_info,
                 output_grid,
-                // An output tile can fall outside every input's extent (e.g. the
-                // union grid of a `RasterStacker`), in which case the fold sees no
-                // input tiles. Fall back to the query interval rather than failing
-                // the query.
+                // an output tile outside every input, e.g. in a `RasterStacker`'s union grid, gets the query's time
                 time: query_rect.time_interval(),
                 cache_hint: CacheHint::max_duration(),
                 pool,
@@ -350,10 +327,7 @@ where
     }
 }
 
-/// Accumulator for the fold-based re-tiling.
-///
-/// Created for each output tile. Starts as an empty (no-data) grid of the output tile's
-/// size. Input tiles are blitted into it.
+/// An output tile, starting as no-data, into which the input tiles are copied.
 #[derive(Clone, Debug)]
 pub struct ReTileAccu<T: Pixel> {
     pub output_tile_info: TileInformation,
@@ -393,10 +367,7 @@ impl<T: Pixel> FoldTileAccuMut for ReTileAccu<T> {
     }
 }
 
-/// Fold function that copies an input tile into the output tile.
-///
-/// Input and output have the same pixel grid, so this is a blit of the overlapping pixels;
-/// no interpolation.
+/// Copies the pixels of an input tile that overlap the output tile.
 pub fn re_tile_fold<T: Pixel>(
     mut accu: ReTileAccu<T>,
     tile: RasterTile2D<T>,

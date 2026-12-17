@@ -653,7 +653,6 @@ mod tests {
                 .expect("the search should have a bbox");
             let bbox: Vec<f64> = bbox.split(',').map(|n| n.parse().unwrap()).collect();
             self.0.lock().unwrap().push(bbox.try_into().unwrap());
-            // an empty collection would make the GDAL source panic, as it has no time bounds then
             let response = httptest::http::Response::builder()
                 .status(500)
                 .body(httptest::bytes::Bytes::new())
