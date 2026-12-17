@@ -265,11 +265,11 @@ operator_conversions!(RasterOperator <=> OperatorsTypedRasterOperator {
 });
 
 operator_conversions!(VectorOperator <=> OperatorsTypedVectorOperator {
-    OnnxObjectDetection,
     ColumnRangeFilter,
     LineSimplification,
     MockPointSource,
     OgrSource,
+    OnnxObjectDetection,
     PointInPolygonFilter,
     RasterVectorJoin,
     Reprojection,
