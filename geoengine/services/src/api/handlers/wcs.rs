@@ -700,15 +700,15 @@ mod tests {
                 ("time", "2014-04-01T00:00:00.0Z"),
                 ("nodatavalue", "0.0"),
             ];
-            let req = test::TestRequest::get()
+            let req = TestRequest::get()
                 .uri(&format!(
                     "/wcs/{id}?{}",
                     serde_urlencoded::to_string(params).unwrap()
                 ))
                 .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
             let res = send_test_request(req, app_ctx.clone()).await;
-            assert_eq!(res.status(), 200, "{:?}", res.response());
-            coverages.push(test::read_body(res).await);
+            assert_eq!(res.status(), 200, "{res:?}");
+            coverages.push(read_body(res).await);
         }
 
         assert!(
@@ -853,19 +853,14 @@ mod tests {
                 ("time", time),
                 ("nodatavalue", "0.0"),
             ];
-            let req = test::TestRequest::get()
+            let req = TestRequest::get()
                 .uri(&format!(
                     "/wcs/{id}?{}",
                     serde_urlencoded::to_string(params).unwrap()
                 ))
                 .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
             let res = send_test_request(req, app_ctx.clone()).await;
-            assert_eq!(
-                res.status().is_success(),
-                within_limit,
-                "{time}: {:?}",
-                res.response()
-            );
+            assert_eq!(res.status().is_success(), within_limit, "{time}: {res:?}");
             if !within_limit {
                 let body = read_body_string(res).await;
                 assert!(body.contains("limit of"), "{time}: {body}");

@@ -1428,7 +1428,7 @@ mod tests {
                 let uri = format!("{collection}/map/tiles/{tile}?datetime=2014-04-01T00:00:00Z");
                 let res = get_tile(&app_ctx, &session, &uri, None).await;
                 assert_eq!(res.status(), 200, "{uri}");
-                images.push((size, actix_web::test::read_body(res).await));
+                images.push((size, read_body(res).await));
             }
             assert!(
                 geoengine_datatypes::util::image_has_data(
