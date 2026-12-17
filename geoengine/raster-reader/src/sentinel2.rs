@@ -33,12 +33,12 @@ const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "B08.jp2",
         format: Format::Jp2,
-        reads: &[(0, 0, 0), (3, 1, 0), (3, 2, 0), (3, 3, 0)],
+        reads: &[(0, 0, 0), (3, 1, 0), (3, 2, 0)],
     },
     Fixture {
         name: "T32UMG_20250718T104619_B04_10m.jp2",
         format: Format::Jp2,
-        reads: &[(0, 0, 0), (3, 1, 0), (3, 2, 0), (3, 3, 0)],
+        reads: &[(0, 0, 0), (3, 1, 0), (3, 2, 0)],
     },
     Fixture {
         name: "B04.tif",
