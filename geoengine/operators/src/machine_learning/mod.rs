@@ -12,8 +12,10 @@ pub use metadata::{
 use ort::value::TensorElementType;
 use snafu::Snafu;
 pub mod db_types;
+pub mod detection_decoder;
 mod metadata;
 pub mod onnx;
+pub mod onnx_object_detection;
 pub mod onnx_util;
 
 #[derive(Debug, Snafu)]
@@ -97,9 +99,24 @@ pub enum MachineLearningError {
         tile_size: Option<TileSize>,
     },
     #[snafu(display(
+        "Input raster resolution ({actual}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsampling` or `Reprojection`) upstream."
+    ))]
+    InputResolutionMismatch {
+        expected: f64,
+        actual: f64,
+        epsilon: f64,
+    },
+    #[snafu(display(
         "The model shape {shape:?} has more than {max} rows or columns, the largest tile size."
     ))]
     ModelShapeTooLarge { shape: MlTensorShape3D, max: usize },
+    #[snafu(display(
+        "Model output shape {shape:?} is not `[channels, N]` or `[1, channels, N]` with {expected_channels} channels. Set `numClasses` and `objectness` to match the model."
+    ))]
+    UnsupportedDetectionOutputShape {
+        shape: Vec<i64>,
+        expected_channels: usize,
+    },
 }
 
 impl From<MachineLearningError> for crate::error::Error {
