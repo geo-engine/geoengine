@@ -8,9 +8,9 @@ use crate::util::path_with_base_path;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Request, State};
+use axum::extract::multipart::MultipartRejection;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, State};
 use axum::handler::Handler;
-use axum::http::header;
 use axum::response::IntoResponse;
 use gdal::vector::LayerAccess;
 use geoengine_datatypes::util::Identifier;
@@ -31,39 +31,6 @@ where
         GET "/uploads/{upload_id}/files" -> list_upload_files_handler,
         GET "/uploads/{upload_id}/files/{file_name}/layers" -> list_upload_file_layers_handler,
     )
-}
-
-/// The multipart body of `request`. A `Content-Type` that is not multipart is reported with our
-/// own messages, which are part of the API.
-async fn multipart_body(request: Request) -> Result<Multipart> {
-    let reason = match request.headers().get(header::CONTENT_TYPE) {
-        None => Some("Could not find Content-Type header"),
-        Some(value) => match value
-            .to_str()
-            .ok()
-            .and_then(|v| v.parse::<mime::Mime>().ok())
-        {
-            None => Some("Could not parse Content-Type header"),
-            Some(mime) if mime.type_() != mime::MULTIPART => {
-                Some("Parsed Content-Type did not have 'multipart' top-level media type")
-            }
-            Some(mime) if mime.get_param(mime::BOUNDARY).is_none() => {
-                Some("Multipart boundary is not found")
-            }
-            Some(_) => None,
-        },
-    };
-    if let Some(reason) = reason {
-        return Err(Error::Multipart {
-            reason: reason.to_string(),
-        });
-    }
-
-    Multipart::from_request(request, &())
-        .await
-        .map_err(|rejection| Error::Multipart {
-            reason: rejection.body_text(),
-        })
 }
 
 struct FileUploadRequest;
@@ -105,9 +72,11 @@ impl PartialSchema for FileUploadRequest {
 async fn upload_handler<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    request: Request,
+    multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<axum::Json<IdResponse<UploadId>>> {
-    let mut body = multipart_body(request).await?;
+    let mut body = multipart.map_err(|rejection| Error::Multipart {
+        reason: rejection.body_text(),
+    })?;
 
     let upload_id = UploadId::new();
 
@@ -266,17 +235,7 @@ mod tests {
     async fn it_rejects_bodies_that_are_not_multipart(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
-        for (content_type, reason) in [
-            (None, "Could not find Content-Type header"),
-            (
-                Some("application/json"),
-                "Parsed Content-Type did not have 'multipart' top-level media type",
-            ),
-            (
-                Some("multipart/form-data"),
-                "Multipart boundary is not found",
-            ),
-        ] {
+        for content_type in [None, Some("application/json"), Some("multipart/form-data")] {
             let mut req = TestRequest::post()
                 .uri("/upload")
                 .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -290,7 +249,7 @@ mod tests {
                 res,
                 400,
                 "Multipart",
-                &format!("Failed loading multipart body: {reason}"),
+                "Failed loading multipart body: Invalid `boundary` for `multipart/form-data` request",
             )
             .await;
         }
