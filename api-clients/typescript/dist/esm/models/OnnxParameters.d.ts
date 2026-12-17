@@ -18,11 +18,6 @@ export interface OnnxParameters {
      *
      */
     model: string;
-    /**
-     * The size of the output tiles `[rows, columns]`: the central part of the model output that
-     * is kept. The whole model output if unset.
-     */
-    tileSize?: Array<number> | null;
 }
 /**
  * Check if a given object implements the OnnxParameters interface.

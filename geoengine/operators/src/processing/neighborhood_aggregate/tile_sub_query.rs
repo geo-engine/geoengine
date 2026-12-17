@@ -88,20 +88,10 @@ where
         time: TimeInterval,
         band_idx: u32,
     ) -> Result<Option<RasterQueryRectangle>> {
-        let pixel_bounds = tile_info.global_pixel_bounds();
-
-        let margin_y = self.neighborhood.y_radius() as isize;
-        let margin_x = self.neighborhood.x_radius() as isize;
-
-        let larger_bounds = GridBoundingBox2D::new_min_max(
-            pixel_bounds.y_min() - margin_y,
-            pixel_bounds.y_max() + margin_y,
-            pixel_bounds.x_min() - margin_x,
-            pixel_bounds.x_max() + margin_x,
-        )?;
-
         Ok(Some(RasterQueryRectangle::new(
-            larger_bounds,
+            tile_info
+                .global_pixel_bounds()
+                .grown_by([self.neighborhood.y_radius(), self.neighborhood.x_radius()]),
             time,
             band_idx.into(),
         )))

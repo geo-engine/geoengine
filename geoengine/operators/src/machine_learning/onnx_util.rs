@@ -1,4 +1,4 @@
-use crate::engine::{BoxRasterQueryProcessor, QueryContext, RasterResultDescriptor};
+use crate::engine::RasterResultDescriptor;
 use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata, ensure_at_most_max_tile_size,
     error::{
@@ -8,21 +8,15 @@ use crate::machine_learning::{
     },
 };
 use crate::util::Result;
-use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
-    raster::{
-        GridBoundingBox2D, GridBounds, GridIntersection, GridOrEmpty, GridSize, Pixel,
-        RasterDataType, TileInformation, TileInformationIter,
-    },
+    primitives::CacheHint,
+    raster::{GridOrEmpty, Pixel, RasterDataType, RasterTile2D},
 };
 use ndarray::{Array3, Array4, ArrayD, ArrayView2, Zip, s};
 use ort::value::{PrimitiveTensorElementType, TensorRef};
 use ort::{environment::Environment, session::Session};
 use snafu::{ResultExt, ensure};
-use std::future::Future;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
@@ -275,105 +269,64 @@ pub(crate) fn try_raster_datatype_from_tensor_element_type(
     }
 }
 
-/// A model input read from a raster, see [`read_model_input`].
+/// The input of one model window, see [`model_input`].
 pub(crate) struct ModelInput<T> {
     /// NHWC, batch 1: `[1, window height, window width, bands]`, `no_data` where the source has none
     pub data: Array4<T>,
     /// `[window height, window width, bands]`: whether the pixel has data
     pub valid: Array3<bool>,
-    /// merged over all source tiles read
+    /// merged over all bands
     pub cache_hint: CacheHint,
 }
 
-// shortcut: each model window reads the whole source tiles under it again, from the cache if enabled; keep the last decoded tiles if benchmarks show the cost
-/// Reads `window` of all `bands` of `source` at `time` into one model input.
-///
-/// One query reads the whole source tiles under the window, so that it hits the raster caches.
-/// Pixels of the window outside the source's grid are `no_data` and invalid.
-pub(crate) async fn read_model_input<T: Pixel>(
-    source: &BoxRasterQueryProcessor<T>,
-    window: GridBoundingBox2D,
-    time: TimeInterval,
-    bands: u32,
+/// The tiles of all `bands` of one model window from a chunk of a stream in the order time, tile,
+/// band. A shorter chunk ends the stream: its last item is the error, if any.
+pub(crate) fn window_bands<T>(
+    chunk: Vec<Result<RasterTile2D<T>>>,
+    bands: usize,
+) -> Result<Vec<RasterTile2D<T>>> {
+    if chunk.len() != bands {
+        if let Some(Err(error)) = chunk.into_iter().next_back() {
+            return Err(error);
+        }
+        return Err(crate::error::Error::MustNotHappen {
+            message: "the source did not produce all bands".to_string(),
+        });
+    }
+    chunk.into_iter().collect()
+}
+
+/// Copies the bands of one model window of `[height, width]` pixels into one model input.
+/// Pixels without data are `no_data` and invalid.
+pub(crate) fn model_input<T: Pixel>(
+    bands: &[RasterTile2D<T>],
+    [height, width]: [usize; 2],
     no_data: T,
-    ctx: &dyn QueryContext,
 ) -> Result<ModelInput<T>> {
-    let [height, width] = window.axis_size();
     let mut input = ModelInput {
-        data: Array4::from_elem((1, height, width, bands as usize), no_data),
-        valid: Array3::from_elem((height, width, bands as usize), false),
+        data: Array4::from_elem((1, height, width, bands.len()), no_data),
+        valid: Array3::from_elem((height, width, bands.len()), false),
         cache_hint: CacheHint::max_duration(),
     };
-
-    let tiling_grid = source.raster_result_descriptor().tiling_grid_definition();
-    let Some(readable) = window.intersection(&tiling_grid.tiling_grid_bounds()) else {
-        return Ok(input);
-    };
-    let all_bands = BandSelection::new((0..bands).collect())?;
-
-    // the source tiles under the window, whole
-    let strategy = tiling_grid.generate_data_tiling_strategy();
-    let tiles = strategy.global_pixel_grid_bounds_to_tile_grid_bounds(readable);
-    let tile_bounds = |tile| {
-        TileInformation::new(tile, strategy.tile_size, strategy.geo_transform).global_pixel_bounds()
-    };
-    let query = RasterQueryRectangle::new(
-        GridBoundingBox2D::new_unchecked(
-            tile_bounds(tiles.min_index()).min_index(),
-            tile_bounds(tiles.max_index()).max_index(),
-        ),
-        time,
-        all_bands,
-    );
-
-    // one tile at a time is copied into the window
-    let mut tiles = source.raster_query(query, ctx).await?;
-    while let Some(tile) = tiles.next().await {
-        let tile = tile?;
+    for (band, tile) in bands.iter().enumerate() {
         input.cache_hint.merge_with(&tile.cache_hint);
-
+        // an empty tile, e.g. of a window outside the source, may have the size without the halo
         let GridOrEmpty::Grid(grid) = &tile.grid_array else {
             continue;
         };
-        let tile_bounds = tile.tile_information().global_pixel_bounds();
-        let Some(copied) = tile_bounds.intersection(&window) else {
-            continue;
+        let shape_error = |_| crate::error::Error::MustNotHappen {
+            message: "a model window has the shape of the model input".to_string(),
         };
-        let shape = (tile_bounds.axis_size_y(), tile_bounds.axis_size_x());
-        // the copied pixels, in the tile and in the window
-        let rows = |bounds: GridBoundingBox2D| {
-            (copied.y_min() - bounds.y_min()) as usize..=(copied.y_max() - bounds.y_min()) as usize
-        };
-        let columns = |bounds: GridBoundingBox2D| {
-            (copied.x_min() - bounds.x_min()) as usize..=(copied.x_max() - bounds.x_min()) as usize
-        };
-        let band = tile.band as usize;
-
-        let values = ArrayView2::from_shape(shape, &grid.inner_grid.data).map_err(|_| {
-            crate::error::Error::MustNotHappen {
-                message: "a tile's data has the tile's shape".to_string(),
-            }
-        })?;
-        let validity = ArrayView2::from_shape(shape, &grid.validity_mask.data).map_err(|_| {
-            crate::error::Error::MustNotHappen {
-                message: "a tile's mask has the tile's shape".to_string(),
-            }
-        })?;
-        let validity = validity.slice(s![rows(tile_bounds), columns(tile_bounds)]);
-        Zip::from(
-            input
-                .data
-                .slice_mut(s![0, rows(window), columns(window), band]),
-        )
-        .and(values.slice(s![rows(tile_bounds), columns(tile_bounds)]))
-        .and(validity)
-        .for_each(|pixel, &value, &valid| *pixel = if valid { value } else { no_data });
-        input
-            .valid
-            .slice_mut(s![rows(window), columns(window), band])
-            .assign(&validity);
+        let values =
+            ArrayView2::from_shape((height, width), &grid.inner_grid.data).map_err(shape_error)?;
+        let validity = ArrayView2::from_shape((height, width), &grid.validity_mask.data)
+            .map_err(shape_error)?;
+        Zip::from(input.data.slice_mut(s![0, .., .., band]))
+            .and(values)
+            .and(validity)
+            .for_each(|pixel, &value, &valid| *pixel = if valid { value } else { no_data });
+        input.valid.slice_mut(s![.., .., band]).assign(&validity);
     }
-
     Ok(input)
 }
 
@@ -403,14 +356,6 @@ pub(crate) fn check_model_input(
     Ok(())
 }
 
-/// `bounds` grown by `[y, x]` pixels on each side.
-pub(crate) fn grow(bounds: GridBoundingBox2D, [y, x]: [isize; 2]) -> GridBoundingBox2D {
-    GridBoundingBox2D::new_unchecked(
-        [bounds.y_min() - y, bounds.x_min() - x],
-        [bounds.y_max() + y, bounds.x_max() + x],
-    )
-}
-
 /// Runs the model on `input` off the async runtime and passes the values of its first output to
 /// `decode`. Returns the session for the next run.
 pub(crate) async fn run_model_blocking<TIn, TOut, R>(
@@ -436,35 +381,4 @@ where
         Ok((result, session))
     })
     .await?
-}
-
-/// Calls `f` for every tile of `tiles` at every time of `times`, in this order, and streams the
-/// results. `f` gets the session and returns it for the next call.
-pub(crate) fn per_time_and_tile<'a, T, Fut>(
-    session: Session,
-    times: BoxStream<'a, Result<TimeInterval>>,
-    tiles: TileInformationIter,
-    f: impl Fn(Session, TimeInterval, TileInformation) -> Fut + Send + 'a,
-) -> BoxStream<'a, Result<T>>
-where
-    T: Send + 'a,
-    Fut: Future<Output = Result<(T, Session)>> + Send + 'a,
-{
-    let times_and_tiles = times
-        .map_ok(move |time| {
-            stream::iter(tiles.clone()).map(move |tile| Ok::<_, crate::error::Error>((time, tile)))
-        })
-        .try_flatten()
-        .boxed();
-    stream::try_unfold(
-        (session, times_and_tiles, f),
-        |(session, mut times_and_tiles, f)| async move {
-            let Some((time, tile)) = times_and_tiles.try_next().await? else {
-                return Ok(None);
-            };
-            let (output, session) = f(session, time, tile).await?;
-            Ok(Some((output, (session, times_and_tiles, f))))
-        },
-    )
-    .boxed()
 }

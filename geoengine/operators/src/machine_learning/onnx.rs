@@ -1,4 +1,5 @@
 use crate::{
+    adapters::RasterSubQueryAdapter,
     engine::{
         BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
         InitializedSources, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
@@ -10,26 +11,26 @@ use crate::{
         MlModelInputNoDataHandling, MlModelLoadingInfo, ModelTiling,
         error::UnsupportedNumberOfOutputAttributes,
         onnx_util::{
-            OrtEnvironment, check_model_input, grow, load_onnx_model, per_time_and_tile,
-            read_model_input, run_model_blocking,
+            OrtEnvironment, check_model_input, load_onnx_model, model_input, run_model_blocking,
+            window_bands,
         },
     },
-    optimization::OptimizationError,
-    processing::{Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution},
+    optimization::{OptimizationError, OptimizationNotSupported},
+    processing::ReTileSubQuery,
     util::Result,
 };
 use async_trait::async_trait;
 use float_cmp::approx_eq;
 use futures::stream::BoxStream;
+use futures::{StreamExt, stream};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
     BandSelection, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    EmptyGrid2D, Grid2D, GridBoundingBox2D, MaskedGrid, Pixel, RasterTile2D, TileInformation,
-    TileSize,
+    EmptyGrid2D, Grid2D, GridBoundingBox2D, MaskedGrid, Pixel, RasterTile2D,
 };
-use ndarray::{ArrayView2, Axis, s};
+use ndarray::{Axis, s};
 use ort::session::Session;
 use ort::value::{IntoTensorElementType, PrimitiveTensorElementType};
 use serde::{Deserialize, Serialize};
@@ -42,18 +43,11 @@ use snafu::ensure;
 pub struct OnnxParams {
     /// the name of the model
     pub model: MlModelName,
-    /// The size of the output tiles: the central part of the model output that is kept.
-    /// The whole model output if `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tile_size: Option<TileSize>,
 }
 
 impl OnnxParams {
     pub fn new(model: MlModelName) -> Self {
-        Self {
-            model,
-            tile_size: None,
-        }
+        Self { model }
     }
 }
 
@@ -74,12 +68,7 @@ impl RasterOperator for Onnx {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
-        self.params
-            .tile_size
-            .map(TileSize::check_limits)
-            .transpose()?;
         let name = CanonicOperatorName::from(&self);
-        let source_operator = self.sources.raster.clone();
 
         let source = self
             .sources
@@ -92,10 +81,7 @@ impl RasterOperator for Onnx {
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
         let metadata = &model_loading_info.metadata;
 
-        let tiling = metadata.tiling(
-            self.params.tile_size,
-            in_descriptor.spatial_grid.tile_size(),
-        )?;
+        let tiling = metadata.tiling(in_descriptor.spatial_grid.tile_size())?;
 
         check_model_input(metadata, in_descriptor)?;
         ensure!(
@@ -123,7 +109,6 @@ impl RasterOperator for Onnx {
             params: self.params,
             result_descriptor: out_descriptor,
             source,
-            source_operator,
             model_loading_info,
             tiling,
             ort_environment: context.ort_environment().clone(),
@@ -139,8 +124,6 @@ pub struct InitializedOnnx {
     params: OnnxParams,
     result_descriptor: RasterResultDescriptor,
     source: Box<dyn InitializedRasterOperator>,
-    /// the source as given, for `optimize` of a model that must run on the full resolution
-    source_operator: TypedRasterOperator,
     model_loading_info: MlModelLoadingInfo,
     tiling: ModelTiling,
     ort_environment: OrtEnvironment,
@@ -187,35 +170,17 @@ impl InitializedRasterOperator for InitializedOnnx {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        if self.model_loading_info.metadata.resolution_independent {
-            return Ok(Onnx {
-                params: self.params.clone(),
-                sources: SingleRasterSource {
-                    raster: self.source.optimize(target_resolution)?,
-                },
+        ensure!(
+            self.model_loading_info.metadata.resolution_independent,
+            OptimizationNotSupported {
+                operator: Onnx::TYPE_NAME
             }
-            .typed());
-        }
-
-        // the model runs on the full resolution and its output is downsampled, so that the
-        // operators above get the resolution they asked for
-        let onnx = Onnx {
+        );
+        Ok(Onnx {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.source_operator.clone(),
+                raster: self.source.optimize(target_resolution)?,
             },
-        }
-        .typed();
-        if target_resolution == self.result_descriptor.spatial_grid.spatial_resolution() {
-            return Ok(onnx);
-        }
-        Ok(Downsampling {
-            params: DownsamplingParams {
-                sampling_method: DownsamplingMethod::NearestNeighbor,
-                output_resolution: DownsamplingResolution::Resolution(target_resolution),
-                output_origin_reference: None,
-            },
-            sources: SingleRasterSource { raster: onnx },
         }
         .typed())
     }
@@ -254,47 +219,37 @@ where
     TIn: Pixel + NoDataValueIn + IntoTensorElementType + PrimitiveTensorElementType,
     TOut: Pixel + NoDataValueOut + IntoTensorElementType + PrimitiveTensorElementType,
 {
-    /// Computes one output tile and returns the session for the next one.
-    #[allow(clippy::too_many_lines)]
+    /// Computes the output tile of the model window of all `bands` and returns the session for the
+    /// next one.
     async fn output_tile(
         &self,
         session: Session,
-        time: TimeInterval,
-        tile: TileInformation,
-        ctx: &dyn QueryContext,
+        bands: Vec<RasterTile2D<TIn>>,
     ) -> Result<(RasterTile2D<TOut>, Session)> {
         let metadata = &self.model_loading_info.metadata;
-        let source_descriptor = self.source.raster_result_descriptor();
-        let shape = tile.tile_size.grid_shape();
-        let [height, width] = tile.tile_size.into_inner();
-        let [halo_y, halo_x] = self.tiling.halo;
-        let window = grow(
-            tile.global_pixel_bounds(),
-            self.tiling.halo.map(|halo| halo as isize),
-        );
-        let empty_tile = |cache_hint| {
-            RasterTile2D::new_with_tile_info(
-                time,
-                tile,
+        let shape = self.tiling.tile.grid_shape();
+        let [height, width] = self.tiling.tile.into_inner();
+        let [halo_y, halo_x] = self.tiling.halo();
+        let window = &bands[0];
+        let output_tile = |grid, cache_hint| {
+            RasterTile2D::new(
+                window.time,
+                window.tile_position,
                 0,
-                EmptyGrid2D::new(shape).into(),
+                window.global_geo_transform,
+                grid,
                 cache_hint,
             )
         };
 
-        let in_no_data_value = metadata
-            .input_no_data_handling
-            .no_data_value_encoding()
-            .map_or(TIn::NO_DATA_IN_FALLBACK, |v| TIn::from_(v));
-        let input = read_model_input(
-            &self.source,
-            window,
-            time,
-            source_descriptor.bands.count(),
-            in_no_data_value,
-            ctx,
-        )
-        .await?;
+        let input = model_input(
+            &bands,
+            self.tiling.window.into_inner(),
+            metadata
+                .input_no_data_handling
+                .no_data_value_encoding()
+                .map_or(TIn::NO_DATA_IN_FALLBACK, |v| TIn::from_(v)),
+        )?;
 
         // the output mask comes from the tile's pixels, the halo does not count
         let tile_valid = input
@@ -312,12 +267,14 @@ where
         };
 
         if !output_mask.iter().any(|&valid| valid) {
-            tracing::trace!("Skipping Tile {:?}", tile.tile_position);
-            return Ok((empty_tile(input.cache_hint), session));
+            tracing::trace!("Skipping Tile {:?}", window.tile_position);
+            return Ok((
+                output_tile(EmptyGrid2D::new(shape).into(), input.cache_hint),
+                session,
+            ));
         }
 
-        let per_pixel = metadata.input_is_single_pixel();
-        let input_data = if per_pixel {
+        let input_data = if metadata.input_is_single_pixel() {
             // a per-pixel model gets one sample per pixel: [pixels, bands]
             let (_, height, width, bands) = input.data.dim();
             input
@@ -333,52 +290,31 @@ where
         let (output, session) =
             run_model_blocking(session, input_data, |values: &[TOut]| Ok(values.to_vec())).await?;
 
-        // cut the crop off the model output
-        let out_shape = if per_pixel {
-            (height, width)
-        } else {
-            (
-                metadata.output_shape.y as usize,
-                metadata.output_shape.x as usize,
-            )
-        };
-        let [crop_y, crop_x] = self.tiling.crop;
-        let output = ArrayView2::from_shape(out_shape, &output).map_err(|_| {
-            error::Error::MustNotHappen {
-                message: "the model output has the shape of its metadata".to_string(),
-            }
-        })?;
-        let output = output
-            .slice(s![crop_y..crop_y + height, crop_x..crop_x + width])
-            .iter()
-            .copied()
-            .collect::<Vec<TOut>>();
-
-        // update the mask based on out no data value
-        let out_no_data_value = metadata
+        // update the mask based on out no data value; int types have none without a value of the
+        // model, float types fall back to NaN
+        if let Some(out_no_data) = metadata
             .output_no_data_handling
             .no_data_value_encoding()
             .map(|v| TOut::from_(v))
-            .or(TOut::NO_DATA_OUT_FALLBACK); // Int types return Some or None while float types fallback to Some(NaN)
-        if let Some(out_no_data) = out_no_data_value {
+            .or(TOut::NO_DATA_OUT_FALLBACK)
+        {
             for (valid, value) in output_mask.iter_mut().zip(&output) {
                 *valid = *valid && !out_no_data.is_no_data(*value);
             }
         }
 
         if !output_mask.iter().any(|&valid| valid) {
-            return Ok((empty_tile(input.cache_hint), session));
+            return Ok((
+                output_tile(EmptyGrid2D::new(shape).into(), input.cache_hint),
+                session,
+            ));
         }
 
         let grid = MaskedGrid::new(
             Grid2D::new(shape, output)?,
             Grid2D::new(shape, output_mask.iter().copied().collect())?,
         )?;
-
-        Ok((
-            RasterTile2D::new_with_tile_info(time, tile, 0, grid.into(), input.cache_hint),
-            session,
-        ))
+        Ok((output_tile(grid.into(), input.cache_hint), session))
     }
 }
 
@@ -402,15 +338,34 @@ where
         // TODO: use another method: https://github.com/pykeio/ort/issues/402#issuecomment-2949993914
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
 
-        Ok(per_time_and_tile(
-            session,
-            self.source.time_query(query.time_interval(), ctx).await?,
+        // the model windows, all bands of each, in the order time, tile, band
+        let bands = self.source.raster_result_descriptor().bands.count();
+        let windows = RasterSubQueryAdapter::<'a, TIn, _, _, _>::new(
+            &self.source,
+            query.select_attributes(BandSelection::new((0..bands).collect())?),
             self.result_descriptor
                 .tiling_grid_definition()
-                .generate_data_tiling_strategy()
-                .tile_information_iterator_from_pixel_bounds(query.spatial_bounds()),
-            move |session, time, tile| self.output_tile(session, time, tile, ctx),
-        ))
+                .generate_data_tiling_strategy(),
+            ctx,
+            ReTileSubQuery::new(self.tiling.halo()),
+            self.source.time_query(query.time_interval(), ctx).await?,
+        )
+        .chunks(bands as usize)
+        .boxed();
+        let stream = stream::try_unfold(
+            (session, windows),
+            move |(session, mut windows)| async move {
+                let Some(chunk) = windows.next().await else {
+                    return Ok(None);
+                };
+                let (tile, session) = self
+                    .output_tile(session, window_bands(chunk, bands as usize)?)
+                    .await?;
+                Ok(Some((tile, (session, windows))))
+            },
+        );
+
+        Ok(stream.boxed())
     }
 
     fn result_descriptor(&self) -> &Self::ResultDescription {
@@ -1237,7 +1192,7 @@ mod tests {
     }
 }
 
-/// Tests of the model windows: halo, crop and tile sizes other than the input's.
+/// Tests of the model windows: halo and tile sizes other than the input's.
 #[cfg(test)]
 pub(crate) mod window_tests {
     use super::{Onnx, OnnxParams, OnnxProcessor};
@@ -1450,12 +1405,9 @@ pub(crate) mod window_tests {
         exe_ctx
     }
 
-    fn onnx(source: TypedRasterOperator, tile_size: Option<usize>) -> TypedRasterOperator {
+    fn onnx(source: TypedRasterOperator) -> TypedRasterOperator {
         Onnx {
-            params: OnnxParams {
-                model: model_name(),
-                tile_size: tile_size.map(|size| TileSize::new_unchecked(size, size)),
-            },
+            params: OnnxParams::new(model_name()),
             sources: SingleRasterSource { raster: source },
         }
         .typed()
@@ -1522,7 +1474,7 @@ pub(crate) mod window_tests {
     async fn it_reads_the_halo_of_each_tile() {
         // the query reaches beyond the data on every side: tiles -2..=4
         let tiles = query(
-            onnx(data_source(2), None),
+            onnx(data_source(2)),
             &exe_ctx(2, conv_model(4, 2)),
             [-4, 9, -4, 9],
             t0(),
@@ -1555,13 +1507,7 @@ pub(crate) mod window_tests {
     async fn it_feeds_nan_to_a_model_without_no_data_value_where_the_halo_leaves_the_data() {
         let mut model = conv_model(4, 2);
         model.metadata.input_no_data_handling = MlModelInputNoDataHandling::SkipIfNoData;
-        let tiles = query(
-            onnx(data_source(2), None),
-            &exe_ctx(2, model),
-            [0, 1, 2, 3],
-            t0(),
-        )
-        .await;
+        let tiles = query(onnx(data_source(2)), &exe_ctx(2, model), [0, 1, 2, 3], t0()).await;
 
         // the window of tile (0, 1) has the rows -1..=2: the sum of row -1 is NaN, so no data
         let expected = conv_output(0, 1);
@@ -1580,7 +1526,7 @@ pub(crate) mod window_tests {
     async fn it_reads_inputs_of_other_tile_sizes() {
         let bounds = [0, 5, 0, 5];
         let reference = query(
-            onnx(data_source(2), None),
+            onnx(data_source(2)),
             &exe_ctx(2, conv_model(4, 2)),
             bounds,
             t0(),
@@ -1590,7 +1536,7 @@ pub(crate) mod window_tests {
 
         for source_tile_size in [1, 3] {
             let tiles = query(
-                onnx(data_source(source_tile_size), None),
+                onnx(data_source(source_tile_size)),
                 &exe_ctx(source_tile_size, conv_model(4, 2)),
                 bounds,
                 t0(),
@@ -1618,7 +1564,7 @@ pub(crate) mod window_tests {
             |_| CacheHint::no_cache(),
         );
         let tiles = query(
-            onnx(source, None),
+            onnx(source),
             &exe_ctx(4, conv_model(4, 2)),
             [-90, -85, -180, -175],
             t0(),
@@ -1643,66 +1589,27 @@ pub(crate) mod window_tests {
     }
 
     #[tokio::test]
-    async fn it_keeps_the_centre_of_the_model_output() {
-        let source = || {
-            source(
-                [512, 512],
-                256,
-                &[t0()],
-                2,
-                |_, band, y, x| Some(if band == 0 { (y * 512 + x) as f32 } else { 1. }),
-                |_| CacheHint::no_cache(),
-            )
-        };
-        let exe_ctx = exe_ctx(256, a_plus_b(MlModelInputNoDataHandling::SkipIfNoData));
-        let bounds = [0, 511, 0, 511];
-
-        let uncropped = query(onnx(source(), None), &exe_ctx, bounds, t0()).await;
-        assert_eq!(uncropped.len(), 1);
-        let uncropped = data(&uncropped[0]).unwrap();
-
-        // a 512 window around each 256 tile: a halo and a crop of 128
-        let cropped = query(onnx(source(), Some(256)), &exe_ctx, bounds, t0()).await;
-        assert_eq!(cropped.len(), 4);
-        for tile in &cropped {
-            let [tile_y, tile_x] = *tile.tile_position.grid_idx().inner();
-            let expected = (0..256)
-                .flat_map(|y| (0..256).map(move |x| (y, x)))
-                .map(|(y, x)| {
-                    uncropped[(tile_y as usize * 256 + y) * 512 + tile_x as usize * 256 + x]
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(data(tile).unwrap(), expected, "tile {tile_y}, {tile_x}");
-        }
-        assert_eq!(uncropped[513], Some(514.));
-    }
-
-    #[tokio::test]
     async fn it_merges_the_cache_hints_of_the_window() {
-        // two source tiles of 4×4 side by side, the second expires earlier
-        let source = source(
-            [4, 8],
+        // source tiles of 4×4 around the windows, those from column 1 expire earlier; the mock
+        // source would give tiles outside its data no cache hint
+        let source = source_at(
+            Coordinate2D::new(-4., 4.),
+            [12, 16],
             4,
             &[t0()],
             1,
             |_, _, y, x| Some(value(y, x)),
-            |tile| {
-                CacheHint::seconds(if tile == TileIdx::new_y_x(0, 0) {
-                    600
-                } else {
-                    60
-                })
-            },
+            |tile| CacheHint::seconds(if tile.grid_idx().x() < 1 { 600 } else { 60 }),
         );
         let tiles = query(
-            onnx(source, None),
+            onnx(source),
             &exe_ctx(4, conv_model(4, 2)),
             [0, 1, 0, 3],
             t0(),
         )
         .await;
 
-        // the window of tile 0 lies in the first source tile, the one of tile 1 in both
+        // the window of tile 0 lies in source columns -1 and 0, the one of tile 1 in 0 and 1
         let ttl = |tile: &RasterTile2D<f32>| tile.cache_hint.total_ttl_seconds().seconds();
         assert!(ttl(&tiles[0]) > 60);
         assert!(ttl(&tiles[1]) <= 60);
@@ -1758,14 +1665,14 @@ pub(crate) mod window_tests {
     }
 
     #[tokio::test]
-    async fn it_queries_whole_source_tiles() {
-        // source tiles of 4, output tiles of 2: the reads snap to the source's tiles, not the output's
+    async fn it_queries_the_window_of_each_tile() {
+        // source tiles of 4, output tiles of 2 with a halo of 1
         let exe_ctx = exe_ctx(4, conv_model(4, 2));
         let initialize = |operator: TypedRasterOperator| {
             operator.initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         };
         let source = initialize(data_source(4)).await.unwrap();
-        let descriptor = initialize(onnx(data_source(4), None))
+        let descriptor = initialize(onnx(data_source(4)))
             .await
             .unwrap()
             .result_descriptor()
@@ -1773,7 +1680,7 @@ pub(crate) mod window_tests {
         let model = conv_model(4, 2);
         let tiling = model
             .metadata
-            .tiling(None, TileSize::new_unchecked(4, 4))
+            .tiling(TileSize::new_unchecked(4, 4))
             .unwrap();
         let queries = Arc::new(Mutex::new(Vec::new()));
         let processor = OnnxProcessor::<f32, f32>::new(
@@ -1805,12 +1712,12 @@ pub(crate) mod window_tests {
             .unwrap();
         assert_eq!(tiles.len(), 2);
 
-        // one query per window for the source tiles under it: 2×2 under each window
+        // one query per window and band
         assert_eq!(
             *queries.lock().unwrap(),
             vec![
-                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                GridBoundingBox2D::new_min_max(1, 4, 1, 4).unwrap(),
+                GridBoundingBox2D::new_min_max(1, 4, 3, 6).unwrap(),
             ]
         );
     }
@@ -1827,7 +1734,7 @@ pub(crate) mod window_tests {
             |_| CacheHint::no_cache(),
         );
         let tiles = query(
-            onnx(source, None),
+            onnx(source),
             &exe_ctx(2, conv_model(4, 2)),
             [0, 1, 0, 3],
             TimeInterval::new_unchecked(0, 10),
@@ -1851,13 +1758,11 @@ pub(crate) mod window_tests {
 
     #[tokio::test]
     async fn it_rejects_unsupported_model_geometries() {
-        for (model, tile_size) in [
-            // an odd difference between the output and the tile
-            (conv_model(512, 512), Some(511)),
-            // an output larger than the input
-            (conv_model(2, 4), None),
+        for (model, message) in [
+            (conv_model(5, 2), "asymmetric"),
+            (conv_model(2, 4), "change the resolution"),
         ] {
-            let result = onnx(data_source(2), tile_size)
+            let result = onnx(data_source(2))
                 .initialize(
                     ProcessingGraphOperatorPath::initialize_root(),
                     &exe_ctx(2, model),
@@ -1866,34 +1771,7 @@ pub(crate) mod window_tests {
             let Err(error) = result else {
                 panic!("the model must be rejected")
             };
-            assert!(error.to_string().contains("not supported"), "{error}");
-        }
-    }
-
-    #[tokio::test]
-    async fn it_checks_the_limits_of_its_tile_size() {
-        // a per-pixel model fits any tile size
-        for (size, valid) in [(32, false), (64, true), (4096, true), (8192, false)] {
-            let result = onnx(data_source(2), Some(size))
-                .initialize(
-                    ProcessingGraphOperatorPath::initialize_root(),
-                    &exe_ctx(2, conv_model(1, 1)),
-                )
-                .await;
-
-            match result {
-                Ok(_) => assert!(valid, "{size} is outside the limits"),
-                Err(error) => assert!(
-                    !valid
-                        && matches!(
-                            error,
-                            crate::error::Error::DataType {
-                                source: geoengine_datatypes::error::Error::TileSizeOutOfLimits { .. }
-                            }
-                        ),
-                    "{size}: {error}"
-                ),
-            }
+            assert!(error.to_string().contains(message), "{error}");
         }
     }
 
@@ -1945,11 +1823,11 @@ pub(crate) mod window_tests {
             }
         };
 
-        let onnx_footprints = footprints(onnx(source(), None), vec![0]).await;
+        let onnx_footprints = footprints(onnx(source()), vec![0]).await;
         assert_eq!(onnx_footprints, footprints(source(), vec![0, 1]).await);
         assert!(!onnx_footprints[0].bounds.is_empty());
 
-        let tiles = query(onnx(source(), None), &exe_ctx, [0, 1023, 0, 1023], t0()).await;
+        let tiles = query(onnx(source()), &exe_ctx, [0, 1023, 0, 1023], t0()).await;
         assert_eq!(tiles.len(), 4);
         for tile in &tiles {
             let outside = !onnx_footprints[0]
@@ -1996,13 +1874,7 @@ pub(crate) mod window_tests {
             |_, band, y, x| Some(if band == 0 { (y * 128 + x) as f32 } else { 0. }),
             |_| CacheHint::no_cache(),
         );
-        let tiles = query(
-            onnx(source, None),
-            &exe_ctx(64, model),
-            [0, 63, 0, 127],
-            t0(),
-        )
-        .await;
+        let tiles = query(onnx(source), &exe_ctx(64, model), [0, 63, 0, 127], t0()).await;
         assert_eq!(tiles.len(), 1);
         assert_eq!(
             tiles[0].tile_information().tile_size.into_inner(),
@@ -2067,46 +1939,53 @@ pub(crate) mod window_tests {
             }
             .typed();
 
-            let optimized = onnx(gdal.clone(), None)
+            let optimized = onnx(gdal)
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
                 .await
                 .unwrap()
-                .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
-                .unwrap();
+                .optimize(SpatialResolution::new(0.8, 0.8).unwrap());
 
-            let optimized = serde_json::to_value(&optimized).unwrap();
             if resolution_independent {
+                let optimized = serde_json::to_value(optimized.unwrap()).unwrap();
                 assert_eq!(optimized["sources"]["raster"]["params"]["overviewLevel"], 8);
             } else {
-                // the model runs on the full resolution, its output is downsampled
-                assert_eq!(optimized["type"], "Downsampling");
-                assert_eq!(
-                    optimized["sources"]["raster"]["sources"]["raster"],
-                    serde_json::to_value(&gdal).unwrap()
+                assert!(
+                    matches!(
+                        optimized,
+                        Err(
+                            crate::optimization::OptimizationError::OptimizationNotSupported { .. }
+                        )
+                    ),
+                    "{optimized:?}"
                 );
             }
         }
     }
 
     #[tokio::test]
-    async fn it_outputs_the_optimized_resolution_if_not_resolution_independent() {
+    #[allow(clippy::too_many_lines)]
+    async fn it_computes_a_zoomed_out_stack_on_the_full_resolution_if_not_resolution_independent() {
         use crate::engine::MultipleRasterSources;
-        use crate::processing::{RasterStacker, RasterStackerParams};
+        use crate::processing::{
+            RasterStacker, RasterStackerParams, RasterTypeConversion, RasterTypeConversionParams,
+        };
         use crate::source::{GdalSource, GdalSourceParameters};
         use crate::util::gdal::add_ndvi_dataset;
-        use geoengine_datatypes::primitives::SpatialResolution;
+        use crate::util::{AdaptToGrid, TargetGrid, WarpMethods};
+        use geoengine_datatypes::primitives::{BoundingBox2D, SpatialResolution};
         use geoengine_datatypes::raster::RenameBands;
 
         let mut exe_ctx = MockExecutionContext::test_default();
         let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        // `test_regression.onnx`: 3 bands to 1, per pixel
         exe_ctx.ml_models.insert(
             model_name(),
             MlModelLoadingInfo {
-                storage_path: test_data!("ml/onnx/test_classification.onnx").to_owned(),
+                storage_path: test_data!("ml/onnx/test_regression.onnx").to_owned(),
                 metadata: MlModelMetadata {
-                    input_type: RasterDataType::U8,
-                    output_type: RasterDataType::U8,
-                    input_shape: MlTensorShape3D::new_single_pixel_bands(1),
+                    input_type: RasterDataType::F32,
+                    output_type: RasterDataType::F32,
+                    input_shape: MlTensorShape3D::new_single_pixel_bands(3),
                     output_shape: MlTensorShape3D::new_single_pixel_single_band(),
                     input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
@@ -2114,39 +1993,86 @@ pub(crate) mod window_tests {
                 },
             },
         );
-        let gdal = GdalSource {
-            params: GdalSourceParameters {
-                data: ndvi,
-                overview_level: None,
+        let ndvi = RasterTypeConversion {
+            params: RasterTypeConversionParams {
+                output_data_type: RasterDataType::F32,
+            },
+            sources: SingleRasterSource {
+                raster: GdalSource {
+                    params: GdalSourceParameters::new(ndvi),
+                }
+                .typed(),
             },
         }
         .typed();
+        let stack = |rasters| {
+            RasterStacker {
+                params: RasterStackerParams {
+                    rename_bands: RenameBands::Default,
+                },
+                sources: MultipleRasterSources { rasters },
+            }
+            .typed()
+        };
+        let graph = stack(vec![
+            onnx(stack(vec![ndvi.clone(), ndvi.clone(), ndvi.clone()])),
+            ndvi,
+        ]);
+        let initialized = graph
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
 
-        // the stacker needs both inputs on the grid of 0.8
-        let resolution = SpatialResolution::new(0.8, 0.8).unwrap();
-        let optimized = RasterStacker {
-            params: RasterStackerParams {
-                rename_bands: RenameBands::Default,
-            },
-            sources: MultipleRasterSources {
-                rasters: vec![onnx(gdal.clone(), None), gdal],
-            },
-        }
-        .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap()
-        .optimize(resolution)
-        .unwrap()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap();
+        let resolution = SpatialResolution::new(0.2, 0.2).unwrap();
+        let zoomed_out = AdaptToGrid::new_create_result_descriptor(graph, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(resolution),
+                    origin: None,
+                },
+                WarpMethods::NEAREST,
+                &exe_ctx,
+            )
+            .await
+            .unwrap();
         assert_eq!(
-            optimized
-                .result_descriptor()
+            zoomed_out
+                .result_descriptor
                 .spatial_grid
                 .spatial_resolution(),
             resolution
         );
+
+        // Europe has data in both bands
+        let bounds = zoomed_out
+            .result_descriptor
+            .tiling_grid_definition()
+            .tiling_geo_transform()
+            .bounding_box_2d_to_intersecting_grid_bounds(
+                &BoundingBox2D::new((10., 50.).into(), (11., 51.).into()).unwrap(),
+            );
+        let tiles: Vec<RasterTile2D<f32>> = zoomed_out
+            .initialized_operator
+            .query_processor()
+            .unwrap()
+            .get_f32()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    bounds,
+                    TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
+                    [0, 1].try_into().unwrap(),
+                ),
+                &exe_ctx.mock_query_context_test_default(),
+            )
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(tiles.len(), 2);
+        assert!(tiles.iter().all(|tile| !tile.is_empty()));
     }
 }

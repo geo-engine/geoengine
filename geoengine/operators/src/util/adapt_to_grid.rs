@@ -4,6 +4,7 @@ use crate::engine::{
     TypedRasterOperator,
 };
 use crate::error;
+use crate::optimization::OptimizationError;
 use crate::processing::{
     InitializedWarp, Warp, WarpDownsampling, WarpOrigin, WarpParams, WarpUpsampling,
     source_at_overview_level, warped_spatial_grid,
@@ -206,11 +207,12 @@ impl AdaptToGrid {
     /// The operator optimized to the overview level of `params`, initialized.
     /// If its inputs are not pixel-aligned at that level, or the level does not exist, the next
     /// finer level is tried.
-    /// `None` if there is no coarser overview level or no level initializes: the unoptimized
-    /// operator is valid and produces the same output grid, only at a higher cost.
+    /// `None` if there is no coarser overview level, an operator in the graph does not support
+    /// one, or no level initializes: the unoptimized operator is valid and produces the same
+    /// output grid, only at a higher cost.
     ///
     /// # Errors
-    /// An error of optimizing, or any other error of initializing the optimized operator, e.g.
+    /// Any other error of optimizing, or any other error of initializing the optimized operator, e.g.
     /// missing data.
     async fn initialized_at_overview_level(
         operator: &dyn InitializedRasterOperator,
@@ -219,8 +221,13 @@ impl AdaptToGrid {
     ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
         let mut params = *params;
         loop {
-            let Some(optimized) = source_at_overview_level(operator, &params)? else {
-                return Ok(None);
+            let optimized = match source_at_overview_level(operator, &params) {
+                Ok(Some(optimized)) => optimized,
+                Ok(None)
+                | Err(error::Error::Optimization {
+                    source: OptimizationError::OptimizationNotSupported { .. },
+                }) => return Ok(None),
+                Err(error) => return Err(error),
             };
             match optimized
                 .clone()

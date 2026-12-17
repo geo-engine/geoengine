@@ -1271,10 +1271,7 @@ mod tests {
             )
             .await;
             let onnx = Onnx {
-                params: OnnxParams {
-                    model: model.clone(),
-                    tile_size: None,
-                },
+                params: OnnxParams::new(model.clone()),
                 sources: SingleRasterSource {
                     raster: RasterTypeConversion {
                         params: RasterTypeConversionParams {

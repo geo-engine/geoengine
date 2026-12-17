@@ -6,18 +6,18 @@ use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::collections::{MultiPolygonCollection, VectorDataType};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
-    BoundingBox2D, ColumnSelection, Coordinate2D, FeatureData, FeatureDataType, Measurement,
-    MultiPolygon, SpatialResolution, TimeInterval, VectorQueryRectangle,
+    BandSelection, BoundingBox2D, ColumnSelection, Coordinate2D, FeatureData, FeatureDataType,
+    Measurement, MultiPolygon, RasterQueryRectangle, SpatialResolution, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridBounds, GridIntersection, GridSize, RasterDataType, TileSize,
-    TilingStrategy,
+    GridBounds, GridIntersection, GridSize, RasterDataType, RasterTile2D, TileInformation,
+    TileSize, TilingStrategy,
 };
 use ort::session::Session;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
 
-use crate::adapters::FeatureCollectionStreamExt;
+use crate::adapters::{FeatureCollectionStreamExt, RasterSubQueryAdapter};
 use crate::engine::{
     BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
     InitializedSources, InitializedVectorOperator, Operator, OperatorName,
@@ -32,11 +32,12 @@ use crate::machine_learning::{
     ensure_at_most_max_tile_size,
     error::{InputResolutionMismatch, UnsupportedDetectionOutputShape},
     onnx_util::{
-        OrtEnvironment, check_model_input, grow, load_onnx_model, per_time_and_tile,
-        read_model_input, run_model_blocking,
+        OrtEnvironment, check_model_input, load_onnx_model, model_input, run_model_blocking,
+        window_bands,
     },
 };
 use crate::optimization::OptimizationError;
+use crate::processing::ReTileSubQuery;
 use crate::util::Result;
 
 /// Parameters of the [`OnnxObjectDetection`] operator.
@@ -299,34 +300,27 @@ pub struct OnnxObjectDetectionProcessor {
 }
 
 impl OnnxObjectDetectionProcessor {
-    /// The window of the model around `core`.
-    fn window(&self, core: GridBoundingBox2D) -> GridBoundingBox2D {
-        grow(core, self.params.overlap.map(|overlap| overlap as isize))
-    }
-
-    /// Runs the model on the window around `core` and returns the detections it keeps, if any.
+    /// Runs the model on the window of all `bands` and returns the detections it keeps, if any.
     async fn detect(
         &self,
         session: Session,
-        time: TimeInterval,
-        core: GridBoundingBox2D,
+        bands: Vec<RasterTile2D<f32>>,
         query_bounds: BoundingBox2D,
-        ctx: &dyn QueryContext,
     ) -> Result<(Option<MultiPolygonCollection>, Session)> {
-        let window = self.window(core);
+        let core = &bands[0];
+        let time = core.time;
+        let window = TileInformation::new(core.tile_position, self.core, core.global_geo_transform)
+            .global_pixel_bounds()
+            .grown_by(self.params.overlap.map(|overlap| overlap as usize));
         let metadata = &self.model_loading_info.metadata;
-        let input = read_model_input(
-            &self.source,
-            window,
-            time,
-            metadata.input_shape.bands,
+        let input = model_input(
+            &bands,
+            window.axis_size(),
             metadata
                 .input_no_data_handling
                 .no_data_value_encoding()
                 .unwrap_or(0.),
-            ctx,
-        )
-        .await?;
+        )?;
         if !input.valid.iter().any(|&valid| valid) {
             return Ok((None, session));
         }
@@ -434,12 +428,12 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
         let input_shape = self.model_loading_info.metadata.input_shape;
 
         // a clipped box that intersects the query has its centre at most half a window away
-        let query_pixels = grow(
-            geo_transform.bounding_box_2d_to_intersecting_grid_bounds(&query.spatial_bounds()),
-            [input_shape.y, input_shape.x].map(|size| (size / 2) as isize),
-        );
+        let query_pixels = geo_transform
+            .bounding_box_2d_to_intersecting_grid_bounds(&query.spatial_bounds())
+            .grown_by([input_shape.y, input_shape.x].map(|size| (size / 2) as usize));
+        let overlap = self.params.overlap.map(|overlap| overlap as usize);
         // a window reads data if its core is at most the overlap away from it
-        let data_pixels = self.window(tiling_grid.tiling_grid_bounds());
+        let data_pixels = tiling_grid.tiling_grid_bounds().grown_by(overlap);
         let Some(visited) = query_pixels.intersection(&data_pixels) else {
             return Ok(stream::empty().boxed());
         };
@@ -447,13 +441,32 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
         let query_bounds = query.spatial_bounds();
 
-        Ok(per_time_and_tile(
-            session,
+        // the model windows, all bands of each, in the order time, tile, band
+        let bands = source_descriptor.bands.count();
+        let windows = RasterSubQueryAdapter::<'a, f32, _, _, _>::new(
+            &self.source,
+            RasterQueryRectangle::new(
+                visited,
+                query.time_interval(),
+                BandSelection::new((0..bands).collect())?,
+            ),
+            TilingStrategy::new(self.core, geo_transform),
+            ctx,
+            ReTileSubQuery::new(overlap),
             self.source.time_query(query.time_interval(), ctx).await?,
-            TilingStrategy::new(self.core, geo_transform)
-                .tile_information_iterator_from_pixel_bounds(visited),
-            move |session, time, core| {
-                self.detect(session, time, core.global_pixel_bounds(), query_bounds, ctx)
+        )
+        .chunks(bands as usize)
+        .boxed();
+        Ok(stream::try_unfold(
+            (session, windows),
+            move |(session, mut windows)| async move {
+                let Some(chunk) = windows.next().await else {
+                    return Ok(None);
+                };
+                let (detections, session) = self
+                    .detect(session, window_bands(chunk, bands as usize)?, query_bounds)
+                    .await?;
+                Ok(Some((detections, (session, windows))))
             },
         )
         .try_filter_map(|collection| async move { Ok(collection) })
