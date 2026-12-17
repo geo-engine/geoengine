@@ -916,6 +916,8 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
                 break;
             }
             // a block is one tile only while the tiles halve evenly
+            // TODO: GDAL reads these (image up to 1024 px, tiles under 32 px); to support them,
+            // make the whole level one block and put each tile at ceil(k * tile / 2^n)
             if !one_tile {
                 return unsupported(location, "small tiles that do not halve evenly");
             }
