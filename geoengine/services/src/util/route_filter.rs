@@ -234,7 +234,7 @@ impl<'a> FromIterator<ApiRoute<'a>> for DisabledRoutes {
         let mut disabled = HashMap::<String, HashSet<Method>>::new();
         for route in routes {
             disabled
-                .entry(route.path.to_owned())
+                .entry(without_trailing_slash(route.path).to_owned())
                 .or_default()
                 .insert(route.method.clone());
         }
@@ -247,9 +247,10 @@ impl DisabledRoutes {
         self.0.is_empty()
     }
 
+    /// Whether the route `method` `path` is disabled, with or without a trailing slash.
     pub fn contains(&self, method: &Method, path: &str) -> bool {
         self.0
-            .get(path)
+            .get(without_trailing_slash(path))
             .is_some_and(|methods| methods.contains(method))
     }
 
@@ -266,10 +267,6 @@ impl DisabledRoutes {
             .map_or("", NestedPath::as_str);
         let path = matched_path.as_str();
         let path = path.strip_prefix(prefix).unwrap_or(path);
-        let path = match path.strip_suffix('/') {
-            Some(path) if !path.is_empty() => path,
-            _ => path,
-        };
 
         let method = if request.method() == Method::HEAD {
             &Method::GET
@@ -282,8 +279,8 @@ impl DisabledRoutes {
 
     /// Removes the disabled routes from `spec`, and the paths and tags left without a route.
     pub fn remove_from(&self, spec: &mut OpenApi) {
-        for (path, methods) in &self.0 {
-            let Some(item) = spec.paths.paths.get_mut(path) else {
+        for (path, item) in &mut spec.paths.paths {
+            let Some(methods) = self.0.get(without_trailing_slash(path)) else {
                 continue;
             };
             for method in methods {
@@ -304,6 +301,15 @@ impl DisabledRoutes {
         if let Some(tags) = &mut spec.tags {
             tags.retain(|tag| used_tags.contains(&tag.name));
         }
+    }
+}
+
+/// The router serves routes with and without a trailing slash, e.g. the OGC API landing page, whose
+/// path in the spec has one, so routes are compared without it.
+fn without_trailing_slash(path: &str) -> &str {
+    match path.strip_suffix('/') {
+        Some(path) if !path.is_empty() => path,
+        _ => path,
     }
 }
 
@@ -423,6 +429,33 @@ mod tests {
         assert!(disabled.contains(&Method::GET, "/layerDb/providers"));
         assert!(!disabled.contains(&Method::GET, "/layers/collections"));
         assert!(!disabled.contains(&Method::GET, "/available"));
+    }
+
+    #[test]
+    fn it_disables_routes_with_and_without_a_trailing_slash() {
+        let specs = api_specs();
+        let disabled = filter(&["*"], &["OGC API"])
+            .disabled_routes(&[&specs.openapi])
+            .expect("the filter is valid");
+
+        // the landing page is documented with a trailing slash
+        assert!(disabled.contains(&Method::GET, "/ogc/{dataConnectorId}/{layerId}/"));
+        assert!(disabled.contains(&Method::GET, "/ogc/{dataConnectorId}/{layerId}"));
+        assert!(disabled.contains(
+            &Method::GET,
+            "/ogc/{dataConnectorId}/{layerId}/collections/"
+        ));
+        assert!(!disabled.contains(&Method::GET, "/"));
+
+        let mut openapi = specs.openapi.clone();
+        disabled.remove_from(&mut openapi);
+        assert!(
+            !openapi
+                .paths
+                .paths
+                .keys()
+                .any(|path| path.starts_with("/ogc/"))
+        );
     }
 
     #[test]
