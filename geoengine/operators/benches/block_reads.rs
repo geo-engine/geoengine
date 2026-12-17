@@ -446,22 +446,26 @@ impl Counts {
     }
 }
 
-/// Runs the queries one after another and returns a hash of all tiles.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "what a case and a mode are made of"
-)]
-async fn run(
-    env: &Env,
-    source: TypedRasterOperator,
-    bands: u32,
-    query: &Query,
+/// How a run reads: with windows of the GDAL workers, with blocks of the GDAL workers in the
+/// cache, or with blocks of the native reader in the cache.
+struct Mode {
+    name: &'static str,
     cache: Option<Arc<NewRasterCacheEnum>>,
     native: Option<Arc<NativeRasterReader>>,
+}
+
+/// Runs the case's queries one after another in the mode and returns a hash of all tiles.
+async fn run(
+    env: &Env,
+    case: &Case,
+    mode: &Mode,
     hash_tiles: bool,
     view_times: &Mutex<ViewTimes>,
 ) -> u64 {
-    let processor = source
+    let (bands, query) = (case.bands, &case.query);
+    let processor = case
+        .source
+        .clone()
         .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
         .await
         .unwrap();
@@ -480,8 +484,8 @@ async fn run(
     };
     let new_query_ctx = || {
         let mut query_ctx = env.new_query_ctx();
-        query_ctx.raster_io.raster_cache.clone_from(&cache);
-        query_ctx.raster_io.native.clone_from(&native);
+        query_ctx.raster_io.raster_cache.clone_from(&mode.cache);
+        query_ctx.raster_io.native.clone_from(&mode.native);
         query_ctx
     };
 
@@ -958,6 +962,23 @@ fn block_reads(c: &mut Criterion) {
             .with_block_read_mode(BlockReadMode::On),
     );
     let native_reader = common::native_reader();
+    let read_modes = [
+        Mode {
+            name: "window",
+            cache: None,
+            native: None,
+        },
+        Mode {
+            name: "block",
+            cache: Some(cache.clone()),
+            native: None,
+        },
+        Mode {
+            name: "native",
+            cache: Some(cache.clone()),
+            native: Some(native_reader.clone()),
+        },
+    ];
     let hashes: Mutex<BTreeMap<String, u64>> = Mutex::default();
 
     let mut group = common::group(c, "block_reads");
@@ -973,39 +994,24 @@ fn block_reads(c: &mut Criterion) {
         if !only.is_empty() && !only.split(',').any(|name| case.name == name) {
             continue;
         }
-        for (mode, use_cache, native) in [
-            ("window", false, false),
-            ("block", true, false),
-            ("native", true, true),
-        ] {
-            if !modes.is_empty() && !modes.split(',').any(|name| mode == name) {
+        for mode in &read_modes {
+            if !modes.is_empty() && !modes.split(',').any(|name| mode.name == name) {
                 continue;
             }
             for cold in [true, false] {
                 let id = format!(
-                    "{}/{mode}{}",
+                    "{}/{}{}",
                     case.name,
+                    mode.name,
                     if cold { "_cold" } else { "_warm" }
                 );
                 let (env, server, cache, hashes, pool) = (&env, &server, &cache, &hashes, &pool);
                 let native_reader = &native_reader;
                 let view_times = &view_times;
-                let source = case.source.clone();
 
                 if let Some(rounds) = rounds {
                     env.runtime.block_on(async {
-                        let run_once = |hash_tiles| {
-                            run(
-                                env,
-                                source.clone(),
-                                case.bands,
-                                &case.query,
-                                use_cache.then(|| cache.clone()),
-                                native.then(|| native_reader.clone()),
-                                hash_tiles,
-                                view_times,
-                            )
-                        };
+                        let run_once = |hash_tiles| run(env, case, mode, hash_tiles, view_times);
                         let clear = || async {
                             pool.clear_caches().await.unwrap();
                             cache.clear();
@@ -1050,17 +1056,7 @@ fn block_reads(c: &mut Criterion) {
                     native_reader.clear();
                     server.reset();
                     let before = Counts::now(server, pool, cache);
-                    let hash = run(
-                        env,
-                        source.clone(),
-                        case.bands,
-                        &case.query,
-                        use_cache.then(|| cache.clone()),
-                        native.then(|| native_reader.clone()),
-                        true,
-                        view_times,
-                    )
-                    .await;
+                    let hash = run(env, case, mode, true, view_times).await;
                     *view_times.lock().unwrap() = ViewTimes::default();
                     let run_counts = Counts::now(server, pool, cache).since(before);
                     run_counts.print(&id, "untimed run", 1);
@@ -1079,7 +1075,6 @@ fn block_reads(c: &mut Criterion) {
                 let cpu_before = worker_cpu_seconds();
                 group.bench_function(&id, |b| {
                     b.to_async(&env.runtime).iter_custom(|iters| {
-                        let source = source.clone();
                         let timed_iterations = &timed_iterations;
                         async move {
                             timed_iterations.fetch_add(iters, Ordering::Relaxed);
@@ -1092,17 +1087,7 @@ fn block_reads(c: &mut Criterion) {
                                 }
                                 let start = Instant::now();
                                 std::hint::black_box(
-                                    run(
-                                        env,
-                                        source.clone(),
-                                        case.bands,
-                                        &case.query,
-                                        use_cache.then(|| cache.clone()),
-                                        native.then(|| native_reader.clone()),
-                                        false,
-                                        view_times,
-                                    )
-                                    .await,
+                                    run(env, case, mode, false, view_times).await,
                                 );
                                 elapsed += start.elapsed();
                             }
