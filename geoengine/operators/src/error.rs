@@ -252,6 +252,11 @@ pub enum Error {
         source: tokio::task::JoinError,
     },
 
+    #[snafu(display("GDAL writer process failed: {source}"))]
+    GdalWriterProcess {
+        source: crate::source::gdal_worker_process::process_common::IpcProcessError,
+    },
+
     OgrSourceColumnsSpecMissing,
 
     EmptyInput,
@@ -492,11 +497,6 @@ pub enum Error {
     },
 
     AtLeastOneStreamRequired,
-
-    #[snafu(display("Operation {operation:?} does not support queries with multiple bands."))]
-    OperationDoesNotSupportMultiBandQueriesYet {
-        operation: &'static str,
-    },
 
     #[snafu(display("Invalid band count. Expected {}, found {}", expected, found))]
     InvalidBandCount {
