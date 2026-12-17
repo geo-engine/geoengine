@@ -138,20 +138,30 @@ pub fn request_span(request: &axum::extract::Request) -> Span {
     span
 }
 
-/// The fallback for unknown routes. Its body is replaced by [`render_404_405`] anyway.
+/// The fallback for unknown routes. Its body is replaced by [`render_framework_errors`] anyway.
 pub async fn not_found_handler() -> axum::http::StatusCode {
     axum::http::StatusCode::NOT_FOUND
 }
 
-/// The JSON bodies of 404 and 405 responses. They replace the body of **every** 404/405
-/// response, including ones a handler created itself, so clients always get the same JSON.
-pub async fn render_404_405(response: axum::response::Response) -> axum::response::Response {
+/// JSON bodies for the error responses of the router and the decompression layer, which have none.
+/// They replace the body of **every** 404/405 response, including ones a handler created itself,
+/// so clients always get the same JSON, and the body of empty 415 responses for an unsupported
+/// `Content-Encoding`.
+pub async fn render_framework_errors(
+    response: axum::response::Response,
+) -> axum::response::Response {
+    use axum::body::HttpBody;
     use axum::http::{StatusCode, header};
     use axum::response::IntoResponse;
 
     let (error, message) = match response.status() {
         StatusCode::NOT_FOUND => ("NotFound", "Not Found"),
         StatusCode::METHOD_NOT_ALLOWED => ("MethodNotAllowed", "HTTP method not allowed."),
+        // only the empty ones of the decompression layer; the extractors answer with a JSON body
+        StatusCode::UNSUPPORTED_MEDIA_TYPE if response.body().size_hint().exact() == Some(0) => (
+            "UnsupportedMediaType",
+            "Unsupported content encoding of the request body.",
+        ),
         _ => return response,
     };
 

@@ -312,7 +312,7 @@ mod tests {
     use crate::api::model::services::Volume;
     use crate::ge_context;
     use crate::util::extractors::{Json, Path, Query};
-    use crate::util::server::render_404_405;
+    use crate::util::server::render_framework_errors;
     use axum::http::StatusCode;
     use serde::Deserialize;
     use serde_json::json;
@@ -349,7 +349,7 @@ mod tests {
 
         let app = axum::Router::new()
             .route("/test/{id}", axum::routing::post(dummy_handler))
-            .layer(axum::middleware::map_response(render_404_405));
+            .layer(axum::middleware::map_response(render_framework_errors));
         let response = app
             .oneshot(req.into_request())
             .await

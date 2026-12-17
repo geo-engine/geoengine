@@ -8,7 +8,8 @@ use crate::{
         middleware::{finish_write_requests, output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
         server::{
-            AppState, ServerInfo, log_server_info, not_found_handler, render_404_405, request_span,
+            AppState, ServerInfo, log_server_info, not_found_handler, render_framework_errors,
+            request_span,
         },
     },
 };
@@ -360,9 +361,9 @@ where
     api.fallback(not_found_handler)
         .with_state(state)
         .layer(axum::middleware::from_fn(finish_write_requests))
-        // accepts request bodies with `gzip`, `br` or `zstd` encoding
+        // accepts request bodies with `gzip`, `deflate`, `br` or `zstd` encoding
         .layer(tower_http::decompression::RequestDecompressionLayer::new())
-        .layer(axum::middleware::map_response(render_404_405))
+        .layer(axum::middleware::map_response(render_framework_errors))
         .layer(
             // only the span with the request log of `request_span`; the default events would log
             // every 5xx response a second time, at ERROR level
@@ -737,20 +738,48 @@ mod tests {
             },
         );
 
+        let json = br#"{"answer":42}"#;
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        gzip.write_all(br#"{"answer":42}"#).unwrap();
+        gzip.write_all(json).unwrap();
+        let mut deflate =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        deflate.write_all(json).unwrap();
+
+        for (encoding, body) in [
+            ("gzip", gzip.finish().unwrap()),
+            ("deflate", deflate.finish().unwrap()),
+        ] {
+            let request = axum::http::Request::post("/echo")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_ENCODING, encoding)
+                .body(axum::body::Body::from(body))
+                .unwrap();
+
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200, "{encoding}");
+            let body = crate::util::tests::TestResponse::new(response)
+                .into_bytes()
+                .await;
+            assert_eq!(&body[..], json, "{encoding}");
+        }
+
         let request = axum::http::Request::post("/echo")
             .header(header::CONTENT_TYPE, "application/json")
-            .header(header::CONTENT_ENCODING, "gzip")
-            .body(axum::body::Body::from(gzip.finish().unwrap()))
+            .header(header::CONTENT_ENCODING, "unknown")
+            .body(axum::body::Body::from(json.as_slice()))
             .unwrap();
-
         let response = app.oneshot(request).await.unwrap();
-        assert_eq!(response.status(), 200);
+        assert_eq!(response.status(), 415);
         let body = crate::util::tests::TestResponse::new(response)
             .into_bytes()
             .await;
-        assert_eq!(&body[..], br#"{"answer":42}"#);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({
+                "error": "UnsupportedMediaType",
+                "message": "Unsupported content encoding of the request body.",
+            })
+        );
     }
 
     /// Waits until the server closes `client` and returns how long that took.
