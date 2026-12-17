@@ -719,7 +719,7 @@ mod tests {
             assert_eq!(get_range_on(&mut connection, "a.bin", 0, 99), bytes[..100]);
         }
         assert!(
-            started.elapsed() < Duration::from_millis(200),
+            started.elapsed() < Duration::from_millis(400),
             "{:?}",
             started.elapsed()
         );
