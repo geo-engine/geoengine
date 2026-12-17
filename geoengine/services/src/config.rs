@@ -1707,7 +1707,10 @@ mod tests {
             ("COG__FETCH_KB", "256"),
         ])
         .unwrap();
-        assert_eq!((reader.jp2.fetch_kb.get(), reader.jp2.header_kb.get()), (512, 32));
+        assert_eq!(
+            (reader.jp2.fetch_kb.get(), reader.jp2.header_kb.get()),
+            (512, 32)
+        );
         assert_eq!(reader.cog.fetch_kb.get(), 256);
     }
 
