@@ -1527,7 +1527,6 @@ mod tests {
             spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked((0.0, 0.0).into(), 10.0, -10.0),
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
-                TileSize::default_512(),
             ),
             bands: vec![],
             tile_size: None,
@@ -1752,7 +1751,6 @@ mod tests {
                 spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                     GeoTransform::new_unchecked((0.0, 0.0).into(), 10.0, -10.0),
                     GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
-                    TileSize::default_512(),
                 ),
                 bands: vec![StacProviderDatasetBand::new_unitless(StacAssetBand {
                     asset_title: "Blue - 10m".to_string(),
@@ -1906,7 +1904,6 @@ mod tests {
             spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked((0.0, 0.0).into(), 10.0, -10.0),
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
-                TileSize::default_512(),
             ),
             bands: vec![],
             tile_size: Some(TileSize::new_unchecked(1024, 2048)),

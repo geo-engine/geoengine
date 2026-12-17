@@ -576,7 +576,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                         GridShape2D::new_2d(3, 2).bounding_box(),
-                        TileSize::new_unchecked(3, 2),
                     ),
                     bands: RasterBandDescriptors::new(vec![
                         RasterBandDescriptor::new("values".into(), Measurement::Unitless),
@@ -694,7 +693,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                         GridShape2D::new_2d(3, 2).bounding_box(),
-                        TileSize::new_unchecked(256, 256),
                     ),
                     bands: RasterBandDescriptors::new(vec![RasterBandDescriptor::new(
                         "bands".into(),
@@ -1149,7 +1147,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                 tile_size.bounding_box(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands,
         };
@@ -1371,7 +1368,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                 tile_size.bounding_box(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands,
         };

@@ -336,8 +336,8 @@ async fn create_dataset<C: SessionContext>(
 
     let dataset_spatial_grid = geoengine_operators::engine::SpatialGridDescriptor::new_source(
         dataset_source_descriptor_spatial_grid,
-        tile_size,
-    );
+    )
+    .with_tile_size(tile_size);
 
     let result_descriptor = RasterResultDescriptor {
         data_type: origin_result_descriptor.data_type,

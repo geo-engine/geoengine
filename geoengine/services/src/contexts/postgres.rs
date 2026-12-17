@@ -2056,7 +2056,6 @@ mod tests {
             spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                 GridBoundingBox2D::new([0, 0], [1, 1]).unwrap(),
-                TileSize::default_512(),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };

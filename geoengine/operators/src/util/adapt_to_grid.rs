@@ -285,7 +285,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -336,7 +335,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        service_tile_size,
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -522,7 +520,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -575,8 +572,8 @@ mod tests {
         *spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new(origin, 0.1, -0.1).unwrap(),
             spatial_grid.spatial_grid_definition().grid_bounds(),
-            spatial_grid.tile_size(),
-        );
+        )
+        .with_tile_size(spatial_grid.tile_size());
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name(format!("ndvi_{pixels}_pixels_west"));
         exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));

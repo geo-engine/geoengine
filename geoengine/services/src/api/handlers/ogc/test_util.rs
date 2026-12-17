@@ -23,7 +23,7 @@ use crate::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_datatypes::{
-    raster::{GridShape2D, GridSize, TileSize, TilingSpatialGridDefinition},
+    raster::{GridShape2D, GridSize, TilingSpatialGridDefinition},
     test_data,
 };
 use tokio_postgres::NoTls;
@@ -217,7 +217,6 @@ pub async fn session_and_ndvi_multi_band_layer_id(
                 ),
                 geoengine_datatypes::raster::GridBoundingBox2D::new([0, 0], [1799, 3599]).unwrap(),
             ),
-            TileSize::new_unchecked(512, 512),
         ),
         bands: vec![geoengine_operators::engine::RasterBandDescriptor::new(
             "ndvi".to_string(),

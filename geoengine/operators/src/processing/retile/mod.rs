@@ -474,8 +474,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 in_geo_transform,
                 GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
-                TileSize::new_unchecked(4, 4),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(4, 4)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -587,8 +587,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 geo_transform,
                 GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                in_tile_size,
-            ),
+            )
+            .with_tile_size(in_tile_size),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -709,8 +709,8 @@ mod tests {
         let source = SpatialGridDescriptor::source_from_parts(
             GeoTransform::test_default(),
             GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            TileSize::new_unchecked(2, 2),
         )
+        .with_tile_size(TileSize::new_unchecked(2, 2))
         .with_max_overview_level(std::num::NonZeroU32::new(4));
         let exe_ctx = MockExecutionContext::test_default();
         let tile_size = TileSize::new_unchecked(4, 4);

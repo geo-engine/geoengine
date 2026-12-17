@@ -99,11 +99,8 @@ impl RasterOperator for Rasterization {
             spatial_reference: in_desc.spatial_reference,
             data_type: RasterDataType::F64,
             time: crate::engine::TimeDescriptor::new_irregular(in_desc.time), // FIXME: the operator really should use a regular time axis
-            spatial_grid: SpatialGridDescriptor::source_from_parts(
-                geo_transform,
-                pixel_bounds,
-                tiling_specification.tile_size,
-            ),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(geo_transform, pixel_bounds)
+                .with_tile_size(tiling_specification.tile_size),
             bands: RasterBandDescriptors::new_single_band(),
         };
 

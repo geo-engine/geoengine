@@ -123,7 +123,8 @@ impl RasterOperator for RasterStacker {
             })
             .expect("there must be at least one input");
         // a source only if all inputs are sources of the same grid, with their common overview levels
-        let result_spatial_grid = SpatialGridDescriptor::new_source(result_grid, tile_size);
+        let result_spatial_grid =
+            SpatialGridDescriptor::new_source(result_grid).with_tile_size(tile_size);
         let result_spatial_grid = if in_descriptors
             .iter()
             .all(|descriptor| descriptor.spatial_grid.is_source())
@@ -939,8 +940,8 @@ mod tests {
             SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, max_x]).unwrap(),
-                TileSize::new_unchecked(2, 2),
             )
+            .with_tile_size(TileSize::new_unchecked(2, 2))
             .with_max_overview_level(std::num::NonZeroU32::new(4))
         };
         let exe_ctx = MockExecutionContext::test_default();
@@ -1524,8 +1525,8 @@ mod tests {
             let grid = SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(origin_x, 90.), 0.1, -0.1),
                 GridBoundingBox2D::new([900, min_x], [903, min_x + 3]).unwrap(),
-                tile_size,
-            );
+            )
+            .with_tile_size(tile_size);
             let tiling_geo_transform = TilingSpatialGridDefinition::new(
                 grid.spatial_grid_definition(),
                 TilingSpecification::new(tile_size),
@@ -1621,8 +1622,8 @@ mod tests {
                         spatial_grid: SpatialGridDescriptor::source_from_parts(
                             geo_transform,
                             GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-                            TileSize::new_unchecked(2, 2),
-                        ),
+                        )
+                        .with_tile_size(TileSize::new_unchecked(2, 2)),
                         bands: RasterBandDescriptors::new_single_band(),
                     },
                 },

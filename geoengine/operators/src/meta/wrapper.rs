@@ -438,8 +438,8 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         geo_transform,
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        service_tile_size,
-                    ),
+                    )
+                    .with_tile_size(service_tile_size),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
             },

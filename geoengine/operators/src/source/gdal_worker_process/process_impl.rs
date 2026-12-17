@@ -1107,7 +1107,8 @@ mod tests {
     };
     use super::*;
     use float_cmp::assert_approx_eq;
-    use geoengine_datatypes::raster::{TileIdx, TileSize};
+    use geoengine_datatypes::raster::TileIdx;
+    use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::{
         primitives::{AxisAlignedRectangle, SpatialPartition2D, TimeInstance, TimeInterval},
         raster::{

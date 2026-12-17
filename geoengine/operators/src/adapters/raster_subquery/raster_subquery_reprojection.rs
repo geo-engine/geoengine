@@ -643,13 +643,11 @@ mod tests {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
-            spatial_grid: SpatialGridDescriptor::new_source(
-                SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
-                    GridShape::new_2d(2, 4).bounding_box(),
-                ),
-                TileSize::new_unchecked(2, 2),
-            ),
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                GridShape::new_2d(2, 4).bounding_box(),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -743,13 +741,11 @@ mod tests {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
-            spatial_grid: SpatialGridDescriptor::new_source(
-                SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
-                    GridShape::new_2d(2, 4).bounding_box(),
-                ),
-                TileSize::new_unchecked(2, 2),
-            ),
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                GridShape::new_2d(2, 4).bounding_box(),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -861,13 +857,11 @@ mod tests {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
-            spatial_grid: SpatialGridDescriptor::new_source(
-                SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
-                    GridShape::new_2d(2, 4).bounding_box(),
-                ),
-                TileSize::new_unchecked(2, 2),
-            ),
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                GridShape::new_2d(2, 4).bounding_box(),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new(vec![
                 RasterBandDescriptor::new_unitless("band_0".into()),
                 RasterBandDescriptor::new_unitless("band_1".into()),
@@ -977,13 +971,11 @@ mod tests {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
-            spatial_grid: SpatialGridDescriptor::new_source(
-                SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
-                    GridShape::new_2d(2, 4).bounding_box(),
-                ),
-                TileSize::new_unchecked(2, 2),
-            ),
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                GridShape::new_2d(2, 4).bounding_box(),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 

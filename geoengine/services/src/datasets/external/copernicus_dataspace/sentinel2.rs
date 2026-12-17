@@ -12,7 +12,7 @@ use geoengine_datatypes::{
         AxisAlignedRectangle, CacheTtlSeconds, DateTime, RasterQueryRectangle, TimeInstance,
         TimeInterval,
     },
-    raster::{GeoTransform, SpatialGridDefinition, TileSize},
+    raster::{GeoTransform, SpatialGridDefinition},
     spatial_reference::{SpatialReference, SpatialReferenceAuthority},
 };
 use geoengine_operators::{
@@ -277,8 +277,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
         let grid_bounds = geo_transform.spatial_to_grid_bounds(&utm_extent);
         let spatial_grid = SpatialGridDefinition::new(geo_transform, grid_bounds);
 
-        let spatial_grid_desc =
-            SpatialGridDescriptor::new_source(spatial_grid, TileSize::default_512());
+        let spatial_grid_desc = SpatialGridDescriptor::new_source(spatial_grid);
 
         Ok(RasterResultDescriptor {
             data_type: self.product_band.data_type(),
