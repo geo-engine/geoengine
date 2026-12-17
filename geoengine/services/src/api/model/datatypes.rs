@@ -2579,12 +2579,6 @@ mod tests {
     }
 }
 
-pub use geoengine_datatypes::raster::MAX_TILE_SIZE_AXIS;
-
-/// The smallest tile size accepted from API users, per axis.
-/// Smaller tiles make one sub-query per tiny tile, e.g. in `ReTile`, each reading a whole input tile.
-pub const MIN_TILE_SIZE_AXIS: usize = 64;
-
 /// A tile size in pixels `[rows, columns]`.
 /// Both axes must be at least 64 and at most 4096.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2598,8 +2592,8 @@ impl PartialSchema for TileSize {
             .items(
                 ObjectBuilder::new()
                     .schema_type(SchemaType::Type(Type::Integer))
-                    .minimum(Some(MIN_TILE_SIZE_AXIS as f64))
-                    .maximum(Some(MAX_TILE_SIZE_AXIS as f64)),
+                    .minimum(Some(geoengine_datatypes::raster::MIN_TILE_SIZE_AXIS as f64))
+                    .maximum(Some(geoengine_datatypes::raster::MAX_TILE_SIZE_AXIS as f64)),
             )
             .min_items(Some(2))
             .max_items(Some(2))
@@ -2617,17 +2611,8 @@ impl TryFrom<[usize; 2]> for TileSize {
     type Error = String;
 
     fn try_from([y, x]: [usize; 2]) -> Result<Self, Self::Error> {
-        if y > MAX_TILE_SIZE_AXIS || x > MAX_TILE_SIZE_AXIS {
-            return Err(format!(
-                "tile size {y}x{x} exceeds the maximum of {MAX_TILE_SIZE_AXIS} pixels per axis"
-            ));
-        }
-        if y < MIN_TILE_SIZE_AXIS || x < MIN_TILE_SIZE_AXIS {
-            return Err(format!(
-                "tile size {y}x{x} is below the minimum of {MIN_TILE_SIZE_AXIS} pixels per axis"
-            ));
-        }
         geoengine_datatypes::raster::TileSize::new(y, x)
+            .and_then(geoengine_datatypes::raster::TileSize::check_limits)
             .map(Self)
             .map_err(|e| e.to_string())
     }

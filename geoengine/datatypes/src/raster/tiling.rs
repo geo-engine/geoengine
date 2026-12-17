@@ -11,9 +11,13 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
-/// The largest tile size accepted from API users and models, per axis.
+/// The largest tile size accepted from users and models, per axis.
 /// Larger tiles let a single request allocate huge grids.
 pub const MAX_TILE_SIZE_AXIS: usize = 4096;
+
+/// The smallest tile size accepted from users, per axis.
+/// Smaller tiles make one sub-query per tiny tile, e.g. in `ReTile`, each reading a whole input tile.
+pub const MIN_TILE_SIZE_AXIS: usize = 64;
 
 /// A tile size in pixels — distinguishes tile dimensions from pixel coordinates.
 /// Both axes are always non-zero, which is enforced by their type.
@@ -49,6 +53,17 @@ impl TileSize {
     /// Create a tile size (y, x) from already validated values.
     pub const fn new_typed(y: NonZeroUsize, x: NonZeroUsize) -> Self {
         Self { y, x }
+    }
+
+    /// Checks that both axes lie within [`MIN_TILE_SIZE_AXIS`] and [`MAX_TILE_SIZE_AXIS`],
+    /// which a tile size given by a user must.
+    pub fn check_limits(self) -> Result<Self> {
+        let axes = MIN_TILE_SIZE_AXIS..=MAX_TILE_SIZE_AXIS;
+        if axes.contains(&self.axis_size_y()) && axes.contains(&self.axis_size_x()) {
+            Ok(self)
+        } else {
+            Err(error::Error::TileSizeOutOfLimits { tile_size: self })
+        }
     }
 
     /// Default tile size (512×512) used when tile size is unknown
