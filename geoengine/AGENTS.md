@@ -81,6 +81,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
     `api/ogc/`: WMS/WFS/WCS and OGC API.
     A handler's route (method and path) comes only from its `#[utoipa::path]` attribute.
     Register a new endpoint by listing the handler in its module's `init_*_routes` with `routes!` (`util/server.rs`); utoipa-axum builds the router and its OpenAPI path from it.
+    Give every handler a tag: a deployment switches routes off by tag or path in `[web.routes]` (`util/route_filter.rs`), and a route without a tag cannot be allowed by tag.
     `api/apidoc.rs`: the base of the OpenAPI document (info, security, extra schemas); schemas used by handlers are collected automatically.
   - `api/model/`: **API-facing types, kept separate from internal `datatypes`/`operators` types**, with `From`/`TryFrom` conversions both ways.
     `api/model/processing_graphs/` mirrors every operator as an API type, declared with `#[api_operator]`, and `back_conversion/` maps them back.
