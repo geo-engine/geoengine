@@ -450,10 +450,10 @@ min_block_ttl_seconds = 60
 # let fewer queries cover a scattered cache state.
 max_open_child_queries = 16
 # With `enable_new_raster_cache`, the tiles (positions × bands) a query looks up and plans together.
-# A window takes as many whole time steps as fit, at least one, and one child query can span them, so
-# a small area over many time steps is one child query, not one per tile. Its cached tiles stay
-# pinned in the cache until they are served, so this bounds the memory a query over several time
-# steps pins. A single time step is always one window, however many tiles it has.
+# A window takes as many whole time steps as fit, and one child query can span them, so a small area
+# over many time steps is one child query. A larger time step is cut into windows of whole tile rows,
+# at least one. Its cached tiles stay pinned in the cache until they are served, so this bounds the
+# memory a query pins.
 plan_window_tiles = 256
 # With `enable_new_raster_cache`, the cached tiles a query decompresses ahead of its stream, and the
 # new tiles it compresses into the cache beside it, each at most.

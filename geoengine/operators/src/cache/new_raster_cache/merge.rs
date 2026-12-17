@@ -18,6 +18,7 @@ use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeInterval};
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D, TileInformation};
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use tokio::task::JoinHandle;
@@ -50,6 +51,7 @@ where
     let merge = Merge {
         query,
         time_steps,
+        split_step: None,
         window: None,
         done: false,
     };
@@ -63,14 +65,19 @@ where
 struct Merge<'a, T: Pixel> {
     query: CacheQuery<'a, T>,
     time_steps: BoxStream<'a, Result<TimeInterval>>,
+    /// a time step larger than the planning window, and the first of its tile rows that the
+    /// windows so far did not cover
+    split_step: Option<(TimeInterval, usize)>,
     window: Option<Window<'a, T>>,
     /// set after the last tile or the first error: the stream ends there
     done: bool,
 }
 
-/// The time steps that the cache looks up and plans together.
+/// The time steps, or the tile rows of one step, that the cache looks up and plans together.
 struct Window<'a, T: Pixel> {
     times: Vec<TimeInterval>,
+    /// the tile rows of the query that the window covers
+    rows: Range<usize>,
     plan: PlanGrid,
     /// per cell (tile in stream order × band position): the cached entry, taken when it is
     /// emitted. Holding it pins the entry, so it cannot be evicted before its turn.
@@ -144,29 +151,49 @@ where
         }
     }
 
-    /// Reads the next time steps and looks up all of their tiles. `None` after the last step.
+    /// Reads the next time steps and looks up all of their tiles: as many whole steps as fit the
+    /// tile budget, or, for a step larger than it, as many whole tile rows of it, at least one.
+    /// `None` after the last step.
     async fn next_window(&mut self) -> Result<Option<Window<'a, T>>> {
         let query = &self.query;
+        let budget = query.planning.plan_window_tiles.get();
+        let row_tiles = query.cols * query.bands.len();
+        let window_rows = (budget / row_tiles.max(1)).max(1);
 
-        // whole time steps that fit the tile budget, at least one
-        let step_tiles = query.tiles.len() * query.bands.len();
-        let window_steps = (query.planning.plan_window_tiles.get() / step_tiles.max(1)).max(1);
-        let mut times = Vec::with_capacity(window_steps);
-        while times.len() < window_steps {
-            match self.time_steps.next().await {
-                Some(time) => times.push(time?),
-                None => break,
+        let (times, rows) = if window_rows < query.rows {
+            let (time, start) = match self.split_step.take() {
+                Some(split_step) => split_step,
+                None => match self.time_steps.next().await {
+                    Some(time) => (time?, 0),
+                    None => return Ok(None),
+                },
+            };
+            let end = (start + window_rows).min(query.rows);
+            if end < query.rows {
+                self.split_step = Some((time, end));
             }
-        }
-        if times.is_empty() {
-            return Ok(None);
-        }
+            (vec![time], start..end)
+        } else {
+            let window_steps = (budget / (query.rows * row_tiles).max(1)).max(1);
+            let mut times = Vec::with_capacity(window_steps);
+            while times.len() < window_steps {
+                match self.time_steps.next().await {
+                    Some(time) => times.push(time?),
+                    None => break,
+                }
+            }
+            if times.is_empty() {
+                return Ok(None);
+            }
+            (times, 0..query.rows)
+        };
 
-        let cells = times.len() * query.tiles.len() * query.bands.len();
+        let window_tiles = &query.tiles[rows.start * query.cols..rows.end * query.cols];
+        let cells = times.len() * window_tiles.len() * query.bands.len();
         let mut hits = Vec::with_capacity(cells);
-        let mut missing_bands = Vec::with_capacity(times.len() * query.tiles.len());
+        let mut missing_bands = Vec::with_capacity(times.len() * window_tiles.len());
         for &time in &times {
-            for tile in &query.tiles {
+            for tile in window_tiles {
                 let mut missing = Vec::new();
                 for (position, &band) in query.bands.iter().enumerate() {
                     let entry = query.cache.get(&tile_key(query, band, time, tile)).await?;
@@ -190,13 +217,14 @@ where
             .collect();
 
         let plan = PlanGrid::new(
-            [times.len(), query.rows, query.cols],
+            [times.len(), rows.len(), query.cols],
             joins_previous,
             missing_bands,
         );
 
         Ok(Some(Window {
             times,
+            rows,
             plan,
             hits,
             loads: VecDeque::new(),
@@ -387,8 +415,9 @@ where
     }
 
     fn box_query(&self, query: &CacheQuery<'a, T>, planned: &PlannedBox) -> RasterQueryRectangle {
-        let upper_left = &query.tiles[planned.rows.start * query.cols + planned.cols.start];
-        let lower_right = &query.tiles[(planned.rows.end - 1) * query.cols + planned.cols.end - 1];
+        let row = |window_row: usize| (self.rows.start + window_row) * query.cols;
+        let upper_left = &query.tiles[row(planned.rows.start) + planned.cols.start];
+        let lower_right = &query.tiles[row(planned.rows.end - 1) + planned.cols.end - 1];
         let bounds = GridBoundingBox2D::new_unchecked(
             upper_left.global_upper_left_pixel_idx(),
             lower_right.global_lower_right_pixel_idx(),
@@ -448,8 +477,9 @@ where
         tile: usize,
         band_position: usize,
     ) -> Result<RasterTile2D<T>> {
-        let time = self.times[tile / query.tiles.len()];
-        let tile_info = &query.tiles[tile % query.tiles.len()];
+        let step_tiles = self.rows.len() * query.cols;
+        let time = self.times[tile / step_tiles];
+        let tile_info = &query.tiles[self.rows.start * query.cols + tile % step_tiles];
         let band = query.bands[band_position];
         // The merge relies on the child's stream order: a tile at another position or band
         // means the order is broken, and it would be cached under another tile's key.
@@ -967,9 +997,31 @@ mod tests {
         let one_band_step = ROWS * COLS;
         assert_eq!(queries(&[0], TIMES * one_band_step).await, 1, "all steps");
         assert_eq!(queries(&[0], TIMES * one_band_step - 1).await, 2, "3 + 1");
-        assert_eq!(queries(&[0], 1).await, TIMES, "at least one step");
+        assert_eq!(queries(&[0], 1).await, TIMES * ROWS, "at least one row of a step");
         // two bands make a step twice as large
         assert_eq!(queries(&[0, 1], TIMES * one_band_step).await, 2, "2 + 2");
+    }
+
+    #[tokio::test]
+    async fn it_looks_up_a_step_larger_than_the_window_in_bands_of_rows() {
+        // two rows of both bands: the 5 rows of a step are windows of 2, 2 and 1 rows
+        let window = 2 * COLS * BANDS as usize;
+        let (processor, ctx, log) = shared(planning(16, window), std::time::Duration::ZERO).await;
+        let cache = ctx.new_raster_cache.clone().unwrap();
+        let query = full_query(&[0, 1]);
+
+        let mut stream = processor.query(query.clone(), &ctx).await.unwrap();
+        let mut tiles = vec![stream.next().await.unwrap().unwrap()];
+        let stats = cache.stats();
+        assert_eq!(
+            stats.hits + stats.misses,
+            window as u64,
+            "the first tile comes before the later rows are looked up"
+        );
+
+        tiles.extend(stream.try_collect::<Vec<_>>().await.unwrap());
+        assert_fixture_tiles(&tiles, &query);
+        assert_eq!(log.queries.lock().unwrap().len(), 3 * TIMES, "one box per window");
     }
 
     #[tokio::test]

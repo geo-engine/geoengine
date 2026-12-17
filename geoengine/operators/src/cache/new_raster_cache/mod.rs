@@ -50,9 +50,9 @@ pub struct ChildQueryPlanning {
     /// work. More streams let fewer, larger child queries cover a scattered cache state.
     pub max_open_child_queries: NonZeroUsize,
     /// Tiles (positions × bands) the cache looks up and plans together. A window takes as many
-    /// whole time steps as fit, at least one, and one child query can span them, so a query over
-    /// a small area and many steps does not fall back to one child query per tile. Bounds the
-    /// cache hits a query pins until they are served.
+    /// whole time steps as fit, and one child query can span them, so a query over a small area
+    /// and many steps is one child query. A larger step is cut into windows of whole tile rows, at
+    /// least one. Bounds the cache hits a query pins until they are served.
     pub plan_window_tiles: NonZeroUsize,
     /// Cached tiles a query decompresses ahead of the stream, and new tiles it compresses into
     /// the cache beside the stream, each at most.
