@@ -581,7 +581,6 @@ mod eviction_strategy_tests {
             0u32,
             TimeInterval::default(),
             TileIndex::from([0, 0]),
-            [512, 512],
         ))
     }
 
@@ -810,18 +809,9 @@ pub enum CacheKey {
     Block(BlockKey),
 }
 
-/// The tile size is part of the key, as the same operator can change its tile size, e.g. when its
-/// dataset is updated.
-type TileKey = (
-    CanonicOperatorName,
-    Band,
-    TimeInterval,
-    TileIndex,
-    TileShape,
-);
+type TileKey = (CanonicOperatorName, Band, TimeInterval, TileIndex);
 type Band = u32;
 type TileIndex = GridIdx2D;
-type TileShape = [usize; 2];
 
 /// A block of one level of a file band, decoded as one data type.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1141,37 +1131,41 @@ where
 
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_qp = self.source.query_processor()?;
+        // the same operator can change its tile size, e.g. when its dataset is updated
+        let name = self
+            .canonic_name()
+            .with_tile_size(self.result_descriptor().spatial_grid.tile_size());
 
         Ok(match source_qp {
-            TypedRasterQueryProcessor::U8(s) => TypedRasterQueryProcessor::U8(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
-            ),
+            TypedRasterQueryProcessor::U8(s) => {
+                TypedRasterQueryProcessor::U8(RasterCacheQueryProcessor::boxed_new(s, name.clone()))
+            }
             TypedRasterQueryProcessor::U16(s) => TypedRasterQueryProcessor::U16(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
             TypedRasterQueryProcessor::U32(s) => TypedRasterQueryProcessor::U32(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
             TypedRasterQueryProcessor::U64(s) => TypedRasterQueryProcessor::U64(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
-            TypedRasterQueryProcessor::I8(s) => TypedRasterQueryProcessor::I8(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
-            ),
+            TypedRasterQueryProcessor::I8(s) => {
+                TypedRasterQueryProcessor::I8(RasterCacheQueryProcessor::boxed_new(s, name.clone()))
+            }
             TypedRasterQueryProcessor::I16(s) => TypedRasterQueryProcessor::I16(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
             TypedRasterQueryProcessor::I32(s) => TypedRasterQueryProcessor::I32(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
             TypedRasterQueryProcessor::I64(s) => TypedRasterQueryProcessor::I64(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
             TypedRasterQueryProcessor::F32(s) => TypedRasterQueryProcessor::F32(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
             TypedRasterQueryProcessor::F64(s) => TypedRasterQueryProcessor::F64(
-                RasterCacheQueryProcessor::boxed_new(s, self.canonic_name()),
+                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
             ),
         })
     }
@@ -1267,7 +1261,6 @@ where
             job.band,
             time_interval,
             job.tile_info.global_upper_left_pixel_idx(),
-            job.tile_info.tile_size.into_inner(),
         ));
 
         let cache_store = ctx
@@ -1454,7 +1447,6 @@ mod tests {
                 TimeInstance::from_str("2014-01-02T00:00:00.000Z").unwrap(),
             ),
             GridIdx2D::new([idx, 0]),
-            [512, 512],
         ))
     }
 
@@ -1978,48 +1970,46 @@ mod tests {
     /// serves no tiles of the old size.
     #[tokio::test]
     async fn it_keeps_tiles_of_another_size_apart() {
-        use crate::mock::MockRasterSourceProcessor;
+        use crate::source::{GdalSource, GdalSourceParameters};
+        use crate::util::gdal::create_ndvi_meta_data_with_cache_ttl;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::CacheTtlSeconds;
+        use geoengine_datatypes::util::Identifier;
 
-        let bounds = GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap();
-        let name = CanonicOperatorName::new(&"same_operator").unwrap();
-        let cached = |tile_size: TileSize| {
-            let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
-                RasterDataType::U8,
-                1,
-                bounds,
-                GeoTransform::test_default(),
-                TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+        let query_ctx = MockExecutionContext::test_default().mock_query_context_test_default();
+        for tile_size in [
+            TileSize::new_unchecked(512, 512),
+            TileSize::new_unchecked(256, 256),
+        ] {
+            // the same dataset name, so the same canonic name, but tiles of another size
+            let mut exe_ctx =
+                MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
+            // tiles without a cache TTL are not cached
+            let ndvi = NamedData::with_system_name("ndvi");
+            exe_ctx.add_meta_data(
+                DataId::from(DatasetId::new()),
+                ndvi.clone(),
+                Box::new(create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(
+                    60,
+                ))),
             );
-            result_descriptor.spatial_grid =
-                result_descriptor.spatial_grid.with_tile_size(tile_size);
-            // a tile to cache; the empty tiles of the mock are not cached
-            let tile = RasterTile2D::new(
-                TimeInterval::default(),
-                [0, 0].into(),
-                0,
-                GeoTransform::test_default(),
-                geoengine_datatypes::raster::GridOrEmpty::new_empty_shape(tile_size.grid_shape()),
-                CacheHint::max_duration(),
-            );
-            RasterCacheQueryProcessor::boxed_new(
-                MockRasterSourceProcessor::<u8> {
-                    result_descriptor,
-                    data: vec![tile],
-                    tiling_specification: TilingSpecification::new(tile_size),
-                }
-                .boxed(),
-                name.clone(),
-            )
-        };
-        let exe_ctx = MockExecutionContext::test_default();
-        let query_ctx = exe_ctx.mock_query_context_test_default();
+            let operator = GdalSource {
+                params: GdalSourceParameters::new(ndvi),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
 
-        for tile_size in [TileSize::new_unchecked(2, 2), TileSize::new_unchecked(4, 4)] {
-            let tiles = cached(tile_size)
+            let tiles = RasterCacheOperator::wrap_operator(operator)
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap()
                 .query(
                     RasterQueryRectangle::new(
-                        bounds,
-                        TimeInterval::default(),
+                        GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                        TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
                         BandSelection::first(),
                     ),
                     &query_ctx,
@@ -2047,11 +2037,12 @@ mod tests {
             .unwrap();
         let cached_op = RasterCacheOperator::wrap_operator(initialized_source);
         let cache_key = CacheKey::Tile((
-            cached_op.canonic_name(),
+            cached_op
+                .canonic_name()
+                .with_tile_size(tiling_specification.tile_size),
             0u32,
             TimeInterval::default(),
             GridIdx2D::new([0, 0]),
-            [2, 2],
         ));
 
         let query_ctx = exe_ctx.mock_query_context_with_query_extensions(
@@ -2116,11 +2107,12 @@ mod tests {
             .unwrap();
         let cached_op = RasterCacheOperator::wrap_operator(initialized_source);
         let key = CacheKey::Tile((
-            cached_op.canonic_name(),
+            cached_op
+                .canonic_name()
+                .with_tile_size(tiling_specification.tile_size),
             0u32,
             TimeInterval::default(),
             GridIdx2D::new([0, 0]),
-            [2, 2],
         ));
 
         let poisoned_tile = make_tile(99, CacheHint::max_duration());
