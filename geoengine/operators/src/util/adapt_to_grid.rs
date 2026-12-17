@@ -223,13 +223,13 @@ impl AdaptToGrid {
             let optimized = match source_at_overview_level(operator, &params) {
                 Ok(optimized) => optimized,
                 Err(error) => {
-                    tracing::warn!(%error, "optimizing to an overview level failed, reading the full resolution");
+                    tracing::debug!(%error, "optimizing to an overview level failed, reading the full resolution");
                     return Ok(None);
                 }
             };
             let Some(optimized) = optimized else {
                 if failed {
-                    tracing::warn!("no overview level initialized, reading the full resolution");
+                    tracing::debug!("no overview level initialized, reading the full resolution");
                 }
                 return Ok(None);
             };
@@ -240,7 +240,7 @@ impl AdaptToGrid {
             {
                 Ok(initialized) => {
                     if failed {
-                        tracing::warn!(
+                        tracing::debug!(
                             resolution = ?initialized.result_descriptor().spatial_grid.spatial_resolution(),
                             "reading a finer overview level"
                         );
@@ -251,7 +251,7 @@ impl AdaptToGrid {
                     error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
                     | error::Error::OverviewLevelNotAvailable { .. }),
                 ) => {
-                    tracing::warn!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
+                    tracing::debug!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
                     failed = true;
                     // half the level; at full resolution `source_at_overview_level` gives `None`
                     params.output_resolution = params
