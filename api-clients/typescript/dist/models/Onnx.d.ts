@@ -39,9 +39,10 @@ import type { OnnxParameters } from './OnnxParameters';
  * pixel. The input may have any tile size; the input tiles under each model window are read with
  * one query, by every window that touches them. A `ReTile` in front of a source with much larger
  * tiles than the model's therefore pays off only with the raster cache enabled.
- * The services (WMS, WCS, OGC API) re-tile the output to their tile size of 512: choose a
- * `tileSize` that divides it, e.g. 256 for a model of 572 to 388, as the model otherwise runs
- * about 3 times per output tile.
+ * Where the services (WMS, WCS, OGC API) need a `Warp` to reach the requested grid, it has tiles of
+ * 512: choose a `tileSize` that divides 512, e.g. 256 for a model of 572 to 388, as the model
+ * otherwise runs about 3 times per output tile. Output already on the requested grid is read in
+ * its own tiles.
  *
  * ## Resolution
  *

@@ -21,7 +21,7 @@ pub struct OnnxObjectDetectionParameters {
     /// Relative tolerance for the resolution check, not negative. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.
     #[serde(rename = "resolutionEpsilon")]
     pub resolution_epsilon: f64,
-    /// Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/v10).
+    /// Whether the model's raw YOLO output, channel-major `[4 (+1) + classes, candidates]`, has an objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/11). Exports with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not supported.
     #[serde(rename = "objectness")]
     pub objectness: bool,
     /// Number of object classes the model can predict, 1 to 256.

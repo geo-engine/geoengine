@@ -31,7 +31,7 @@ class OnnxObjectDetectionParameters(BaseModel):
     model: StrictStr = Field(description="The object-detection model to run.")
     expected_resolution: Union[StrictFloat, StrictInt] = Field(description="The spatial resolution (in linear units per pixel) the model was trained at, positive.", alias="expectedResolution")
     resolution_epsilon: Union[StrictFloat, StrictInt] = Field(description="Relative tolerance for the resolution check, not negative. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.", alias="resolutionEpsilon")
-    objectness: StrictBool = Field(description="Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/v10).")
+    objectness: StrictBool = Field(description="Whether the model's raw YOLO output, channel-major `[4 (+1) + classes, candidates]`, has an objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/11). Exports with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not supported.")
     num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict, 1 to 256.", alias="numClasses")
     conf_threshold: Union[StrictFloat, StrictInt] = Field(description="Confidence threshold applied to decoded detections, in [0, 1].", alias="confThreshold")
     iou_threshold: Union[StrictFloat, StrictInt] = Field(description="`IoU` threshold for non-maximum suppression, in [0, 1].", alias="iouThreshold")

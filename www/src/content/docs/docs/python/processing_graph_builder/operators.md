@@ -800,8 +800,9 @@ def __init__(source: RasterOperator,
 
 Creates a new OnnxObjectDetection operator.
 
-The model outputs raw YOLO boxes; `objectness` is `True` for YOLOv5/v6/v7 and `False` for
-YOLOv8/v9/v10. `overlap` `(rows, columns)` is how far each model window reaches beyond its
+The model outputs raw YOLO boxes `[4 (+1) + classes, candidates]`; `objectness` is `True` for
+YOLOv5/v6/v7 and `False` for YOLOv8/v9/11. Exports with built-in NMS (e.g. the end-to-end
+export of YOLOv10) are not supported. `overlap` `(rows, columns)` is how far each model window reaches beyond its
 core on each side; neighbouring windows share twice as many pixels.
 
 ## PolygonRasterizationValue Objects
