@@ -71,9 +71,10 @@ impl LevelSources {
         }
     }
 
-    /// Without workers, the error of a file the native reader does not take for `reason`, where
-    /// the workers' error would only say that there are none.
-    fn workers_for(
+    /// Call it when the native reader does not read `file`, for `reason`, before the GDAL workers
+    /// read it. Without workers, it returns the error with `reason`, where the workers' error
+    /// would only say that there are none.
+    fn require_workers(
         &self,
         file: &GdalDatasetParameters,
         reason: &str,
@@ -117,7 +118,7 @@ impl LevelSources {
                     }
                 }
             }
-            Route::Gdal { reason } => self.workers_for(file, reason)?,
+            Route::Gdal { reason } => self.require_workers(file, reason)?,
         }
         self.gdal_raster_info(file).await
     }
