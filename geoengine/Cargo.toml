@@ -191,7 +191,7 @@ tokio-tungstenite = "0.29"
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = { version = "1.2", features = ["parse"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["decompression-br", "decompression-deflate", "decompression-gzip", "decompression-zstd", "fs", "normalize-path", "request-id", "trace", "util"] }
+tower-http = { version = "0.6", features = ["decompression-br", "decompression-deflate", "decompression-gzip", "decompression-zstd", "fs", "trace"] }
 tracing = { version = "0.1", features = ["release_max_level_debug"] }
 tracing-appender = "0.2"
 tracing-opentelemetry = "0.34" # As of 0.26, tracing-opentelemetry is one version ahead of the opentelemetry crates

@@ -111,8 +111,6 @@ walkdir = { workspace = true }
 wkt = { workspace = true }
 zip = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-
 [dev-dependencies]
 criterion = { workspace = true }
 csv = { workspace = true }
