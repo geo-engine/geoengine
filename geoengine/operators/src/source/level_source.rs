@@ -1,6 +1,9 @@
 //! What block reads ask of a raster file, whoever reads it: its header, and the pixels of a window
 //! of one level at native size.
 //!
+//! A level source reads any level of a raster file, the full resolution or an overview, one
+//! window at a time.
+//!
 //! The GDAL workers ([`crate::source::gdal_worker_process::GdalPoolReader`]) and the native reader
 //! ([`crate::source::native_read::NativeRasterReader`]) both answer with the types of this
 //! module and know nothing of each other; [`crate::source::gdal_read::LevelSources`] picks one

@@ -16,7 +16,10 @@ use num::FromPrimitive;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-/// The sources of block reads, and who hears of the rate limited reads of the query.
+/// The two level sources of block reads, the GDAL workers and the native reader, and who hears
+/// of the rate limited reads of the query. A level source reads any level of a raster file, the
+/// full resolution or an overview, one window at a time; `LevelSources` routes each file to one
+/// of them.
 #[derive(Clone)]
 pub struct LevelSources {
     gdal: GdalPoolReader,
