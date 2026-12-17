@@ -36,7 +36,7 @@ class GdalMetaDataStatic(BaseModel):
     params: GdalDatasetParameters
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, alias="cacheTtl")
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size equal to the file size does not give one tile per file.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["type", "time", "params", "resultDescriptor", "cacheTtl", "tileSize"]
 
     @field_validator('type')
