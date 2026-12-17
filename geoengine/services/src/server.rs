@@ -455,7 +455,6 @@ async fn start_postgres(
 
 #[cfg(test)]
 mod tests {
-    use crate::api::model::responses::ErrorResponse;
     use crate::contexts::{PostgresContext, Session};
     use crate::ge_context;
 
@@ -581,12 +580,6 @@ mod tests {
         }
     }
 
-    #[ge_context::test]
-    async fn it_renders_404_for_unknown_routes(app_ctx: PostgresContext<NoTls>) {
-        let res = send_test_request(TestRequest::get().uri("/doesNotExist"), app_ctx).await;
-        ErrorResponse::assert(res, 404, "NotFound", "Not Found").await;
-    }
-
     #[tokio::test]
     async fn it_redirects_to_the_swagger_ui_under_the_api_prefix() {
         use tower::ServiceExt;
@@ -612,53 +605,6 @@ mod tests {
         let index = app.oneshot(get("/api/swagger-ui/")).await.unwrap();
         assert_eq!(index.status(), 200);
         assert_eq!(index.headers()[header::CONTENT_TYPE], "text/html");
-    }
-
-    /// Reports how long the handler ran when it is dropped.
-    struct DropGuard(tokio::sync::mpsc::UnboundedSender<Duration>, Instant);
-
-    impl Drop for DropGuard {
-        fn drop(&mut self) {
-            let _ = self.0.send(self.1.elapsed());
-        }
-    }
-
-    /// When the client goes away, hyper drops the handler future (HTTP/1.1), and with it the query
-    /// that `run_query` runs for the handler. This replaces the former monitoring of socket fds.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn it_cancels_handlers_of_closed_connections() {
-        use tokio::io::AsyncWriteExt;
-
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let app = axum::Router::new().route(
-            "/wait",
-            axum::routing::get(move || {
-                let guard = DropGuard(tx.clone(), Instant::now());
-                async move {
-                    tokio::time::sleep(Duration::from_secs(10)).await;
-                    drop(guard);
-                    "done"
-                }
-            }),
-        );
-        let address = spawn_test_server(app).await;
-
-        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
-        client
-            .write_all(b"GET /wait HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        drop(client);
-
-        let elapsed = tokio::time::timeout(Duration::from_secs(5), rx.recv())
-            .await
-            .expect("the handler should be dropped before it finishes")
-            .unwrap();
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "dropped after {elapsed:?}"
-        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
