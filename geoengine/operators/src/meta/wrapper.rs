@@ -406,7 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_charges_a_tile_one_unit_per_service_tile_of_pixels() {
-        let service_tile_size = TileSize::new_unchecked(4, 4);
+        let service_tile_size = TileSize::new_unchecked(64, 64);
         let exe_ctx = StatisticsWrappingMockExecutionContext {
             inner: MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
                 service_tile_size,
@@ -421,9 +421,12 @@ mod tests {
                 tile_position,
                 band: 0,
                 global_geo_transform: geo_transform,
-                grid_array: Grid::new(service_tile_size.into(), vec![1; 16])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    service_tile_size.into(),
+                    vec![1; service_tile_size.number_of_elements()],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             })
@@ -437,7 +440,7 @@ mod tests {
                     time: TimeDescriptor::new_irregular(Some(TimeInterval::new_unchecked(0, 5))),
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         geo_transform,
-                        GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                        GridBoundingBox2D::new_min_max(0, 127, 0, 127).unwrap(),
                     )
                     .with_tile_size(service_tile_size),
                     bands: RasterBandDescriptors::new_single_band(),
@@ -447,7 +450,7 @@ mod tests {
         .typed();
         let retile = ReTile {
             params: ReTileParams {
-                tile_size: Some(TileSize::new_unchecked(8, 8)),
+                tile_size: Some(TileSize::new_unchecked(128, 128)),
             },
             sources: SingleRasterSource { raster: source },
         }
@@ -475,7 +478,7 @@ mod tests {
             .unwrap()
             .raster_query(
                 RasterQueryRectangle::new(
-                    GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                    GridBoundingBox2D::new_min_max(0, 127, 0, 127).unwrap(),
                     TimeInterval::new_unchecked(0, 5),
                     [0].try_into().unwrap(),
                 ),
