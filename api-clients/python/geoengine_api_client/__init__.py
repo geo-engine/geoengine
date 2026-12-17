@@ -264,8 +264,6 @@ __all__ = [
     "OgrSourceTimeFormatCustom",
     "OgrSourceTimeFormatUnixTimeStamp",
     "Onnx",
-    "OnnxObjectDetection",
-    "OnnxObjectDetectionParameters",
     "OnnxParameters",
     "OperatorQuota",
     "OrderBy",
@@ -761,8 +759,6 @@ from geoengine_api_client.models.ogr_source_time_format_auto import OgrSourceTim
 from geoengine_api_client.models.ogr_source_time_format_custom import OgrSourceTimeFormatCustom as OgrSourceTimeFormatCustom
 from geoengine_api_client.models.ogr_source_time_format_unix_time_stamp import OgrSourceTimeFormatUnixTimeStamp as OgrSourceTimeFormatUnixTimeStamp
 from geoengine_api_client.models.onnx import Onnx as Onnx
-from geoengine_api_client.models.onnx_object_detection import OnnxObjectDetection as OnnxObjectDetection
-from geoengine_api_client.models.onnx_object_detection_parameters import OnnxObjectDetectionParameters as OnnxObjectDetectionParameters
 from geoengine_api_client.models.onnx_parameters import OnnxParameters as OnnxParameters
 from geoengine_api_client.models.operator_quota import OperatorQuota as OperatorQuota
 from geoengine_api_client.models.order_by import OrderBy as OrderBy

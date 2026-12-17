@@ -219,8 +219,6 @@ export * from './OgrSourceTimeFormatAuto';
 export * from './OgrSourceTimeFormatCustom';
 export * from './OgrSourceTimeFormatUnixTimeStamp';
 export * from './Onnx';
-export * from './OnnxObjectDetection';
-export * from './OnnxObjectDetectionParameters';
 export * from './OnnxParameters';
 export * from './OperatorQuota';
 export * from './OrderBy';

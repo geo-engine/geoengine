@@ -230,8 +230,6 @@ docs/OgrSourceTimeFormatAuto.md
 docs/OgrSourceTimeFormatCustom.md
 docs/OgrSourceTimeFormatUnixTimeStamp.md
 docs/Onnx.md
-docs/OnnxObjectDetection.md
-docs/OnnxObjectDetectionParameters.md
 docs/OnnxParameters.md
 docs/OperatorQuota.md
 docs/OrderBy.md
@@ -725,8 +723,6 @@ src/models/ogr_source_time_format_auto.rs
 src/models/ogr_source_time_format_custom.rs
 src/models/ogr_source_time_format_unix_time_stamp.rs
 src/models/onnx.rs
-src/models/onnx_object_detection.rs
-src/models/onnx_object_detection_parameters.rs
 src/models/onnx_parameters.rs
 src/models/operator_quota.rs
 src/models/order_by.rs
