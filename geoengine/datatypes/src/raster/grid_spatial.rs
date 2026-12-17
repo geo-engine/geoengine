@@ -1,7 +1,6 @@
 use super::{
     FromIndexFn, GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridBoundingBoxExt,
-    GridBounds, GridIdx, GridIdx2D, GridIntersection, TileSize, TilingSpecification,
-    TilingStrategy,
+    GridBounds, GridIdx, GridIdx2D, GridIntersection, TilingSpecification, TilingStrategy,
 };
 use crate::{
     operations::reproject::{Reproject, ReprojectClipped, suggest_output_spatial_grid_like_gdal},
@@ -252,10 +251,6 @@ impl TilingSpatialGridDefinition {
         self.tiling_spatial_grid_definition().grid_bounds()
     }
 
-    pub fn tile_size(&self) -> TileSize {
-        self.tiling_specification.tile_size
-    }
-
     pub fn is_compatible_grid_generic<G: GeoTransformAccess>(&self, g: &G) -> bool {
         self.element_grid_definition.is_compatible_grid_generic(g)
     }
@@ -337,7 +332,7 @@ mod tests {
     use crate::{
         operations::reproject::suggest_output_spatial_grid_like_gdal_helper,
         primitives::AxisAlignedRectangle,
-        raster::{BoundedGrid, GridShape},
+        raster::{BoundedGrid, GridShape, TileSize},
         spatial_reference::{
             DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
         },
