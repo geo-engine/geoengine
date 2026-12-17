@@ -99,11 +99,12 @@ pub enum MachineLearningError {
         tile_size: Option<TileSize>,
     },
     #[snafu(display(
-        "Input raster resolution ({actual}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsampling` or `Reprojection`) upstream."
+        "Input raster resolution (x {actual_x}, y {actual_y}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsampling` or `Reprojection`) upstream."
     ))]
     InputResolutionMismatch {
         expected: f64,
-        actual: f64,
+        actual_x: f64,
+        actual_y: f64,
         epsilon: f64,
     },
     #[snafu(display(

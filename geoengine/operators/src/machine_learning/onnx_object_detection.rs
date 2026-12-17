@@ -155,7 +155,8 @@ impl VectorOperator for OnnxObjectDetection {
             resolution_matches,
             InputResolutionMismatch {
                 expected,
-                actual: actual.x().get(),
+                actual_x: actual.x().get(),
+                actual_y: actual.y().get(),
                 epsilon,
             }
         );
@@ -885,6 +886,46 @@ mod window_tests {
             .await;
             assert!(result.is_err(), "case {case}");
         }
+    }
+
+    #[tokio::test]
+    async fn it_reports_both_axes_of_a_resolution_that_does_not_match() {
+        use crate::engine::{
+            RasterBandDescriptors, RasterOperator, RasterResultDescriptor, SpatialGridDescriptor,
+            TimeDescriptor,
+        };
+        use crate::mock::{MockRasterSource, MockRasterSourceParams};
+        use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D};
+        use geoengine_datatypes::spatial_reference::SpatialReference;
+
+        // pixels of 1 × 2
+        let source = MockRasterSource::<f32> {
+            params: MockRasterSourceParams {
+                data: vec![],
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::F32,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(t0())),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        GeoTransform::new_with_coordinate_x_y_unchecked(0., 1., 0., -2.),
+                        GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                    ),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed();
+        let result = OnnxObjectDetection {
+            params: params(0),
+            sources: SingleRasterSource { raster: source },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
+        .await;
+        let Err(error) = result else {
+            panic!("the resolution must be rejected")
+        };
+        assert!(error.to_string().contains("(x 1, y 2)"), "{error}");
     }
 
     #[tokio::test]
