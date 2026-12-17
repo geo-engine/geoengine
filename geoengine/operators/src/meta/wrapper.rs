@@ -487,9 +487,9 @@ mod tests {
             .await;
         assert_eq!(tiles.len(), 1);
 
-        let mut units = HashMap::<&str, usize>::new();
+        let mut units = HashMap::<&str, u64>::new();
         while let Ok(QuotaMessage::ComputationUnit(unit)) = quota_receiver.try_recv() {
-            *units.entry(unit.operator_name).or_default() += 1;
+            *units.entry(unit.operator_name).or_default() += unit.count;
         }
         // four tiles of the service tile size, and one tile of four times its pixels
         assert_eq!(
