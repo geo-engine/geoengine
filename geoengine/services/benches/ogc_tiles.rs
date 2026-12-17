@@ -140,6 +140,8 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
             let query = TileQuery {
                 data_connector_id: DataProviderId::from_u128(0),
                 layer_id: LayerId("ndvi".to_owned()),
+                layer_parameters:
+                    geoengine_services::api::handlers::layers::LayerParameters::default(),
                 time_interval: time(),
                 tile_matrix_set_id: tile_matrix_set_id(tile_matrix_set),
                 tile_matrix,

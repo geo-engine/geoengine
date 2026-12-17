@@ -402,6 +402,11 @@ pub enum Error {
     },
 
     #[snafu(context(false), display("{source}"))]
+    LayerParameter {
+        source: crate::processing_graphs::bind::BindError,
+    },
+
+    #[snafu(context(false), display("{source}"))]
     ProjectDb {
         source: crate::projects::error::ProjectDbError,
     },
@@ -623,6 +628,10 @@ impl actix_web::error::ResponseError for Error {
         match self {
             Error::Unauthorized { source: _ } => StatusCode::UNAUTHORIZED,
             Error::Duplicate { reason: _ } => StatusCode::CONFLICT,
+            // the layer's declaration of the parameter is wrong, not the request
+            Error::LayerParameter { source } if !source.is_client_error() => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
             _ => StatusCode::BAD_REQUEST,
         }
     }

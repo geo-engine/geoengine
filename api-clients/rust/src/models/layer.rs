@@ -25,7 +25,7 @@ pub struct Layer {
     /// properties, for instance, to be rendered in the UI
     #[serde(rename = "properties", skip_serializing_if = "Option::is_none")]
     pub properties: Option<Vec<Vec<String>>>,
-    /// metadata used for loading the data
+    /// metadata used for loading the data  The key `bind.{name}` declares the layer parameter `name`, e.g. `bind.maxCloudCover`. Its value is a JSON array of the names of the data whose sources take the parameter's value.
     #[serde(rename = "metadata", skip_serializing_if = "Option::is_none")]
     pub metadata: Option<std::collections::HashMap<String, String>>,
 }

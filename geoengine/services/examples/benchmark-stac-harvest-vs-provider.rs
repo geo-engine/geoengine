@@ -353,6 +353,7 @@ async fn run_provider_benchmark(
         &api,
         &provider_id.to_string(),
         "dataset/2",
+        None,
     )
     .await
     .map_err(map_api_error("provider layer_to_processing_graph_id"))?;

@@ -150,6 +150,12 @@ export interface CoverageTileRequest {
      * Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
      */
     excludeProperties?: string | null;
+    /**
+     * The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the
+     * declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is
+     * stored in the processing graph of the layer. 100 means no cloud cover filter.
+     */
+    maxCloudCover?: number;
 }
 export interface LandingPageRequest {
     /**
@@ -190,6 +196,12 @@ export interface TileRequest {
      * Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
      */
     datetime?: string;
+    /**
+     * The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the
+     * declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is
+     * stored in the processing graph of the layer. 100 means no cloud cover filter.
+     */
+    maxCloudCover?: number;
 }
 export interface TileMatrixSetRequest {
     /**

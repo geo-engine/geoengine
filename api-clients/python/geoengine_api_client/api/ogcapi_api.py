@@ -2100,6 +2100,7 @@ class OGCAPIApi:
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
         properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`.")] = None,
         exclude_properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2135,6 +2136,8 @@ class OGCAPIApi:
         :type properties: str
         :param exclude_properties: Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
         :type exclude_properties: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2167,6 +2170,7 @@ class OGCAPIApi:
             datetime=datetime,
             properties=properties,
             exclude_properties=exclude_properties,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2201,6 +2205,7 @@ class OGCAPIApi:
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
         properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`.")] = None,
         exclude_properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2236,6 +2241,8 @@ class OGCAPIApi:
         :type properties: str
         :param exclude_properties: Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
         :type exclude_properties: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2268,6 +2275,7 @@ class OGCAPIApi:
             datetime=datetime,
             properties=properties,
             exclude_properties=exclude_properties,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2302,6 +2310,7 @@ class OGCAPIApi:
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
         properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`.")] = None,
         exclude_properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2337,6 +2346,8 @@ class OGCAPIApi:
         :type properties: str
         :param exclude_properties: Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
         :type exclude_properties: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2369,6 +2380,7 @@ class OGCAPIApi:
             datetime=datetime,
             properties=properties,
             exclude_properties=exclude_properties,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2398,6 +2410,7 @@ class OGCAPIApi:
         datetime,
         properties,
         exclude_properties,
+        max_cloud_cover,
         _request_auth,
         _content_type,
         _headers,
@@ -2443,6 +2456,10 @@ class OGCAPIApi:
         if exclude_properties is not None:
             
             _query_params.append(('exclude-properties', exclude_properties))
+            
+        if max_cloud_cover is not None:
+            
+            _query_params.append(('maxCloudCover', max_cloud_cover))
             
         # process the header parameters
         # process the form parameters
@@ -2767,6 +2784,7 @@ class OGCAPIApi:
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2798,6 +2816,8 @@ class OGCAPIApi:
         :type tile_col: int
         :param datetime: Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
         :type datetime: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2828,6 +2848,7 @@ class OGCAPIApi:
             tile_row=tile_row,
             tile_col=tile_col,
             datetime=datetime,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2860,6 +2881,7 @@ class OGCAPIApi:
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2891,6 +2913,8 @@ class OGCAPIApi:
         :type tile_col: int
         :param datetime: Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
         :type datetime: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2921,6 +2945,7 @@ class OGCAPIApi:
             tile_row=tile_row,
             tile_col=tile_col,
             datetime=datetime,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2953,6 +2978,7 @@ class OGCAPIApi:
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2984,6 +3010,8 @@ class OGCAPIApi:
         :type tile_col: int
         :param datetime: Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
         :type datetime: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -3014,6 +3042,7 @@ class OGCAPIApi:
             tile_row=tile_row,
             tile_col=tile_col,
             datetime=datetime,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -3041,6 +3070,7 @@ class OGCAPIApi:
         tile_row,
         tile_col,
         datetime,
+        max_cloud_cover,
         _request_auth,
         _content_type,
         _headers,
@@ -3078,6 +3108,10 @@ class OGCAPIApi:
         if datetime is not None:
             
             _query_params.append(('datetime', datetime))
+            
+        if max_cloud_cover is not None:
+            
+            _query_params.append(('maxCloudCover', max_cloud_cover))
             
         # process the header parameters
         # process the form parameters

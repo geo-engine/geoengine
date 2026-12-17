@@ -37,7 +37,7 @@ class Layer(BaseModel):
     processing_graph: ProcessingGraph = Field(alias="processingGraph")
     symbology: Optional[Symbology] = None
     properties: Optional[List[Annotated[List[StrictStr], Field(min_length=2, max_length=2)]]] = Field(default=None, description="properties, for instance, to be rendered in the UI")
-    metadata: Optional[Dict[str, StrictStr]] = Field(default=None, description="metadata used for loading the data")
+    metadata: Optional[Dict[str, StrictStr]] = Field(default=None, description="metadata used for loading the data  The key `bind.{name}` declares the layer parameter `name`, e.g. `bind.maxCloudCover`. Its value is a JSON array of the names of the data whose sources take the parameter's value.")
     __properties: ClassVar[List[str]] = ["id", "name", "description", "processingGraph", "symbology", "properties", "metadata"]
 
     model_config = ConfigDict(

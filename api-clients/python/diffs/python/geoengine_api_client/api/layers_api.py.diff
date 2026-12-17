@@ -26,7 +26,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -4274,7 +4274,7 @@
+@@ -4294,7 +4294,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
@@ -39,7 +39,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -4529,7 +4529,7 @@
+@@ -4549,7 +4549,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
@@ -52,7 +52,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -5046,7 +5046,7 @@
+@@ -5066,7 +5066,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()

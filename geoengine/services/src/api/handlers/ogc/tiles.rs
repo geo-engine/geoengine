@@ -1,5 +1,6 @@
 use crate::{
     api::{
+        handlers::layers::LayerParameters,
         handlers::ogc::{
             OgcApiResult,
             error::OgcApiError,
@@ -401,7 +402,11 @@ type TilePath = web::Path<(
 )>;
 
 impl TileQuery {
-    fn from_params(path: TilePath, datetime: Option<OgcDatetime>) -> OgcApiResult<Self> {
+    fn from_params(
+        path: TilePath,
+        datetime: Option<OgcDatetime>,
+        layer_parameters: LayerParameters,
+    ) -> OgcApiResult<Self> {
         let (
             data_connector_id,
             layer_id,
@@ -418,6 +423,7 @@ impl TileQuery {
         Ok(Self {
             data_connector_id,
             layer_id,
+            layer_parameters,
             tile_matrix_set_id,
             time_interval: query_time_from_datetime(datetime)?,
             tile_matrix,
@@ -474,7 +480,8 @@ impl TileQuery {
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
 		("tileCol" = u64, description = "Tile column"),
-		TileQueryParams
+		TileQueryParams,
+		LayerParameters
 	),
 	security(
 		("session_token" = [])
@@ -486,8 +493,13 @@ pub async fn tile<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: TilePath,
     query: web::Query<TileQueryParams>,
+    layer_parameters: web::Query<LayerParameters>,
 ) -> OgcApiResult<HttpResponse> {
-    let query = TileQuery::from_params(path, query.into_inner().datetime)?;
+    let query = TileQuery::from_params(
+        path,
+        query.into_inner().datetime,
+        layer_parameters.into_inner(),
+    )?;
 
     let ctx = app_ctx.session_context(session);
 
@@ -545,7 +557,8 @@ pub async fn tile<C: ApplicationContext>(
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
 		("tileCol" = u64, description = "Tile column"),
-		CoverageTileQueryParams
+		CoverageTileQueryParams,
+		LayerParameters
 	),
 	security(
 		("session_token" = [])
@@ -557,6 +570,7 @@ pub async fn coverage_tile<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: TilePath,
     query: web::Query<CoverageTileQueryParams>,
+    layer_parameters: web::Query<LayerParameters>,
 ) -> OgcApiResult<HttpResponse> {
     let CoverageTileQueryParams {
         datetime,
@@ -565,7 +579,7 @@ pub async fn coverage_tile<C: ApplicationContext>(
     } = query.into_inner();
     let field_selection =
         FieldSelection::from_query_params(properties.as_deref(), exclude_properties.as_deref())?;
-    let query = TileQuery::from_params(path, datetime)?;
+    let query = TileQuery::from_params(path, datetime, layer_parameters.into_inner())?;
 
     let ctx = app_ctx.session_context(session);
 
@@ -668,7 +682,7 @@ mod tests {
             session_and_3857_layer_id, session_and_4326_layer_id,
             session_and_4326_project_layer_id, session_and_4326_rgb_layer_id,
             session_and_native_3857_layer_id, session_and_ndvi_multi_band_layer_id,
-            session_and_utm32n_layer_id,
+            session_and_ndvi_multi_band_layer_id_with_metadata, session_and_utm32n_layer_id,
         },
         contexts::PostgresContext,
         ge_context,
@@ -1279,6 +1293,257 @@ mod tests {
         save_test_bytes_if_not_exists(&image_bytes, &file_path);
 
         assert_image_equals(&file_path, &image_bytes);
+    }
+
+    /// Sends a GET request for `uri` with `session_id` and, if given, `If-None-Match: if_none_match`
+    async fn get_with_session_id(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: crate::contexts::SessionId,
+        uri: &str,
+        if_none_match: Option<&str>,
+    ) -> actix_web::dev::ServiceResponse {
+        let mut req = actix_web::test::TestRequest::get()
+            .uri(uri)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        if let Some(etag) = if_none_match {
+            req = req.append_header((header::IF_NONE_MATCH, etag));
+        }
+        send_test_request(req, app_ctx.clone()).await
+    }
+
+    /// The URIs of the map tile and the coverage tile 0/0/0 of `layer_id`, with `parameters`
+    /// appended to the query
+    fn multi_band_tile_uris(
+        data_connector_id: DataProviderId,
+        layer_id: &LayerId,
+        parameters: &str,
+    ) -> [String; 2] {
+        ["map", "coverage"].map(|kind| {
+            format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/{kind}/tiles/{TILE_MATRIX_SET_ID}/0/0/0?datetime=2014-04-01T00:00:00Z{parameters}",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            )
+        })
+    }
+
+    /// The NDVI dataset is an internal dataset, which cannot filter its items. So a tile of the
+    /// layer with a maximum cloud cover below 100 fails when the bound source is initialized,
+    /// while the unbound layer renders: the error shows that the bound graph is evaluated.
+    #[ge_context::test]
+    async fn it_renders_tiles_of_the_layer_with_the_bound_max_cloud_cover(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_ndvi_multi_band_layer_id_with_metadata(&app_ctx, |data| {
+                [(
+                    "bind.maxCloudCover".to_owned(),
+                    serde_json::json!([data]).to_string(),
+                )]
+                .into()
+            })
+            .await;
+
+        let [map_tile, coverage_tile] = multi_band_tile_uris(data_connector_id, &layer_id, "");
+        let unbound = get_with_session_id(&app_ctx, session_id, &map_tile, None).await;
+        assert_eq!(unbound.status(), 200);
+        let unbound_etag = header_value(&unbound, header::ETAG).expect("should have an ETag");
+        let (status, _, _) =
+            request_coverage_tile(app_ctx.clone(), session_id, &coverage_tile).await;
+        assert_eq!(status, 200);
+
+        // 100 % is the unbound layer, so the tile has the same `ETag`
+        let [map_tile_100, coverage_tile_100] =
+            multi_band_tile_uris(data_connector_id, &layer_id, "&maxCloudCover=100");
+        let res =
+            get_with_session_id(&app_ctx, session_id, &map_tile_100, Some(&unbound_etag)).await;
+        assert_eq!(res.status(), 304);
+        let (status, _, _) =
+            request_coverage_tile(app_ctx.clone(), session_id, &coverage_tile_100).await;
+        assert_eq!(status, 200);
+
+        // with a value, the tile is the bound graph's: the `ETag` of the unbound tile does not
+        // match, and the bound source is initialized, which fails for this data
+        let [map_tile_20, coverage_tile_20] =
+            multi_band_tile_uris(data_connector_id, &layer_id, "&maxCloudCover=20.5");
+        let res =
+            get_with_session_id(&app_ctx, session_id, &map_tile_20, Some(&unbound_etag)).await;
+        assert_eq!(res.status(), 500);
+        let body: serde_json::Value = actix_web::test::read_body_json(res).await;
+        assert!(
+            body["detail"]
+                .as_str()
+                .unwrap()
+                .contains("cannot filter its items"),
+            "{body}"
+        );
+        let (status, _, body) =
+            request_coverage_tile(app_ctx.clone(), session_id, &coverage_tile_20).await;
+        assert_eq!(status, 500);
+        assert!(
+            String::from_utf8_lossy(&body).contains("cannot filter its items"),
+            "{body:?}"
+        );
+
+        // the unbound tile is still the unbound one
+        let res = get_with_session_id(&app_ctx, session_id, &map_tile, Some(&unbound_etag)).await;
+        assert_eq!(res.status(), 304);
+    }
+
+    /// For the same layer and value, the tile route renders the graph whose id
+    /// `POST /layers/{provider}/{layer}/processingGraphId` returns.
+    ///
+    /// The `ETag` that the tile route compares is derived from the id of the graph that it
+    /// renders. So the test computes the `ETag` from the graph registered under the returned id and
+    /// sends it: only if both routes bound the same graph, the tile route answers 304 instead of
+    /// rendering (which fails for a bound graph of this data, see above).
+    #[ge_context::test]
+    async fn it_renders_tiles_of_the_graph_that_the_layer_endpoint_returns(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_ndvi_multi_band_layer_id_with_metadata(&app_ctx, |data| {
+                [(
+                    "bind.maxCloudCover".to_owned(),
+                    serde_json::json!([data]).to_string(),
+                )]
+                .into()
+            })
+            .await;
+        let session = app_ctx.session_by_id(session_id).await.unwrap();
+        let ctx = app_ctx.session_context(session);
+        let stored_layer = crate::api::handlers::ogc::util::load_layer::<PostgresContext<NoTls>>(
+            &ctx,
+            data_connector_id,
+            layer_id.clone(),
+        )
+        .await
+        .unwrap();
+
+        let mut etags = std::collections::HashSet::new();
+        for (value, parameters) in [
+            (None, ""),
+            (Some(100.0), "&maxCloudCover=100"),
+            (Some(20.5), "&maxCloudCover=20.5"),
+            (Some(0.0), "&maxCloudCover=0"),
+        ] {
+            let res = send_test_request(
+                actix_web::test::TestRequest::post()
+                    .uri(&format!(
+                        "/layers/{data_connector_id}/{layer_id}/processingGraphId{}",
+                        parameters.replacen('&', "?", 1)
+                    ))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string()))),
+                app_ctx.clone(),
+            )
+            .await;
+            assert_eq!(res.status(), 200, "{parameters}");
+            let id: crate::api::model::responses::IdResponse<
+                crate::api::model::processing_graphs::ProcessingGraphId,
+            > = actix_web::test::read_body_json(res).await;
+
+            let layer = crate::layers::layer::Layer {
+                processing_graph: crate::processing_graphs::registry::ProcessingGraphRegistry::load_processing_graph(&ctx.db(), &id.id.into())
+                    .await
+                    .unwrap(),
+                ..stored_layer.clone()
+            };
+            let query = TileQuery {
+                data_connector_id,
+                layer_id: layer_id.clone(),
+                layer_parameters: LayerParameters {
+                    max_cloud_cover: value.map(|value| value.try_into().unwrap()),
+                },
+                time_interval: TimeInterval::new_instant(
+                    geoengine_datatypes::primitives::DateTime::new_utc(2014, 4, 1, 0, 0, 0),
+                )
+                .unwrap(),
+                tile_matrix_set_id: TileMatrixSetId::Custom(
+                    CustomNativeTMS::TILE_MATRIX_SET_ID.to_owned(),
+                ),
+                tile_matrix: 0,
+                tile_row: 0,
+                tile_col: 0,
+            };
+            let etag = tile_etag(&layer, &query);
+            etags.insert(etag.clone());
+
+            let [map_tile, _] = multi_band_tile_uris(data_connector_id, &layer_id, parameters);
+            let res = get_with_session_id(&app_ctx, session_id, &map_tile, Some(&etag)).await;
+            assert_eq!(res.status(), 304, "{parameters}");
+        }
+
+        // no value and 100 are the same graph, the other values are graphs of their own
+        assert_eq!(etags.len(), 3);
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_invalid_and_undeclared_layer_parameters_of_tiles(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_ndvi_multi_band_layer_id(&app_ctx).await;
+
+        for (parameters, message) in [
+            // the layer does not declare `bind.maxCloudCover`
+            (
+                "&maxCloudCover=20",
+                "The layer does not declare the parameter `maxCloudCover`",
+            ),
+            ("&maxCloudCover=100", "does not declare"),
+            ("&maxCloudCover=100.5", "Unable to parse query string"),
+            ("&maxCloudCover=-1", "Unable to parse query string"),
+            ("&maxCloudCover=cloudy", "Unable to parse query string"),
+        ] {
+            for uri in multi_band_tile_uris(data_connector_id, &layer_id, parameters) {
+                let res = get_with_session_id(&app_ctx, session_id, &uri, None).await;
+                assert_eq!(res.status(), 400, "{uri}");
+                let body = actix_web::test::read_body(res).await;
+                assert!(
+                    String::from_utf8_lossy(&body).contains(message),
+                    "{uri}: {body:?}"
+                );
+            }
+        }
+
+        // a rejected value is the client's error
+        let [map_tile, _] = multi_band_tile_uris(data_connector_id, &layer_id, "&maxCloudCover=20");
+        let res = get_with_session_id(&app_ctx, session_id, &map_tile, None).await;
+        let body: serde_json::Value = actix_web::test::read_body_json(res).await;
+        assert_eq!(body["title"], "Invalid layer parameter", "{body}");
+    }
+
+    /// A malformed or stale declaration is a fault of the layer, not of the request
+    #[ge_context::test]
+    async fn it_fails_for_invalid_and_stale_declarations_of_layer_parameters_of_tiles(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        for (declaration, message) in [
+            ("20".to_owned(), "must be a non-empty JSON array"),
+            (
+                serde_json::json!(["_:5a0a3b8c-0000-4000-8000-000000000001:`other`"]).to_string(),
+                "names data that no source of the processing graph reads",
+            ),
+        ] {
+            let (session_id, data_connector_id, layer_id) =
+                session_and_ndvi_multi_band_layer_id_with_metadata(&app_ctx, |_| {
+                    [("bind.maxCloudCover".to_owned(), declaration.clone())].into()
+                })
+                .await;
+
+            for uri in multi_band_tile_uris(data_connector_id, &layer_id, "&maxCloudCover=20") {
+                let res = get_with_session_id(&app_ctx, session_id, &uri, None).await;
+                assert_eq!(res.status(), 500, "{uri}");
+                let body: serde_json::Value = actix_web::test::read_body_json(res).await;
+                assert_eq!(
+                    body["title"], "Invalid layer parameter declaration",
+                    "{uri}: {body}"
+                );
+                assert!(
+                    body["detail"].as_str().unwrap().contains(message),
+                    "{uri}: {body}"
+                );
+            }
+        }
     }
 
     /// Serving a layer in a foreign CRS (here EPSG 4326 with bounds reaching latitude 90

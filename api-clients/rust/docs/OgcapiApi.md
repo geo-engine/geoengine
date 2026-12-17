@@ -244,7 +244,7 @@ Name | Type | Description  | Required | Notes
 
 ## coverage_tile
 
-> std::path::PathBuf coverage_tile(data_connector_id, layer_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime, properties, exclude_properties)
+> std::path::PathBuf coverage_tile(data_connector_id, layer_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime, properties, exclude_properties, max_cloud_cover)
 OGC API Coverage Tile
 
 Returns the raw values of the tile as `GeoTIFF`, with one band per selected field. The tile covers the exact spatial extent of the tile and has the tile size in pixels as its number of cells.  Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html) (field selection and tiled coverage data).
@@ -263,6 +263,7 @@ Name | Type | Description  | Required | Notes
 **datetime** | Option<**String**> | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). |  |
 **properties** | Option<**String**> | Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`. |  |
 **exclude_properties** | Option<**String**> | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`. |  |
+**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. |  |
 
 ### Return type
 
@@ -313,7 +314,7 @@ Name | Type | Description  | Required | Notes
 
 ## tile
 
-> std::path::PathBuf tile(data_connector_id, layer_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime)
+> std::path::PathBuf tile(data_connector_id, layer_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime, max_cloud_cover)
 OGC API Tile
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).  ## Sketch  ```text pointOfOrigin (cornerOfOrigin=topLeft)  tileMatrixMinX, tileMatrixMaxY                                               tileMatrixMaxX        |                                                                            |        v                                                                            v        +---------------------------+---------------------------+-----+---------------------------+ ---> tileCol axis        | 0,0                       | 1,0                       | ... | matrixWidth-1,0           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,1                       | 1,1                       | ... | matrixWidth-1,1           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | ...                       | ...                       | ... | ...                       |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,                        | 1,                        | ... | matrixWidth-1,            |  v     |   matrixHeight-1          |   matrixHeight-1          |     |   matrixHeight-1          | --+ tileHeight tileMatrixMinY                     |                           |     |                           |   | (in pixels)        +---------------------------+---------------------------+-----+---------------------------+ --+  |                                                                   |<-       tileWidth       ->|  v                                                                   |        (in pixels)        | tileRow axis ```  
@@ -330,6 +331,7 @@ Name | Type | Description  | Required | Notes
 **tile_row** | **i64** | Tile row | [required] |
 **tile_col** | **i64** | Tile column | [required] |
 **datetime** | Option<**String**> | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). |  |
+**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. |  |
 
 ### Return type
 

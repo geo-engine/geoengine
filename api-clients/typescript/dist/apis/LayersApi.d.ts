@@ -134,6 +134,12 @@ export interface LayerToProcessingGraphIdHandlerRequest {
      * Layer id
      */
     layer: string;
+    /**
+     * The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the
+     * declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is
+     * stored in the processing graph of the layer. 100 means no cloud cover filter.
+     */
+    maxCloudCover?: number;
 }
 export interface ListCollectionHandlerRequest {
     /**
@@ -396,10 +402,12 @@ export declare class LayersApi extends runtime.BaseAPI {
      */
     layerToProcessingGraphIdHandlerRequestOpts(requestParameters: LayerToProcessingGraphIdHandlerRequest): Promise<runtime.RequestOpts>;
     /**
+     * The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
      * Registers a layer from a provider as a processing graph and returns the processing graph id
      */
     layerToProcessingGraphIdHandlerRaw(requestParameters: LayerToProcessingGraphIdHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<IdResponse>>;
     /**
+     * The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
      * Registers a layer from a provider as a processing graph and returns the processing graph id
      */
     layerToProcessingGraphIdHandler(requestParameters: LayerToProcessingGraphIdHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse>;

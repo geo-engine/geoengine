@@ -414,7 +414,7 @@ pub async fn conformance(configuration: &configuration::Configuration, data_conn
 }
 
 /// Returns the raw values of the tile as `GeoTIFF`, with one band per selected field. The tile covers the exact spatial extent of the tile and has the tile size in pixels as its number of cells.  Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html) (field selection and tiled coverage data).
-pub async fn coverage_tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>, properties: Option<&str>, exclude_properties: Option<&str>) -> Result<reqwest::Response, Error<CoverageTileError>> {
+pub async fn coverage_tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>, properties: Option<&str>, exclude_properties: Option<&str>, max_cloud_cover: Option<f64>) -> Result<reqwest::Response, Error<CoverageTileError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
@@ -425,6 +425,7 @@ pub async fn coverage_tile(configuration: &configuration::Configuration, data_co
     let p_query_datetime = datetime;
     let p_query_properties = properties;
     let p_query_exclude_properties = exclude_properties;
+    let p_query_max_cloud_cover = max_cloud_cover;
 
     let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string(), tileMatrix=p_path_tile_matrix, tileRow=p_path_tile_row, tileCol=p_path_tile_col);
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -437,6 +438,9 @@ pub async fn coverage_tile(configuration: &configuration::Configuration, data_co
     }
     if let Some(ref param_value) = p_query_exclude_properties {
         req_builder = req_builder.query(&[("exclude-properties", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_max_cloud_cover {
+        req_builder = req_builder.query(&[("maxCloudCover", &param_value.to_string())]);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
@@ -501,7 +505,7 @@ pub async fn landing_page(configuration: &configuration::Configuration, data_con
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).  ## Sketch  ```text pointOfOrigin (cornerOfOrigin=topLeft)  tileMatrixMinX, tileMatrixMaxY                                               tileMatrixMaxX        |                                                                            |        v                                                                            v        +---------------------------+---------------------------+-----+---------------------------+ ---> tileCol axis        | 0,0                       | 1,0                       | ... | matrixWidth-1,0           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,1                       | 1,1                       | ... | matrixWidth-1,1           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | ...                       | ...                       | ... | ...                       |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,                        | 1,                        | ... | matrixWidth-1,            |  v     |   matrixHeight-1          |   matrixHeight-1          |     |   matrixHeight-1          | --+ tileHeight tileMatrixMinY                     |                           |     |                           |   | (in pixels)        +---------------------------+---------------------------+-----+---------------------------+ --+  |                                                                   |<-       tileWidth       ->|  v                                                                   |        (in pixels)        | tileRow axis ```  
-pub async fn tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>) -> Result<reqwest::Response, Error<TileError>> {
+pub async fn tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>, max_cloud_cover: Option<f64>) -> Result<reqwest::Response, Error<TileError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
@@ -510,12 +514,16 @@ pub async fn tile(configuration: &configuration::Configuration, data_connector_i
     let p_path_tile_row = tile_row;
     let p_path_tile_col = tile_col;
     let p_query_datetime = datetime;
+    let p_query_max_cloud_cover = max_cloud_cover;
 
     let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string(), tileMatrix=p_path_tile_matrix, tileRow=p_path_tile_row, tileCol=p_path_tile_col);
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref param_value) = p_query_datetime {
         req_builder = req_builder.query(&[("datetime", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_max_cloud_cover {
+        req_builder = req_builder.query(&[("maxCloudCover", &param_value.to_string())]);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

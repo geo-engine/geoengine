@@ -21,16 +21,20 @@ use crate::{
     error::{Error::NotImplemented, Result},
     layers::{
         layer::{
-            AddLayer as ServicesAddLayer, AddLayerCollection, CollectionItem, LayerCollection,
-            LayerCollectionListOptions, LayerCollectionListing, ProviderLayerCollectionId,
-            UpdateLayer as ServicesUpdateLayer, UpdateLayerCollection,
+            AddLayer as ServicesAddLayer, AddLayerCollection, CollectionItem,
+            Layer as ServicesLayer, LayerCollection, LayerCollectionListOptions,
+            LayerCollectionListing, ProviderLayerCollectionId, UpdateLayer as ServicesUpdateLayer,
+            UpdateLayerCollection,
         },
         listing::{
             LayerCollectionId, LayerCollectionProvider, ProviderCapabilities, SearchParameters,
         },
         storage::{LayerDb, LayerProviderDb, LayerProviderListingOptions},
     },
-    processing_graphs::registry::ProcessingGraphRegistry,
+    processing_graphs::{
+        bind::{BindError, MAX_CLOUD_COVER},
+        registry::ProcessingGraphRegistry,
+    },
     util::{
         extractors::{ValidatedJson, ValidatedQuery},
         processing_graphs::validate_processing_graph,
@@ -38,6 +42,7 @@ use crate::{
 };
 use actix_web::{FromRequest, HttpResponse, Responder, web};
 use geoengine_datatypes::dataset::DataProviderId;
+use geoengine_operators::source::Percent;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -710,7 +715,46 @@ async fn layer_handler<C: ApplicationContext>(
     Ok(web::Json(Layer::try_from(layer)?))
 }
 
+/// Values of the parameters that a layer declares, bound into the processing graph of the layer.
+///
+/// A layer declares a parameter `name` with the metadata entry `bind.{name}`, a JSON array of the
+/// names of the data whose sources take the value.
+/// The bound processing graph is an ordinary processing graph with its own id.
+/// A parameter that the layer does not declare is an error.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct LayerParameters {
+    /// The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the
+    /// declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is
+    /// stored in the processing graph of the layer. 100 means no cloud cover filter.
+    #[param(value_type = Option<f64>, minimum = 0, maximum = 100, example = 20)]
+    pub max_cloud_cover: Option<Percent>,
+}
+
+impl LayerParameters {
+    /// `layer` with these parameter values bound into its processing graph, see
+    /// [`ServicesLayer::bind_parameters`]. Without values, `layer` is returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// If the layer does not declare a given parameter, or its declaration is invalid.
+    pub fn bind(self, layer: ServicesLayer) -> std::result::Result<ServicesLayer, BindError> {
+        let Self { max_cloud_cover } = self;
+
+        let mut parameters = vec![];
+        if let Some(max_cloud_cover) = max_cloud_cover {
+            parameters.push((MAX_CLOUD_COVER, serde_json::json!(max_cloud_cover.value())));
+        }
+
+        layer.bind_parameters(&parameters)
+    }
+}
+
 /// Registers a layer from a provider as a processing graph and returns the processing graph id
+///
+/// The values of the parameters that the layer declares are bound into the processing graph before
+/// it is registered, so different values give different processing graph ids.
 #[utoipa::path(
     tag = "Layers",
     post,
@@ -721,6 +765,7 @@ async fn layer_handler<C: ApplicationContext>(
     params(
         ("provider" = crate::api::model::datatypes::DataProviderId, description = "Data provider id"),
         ("layer" = LayerCollectionId, description = "Layer id"),
+        LayerParameters,
     ),
     security(
         ("session_token" = [])
@@ -729,12 +774,15 @@ async fn layer_handler<C: ApplicationContext>(
 async fn layer_to_processing_graph_id_handler<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    parameters: web::Query<LayerParameters>,
     session: C::Session,
 ) -> Result<web::Json<IdResponse<ProcessingGraphId>>> {
     let (provider, item) = path.into_inner();
 
     let db = app_ctx.session_context(session.clone()).db();
-    let layer = load_layer(&db, provider, &item.into()).await?;
+    let layer = parameters
+        .into_inner()
+        .bind(load_layer(&db, provider, &item.into()).await?)?;
 
     let db = app_ctx.session_context(session).db();
     let processing_graph_id: ProcessingGraphId = db
@@ -1418,6 +1466,211 @@ mod tests {
             CollectionItem::Layer(layer) => layer.id.layer_id == result.id.clone().into(),
             CollectionItem::Collection(_) => false,
         }));
+    }
+
+    /// An optical and a radar source, stacked
+    fn optical_and_radar_graph() -> ServicesProcessingGraph {
+        let source = |data: &str| {
+            serde_json::json!({
+                "type": "MultiBandGdalSource",
+                "params": { "data": data }
+            })
+        };
+        serde_json::from_value(serde_json::json!({
+            "type": "Raster",
+            "operator": {
+                "type": "RasterStacker",
+                "params": { "renameBands": { "type": "default" } },
+                "sources": {
+                    "rasters": [source(OPTICAL), source(RADAR)]
+                }
+            }
+        }))
+        .unwrap()
+    }
+
+    const OPTICAL: &str = "_:5a0a3b8c-0000-4000-8000-000000000001:`dataset/epsg32632_u16_10`";
+    const RADAR: &str = "_:5a0a3b8c-0000-4000-8000-000000000001:`radar/epsg32632_f32_10`";
+
+    /// Adds a layer with [`optical_and_radar_graph`] and the declaration `bind.maxCloudCover`
+    /// if given, and returns its id
+    async fn add_optical_and_radar_layer(
+        app_ctx: &PostgresContext<NoTls>,
+        session: &UserSession,
+        declaration: Option<serde_json::Value>,
+    ) -> LayerId {
+        let db = app_ctx.session_context(session.clone()).db();
+        let collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let layer_id = db
+            .add_layer(
+                ServicesAddLayer {
+                    name: "Optical and radar".to_string(),
+                    description: String::new(),
+                    processing_graph: optical_and_radar_graph(),
+                    symbology: None,
+                    properties: vec![],
+                    metadata: declaration.map_or_else(Default::default, |declaration| {
+                        [("bind.maxCloudCover".to_string(), declaration.to_string())].into()
+                    }),
+                },
+                &collection_id,
+            )
+            .await
+            .unwrap();
+        layer_id.into()
+    }
+
+    async fn layer_processing_graph_id_response(
+        app_ctx: &PostgresContext<NoTls>,
+        session: &UserSession,
+        layer_id: &LayerId,
+        query: &str,
+    ) -> ServiceResponse {
+        let req = TestRequest::post()
+            .uri(&format!(
+                "/layers/{INTERNAL_PROVIDER_ID}/{layer_id}/processingGraphId{query}"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        send_test_request(req, app_ctx.clone()).await
+    }
+
+    async fn layer_processing_graph_id(
+        app_ctx: &PostgresContext<NoTls>,
+        session: &UserSession,
+        layer_id: &LayerId,
+        query: &str,
+    ) -> ServicesProcessingGraphId {
+        let response = layer_processing_graph_id_response(app_ctx, session, layer_id, query).await;
+        assert_eq!(response.status(), 200, "{query}");
+        let response: IdResponse<ProcessingGraphId> = read_body_json(response).await;
+        response.id.into()
+    }
+
+    #[ge_context::test]
+    async fn it_binds_the_max_cloud_cover_into_the_registered_graph_of_a_layer(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let layer_id =
+            add_optical_and_radar_layer(&app_ctx, &session, Some(serde_json::json!([OPTICAL])))
+                .await;
+
+        // no value and 100 are the unbound graph
+        let unbound = ServicesProcessingGraphId::from_hash(&optical_and_radar_graph());
+        for query in ["", "?maxCloudCover=100", "?maxCloudCover=100.0"] {
+            assert_eq!(
+                layer_processing_graph_id(&app_ctx, &session, &layer_id, query).await,
+                unbound,
+                "{query}"
+            );
+        }
+
+        // the same value gives the same graph, other values give other graphs
+        let bound_20 =
+            layer_processing_graph_id(&app_ctx, &session, &layer_id, "?maxCloudCover=20").await;
+        assert_eq!(
+            layer_processing_graph_id(&app_ctx, &session, &layer_id, "?maxCloudCover=20.0").await,
+            bound_20
+        );
+        assert_ne!(bound_20, unbound);
+        let bound_20_5 =
+            layer_processing_graph_id(&app_ctx, &session, &layer_id, "?maxCloudCover=20.5").await;
+        assert_ne!(bound_20_5, bound_20);
+        assert_ne!(bound_20_5, unbound);
+
+        // only the declared optical source is bound
+        let graph = app_ctx
+            .session_context(session.clone())
+            .db()
+            .load_processing_graph(&bound_20_5)
+            .await
+            .unwrap();
+        let graph = serde_json::to_value(&graph).unwrap();
+        let sources = &graph["operator"]["sources"]["rasters"];
+        assert_eq!(sources[0]["params"]["data"], OPTICAL);
+        assert_eq!(
+            sources[0]["params"]["itemFilter"],
+            serde_json::json!({ "maxCloudCover": 20.5 })
+        );
+        assert_eq!(sources[1]["params"]["data"], RADAR);
+        assert_eq!(sources[1]["params"].get("itemFilter"), None);
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_invalid_and_undeclared_layer_parameters(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let declared =
+            add_optical_and_radar_layer(&app_ctx, &session, Some(serde_json::json!([OPTICAL])))
+                .await;
+        let undeclared = add_optical_and_radar_layer(&app_ctx, &session, None).await;
+
+        for (layer_id, query, message) in [
+            (
+                &undeclared,
+                "?maxCloudCover=20",
+                "The layer does not declare the parameter `maxCloudCover`",
+            ),
+            (&undeclared, "?maxCloudCover=100", "does not declare"),
+            (
+                &declared,
+                "?maxCloudCover=100.5",
+                "Unable to parse query string",
+            ),
+            (
+                &declared,
+                "?maxCloudCover=-0.5",
+                "Unable to parse query string",
+            ),
+            (
+                &declared,
+                "?maxCloudCover=cloudy",
+                "Unable to parse query string",
+            ),
+            (&declared, "?maxCloudCover=", "Unable to parse query string"),
+        ] {
+            let response =
+                layer_processing_graph_id_response(&app_ctx, &session, layer_id, query).await;
+            assert_eq!(response.status(), 400, "{query}");
+            let body = read_body_string(response).await;
+            assert!(body.contains(message), "{query}: {body}");
+        }
+
+        // without a value, the declaration does not matter
+        assert_eq!(
+            layer_processing_graph_id(&app_ctx, &session, &undeclared, "").await,
+            ServicesProcessingGraphId::from_hash(&optical_and_radar_graph())
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_fails_for_invalid_and_stale_declarations_of_layer_parameters(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+
+        for (declaration, message) in [
+            // the data is not in the graph (any more)
+            (
+                serde_json::json!([OPTICAL, "_:5a0a3b8c-0000-4000-8000-000000000001:`other`"]),
+                "names data that no source of the processing graph reads",
+            ),
+            (serde_json::json!([]), "it names no data"),
+            (serde_json::json!(OPTICAL), "must be a non-empty JSON array"),
+            (serde_json::json!([1]), "must be a non-empty JSON array"),
+        ] {
+            let layer_id =
+                add_optical_and_radar_layer(&app_ctx, &session, Some(declaration.clone())).await;
+            let response = layer_processing_graph_id_response(
+                &app_ctx,
+                &session,
+                &layer_id,
+                "?maxCloudCover=20",
+            )
+            .await;
+            assert_eq!(response.status(), 500, "{declaration}");
+            let body = read_body_string(response).await;
+            assert!(body.contains(message), "{declaration}: {body}");
+        }
     }
 
     #[ge_context::test]

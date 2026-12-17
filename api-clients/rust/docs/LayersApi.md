@@ -323,8 +323,10 @@ Name | Type | Description  | Required | Notes
 
 ## layer_to_processing_graph_id_handler
 
-> models::IdResponse layer_to_processing_graph_id_handler(provider, layer)
+> models::IdResponse layer_to_processing_graph_id_handler(provider, layer, max_cloud_cover)
 Registers a layer from a provider as a processing graph and returns the processing graph id
+
+The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
 
 ### Parameters
 
@@ -333,6 +335,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **provider** | **uuid::Uuid** | Data provider id | [required] |
 **layer** | **String** | Layer id | [required] |
+**max_cloud_cover** | Option<**f64**> | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. |  |
 
 ### Return type
 
