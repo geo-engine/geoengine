@@ -703,8 +703,6 @@ impl<S: Source + Clone + Send + Sync + 'static> Source for WorkerOptionNamesInLo
     }
 }
 
-/// The setting `key`, or `default` while the settings do not have the key (the keys that wp1 adds,
-/// until it is merged). Prints what it uses.
 /// The raster cache's child query planning from `[cache]` of the settings, as in the server.
 pub fn child_query_planning(settings: &Config) -> ChildQueryPlanning {
     let defaults = ChildQueryPlanning::default();
@@ -728,6 +726,8 @@ pub fn child_query_planning(settings: &Config) -> ChildQueryPlanning {
     }
 }
 
+/// The setting `key`, or `default` while the settings do not have the key (the keys that wp1 adds,
+/// until it is merged). Prints what it uses.
 pub fn setting<T: DeserializeOwned + Debug>(settings: &Config, key: &str, default: T) -> T {
     let value = match settings.get(key) {
         Ok(value) => value,
