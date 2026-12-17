@@ -151,22 +151,20 @@ impl<T: Pixel> GdalSourceProcessor<T> {
     /// `query` in the pixels of the meta data's own grid (its native origin, full resolution), for
     /// `loading_info`: `query` is in the pixels of the tiling grid, which start near (0, 0) and,
     /// at an overview level, have another size.
-    async fn meta_data_query(&self, query: &RasterQueryRectangle) -> Result<RasterQueryRectangle> {
+    fn meta_data_query(&self, query: &RasterQueryRectangle) -> RasterQueryRectangle {
         let produced = self
             .produced_result_descriptor
             .tiling_grid_definition()
             .tiling_geo_transform();
-        let own = self
-            .meta_data
-            .result_descriptor()
-            .await?
-            .spatial_grid
-            .geo_transform();
-        Ok(RasterQueryRectangle::new(
+        let own = self.original_resolution_spatial_grid.map_or_else(
+            || self.produced_result_descriptor.spatial_grid.geo_transform(),
+            |grid| grid.geo_transform(),
+        );
+        RasterQueryRectangle::new(
             own.spatial_to_grid_bounds(&produced.grid_to_spatial_bounds(&query.spatial_bounds())),
             query.time_interval(),
             query.attributes().clone(),
-        ))
+        )
     }
 }
 
@@ -237,7 +235,7 @@ where
 
         let loading_info = self
             .meta_data
-            .loading_info(self.meta_data_query(&query).await?)
+            .loading_info(self.meta_data_query(&query))
             .await?;
 
         tracing::trace!(
@@ -329,7 +327,7 @@ where
         let q_rect = RasterQueryRectangle::new(q_bounds, query, BandSelection::first());
         let ldif = self
             .meta_data
-            .loading_info(self.meta_data_query(&q_rect).await?)
+            .loading_info(self.meta_data_query(&q_rect))
             .await?;
         let unique_times = ldif.info.map(|s| s.map(|s| s.time));
 

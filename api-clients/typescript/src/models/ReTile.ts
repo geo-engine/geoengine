@@ -30,10 +30,7 @@ import {
 /**
  * The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
  * 
- * Each output pixel is the input pixel at the same position (identity). The tile size can be
- * overridden via the parameters; by default the tiling specification's tile size is used.
- * The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
- * A tile size smaller than the input's reads each input tile once per output tile that overlaps it.
+ * Each output pixel is the input pixel at the same position (identity).
  * 
  * ## Inputs
  * 

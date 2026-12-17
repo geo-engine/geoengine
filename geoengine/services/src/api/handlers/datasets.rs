@@ -5495,11 +5495,9 @@ mod tests {
             )
             .await?;
         let processor = initialized.query_processor()?;
-        let tiling = processor
-            .result_descriptor()
-            .spatial_grid_descriptor()
-            .tiling_grid_definition();
-        assert_eq!(tiling.tile_size(), tile_size);
+        let spatial_grid = processor.result_descriptor().spatial_grid_descriptor();
+        assert_eq!(spatial_grid.tile_size(), tile_size);
+        let tiling = spatial_grid.tiling_grid_definition();
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
         let query_rect = RasterQueryRectangle::new(
