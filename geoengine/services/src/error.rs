@@ -239,7 +239,12 @@ pub enum Error {
         // source: actix_multipart::MultipartError,
         reason: String,
     },
-    InvalidUploadFileName,
+    #[snafu(display(
+        "Invalid upload file name {file_name:?}: it must be a single file name, not empty, `.` or `..`, and without `/`, `\\` or NUL characters"
+    ))]
+    InvalidUploadFileName {
+        file_name: String,
+    },
     InvalidDatasetIdNamespace,
     DuplicateDatasetId,
     #[snafu(display("Dataset name '{}' already exists", dataset_name))]

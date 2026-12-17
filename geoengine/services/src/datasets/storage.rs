@@ -5,6 +5,7 @@ use crate::api::handlers::datasets::AddDatasetTile;
 use crate::api::model::services::{DataPath, UpdateDataset};
 use crate::datasets::listing::{DatasetListing, DatasetProvider};
 use crate::datasets::upload::UploadDb;
+use crate::datasets::upload::UploadFileName;
 use crate::datasets::upload::UploadId;
 use crate::error::Result;
 use crate::projects::Symbology;
@@ -89,19 +90,11 @@ pub struct AutoCreateDataset {
     #[validate(length(min = 1))]
     pub dataset_name: String,
     pub dataset_description: String,
-    #[validate(custom(function = "validate_main_file"))]
-    pub main_file: String,
+    #[schema(value_type = String)]
+    pub main_file: UploadFileName,
     pub layer_name: Option<String>,
     #[validate(custom(function = "validate_tags"))]
     pub tags: Option<Vec<String>>,
-}
-
-fn validate_main_file(main_file: &str) -> Result<(), ValidationError> {
-    if main_file.is_empty() || main_file.contains('/') || main_file.contains("..") {
-        return Err(ValidationError::new("Invalid upload file name"));
-    }
-
-    Ok(())
 }
 
 pub fn validate_tags(tags: &Vec<String>) -> Result<(), ValidationError> {
