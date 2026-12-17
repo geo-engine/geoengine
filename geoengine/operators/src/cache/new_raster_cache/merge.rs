@@ -477,9 +477,9 @@ where
             .into());
         }
 
-        // Some operators answer a step with another time, e.g. an absolute time shift, whose
-        // output depends on the query's interval. Their tile is not this step's tile, so it is
-        // passed on, but not cached under the step.
+        // An operator whose time query does not match its tiles answers a step with another
+        // time. Its tile is not this step's tile, so it is passed on, but not cached under the
+        // step.
         if delivered.time != time {
             if !self.warned_time_mismatch {
                 self.warned_time_mismatch = true;

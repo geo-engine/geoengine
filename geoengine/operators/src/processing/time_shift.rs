@@ -18,8 +18,8 @@ use geoengine_datatypes::collections::{
 };
 use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
 use geoengine_datatypes::primitives::{
-    ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeGranularity,
-    TimeInstance, TimeInterval,
+    ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeDimension,
+    TimeGranularity, TimeInstance, TimeInterval,
 };
 use geoengine_datatypes::primitives::{TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
@@ -61,6 +61,9 @@ pub trait TimeShiftOperation: Send + Sync + Copy {
         time_interval: TimeInterval,
         state: Self::State,
     ) -> Result<TimeInterval, TimeShiftError>;
+
+    /// The time steps of the output, given those of the source.
+    fn shift_dimension(&self, dimension: TimeDimension) -> TimeDimension;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -88,6 +91,10 @@ impl TimeShiftOperation for RelativeForwardShift {
         let reversed_time_interval = time_interval - self.step;
         reversed_time_interval.boxed_context(error::TimeOverflow)
     }
+
+    fn shift_dimension(&self, dimension: TimeDimension) -> TimeDimension {
+        shift_regular_origin(dimension, self.step, |origin| origin - self.step)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +121,10 @@ impl TimeShiftOperation for RelativeBackwardShift {
     ) -> Result<TimeInterval, TimeShiftError> {
         let reversed_time_interval = time_interval + self.step;
         reversed_time_interval.boxed_context(error::TimeOverflow)
+    }
+
+    fn shift_dimension(&self, dimension: TimeDimension) -> TimeDimension {
+        shift_regular_origin(dimension, self.step, |origin| origin + self.step)
     }
 }
 
@@ -146,6 +157,28 @@ impl TimeShiftOperation for AbsoluteShift {
         let t1 = time_interval.start() + time_start_difference.num_milliseconds();
         let t2 = time_interval.end() + time_end_difference.num_milliseconds();
         TimeInterval::new(t1, t2).boxed_context(error::FaultyTimeInterval { t1, t2 })
+    }
+
+    /// The output takes the query's interval, whatever the source's steps.
+    fn shift_dimension(&self, _dimension: TimeDimension) -> TimeDimension {
+        TimeDimension::Irregular
+    }
+}
+
+/// Shifting regular steps by their own unit moves their origin. A shift in another unit may not
+/// map them onto a regular grid, e.g. monthly steps shifted by a day, so the output is irregular.
+fn shift_regular_origin<E>(
+    dimension: TimeDimension,
+    shift: TimeStep,
+    shift_origin: impl FnOnce(TimeInstance) -> std::result::Result<TimeInstance, E>,
+) -> TimeDimension {
+    match dimension {
+        TimeDimension::Regular(regular) if regular.step.granularity == shift.granularity => {
+            shift_origin(regular.origin).map_or(TimeDimension::Irregular, |origin| {
+                TimeDimension::new_regular(origin, regular.step)
+            })
+        }
+        _ => TimeDimension::Irregular,
     }
 }
 
@@ -277,7 +310,8 @@ impl RasterOperator for TimeShift {
                     },
                 };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let result_descriptor =
+                    shift_raster_result_descriptor(source.result_descriptor(), shift);
 
                 Ok(Box::new(InitializedRasterTimeShift {
                     name,
@@ -299,7 +333,8 @@ impl RasterOperator for TimeShift {
                     },
                 };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let result_descriptor =
+                    shift_raster_result_descriptor(source.result_descriptor(), shift);
 
                 Ok(Box::new(InitializedRasterTimeShift {
                     name,
@@ -316,7 +351,8 @@ impl RasterOperator for TimeShift {
             ) => {
                 let shift = AbsoluteShift { time_interval };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let result_descriptor =
+                    shift_raster_result_descriptor(source.result_descriptor(), shift);
 
                 Ok(Box::new(InitializedRasterTimeShift {
                     name,
@@ -347,6 +383,15 @@ fn shift_result_descriptor<R: ResultDescriptor, S: TimeShiftOperation>(
             None
         }
     })
+}
+
+fn shift_raster_result_descriptor<S: TimeShiftOperation>(
+    result_descriptor: &RasterResultDescriptor,
+    shift: S,
+) -> RasterResultDescriptor {
+    let mut shifted = shift_result_descriptor(result_descriptor, shift);
+    shifted.time.dimension = shift.shift_dimension(result_descriptor.time.dimension);
+    shifted
 }
 
 pub struct InitializedVectorTimeShift<Shift: TimeShiftOperation> {
@@ -1376,5 +1421,114 @@ mod footprint_tests {
 
         assert_eq!(footprints[0].time, TimeInterval::new_unchecked(0, 5));
         assert!(footprints[0].bounds.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod time_step_tests {
+    use super::*;
+    use crate::cache::new_raster_cache::RasterCacheOperator;
+    use crate::engine::footprint_test_util::{grid_box, source, tile};
+    use crate::engine::{MockExecutionContext, TimeDescriptor, TypedRasterOperator};
+    use futures::TryStreamExt;
+    use geoengine_datatypes::primitives::{BandSelection, TimeStep};
+    use geoengine_datatypes::raster::{GridShape2D, TilesEqualIgnoringCacheHint};
+    use geoengine_datatypes::util::test::TestDefault;
+
+    /// Two tiles in a row, in steps of 5 from 0 to 25.
+    fn steps_source() -> TypedRasterOperator {
+        let tiles = (0..5)
+            .flat_map(|step| (0..2).map(move |x| tile(step * 5, x, 0, (step + x as i64) % 2 == 0)))
+            .collect();
+        let time = TimeDescriptor::new_regular_with_epoch(
+            Some(TimeInterval::new_unchecked(0, 25)),
+            TimeStep::millis(5).unwrap(),
+        );
+        source(tiles, 1, time)
+    }
+
+    /// An absolute shift, and a relative one that is no multiple of the step.
+    fn shifts() -> Vec<TimeShiftParams> {
+        vec![
+            TimeShiftParams::Absolute {
+                time_interval: TimeInterval::new_unchecked(10, 15),
+            },
+            TimeShiftParams::Relative {
+                granularity: TimeGranularity::Millis,
+                value: 3,
+            },
+            TimeShiftParams::Relative {
+                granularity: TimeGranularity::Millis,
+                value: -3,
+            },
+        ]
+    }
+
+    /// The time steps and tiles of the shift over [`steps_source`] for the query [0, 15).
+    async fn steps_and_tiles(
+        params: TimeShiftParams,
+        cached: bool,
+    ) -> (Vec<TimeInterval>, Vec<RasterTile2D<u8>>) {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification.tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+
+        let shift = RasterOperator::typed(TimeShift {
+            params,
+            sources: SingleRasterOrVectorSource {
+                source: steps_source().into(),
+            },
+        })
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+        let processor = if cached {
+            RasterCacheOperator::wrap_operator(shift).query_processor()
+        } else {
+            shift.query_processor()
+        }
+        .unwrap()
+        .get_u8()
+        .unwrap();
+
+        let time = TimeInterval::new_unchecked(0, 15);
+        let steps = processor
+            .time_query(time, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let query = RasterQueryRectangle::new(grid_box(-2, -1, 0, 3), time, BandSelection::first());
+        let tiles = processor
+            .raster_query(query, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        (steps, tiles)
+    }
+
+    #[tokio::test]
+    async fn it_declares_the_time_steps_of_its_tiles() {
+        for params in shifts() {
+            let (steps, tiles) = steps_and_tiles(params.clone(), false).await;
+            let mut tile_times: Vec<TimeInterval> = tiles.iter().map(|tile| tile.time).collect();
+            tile_times.dedup();
+            assert_eq!(steps, tile_times, "{params:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn it_answers_the_same_through_the_cache() {
+        for params in shifts() {
+            let (_, uncached) = steps_and_tiles(params.clone(), false).await;
+            let (_, cached) = steps_and_tiles(params.clone(), true).await;
+            assert!(
+                cached.tiles_equal_ignoring_cache_hint(&uncached),
+                "{params:?}: {cached:?} != {uncached:?}"
+            );
+        }
     }
 }
