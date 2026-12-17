@@ -331,13 +331,11 @@ async fn create_dataset<C: SessionContext>(
         .ok_or(error::Error::EmptyDatasetCannotBeImported)?; // TODO: maybe allow empty datasets?
 
     // TODO: this is not how it is intended to work with the spatial grid descriptor. The source should propably not need that defined in its params since it can be derived from the dataset!
-    let (_state, dataset_source_descriptor_spatial_grid, tile_size) =
-        result_descriptor_bounds.as_parts();
+    let (_state, dataset_source_descriptor_spatial_grid) = result_descriptor_bounds.as_parts();
 
     let dataset_spatial_grid = geoengine_operators::engine::SpatialGridDescriptor::new_source(
         dataset_source_descriptor_spatial_grid,
-    )
-    .with_tile_size(tile_size);
+    );
 
     let result_descriptor = RasterResultDescriptor {
         data_type: origin_result_descriptor.data_type,
