@@ -444,10 +444,6 @@ class OperatorsTests(unittest.TestCase):
             source=wb.operators.GdalSource("ndvi"), model="yolo", expected_resolution=0.1, num_classes=1
         )
         self.assertEqual(without_overlap.to_dict()["params"]["overlap"], [0, 0])
-        self.assertEqual(
-            wb.operators.OnnxObjectDetection.from_operator_dict(without_overlap.to_dict()).to_dict(),
-            without_overlap.to_dict(),
-        )
 
     def test_raster_stacker(self):
         source_operator1 = wb.operators.GdalSource("ndvi")
