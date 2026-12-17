@@ -1367,8 +1367,8 @@ pub(crate) mod window_tests {
         let spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new(origin, 1., -1.).unwrap(),
             GridBoundingBox2D::new_min_max(0, height as isize - 1, 0, width as isize - 1).unwrap(),
-            TileSize::new_unchecked(tile_size, tile_size),
-        );
+        )
+        .with_tile_size(TileSize::new_unchecked(tile_size, tile_size));
         let tiling_grid = spatial_grid.tiling_grid_definition();
         let tiling_bounds = tiling_grid.tiling_grid_bounds();
         let (offset_y, offset_x) = (tiling_bounds.y_min(), tiling_bounds.x_min());
