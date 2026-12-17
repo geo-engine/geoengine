@@ -1,7 +1,7 @@
 use crate::{
     collections::FeatureCollectionError,
     primitives::{BoundingBox2D, Coordinate2D, PrimitivesError, TimeInstance, TimeInterval},
-    raster::RasterDataType,
+    raster::{MAX_TILE_SIZE_AXIS, MIN_TILE_SIZE_AXIS, RasterDataType, TileSize},
     spatial_reference::{self, SpatialReference},
 };
 use snafu::{AsErrorSource, ErrorCompat, IntoError, prelude::*};
@@ -259,6 +259,12 @@ pub enum Error {
     InvalidTileSize {
         y_size: usize,
         x_size: usize,
+    },
+    #[snafu(display(
+        "Tile size {tile_size} is outside the limits of {MIN_TILE_SIZE_AXIS} to {MAX_TILE_SIZE_AXIS} pixels per axis."
+    ))]
+    TileSizeOutOfLimits {
+        tile_size: TileSize,
     },
     #[snafu(display("InvalidSpatialReferenceString: {}", spatial_reference_string))]
     InvalidSpatialReferenceString {

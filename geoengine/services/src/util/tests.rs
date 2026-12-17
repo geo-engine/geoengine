@@ -1927,7 +1927,12 @@ pub trait MockQuotaTracking {
 
 impl MockQuotaTracking for QuotaTracking {
     fn mock_work_unit_done(&self) {
-        self.work_unit_done("test", ProcessingGraphOperatorPath::initialize_root(), None);
+        self.work_unit_done(
+            "test",
+            ProcessingGraphOperatorPath::initialize_root(),
+            None,
+            1,
+        );
     }
 }
 

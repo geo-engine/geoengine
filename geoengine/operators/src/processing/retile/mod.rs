@@ -55,6 +55,10 @@ impl RasterOperator for ReTile {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
+        self.params
+            .tile_size
+            .map(TileSize::check_limits)
+            .transpose()?;
         let name = CanonicOperatorName::from(&self);
         let initialized_source = self
             .sources
@@ -730,27 +734,21 @@ mod tests {
     async fn retile_to_a_tile_size_that_does_not_divide_the_grid() {
         let in_tile_size = TileSize::new_unchecked(4, 4);
         let value = |y: isize, x: isize| u8::try_from(y * 8 + x + 1).unwrap();
-        let retile = ReTile {
-            params: ReTileParams {
+        let exe_ctx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(in_tile_size));
+        let qp = retiled(
+            eight_by_eight_source(),
+            ReTileParams {
                 tile_size: Some(TileSize::new_unchecked(3, 3)),
                 tile_origin: None,
             },
-            sources: SingleRasterSource {
-                raster: eight_by_eight_source(),
-            },
-        }
-        .typed();
-
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(in_tile_size));
-        let qp = retile
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-            .await
-            .unwrap()
-            .query_processor()
-            .unwrap()
-            .get_u8()
-            .unwrap();
+            &exe_ctx,
+        )
+        .await
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
 
         let query_ctx = exe_ctx.mock_query_context(ChunkByteSize::test_default());
         let tiles = qp
@@ -950,19 +948,15 @@ mod tests {
             ((1000.4, -1000.4), (1000., -1000.)),
         ] {
             for tile_size in [None, Some(TileSize::new_unchecked(3, 3))] {
-                let retiled = ReTile {
-                    params: ReTileParams {
+                let retiled = retiled(
+                    eight_by_eight_source(),
+                    ReTileParams {
                         tile_size,
                         tile_origin: Some(tile_origin.into()),
                     },
-                    sources: SingleRasterSource {
-                        raster: eight_by_eight_source(),
-                    },
-                }
-                .typed()
-                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-                .await
-                .unwrap();
+                    &exe_ctx,
+                )
+                .await;
                 assert_eq!(
                     retiled
                         .result_descriptor()
@@ -1034,10 +1028,10 @@ mod tests {
             GeoTransform::test_default(),
             GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
         )
-        .with_tile_size(TileSize::new_unchecked(2, 2))
+        .with_tile_size(TileSize::new_unchecked(64, 64))
         .with_max_overview_level(std::num::NonZeroU32::new(4));
         let exe_ctx = MockExecutionContext::test_default();
-        let tile_size = TileSize::new_unchecked(4, 4);
+        let tile_size = TileSize::new_unchecked(128, 128);
 
         for in_grid in [source, source.as_derived()] {
             let retiled = ReTile {
@@ -1046,19 +1040,7 @@ mod tests {
                     tile_origin: None,
                 },
                 sources: SingleRasterSource {
-                    raster: MockRasterSource {
-                        params: MockRasterSourceParams {
-                            data: Vec::<RasterTile2D<u8>>::new(),
-                            result_descriptor: RasterResultDescriptor {
-                                data_type: RasterDataType::U8,
-                                spatial_reference: SpatialReference::epsg_4326().into(),
-                                time: crate::engine::TimeDescriptor::new_irregular(None),
-                                spatial_grid: in_grid,
-                                bands: RasterBandDescriptors::new_single_band(),
-                            },
-                        },
-                    }
-                    .typed(),
+                    raster: empty_source(in_grid),
                 },
             }
             .typed()
@@ -1076,20 +1058,96 @@ mod tests {
     #[tokio::test]
     async fn it_has_footprints_where_its_tiles_read_data() {
         use crate::engine::footprint_test_util::{
-            assert_footprints_follow_the_data, one_of_four_tiles_source,
+            assert_initialized_footprints_follow_the_data, footprint_test_context,
+            one_of_four_tiles_source,
         };
 
         // twice as wide as the input tiles, so that each output tile reads two input tiles
-        assert_footprints_follow_the_data(
-            ReTile {
-                params: ReTileParams {
+        assert_initialized_footprints_follow_the_data(
+            retiled(
+                one_of_four_tiles_source(),
+                ReTileParams {
                     tile_size: Some(TileSize::new_unchecked(2, 4)),
                     tile_origin: None,
                 },
-                sources: one_of_four_tiles_source().into(),
-            }
-            .typed(),
+                &footprint_test_context(),
+            )
+            .await,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn it_checks_the_limits_of_its_tile_size() {
+        let exe_ctx = MockExecutionContext::test_default();
+        let grid = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::test_default(),
+            GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+        );
+
+        for (size, valid) in [(32, false), (64, true), (4096, true), (8192, false)] {
+            let result = ReTile {
+                params: ReTileParams {
+                    tile_size: Some(TileSize::new_unchecked(size, size)),
+                    tile_origin: None,
+                },
+                sources: SingleRasterSource {
+                    raster: empty_source(grid),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await;
+
+            match result {
+                Ok(_) => assert!(valid, "{size} is outside the limits"),
+                Err(error) => assert!(
+                    !valid
+                        && matches!(
+                            error,
+                            crate::error::Error::DataType {
+                                source: geoengine_datatypes::error::Error::TileSizeOutOfLimits { .. }
+                            }
+                        ),
+                    "{size}: {error}"
+                ),
+            }
+        }
+    }
+
+    /// Re-tiles `source` without the checks for users of [`ReTile::_initialize`], for tiles small
+    /// enough to check their pixels.
+    async fn retiled(
+        source: TypedRasterOperator,
+        params: ReTileParams,
+        exe_ctx: &MockExecutionContext,
+    ) -> Box<dyn InitializedRasterOperator> {
+        InitializedReTile::new(
+            CanonicOperatorName::new_unchecked(&params),
+            ProcessingGraphOperatorPath::initialize_root(),
+            params,
+            source
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+                .await
+                .unwrap(),
+            exe_ctx,
+        )
+        .boxed()
+    }
+
+    fn empty_source(spatial_grid: SpatialGridDescriptor) -> TypedRasterOperator {
+        MockRasterSource {
+            params: MockRasterSourceParams {
+                data: Vec::<RasterTile2D<u8>>::new(),
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(None),
+                    spatial_grid,
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed()
     }
 }

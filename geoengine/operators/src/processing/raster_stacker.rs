@@ -531,7 +531,7 @@ mod tests {
     use geoengine_datatypes::{
         primitives::{CacheHint, Coordinate2D, TimeInstance, TimeInterval, TimeStep},
         raster::{
-            GeoTransform, Grid, GridBoundingBox2D, GridOrEmpty, RasterDataType, TileSize,
+            GeoTransform, Grid, GridBoundingBox2D, GridOrEmpty, RasterDataType, TileIdx, TileSize,
             TilingSpecification,
         },
         spatial_reference::SpatialReference,
@@ -677,53 +677,71 @@ mod tests {
     async fn it_stacks_onto_the_largest_tile_size() {
         use crate::processing::{ReTile, ReTileParams};
 
-        let small_tiles = AsciiRasterTiles::new(indoc! {"
-            [0, 10)
-            +-------+-------+
-            |  0  1 |  4  5 |
-            |  2  3 |  6  7 |
-            +-------+-------+
-            "})
-        .tile_origin([-1, 0]);
-        let other_tiles = AsciiRasterTiles::new(indoc! {"
-            [0, 10)
-            +-------+-------+
-            | 16 17 | 20 21 |
-            | 18 19 | 22 23 |
-            +-------+-------+
-            "})
-        .tile_origin([-1, 0]);
-        let time = TimeDescriptor::new_irregular(None);
-        // the mock source has the tile size of the context
+        let small = TileSize::new_unchecked(64, 64);
+        let large = TileSize::new_unchecked(64, 128);
+        // the pixels of `band` in the row of 128 columns that both inputs cover
+        let value = |band: u8, x: usize| band * 128 + x as u8;
+        // two tiles in a row, of the tile size of the context, which the mock source must have
+        let source = |band: u8| {
+            MockRasterSource {
+                params: MockRasterSourceParams {
+                    data: (0..2)
+                        .map(|tile_x| RasterTile2D::<u8> {
+                            time: TimeInterval::new_unchecked(0, 10),
+                            tile_position: TileIdx::new_y_x(-1, tile_x),
+                            band: 0,
+                            global_geo_transform: GeoTransform::test_default(),
+                            grid_array: Grid::new(
+                                small.grid_shape(),
+                                (0..64)
+                                    .flat_map(|_| {
+                                        (0..64).map(move |x| value(band, tile_x as usize * 64 + x))
+                                    })
+                                    .collect(),
+                            )
+                            .unwrap()
+                            .into(),
+                            properties: Default::default(),
+                            cache_hint: CacheHint::no_cache(),
+                        })
+                        .collect(),
+                    result_descriptor: RasterResultDescriptor {
+                        data_type: RasterDataType::U8,
+                        spatial_reference: SpatialReference::epsg_4326().into(),
+                        time: TimeDescriptor::new_irregular(None),
+                        spatial_grid: SpatialGridDescriptor::source_from_parts(
+                            GeoTransform::test_default(),
+                            GridBoundingBox2D::new([-64, 0], [-1, 127]).unwrap(),
+                        ),
+                        bands: RasterBandDescriptors::new_single_band(),
+                    },
+                },
+            }
+            .typed()
+        };
         let large_tiles = ReTile {
             params: ReTileParams {
-                tile_size: Some(TileSize::new_unchecked(2, 4)),
+                tile_size: Some(large),
                 tile_origin: None,
             },
-            sources: SingleRasterSource {
-                raster: mock_source(&other_tiles, time),
-            },
+            sources: SingleRasterSource { raster: source(1) },
         }
         .typed();
 
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(small_tiles.tiling_specification());
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(small));
         let op = RasterStacker {
             params: RasterStackerParams {
                 rename_bands: RenameBands::Default,
             },
             sources: MultipleRasterSources {
-                rasters: vec![mock_source(&small_tiles, time), large_tiles],
+                rasters: vec![source(0), large_tiles],
             },
         }
         .typed()
         .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         .await
         .unwrap();
-        assert_eq!(
-            op.result_descriptor().spatial_grid.tile_size(),
-            TileSize::new_unchecked(2, 4)
-        );
+        assert_eq!(op.result_descriptor().spatial_grid.tile_size(), large);
 
         let result = op
             .query_processor()
@@ -732,7 +750,7 @@ mod tests {
             .unwrap()
             .raster_query(
                 RasterQueryRectangle::new(
-                    GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+                    GridBoundingBox2D::new([-64, 0], [-1, 127]).unwrap(),
                     TimeInterval::new_unchecked(0, 10),
                     [0, 1].try_into().unwrap(),
                 ),
@@ -744,22 +762,20 @@ mod tests {
             .await;
         let result = result.into_iter().collect::<Result<Vec<_>>>().unwrap();
 
-        assert_raster_tiles_eq_ascii(
-            &result,
-            &AsciiRasterTiles::new(indoc! {"
-                [0, 10)
-                +-------------+
-                |  0  1  4  5 |
-                |  2  3  6  7 |
-                +-------------+
-                [0, 10) band 1
-                +-------------+
-                | 16 17 20 21 |
-                | 18 19 22 23 |
-                +-------------+
-                "})
-            .tile_origin([-1, 0]),
-        );
+        assert_eq!(result.len(), 2);
+        for (tile, band) in result.into_iter().zip(0..) {
+            assert_eq!(tile.band, u32::from(band));
+            assert_eq!(tile.tile_information().tile_size, large);
+            assert_eq!(
+                tile.grid_array
+                    .into_materialized_masked_grid()
+                    .inner_grid
+                    .data,
+                (0..64)
+                    .flat_map(|_| (0..128).map(|x| value(band, x)))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     /// The output's tile size is the largest of the inputs on each axis, so it is not narrower than any input.
@@ -767,15 +783,6 @@ mod tests {
     async fn it_stacks_onto_the_largest_tile_size_of_each_axis() {
         use crate::processing::{ReTile, ReTileParams};
 
-        let tiles = AsciiRasterTiles::new(indoc! {"
-            [0, 10)
-            +-------+-------+
-            |  0  1 |  4  5 |
-            |  2  3 |  6  7 |
-            +-------+-------+
-            "})
-        .tile_origin([-1, 0]);
-        let time = TimeDescriptor::new_irregular(None);
         let retiled = |tile_size: TileSize| {
             ReTile {
                 params: ReTileParams {
@@ -783,7 +790,19 @@ mod tests {
                     tile_origin: None,
                 },
                 sources: SingleRasterSource {
-                    raster: mock_source(&tiles, time),
+                    raster: MockRasterSource::<u8> {
+                        params: MockRasterSourceParams {
+                            data: vec![],
+                            result_descriptor: RasterResultDescriptor::with_datatype_and_num_bands(
+                                RasterDataType::U8,
+                                1,
+                                GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+                                GeoTransform::test_default(),
+                                TimeDescriptor::new_irregular(None),
+                            ),
+                        },
+                    }
+                    .typed(),
                 },
             }
             .typed()
@@ -795,22 +814,24 @@ mod tests {
             },
             sources: MultipleRasterSources {
                 rasters: vec![
-                    retiled(TileSize::new_unchecked(2, 4)),
-                    retiled(TileSize::new_unchecked(4, 2)),
+                    retiled(TileSize::new_unchecked(64, 128)),
+                    retiled(TileSize::new_unchecked(128, 64)),
                 ],
             },
         }
         .typed()
         .initialize(
             ProcessingGraphOperatorPath::initialize_root(),
-            &MockExecutionContext::new_with_tiling_spec(tiles.tiling_specification()),
+            &MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+                TileSize::new_unchecked(64, 64),
+            )),
         )
         .await
         .unwrap();
 
         assert_eq!(
             op.result_descriptor().spatial_grid.tile_size(),
-            TileSize::new_unchecked(4, 4)
+            TileSize::new_unchecked(128, 128)
         );
     }
 

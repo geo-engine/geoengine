@@ -191,13 +191,12 @@ where
                     empty = false,
                 );
 
-                for _ in 0..*this.quota_units {
-                    (*this.quota).work_unit_done(
-                        this.operator_name,
-                        this.path.clone(),
-                        this.data.clone(),
-                    );
-                }
+                (*this.quota).work_unit_done(
+                    this.operator_name,
+                    this.path.clone(),
+                    this.data.clone(),
+                    *this.quota_units,
+                );
             }
             None => {
                 tracing::trace!(
@@ -360,6 +359,7 @@ mod tests {
                 operator_name: "test",
                 operator_path: ProcessingGraphOperatorPath::initialize_root(),
                 data: None,
+                count: 1,
             }
             .into()
         );
