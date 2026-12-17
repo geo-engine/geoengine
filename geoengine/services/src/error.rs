@@ -441,8 +441,16 @@ pub enum Error {
         source: anyhow::Error,
     },
 
+    /// An error of binding values to the parameters of a stored graph or the graph of a layer.
+    /// Its status is [`crate::processing_graphs::bind::ParameterError::status_code`].
     #[snafu(context(false))]
     ProcessingGraphParameter {
+        source: crate::processing_graphs::bind::ParameterError,
+    },
+
+    /// Invalid parameter declarations of a graph that a client registers (400).
+    #[snafu(display("{source}"))]
+    ProcessingGraphParameterDeclaration {
         source: crate::processing_graphs::bind::ParameterError,
     },
 
@@ -628,6 +636,7 @@ impl actix_web::error::ResponseError for Error {
         match self {
             Error::Unauthorized { source: _ } => StatusCode::UNAUTHORIZED,
             Error::Duplicate { reason: _ } => StatusCode::CONFLICT,
+            Error::ProcessingGraphParameter { source } => source.status_code(),
             _ => StatusCode::BAD_REQUEST,
         }
     }

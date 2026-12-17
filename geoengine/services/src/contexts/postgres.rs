@@ -18,7 +18,7 @@ use crate::{
         provider_registry::DataConnectorRegistry,
     },
     machine_learning::error::MachineLearningError,
-    processing_graphs::processing_graph::ProcessingGraphId,
+    processing_graphs::{RegisteredProcessingGraphs, processing_graph::ProcessingGraphId},
     queries::read_status::{ProcessingGraphReadStatus, ReadStatusRegistry},
     quota::{ComputationId, QuotaTrackingFactory, initialize_quota_tracking},
     tasks::{SimpleTaskManagerContext, TypedTaskManagerBackend, UserTaskManager},
@@ -80,6 +80,8 @@ where
     gdal_process_pool: Arc<GdalProcessPool>,
     /// the rate limited reads of the queries of all sessions, see [`ReadStatusRegistry`]
     read_status_registry: Arc<ReadStatusRegistry>,
+    /// the processing graphs that are known to be stored in the database, see [`RegisteredProcessingGraphs`]
+    registered_processing_graphs: RegisteredProcessingGraphs,
     ort_environment: OrtEnvironment,
     expression_environment: ExpressionEnvironment,
     gdal_read_ahead: GdalReadAhead,
@@ -200,6 +202,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
+            registered_processing_graphs: RegisteredProcessingGraphs::default(),
             ort_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
@@ -285,6 +288,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
+            registered_processing_graphs: RegisteredProcessingGraphs::default(),
             ort_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
@@ -379,6 +383,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
+            registered_processing_graphs: RegisteredProcessingGraphs::default(),
             ort_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
@@ -610,6 +615,7 @@ where
             self.context.gdal_process_pool.clone(),
             self.context.oidc_manager.clone(),
         )
+        .with_registered_processing_graphs(self.context.registered_processing_graphs.clone())
     }
 
     fn tasks(&self) -> Self::TaskManager {
@@ -709,6 +715,8 @@ where
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
     pub(crate) oidc_manager: OidcManager,
+    /// see [`RegisteredProcessingGraphs`]
+    pub(crate) registered_processing_graphs: RegisteredProcessingGraphs,
 }
 
 impl<Tls> PostgresDb<Tls>
@@ -733,7 +741,19 @@ where
             stac_request_registry,
             gdal_process_pool,
             oidc_manager,
+            registered_processing_graphs: RegisteredProcessingGraphs::default(),
         }
+    }
+
+    /// Shares `registered_processing_graphs` with other handles of the same database,
+    /// see [`RegisteredProcessingGraphs`].
+    #[must_use]
+    pub fn with_registered_processing_graphs(
+        mut self,
+        registered_processing_graphs: RegisteredProcessingGraphs,
+    ) -> Self {
+        self.registered_processing_graphs = registered_processing_graphs;
+        self
     }
 
     /// Check whether the namepsace of the given dataset is allowed for insertion

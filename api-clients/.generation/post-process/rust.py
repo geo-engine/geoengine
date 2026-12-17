@@ -22,6 +22,9 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     yield Path("src/models/tile_set_data_type.rs"), data_type_rs
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
+    # APIs with `param.*` bindings of processing graph parameters
+    for api in ["ogcapi_api.rs", "plots_api.rs"]:
+        yield Path("src/apis") / api, exploded_query_object_rs
 
 
 def main():
@@ -86,6 +89,26 @@ def uploads_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
                 2 * INDENT,
             )
             line += indent("}\n", INDENT)
+
+        yield line
+
+
+def exploded_query_object_rs(
+    file_contents: list[str],
+) -> Generator[str, None, None]:
+    """
+    Serialize the free-form query object `bindings` (`style: form`, `explode: true`) as one
+    query parameter per entry, e.g. `param.threshold=5`, instead of one JSON parameter `bindings`.
+    """
+    for line in file_contents:
+        dedented_line = dedent(line)
+
+        if dedented_line.startswith(
+            'req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);'
+        ):
+            line = line.replace(
+                '&[("bindings", &serde_json::to_string(param_value)?)]', "param_value"
+            )
 
         yield line
 

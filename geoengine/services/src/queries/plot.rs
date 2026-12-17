@@ -4,7 +4,10 @@ use crate::{
     api::handlers::plots::{GetPlot, WrappedPlotOutput},
     contexts::SessionContext,
     error::{self, Result},
-    processing_graphs::{processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry},
+    processing_graphs::{
+        processing_graph::{ProcessingGraph, ProcessingGraphId},
+        registry::ProcessingGraphRegistry,
+    },
     quota::ComputationId,
 };
 use base64::Engine;
@@ -29,7 +32,17 @@ pub(crate) async fn plot<C: SessionContext>(
     params: GetPlot,
 ) -> Result<(WrappedPlotOutput, ComputationId)> {
     let processing_graph = ctx.db().load_processing_graph(&processing_graph_id).await?;
+    plot_processing_graph(ctx, processing_graph, processing_graph_id, params).await
+}
 
+/// Computes the plot of `processing_graph`, e.g. a bound graph that is not stored.
+/// The quota of the query is reported under `reported_processing_graph_id`.
+pub(crate) async fn plot_processing_graph<C: SessionContext>(
+    ctx: C,
+    processing_graph: ProcessingGraph,
+    reported_processing_graph_id: ProcessingGraphId,
+    params: GetPlot,
+) -> Result<(WrappedPlotOutput, ComputationId)> {
     let operator = processing_graph.operator.get_plot()?;
 
     let execution_context = ctx.execution_context()?;
@@ -91,7 +104,7 @@ pub(crate) async fn plot<C: SessionContext>(
 
     let computation_id = ComputationId::new();
 
-    let query_ctx = ctx.query_context(processing_graph_id, computation_id)?;
+    let query_ctx = ctx.query_context(reported_processing_graph_id, computation_id)?;
 
     let output_format = PlotOutputFormat::from(&processor);
     let plot_type = processor.plot_type();

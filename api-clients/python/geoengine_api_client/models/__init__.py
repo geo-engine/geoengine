@@ -166,6 +166,8 @@ from geoengine_api_client.models.layer_collection_resource import LayerCollectio
 from geoengine_api_client.models.layer_listing import LayerListing
 from geoengine_api_client.models.layer_provider_listing import LayerProviderListing
 from geoengine_api_client.models.layer_resource import LayerResource
+from geoengine_api_client.models.layer_tile_set import LayerTileSet
+from geoengine_api_client.models.layer_to_dataset import LayerToDataset
 from geoengine_api_client.models.layer_update import LayerUpdate
 from geoengine_api_client.models.layer_visibility import LayerVisibility
 from geoengine_api_client.models.line_simplification import LineSimplification

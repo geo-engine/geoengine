@@ -21,11 +21,11 @@ All URIs are relative to *https://geoengine.io/api*
 
 ## collection
 
-> Collection collection(dataConnectorId, layerId)
+> Collection collection(dataConnectorId, layerId, f, bindings)
 
 OGC API Collection Metadata
 
-Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+The collection lists the parameters of the layer\&#39;s processing graph in the extension field &#x60;parameters&#x60;. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
 
 ### Example
 
@@ -49,6 +49,10 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // CollectionsResponseFormat | Response format. If omitted, the `Accept` header is used. (optional)
+    f: json,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CollectionRequest;
 
   try {
@@ -70,6 +74,8 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **f** | `CollectionsResponseFormat` | Response format. If omitted, the &#x60;Accept&#x60; header is used. | [Optional] [Defaults to `undefined`] [Enum: json] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -95,7 +101,7 @@ example().catch(console.error);
 
 ## collectionCoverageTileset
 
-> TileSet collectionCoverageTileset(dataConnectorId, layerId, tileMatrixSetId)
+> LayerTileSet collectionCoverageTileset(dataConnectorId, layerId, tileMatrixSetId, bindings)
 
 OGC API Collection Coverage Tileset Metadata
 
@@ -125,6 +131,8 @@ async function example() {
     layerId: layerId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CollectionCoverageTilesetRequest;
 
   try {
@@ -147,10 +155,11 @@ example().catch(console.error);
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
-[**TileSet**](TileSet.md)
+[**LayerTileSet**](LayerTileSet.md)
 
 ### Authorization
 
@@ -173,7 +182,7 @@ example().catch(console.error);
 
 ## collectionCoverageTilesets
 
-> TileSets collectionCoverageTilesets(dataConnectorId, layerId)
+> TileSets collectionCoverageTilesets(dataConnectorId, layerId, bindings)
 
 OGC API Collection Coverage Tilesets List
 
@@ -201,6 +210,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CollectionCoverageTilesetsRequest;
 
   try {
@@ -222,6 +233,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -248,7 +260,7 @@ example().catch(console.error);
 
 ## collectionTileset
 
-> TileSet collectionTileset(dataConnectorId, layerId, tileMatrixSetId)
+> LayerTileSet collectionTileset(dataConnectorId, layerId, tileMatrixSetId, bindings)
 
 OGC API Collection Tileset Metadata
 
@@ -278,6 +290,8 @@ async function example() {
     layerId: layerId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CollectionTilesetRequest;
 
   try {
@@ -300,10 +314,11 @@ example().catch(console.error);
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
-[**TileSet**](TileSet.md)
+[**LayerTileSet**](LayerTileSet.md)
 
 ### Authorization
 
@@ -326,7 +341,7 @@ example().catch(console.error);
 
 ## collectionTilesets
 
-> TileSets collectionTilesets(dataConnectorId, layerId)
+> TileSets collectionTilesets(dataConnectorId, layerId, bindings)
 
 OGC API Collection Tilesets List
 
@@ -354,6 +369,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CollectionTilesetsRequest;
 
   try {
@@ -375,6 +392,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -401,11 +419,11 @@ example().catch(console.error);
 
 ## collections
 
-> Collections collections(dataConnectorId, layerId, datetime, bbox, limit, f)
+> Collections collections(dataConnectorId, layerId, datetime, bbox, limit, f, bindings)
 
 OGC API Collections List
 
-Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [&#x60;Layer&#x60;] gets its own OGC API endpoint. Inside this endpoint, this [&#x60;Layer&#x60;] is represented as a single [&#x60;Collection&#x60;](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the &#x60;collectionId&#x60; will always be the same as the [&#x60;LayerId&#x60;].  
+Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\&#39;s processing graph in the extension field &#x60;parameters&#x60;. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [&#x60;Layer&#x60;] gets its own OGC API endpoint. Inside this endpoint, this [&#x60;Layer&#x60;] is represented as a single [&#x60;Collection&#x60;](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the &#x60;collectionId&#x60; will always be the same as the [&#x60;LayerId&#x60;].  
 
 ### Example
 
@@ -437,6 +455,8 @@ async function example() {
     limit: 10,
     // CollectionsResponseFormat | Response format. If omitted, the `Accept` header is used. (optional)
     f: json,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CollectionsRequest;
 
   try {
@@ -462,6 +482,7 @@ example().catch(console.error);
 | **bbox** | `string` | Only features with geometries intersecting the bounding box are selected. Provide four or six comma-separated numbers in CRS84 order: minLon,minLat,maxLon,maxLat (optionally with vertical min/max). | [Optional] [Defaults to `undefined`] |
 | **limit** | `number` | Optional limit for the number of first-level collections returned (minimum: 1, maximum: 10000, default: 10). | [Optional] [Defaults to `undefined`] |
 | **f** | `CollectionsResponseFormat` | Response format. If omitted, the &#x60;Accept&#x60; header is used. | [Optional] [Defaults to `undefined`] [Enum: json] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -487,7 +508,7 @@ example().catch(console.error);
 
 ## conformance
 
-> Conformance conformance(dataConnectorId, layerId)
+> Conformance conformance(dataConnectorId, layerId, bindings)
 
 OGC API Conformance Classes
 
@@ -515,6 +536,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies ConformanceRequest;
 
   try {
@@ -536,6 +559,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -561,7 +585,7 @@ example().catch(console.error);
 
 ## coverageTile
 
-> Blob coverageTile(dataConnectorId, layerId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime, properties, excludeProperties)
+> Blob coverageTile(dataConnectorId, layerId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime, properties, excludeProperties, bindings)
 
 OGC API Coverage Tile
 
@@ -603,6 +627,8 @@ async function example() {
     properties: red,green,blue,
     // string | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`. (optional)
     excludeProperties: alpha,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies CoverageTileRequest;
 
   try {
@@ -631,6 +657,7 @@ example().catch(console.error);
 | **datetime** | `string` | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (&#x60;..&#x60;). | [Optional] [Defaults to `undefined`] |
 | **properties** | `string` | Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with &#x60;exclude-properties&#x60;. | [Optional] [Defaults to `undefined`] |
 | **excludeProperties** | `string` | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with &#x60;properties&#x60;. | [Optional] [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -658,7 +685,7 @@ example().catch(console.error);
 
 ## landingPage
 
-> LandingPage landingPage(dataConnectorId, layerId)
+> LandingPage landingPage(dataConnectorId, layerId, bindings)
 
 OGC API Landing Page
 
@@ -686,6 +713,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies LandingPageRequest;
 
   try {
@@ -707,6 +736,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -732,7 +762,7 @@ example().catch(console.error);
 
 ## tile
 
-> Blob tile(dataConnectorId, layerId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime)
+> Blob tile(dataConnectorId, layerId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime, bindings)
 
 OGC API Tile
 
@@ -770,6 +800,8 @@ async function example() {
     tileCol: 789,
     // string | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). (optional)
     datetime: 2018-02-12T23:20:50Z,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies TileRequest;
 
   try {
@@ -796,6 +828,7 @@ example().catch(console.error);
 | **tileRow** | `number` | Tile row | [Defaults to `undefined`] |
 | **tileCol** | `number` | Tile column | [Defaults to `undefined`] |
 | **datetime** | `string` | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (&#x60;..&#x60;). | [Optional] [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -823,7 +856,7 @@ example().catch(console.error);
 
 ## tileMatrixSet
 
-> TileMatrixSet tileMatrixSet(dataConnectorId, layerId, tileMatrixSetId)
+> TileMatrixSet tileMatrixSet(dataConnectorId, layerId, tileMatrixSetId, bindings)
 
 OGC API Tile Matrix Set Definition
 
@@ -853,6 +886,8 @@ async function example() {
     layerId: layerId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies TileMatrixSetRequest;
 
   try {
@@ -875,6 +910,7 @@ example().catch(console.error);
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -901,7 +937,7 @@ example().catch(console.error);
 
 ## tileMatrixSets
 
-> TileMatrixSets tileMatrixSets(dataConnectorId, layerId)
+> TileMatrixSets tileMatrixSets(dataConnectorId, layerId, bindings)
 
 OGC API Tile Matrix Set List
 
@@ -929,6 +965,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies TileMatrixSetsRequest;
 
   try {
@@ -950,6 +988,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 

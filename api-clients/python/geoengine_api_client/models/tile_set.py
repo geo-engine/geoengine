@@ -136,37 +136,7 @@ class TileSet(BaseModel):
         return _dict
 
     @classmethod
-    def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
+    def from_dict(cls, obj: Dict[str, Any]) -> Optional[Self]:
         """Create an instance of TileSet from a dict"""
-        if obj is None:
-            return None
-
-        if not isinstance(obj, dict):
-            return cls.model_validate(obj)
-
-        _obj = cls.model_validate({
-            "title": obj.get("title"),
-            "description": obj.get("description"),
-            "keywords": obj.get("keywords"),
-            "dataType": TileSetDataType.from_dict(obj["dataType"]) if obj.get("dataType") is not None else None,
-            "tileMatrixSetURI": obj.get("tileMatrixSetURI"),
-            "tileMatrixSetLimits": [TileMatrixLimits.from_dict(_item) for _item in obj["tileMatrixSetLimits"]] if obj.get("tileMatrixSetLimits") is not None else None,
-            "crs": TilesCrs.from_dict(obj["crs"]) if obj.get("crs") is not None else None,
-            "epoch": obj.get("epoch"),
-            "links": [Link.from_dict(_item) for _item in obj["links"]] if obj.get("links") is not None else None,
-            "layers": [GeospatialData.from_dict(_item) for _item in obj["layers"]] if obj.get("layers") is not None else None,
-            "boundingBox": BoundingBox2D.from_dict(obj["boundingBox"]) if obj.get("boundingBox") is not None else None,
-            "centerPoint": TilePoint.from_dict(obj["centerPoint"]) if obj.get("centerPoint") is not None else None,
-            "style": Style.from_dict(obj["style"]) if obj.get("style") is not None else None,
-            "attribution": obj.get("attribution"),
-            "license": obj.get("license"),
-            "accessConstraints": obj.get("accessConstraints"),
-            "version": obj.get("version"),
-            "created": obj.get("created"),
-            "updated": obj.get("updated"),
-            "pointOfContact": obj.get("pointOfContact"),
-            "mediaTypes": obj.get("mediaTypes")
-        })
-        return _obj
 
 

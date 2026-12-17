@@ -109,7 +109,10 @@ impl ErrorResponse {
                 geoengine_operators::error::Error::DataType { source } => Self::from(source),
                 _ => Self::from(source),
             },
-            crate::error::Error::ProcessingGraphParameter { source } => Self::from(source),
+            crate::error::Error::ProcessingGraphParameter { source }
+            | crate::error::Error::ProcessingGraphParameterDeclaration { source } => {
+                Self::from(source)
+            }
             _ => Self::from(error),
         }
     }

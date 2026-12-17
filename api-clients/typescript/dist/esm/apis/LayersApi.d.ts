@@ -15,6 +15,7 @@ import { type IdResponse } from '../models/IdResponse';
 import { type Layer } from '../models/Layer';
 import { type LayerCollection } from '../models/LayerCollection';
 import { type LayerProviderListing } from '../models/LayerProviderListing';
+import { type LayerToDataset } from '../models/LayerToDataset';
 import { type ProviderCapabilities } from '../models/ProviderCapabilities';
 import { type SearchType } from '../models/SearchType';
 import { type TaskResponse } from '../models/TaskResponse';
@@ -124,6 +125,10 @@ export interface LayerToDatasetRequest {
      * Layer id
      */
     layer: string;
+    /**
+     * Optional, e.g. to bind parameters of the layer's processing graph
+     */
+    layerToDataset?: LayerToDataset | null;
 }
 export interface LayerToProcessingGraphIdHandlerRequest {
     /**
@@ -384,10 +389,12 @@ export declare class LayersApi extends runtime.BaseAPI {
      */
     layerToDatasetRequestOpts(requestParameters: LayerToDatasetRequest): Promise<runtime.RequestOpts>;
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDatasetRaw(requestParameters: LayerToDatasetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TaskResponse>>;
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDataset(requestParameters: LayerToDatasetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TaskResponse>;

@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use validator::Validate;
 
 use crate::api::model::responses::ErrorResponse;
+use crate::processing_graphs::bind::{Bindings, ParameterError};
 
 /// A Json extractor that validates the content after deserialization
 #[derive(Debug)]
@@ -154,4 +155,136 @@ fn validation_errors_to_string(validation_errors: &validator::ValidationErrors) 
         })
         .collect::<Vec<String>>()
         .join("\n")
+}
+
+/// Extracts the bindings of processing graph parameters from the query string of a request:
+/// every query parameter `param.<name>=<value>` binds `value` to the parameter `name`.
+///
+/// It reads the raw query string, so it can be combined with any typed query extractor
+/// (e.g. `web::Query<T>`), which ignores the `param.*` keys.
+/// A parameter that is bound more than once is a client error of type `E`:
+/// [`crate::error::Error`] for the REST API, [`crate::api::handlers::ogc::error::OgcApiError`]
+/// for OGC API endpoints (see [`OgcQueryBindings`]).
+///
+/// Whether the names are declared is checked when binding, see [`crate::processing_graphs::bind`].
+pub struct QueryBindings<E = crate::error::Error> {
+    bindings: Bindings,
+    error: std::marker::PhantomData<fn() -> E>,
+}
+
+/// [`QueryBindings`] that fail with an OGC API exception.
+pub type OgcQueryBindings = QueryBindings<crate::api::handlers::ogc::error::OgcApiError>;
+
+impl<E> QueryBindings<E> {
+    /// The bindings
+    pub fn into_inner(self) -> Bindings {
+        self.bindings
+    }
+}
+
+impl<E> std::ops::Deref for QueryBindings<E> {
+    type Target = Bindings;
+
+    fn deref(&self) -> &Bindings {
+        &self.bindings
+    }
+}
+
+impl<E> fmt::Debug for QueryBindings<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.bindings.fmt(f)
+    }
+}
+
+impl<E> FromRequest for QueryBindings<E>
+where
+    E: From<ParameterError> + Into<actix_web::Error> + 'static,
+{
+    type Error = E;
+    type Future = std::future::Ready<Result<Self, E>>;
+
+    #[inline]
+    fn from_request(req: &HttpRequest, _payload: &mut Payload) -> Self::Future {
+        std::future::ready(
+            Bindings::from_query_string(req.query_string())
+                .map(|bindings| Self {
+                    bindings,
+                    error: std::marker::PhantomData,
+                })
+                .map_err(E::from),
+        )
+    }
+}
+
+impl<E> utoipa::IntoParams for QueryBindings<E> {
+    fn into_params(
+        _parameter_in_provider: impl Fn() -> Option<utoipa::openapi::path::ParameterIn>,
+    ) -> Vec<utoipa::openapi::path::Parameter> {
+        vec![bindings_query_parameter()]
+    }
+}
+
+/// The `OpenAPI` description of the `param.*` query parameters.
+///
+/// `OpenAPI` cannot describe query parameters with a common prefix, so they are one free-form
+/// object whose properties are exploded into the query (`style: form`, `explode: true`):
+/// each property `param.<name>` becomes the query parameter `param.<name>=<value>`.
+fn bindings_query_parameter() -> utoipa::openapi::path::Parameter {
+    use utoipa::openapi::{
+        ObjectBuilder, Required, Type,
+        path::{ParameterBuilder, ParameterIn, ParameterStyle},
+    };
+
+    ParameterBuilder::new()
+        .name("bindings")
+        .parameter_in(ParameterIn::Query)
+        .required(Required::False)
+        .style(Some(ParameterStyle::Form))
+        .explode(Some(true))
+        .description(Some(
+            "Values for the parameters of the processing graph, one query parameter \
+             `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. \
+             The value is parsed by the declared type of the parameter and is at most 4096 bytes long. \
+             A name that the graph does not declare is rejected with 400. \
+             Without a binding, a parameter keeps its default.",
+        ))
+        .schema(Some(
+            ObjectBuilder::new()
+                .property_names(Some(
+                    ObjectBuilder::new()
+                        .schema_type(Type::String)
+                        .pattern(Some("^param\\.[A-Za-z0-9_]+$")),
+                ))
+                .additional_properties(Some(ObjectBuilder::new().schema_type(Type::String)))
+                .examples([serde_json::json!({ "param.threshold": "5" })]),
+        ))
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::test::TestRequest;
+
+    #[tokio::test]
+    async fn it_extracts_bindings_from_the_query_string() {
+        let (req, mut payload) = TestRequest::get()
+            .uri("/x?param.a=1&param.b=x%20y&other=2&param")
+            .to_http_parts();
+        let bindings = QueryBindings::<crate::error::Error>::from_request(&req, &mut payload)
+            .await
+            .unwrap();
+        assert_eq!(bindings.to_query_string(), "param.a=1&param.b=x+y");
+
+        let (req, mut payload) = TestRequest::get()
+            .uri("/x?param.a=1&param.a=2")
+            .to_http_parts();
+        let error = OgcQueryBindings::from_request(&req, &mut payload)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            actix_web::ResponseError::status_code(&error),
+            actix_web::http::StatusCode::BAD_REQUEST
+        );
+    }
 }

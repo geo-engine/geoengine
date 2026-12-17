@@ -968,6 +968,7 @@ where
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
                     oidc_manager: self.oidc_manager.clone(),
+                    registered_processing_graphs: self.registered_processing_graphs.clone(),
                 };
 
                 async move {

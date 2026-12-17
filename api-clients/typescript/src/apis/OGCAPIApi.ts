@@ -38,6 +38,11 @@ import {
     LandingPageToJSON,
 } from '../models/LandingPage';
 import {
+    type LayerTileSet,
+    LayerTileSetFromJSON,
+    LayerTileSetToJSON,
+} from '../models/LayerTileSet';
+import {
     type TileMatrixSet,
     TileMatrixSetFromJSON,
     TileMatrixSetToJSON,
@@ -53,11 +58,6 @@ import {
     TileMatrixSetsToJSON,
 } from '../models/TileMatrixSets';
 import {
-    type TileSet,
-    TileSetFromJSON,
-    TileSetToJSON,
-} from '../models/TileSet';
-import {
     type TileSets,
     TileSetsFromJSON,
     TileSetsToJSON,
@@ -72,6 +72,14 @@ export interface CollectionRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Response format. If omitted, the `Accept` header is used.
+     */
+    f?: CollectionsResponseFormat | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface CollectionCoverageTilesetRequest {
@@ -87,6 +95,10 @@ export interface CollectionCoverageTilesetRequest {
      * Tile matrix set identifier
      */
     tileMatrixSetId: TileMatrixSetId;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface CollectionCoverageTilesetsRequest {
@@ -98,6 +110,10 @@ export interface CollectionCoverageTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface CollectionTilesetRequest {
@@ -113,6 +129,10 @@ export interface CollectionTilesetRequest {
      * Tile matrix set identifier
      */
     tileMatrixSetId: TileMatrixSetId;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface CollectionTilesetsRequest {
@@ -124,6 +144,10 @@ export interface CollectionTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface CollectionsRequest {
@@ -151,6 +175,10 @@ export interface CollectionsRequest {
      * Response format. If omitted, the `Accept` header is used.
      */
     f?: CollectionsResponseFormat | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface ConformanceRequest {
@@ -162,6 +190,10 @@ export interface ConformanceRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface CoverageTileRequest {
@@ -201,6 +233,10 @@ export interface CoverageTileRequest {
      * Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
      */
     excludeProperties?: string | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface LandingPageRequest {
@@ -212,6 +248,10 @@ export interface LandingPageRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface TileRequest {
@@ -243,6 +283,10 @@ export interface TileRequest {
      * Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
      */
     datetime?: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface TileMatrixSetRequest {
@@ -258,6 +302,10 @@ export interface TileMatrixSetRequest {
      * Tile matrix set identifier
      */
     tileMatrixSetId: TileMatrixSetId;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 export interface TileMatrixSetsRequest {
@@ -269,6 +317,10 @@ export interface TileMatrixSetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 /**
@@ -296,6 +348,19 @@ export class OGCAPIApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['f'] != null) {
+            queryParameters['f'] = requestParameters['f'];
+        }
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -320,7 +385,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
     }
 
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+     * The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
      * OGC API Collection Metadata
      */
     async collectionRaw(requestParameters: CollectionRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Collection>> {
@@ -331,7 +396,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
     }
 
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+     * The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
      * OGC API Collection Metadata
      */
     async collection(requestParameters: CollectionRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Collection> {
@@ -366,6 +431,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -394,18 +468,18 @@ export class OGCAPIApi extends runtime.BaseAPI {
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
      * OGC API Collection Coverage Tileset Metadata
      */
-    async collectionCoverageTilesetRaw(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TileSet>> {
+    async collectionCoverageTilesetRaw(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<LayerTileSet>> {
         const requestOptions = await this.collectionCoverageTilesetRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
-        return new runtime.JSONApiResponse(response, (jsonValue) => TileSetFromJSON(jsonValue));
+        return new runtime.JSONApiResponse(response, (jsonValue) => LayerTileSetFromJSON(jsonValue));
     }
 
     /**
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
      * OGC API Collection Coverage Tileset Metadata
      */
-    async collectionCoverageTileset(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TileSet> {
+    async collectionCoverageTileset(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<LayerTileSet> {
         const response = await this.collectionCoverageTilesetRaw(requestParameters, initOverrides);
         return await response.value();
     }
@@ -429,6 +503,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
         }
 
         const queryParameters: any = {};
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
 
         const headerParameters: runtime.HTTPHeaders = {};
 
@@ -500,6 +583,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -528,18 +620,18 @@ export class OGCAPIApi extends runtime.BaseAPI {
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
      * OGC API Collection Tileset Metadata
      */
-    async collectionTilesetRaw(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TileSet>> {
+    async collectionTilesetRaw(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<LayerTileSet>> {
         const requestOptions = await this.collectionTilesetRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
-        return new runtime.JSONApiResponse(response, (jsonValue) => TileSetFromJSON(jsonValue));
+        return new runtime.JSONApiResponse(response, (jsonValue) => LayerTileSetFromJSON(jsonValue));
     }
 
     /**
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
      * OGC API Collection Tileset Metadata
      */
-    async collectionTileset(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TileSet> {
+    async collectionTileset(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<LayerTileSet> {
         const response = await this.collectionTilesetRaw(requestParameters, initOverrides);
         return await response.value();
     }
@@ -563,6 +655,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
         }
 
         const queryParameters: any = {};
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
 
         const headerParameters: runtime.HTTPHeaders = {};
 
@@ -643,6 +744,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
             queryParameters['f'] = requestParameters['f'];
         }
 
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -667,7 +777,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
     }
 
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
+     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
      * OGC API Collections List
      */
     async collectionsRaw(requestParameters: CollectionsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Collections>> {
@@ -678,7 +788,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
     }
 
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
+     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
      * OGC API Collections List
      */
     async collections(requestParameters: CollectionsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Collections> {
@@ -705,6 +815,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
         }
 
         const queryParameters: any = {};
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
 
         const headerParameters: runtime.HTTPHeaders = {};
 
@@ -809,6 +928,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
             queryParameters['exclude-properties'] = requestParameters['excludeProperties'];
         }
 
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -875,6 +1003,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
         }
 
         const queryParameters: any = {};
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
 
         const headerParameters: runtime.HTTPHeaders = {};
 
@@ -971,6 +1108,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
             queryParameters['datetime'] = requestParameters['datetime'];
         }
 
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -1045,6 +1191,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -1108,6 +1263,15 @@ export class OGCAPIApi extends runtime.BaseAPI {
         }
 
         const queryParameters: any = {};
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+        }
 
         const headerParameters: runtime.HTTPHeaders = {};
 

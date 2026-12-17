@@ -8,14 +8,19 @@ use crate::{
                 TypedTileMatrixSetProvider, WebMercatorQuadTMS,
             },
             util::{
-                crs_from_spatial_reference_option, link_creator, load_layer, parse_datetime_option,
-                raster_processing_graph_metadata,
+                crs_from_spatial_reference_option, link_creator, link_creator_with_bindings,
+                load_bound_layer, parse_datetime_option, raster_processing_graph_metadata,
+                with_bindings,
             },
         },
-        model::datatypes::{DataProviderId, LayerId},
+        model::{
+            datatypes::{DataProviderId, LayerId},
+            processing_graphs::ProcessingGraphParameter,
+        },
     },
     config::{self},
     contexts::{ApplicationContext, SessionContext},
+    processing_graphs::bind::Bindings,
     queries::{
         ogc_tile::{
             FieldSelection, TileQuery, load_tile_layer, render_coverage_tile, render_tile,
@@ -23,7 +28,10 @@ use crate::{
         },
         run_query,
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::{
+        extractors::OgcQueryBindings,
+        server::{CacheControlHeader, connection_closed},
+    },
 };
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, TimeInstance, TimeInterval};
@@ -39,8 +47,9 @@ use ogcapi_types::{
         TileSets, TilesCrs,
     },
 };
+use serde::Serialize;
 use std::time::Duration;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 
 /// Media type of coverage tiles, cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html), Clause 16.4
 // TODO: add to [`ogcapi_types::common::media_type`] and use from there
@@ -97,6 +106,7 @@ impl TileDataType {
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+		OgcQueryBindings,
 	),
 	security(
 		("session_token" = [])
@@ -106,8 +116,16 @@ pub async fn collection_tilesets<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<TileSets>> {
-    tilesets::<C>(session, app_ctx, path, TileDataType::Map).await
+    tilesets::<C>(
+        session,
+        app_ctx,
+        path,
+        bindings.into_inner(),
+        TileDataType::Map,
+    )
+    .await
 }
 
 /// OGC API Collection Coverage Tilesets List
@@ -125,6 +143,7 @@ pub async fn collection_tilesets<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+		OgcQueryBindings,
 	),
 	security(
 		("session_token" = [])
@@ -134,14 +153,23 @@ pub async fn collection_coverage_tilesets<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<TileSets>> {
-    tilesets::<C>(session, app_ctx, path, TileDataType::Coverage).await
+    tilesets::<C>(
+        session,
+        app_ctx,
+        path,
+        bindings.into_inner(),
+        TileDataType::Coverage,
+    )
+    .await
 }
 
 async fn tilesets<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId)>,
+    bindings: Bindings,
     tile_data_type: TileDataType,
 ) -> OgcApiResult<web::Json<TileSets>> {
     let (data_connector_id, layer_id, collection_id) = path.into_inner();
@@ -150,15 +178,16 @@ async fn tilesets<C: ApplicationContext>(
 
     let ctx = app_ctx.session_context(session);
 
-    let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
+    let layer = load_bound_layer::<C>(&ctx, data_connector_id, layer_id.clone(), bindings).await?;
 
     let descriptor = raster_processing_graph_metadata::<C::SessionContext>(
-        layer.processing_graph.clone(),
+        layer.layer.processing_graph.clone(),
         ctx.execution_context()?,
     )
     .await?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings.clone());
 
     Ok(web::Json(TileSets {
         tilesets: vec![
@@ -232,13 +261,14 @@ async fn tilesets<C: ApplicationContext>(
 	get,
 	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}",
 	responses(
-		(status = 200, description = "OK", body = TileSet),
+		(status = 200, description = "OK", body = LayerTileSet),
 		(status = 404, description = "Collection or tile matrix set not found")
 	),
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
-		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
+		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
+		OgcQueryBindings,
 	),
 	security(
 		("session_token" = [])
@@ -248,8 +278,16 @@ pub async fn collection_tileset<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileSet>> {
-    tileset::<C>(session, app_ctx, path, TileDataType::Map).await
+    bindings: OgcQueryBindings,
+) -> OgcApiResult<web::Json<LayerTileSet>> {
+    tileset::<C>(
+        session,
+        app_ctx,
+        path,
+        bindings.into_inner(),
+        TileDataType::Map,
+    )
+    .await
 }
 
 /// OGC API Collection Coverage Tileset Metadata
@@ -261,13 +299,14 @@ pub async fn collection_tileset<C: ApplicationContext>(
 	get,
 	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}",
 	responses(
-		(status = 200, description = "OK", body = TileSet),
+		(status = 200, description = "OK", body = LayerTileSet),
 		(status = 404, description = "Collection or tile matrix set not found")
 	),
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
-		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
+		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
+		OgcQueryBindings,
 	),
 	security(
 		("session_token" = [])
@@ -277,16 +316,36 @@ pub async fn collection_coverage_tileset<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileSet>> {
-    tileset::<C>(session, app_ctx, path, TileDataType::Coverage).await
+    bindings: OgcQueryBindings,
+) -> OgcApiResult<web::Json<LayerTileSet>> {
+    tileset::<C>(
+        session,
+        app_ctx,
+        path,
+        bindings.into_inner(),
+        TileDataType::Coverage,
+    )
+    .await
+}
+
+/// OGC API tileset metadata of a layer, with the parameter declarations of the layer's processing graph.
+#[derive(Serialize, ToSchema)]
+pub struct LayerTileSet {
+    #[serde(flatten)]
+    pub tileset: TileSet,
+    /// The parameters of the layer's processing graph, which tile requests bind with
+    /// `param.<name>=<value>` query parameters. Left out if the graph has no parameters.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<ProcessingGraphParameter>,
 }
 
 async fn tileset<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
+    bindings: Bindings,
     tile_data_type: TileDataType,
-) -> OgcApiResult<web::Json<TileSet>> {
+) -> OgcApiResult<web::Json<LayerTileSet>> {
     let (data_connector_id, layer_id, collection_id, tile_matrix_set_id) = path.into_inner();
 
     ensure_matching_collection(&layer_id, collection_id)?;
@@ -295,9 +354,10 @@ async fn tileset<C: ApplicationContext>(
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
     let tiling_specification = execution_context.tiling_specification();
-    let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
+    let layer = load_bound_layer::<C>(&ctx, data_connector_id, layer_id.clone(), bindings).await?;
+    let parameters = layer.parameter_declarations()?;
     let descriptor = raster_processing_graph_metadata::<C::SessionContext>(
-        layer.processing_graph,
+        layer.layer.processing_graph.clone(),
         ctx.execution_context()?,
     )
     .await?;
@@ -309,7 +369,9 @@ async fn tileset<C: ApplicationContext>(
         tiling_specification,
     )?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let link_to = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings.clone());
     let crs = provider.tiles_crs()?;
     let spatial_bounds = descriptor.spatial_bounds();
     let tileset_path = format!(
@@ -318,7 +380,7 @@ async fn tileset<C: ApplicationContext>(
     );
     let media_type = tile_data_type.media_type();
 
-    Ok(web::Json(TileSet {
+    let tileset = TileSet {
         title: Some("Tileset Metadata".to_string()),
         data_type: tile_data_type.data_type(),
         description: None,
@@ -346,17 +408,24 @@ async fn tileset<C: ApplicationContext>(
         media_types: vec![media_type.to_string()],
         links: vec![
             create_link(&tileset_path, SELF, JSON)?,
+            // a custom tile matrix set derives from the bound graph, so its link keeps the bindings
             create_link(
                 &format!("tileMatrixSets/{tile_matrix_set_id}"),
                 TILING_SCHEME,
                 JSON,
             )?,
             {
-                let mut link = create_link(&tileset_path, ITEM, media_type)?.templated(true);
+                let mut link = link_to(&tileset_path, ITEM, media_type)?.templated(true);
                 link.href += "/{tileMatrix}/{tileRow}/{tileCol}?datetime={datetime}"; // prevents it from being urlencoded
-                link
+                // the bindings are part of the template, so a client that follows it keeps them
+                with_bindings(link, &layer.bindings)
             },
         ],
+    };
+
+    Ok(web::Json(LayerTileSet {
+        tileset,
+        parameters,
     }))
 }
 
@@ -474,7 +543,8 @@ impl TileQuery {
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
 		("tileCol" = u64, description = "Tile column"),
-		TileQueryParams
+		TileQueryParams,
+		OgcQueryBindings,
 	),
 	security(
 		("session_token" = [])
@@ -486,6 +556,7 @@ pub async fn tile<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: TilePath,
     query: web::Query<TileQueryParams>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<HttpResponse> {
     let query = TileQuery::from_params(path, query.into_inner().datetime)?;
 
@@ -493,10 +564,10 @@ pub async fn tile<C: ApplicationContext>(
 
     let connection_closed_handler = tile_connection_closed_handler(&req);
 
-    let layer = load_tile_layer::<C>(&ctx, &query).await?;
+    let layer = load_tile_layer::<C>(&ctx, &query, bindings.into_inner()).await?;
 
-    // If the client has a matching `ETag`, the processing graph, symbology, tile and time are the
-    // same, so the tile is the same. Changes of the data are covered by the cache duration.
+    // If the client has a matching `ETag`, the bound processing graph, symbology, tile and time are
+    // the same, so the tile is the same. Changes of the data are covered by the cache duration.
     // The client keeps the `Cache-Control` of its stored response, so the 304 does not repeat it.
     let etag = tile_etag(&layer, &query);
     if if_none_match(&req, &etag) {
@@ -545,7 +616,8 @@ pub async fn tile<C: ApplicationContext>(
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
 		("tileCol" = u64, description = "Tile column"),
-		CoverageTileQueryParams
+		CoverageTileQueryParams,
+		OgcQueryBindings,
 	),
 	security(
 		("session_token" = [])
@@ -557,6 +629,7 @@ pub async fn coverage_tile<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: TilePath,
     query: web::Query<CoverageTileQueryParams>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<HttpResponse> {
     let CoverageTileQueryParams {
         datetime,
@@ -574,7 +647,7 @@ pub async fn coverage_tile<C: ApplicationContext>(
     let (tiff_bytes, cache_hint, computation_id) = run_query(
         &ctx,
         connection_closed_handler,
-        render_coverage_tile::<C>(ctx.clone(), query, field_selection),
+        render_coverage_tile::<C>(ctx.clone(), query, field_selection, bindings.into_inner()),
     )
     .await?;
 
@@ -665,9 +738,10 @@ mod tests {
     use super::*;
     use crate::{
         api::handlers::ogc::test_util::{
-            session_and_3857_layer_id, session_and_4326_layer_id,
-            session_and_4326_project_layer_id, session_and_4326_rgb_layer_id,
-            session_and_native_3857_layer_id, session_and_ndvi_multi_band_layer_id,
+            number_of_processing_graphs, quota_log_processing_graphs, session_and_3857_layer_id,
+            session_and_4326_layer_id, session_and_4326_project_layer_id,
+            session_and_4326_rgb_layer_id, session_and_native_3857_layer_id,
+            session_and_ndvi_multi_band_layer_id, session_and_parametrized_ndvi_layer_id,
             session_and_utm32n_layer_id,
         },
         contexts::PostgresContext,
@@ -2027,5 +2101,632 @@ mod tests {
             ])),
             Err(OgcApiError::EmptyFieldSelection)
         ));
+    }
+
+    /// Sends a GET request and returns status, `ETag` and body
+    async fn get_with_etag(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: crate::contexts::SessionId,
+        uri: &str,
+    ) -> (
+        actix_web::http::StatusCode,
+        Option<String>,
+        actix_web::web::Bytes,
+    ) {
+        let req = actix_web::test::TestRequest::get()
+            .uri(uri)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let status = res.status();
+        let etag = header_value(&res, header::ETAG);
+        (status, etag, actix_web::test::read_body(res).await)
+    }
+
+    #[ge_context::test]
+    async fn it_binds_parameters_of_map_tiles(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        let tile_uri = |bindings: &str| {
+            format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/2/1/4?datetime=2014-04-01T00:00:00Z{bindings}",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            )
+        };
+
+        let (status, no_binding_etag, no_binding) =
+            get_with_etag(&app_ctx, session_id, &tile_uri("")).await;
+        assert_eq!(status, 200);
+        let (status, default_etag, default) =
+            get_with_etag(&app_ctx, session_id, &tile_uri("&param.shift=0")).await;
+        assert_eq!(status, 200);
+        let (status, earlier_etag, earlier) =
+            get_with_etag(&app_ctx, session_id, &tile_uri("&param.shift=-1")).await;
+        assert_eq!(status, 200);
+        let (status, later_etag, later) =
+            get_with_etag(&app_ctx, session_id, &tile_uri("&param.shift=1")).await;
+        assert_eq!(status, 200);
+
+        // the default and no binding are the same graph, so the same tile and `ETag`
+        assert_eq!(no_binding_etag, default_etag);
+        assert_eq!(no_binding, default);
+        // the layer without parameters renders the same tile
+        assert_image_equals(test_data!("ogc/tiles/ndvi_2_1_4.png"), &no_binding);
+
+        // other values give other tiles and `ETag`s
+        assert_ne!(earlier, later);
+        assert_ne!(earlier, no_binding);
+        assert_ne!(earlier_etag, later_etag);
+        assert_ne!(earlier_etag, no_binding_etag);
+        assert_ne!(later_etag, no_binding_etag);
+
+        // an `ETag` of one value does not match the tile of another
+        let res = get_tile_as(
+            &app_ctx,
+            session_id,
+            &tile_uri("&param.shift=1"),
+            later_etag.as_deref(),
+        )
+        .await;
+        assert_eq!(res.status(), 304);
+        let res = get_tile_as(
+            &app_ctx,
+            session_id,
+            &tile_uri("&param.shift=-1"),
+            later_etag.as_deref(),
+        )
+        .await;
+        assert_eq!(res.status(), 200);
+
+        // tile requests never register a graph
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+    }
+
+    async fn get_tile_as(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: crate::contexts::SessionId,
+        uri: &str,
+        if_none_match: Option<&str>,
+    ) -> actix_web::dev::ServiceResponse {
+        let mut req = actix_web::test::TestRequest::get()
+            .uri(uri)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        if let Some(etag) = if_none_match {
+            req = req.append_header((header::IF_NONE_MATCH, etag));
+        }
+        send_test_request(req, app_ctx.clone()).await
+    }
+
+    #[ge_context::test]
+    async fn it_binds_parameters_of_coverage_tiles(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        let tile_uri = |bindings: &str| {
+            format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/coverage/tiles/{TILE_MATRIX_SET_ID}/2/1/4?datetime=2014-04-01T00:00:00Z{bindings}",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            )
+        };
+
+        let mut tiles = Vec::new();
+        for bindings in ["", "&param.shift=0", "&param.shift=-1", "&param.shift=1"] {
+            let (status, _, body) = get_with_etag(&app_ctx, session_id, &tile_uri(bindings)).await;
+            assert_eq!(status, 200, "{bindings}: {:?}", std::str::from_utf8(&body));
+            tiles.push(read_geotiff(&body).bands);
+        }
+
+        assert_eq!(tiles[0], tiles[1]);
+        assert_ne!(tiles[2], tiles[3]);
+        assert_ne!(tiles[0], tiles[2]);
+        assert_ne!(tiles[0], tiles[3]);
+
+        // coverage tile requests never register a graph, neither the bound one nor the one on the grid
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_invalid_bindings_of_tiles(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+
+        for (bindings, detail) in [
+            (
+                "param.nope=1",
+                "The processing graph has no parameter `nope`",
+            ),
+            (
+                "param.shift=abc",
+                "Invalid value for parameter `shift`: expected a integer, got `\"abc\"`",
+            ),
+            (
+                "param.shift=1.5",
+                "Invalid value for parameter `shift`: expected a integer, got `\"1.5\"`",
+            ),
+            (
+                "param.shift=4",
+                "Invalid value for parameter `shift`: 4 is greater than the maximum 3",
+            ),
+            (
+                "param.shift=1&param.shift=2",
+                "Invalid value for parameter `shift`: the parameter is bound more than once",
+            ),
+        ] {
+            assert_rejected_on_all_endpoints(
+                &app_ctx,
+                session_id,
+                data_connector_id,
+                &layer_id,
+                bindings,
+                detail,
+            )
+            .await;
+        }
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_bindings_of_layers_without_parameters(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
+
+        assert_rejected_on_all_endpoints(
+            &app_ctx,
+            session_id,
+            data_connector_id,
+            &layer_id,
+            "param.shift=1&other=2",
+            "The processing graph has no parameter `shift`",
+        )
+        .await;
+
+        // other unknown query parameters are ignored as before
+        let (status, _, _) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles?other=2&paramshift=1"),
+        )
+        .await;
+        assert_eq!(status, 200);
+    }
+
+    /// Asserts that the tile, tileset and collection endpoints reject `bindings` with 400 and `detail`
+    async fn assert_rejected_on_all_endpoints(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: crate::contexts::SessionId,
+        connector: DataProviderId,
+        layer: &LayerId,
+        bindings: &str,
+        detail: &str,
+    ) {
+        let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
+        let mut uris = vec![
+            format!("/ogc/{connector}/{layer}?{bindings}"),
+            format!("/ogc/{connector}/{layer}/?{bindings}"),
+            format!("/ogc/{connector}/{layer}/conformance?{bindings}"),
+            format!("/ogc/{connector}/{layer}/collections/{layer}?{bindings}"),
+            format!("/ogc/{connector}/{layer}/collections?{bindings}"),
+            format!("/ogc/{connector}/{layer}/tileMatrixSets?{bindings}"),
+            format!("/ogc/{connector}/{layer}/tileMatrixSets/{tile_matrix_set_id}?{bindings}"),
+        ];
+        for tiles in ["map", "coverage"] {
+            uris.extend([
+                format!(
+                    "/ogc/{connector}/{layer}/collections/{layer}/{tiles}/tiles/{tile_matrix_set_id}/2/1/4?datetime=2014-04-01T00:00:00Z&{bindings}"
+                ),
+                format!(
+                    "/ogc/{connector}/{layer}/collections/{layer}/{tiles}/tiles/{tile_matrix_set_id}?{bindings}"
+                ),
+                format!("/ogc/{connector}/{layer}/collections/{layer}/{tiles}/tiles?{bindings}"),
+            ]);
+        }
+
+        for uri in uris {
+            let req = actix_web::test::TestRequest::get()
+                .uri(&uri)
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            let res = send_test_request(req, app_ctx.clone()).await;
+            let status = res.status();
+            let body = read_body_json(res).await;
+            assert_eq!(status, 400, "{uri}: {body}");
+            assert_eq!(body["detail"], detail, "{uri}: {body}");
+            assert_eq!(
+                body["title"], "Invalid processing graph parameter",
+                "{uri}: {body}"
+            );
+        }
+    }
+
+    #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_repeats_bindings_in_tileset_links(app_ctx: PostgresContext<NoTls>) {
+        let server_url = "http://127.0.0.1:3030";
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let rows = number_of_processing_graphs(&app_ctx).await;
+        let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
+        let base = format!(
+            "{server_url}/api/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles"
+        );
+
+        let declarations = serde_json::json!([{
+            "name": "shift",
+            "type": "integer",
+            "title": "Shift",
+            "description": "Months to shift the data in time",
+            "targets": ["/operator/params/value"],
+            "minimum": -3.0,
+            "maximum": 3.0
+        }]);
+
+        // the tileset lists the declarations and repeats the bindings in its links and template
+        let (status, _, body) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{tile_matrix_set_id}?param.shift=-1&other=x"
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{:?}", std::str::from_utf8(&body));
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["parameters"], declarations);
+        assert_eq!(
+            body["links"],
+            serde_json::json!([
+                {
+                    "href": format!("{base}/{tile_matrix_set_id}?param.shift=-1"),
+                    "rel": "self",
+                    "type": "application/json"
+                },
+                {
+                    "href": format!("{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{tile_matrix_set_id}?param.shift=-1"),
+                    "rel": "http://www.opengis.net/def/rel/ogc/1.0/tiling-scheme",
+                    "type": "application/json"
+                },
+                {
+                    "href": format!("{base}/{tile_matrix_set_id}/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?datetime={{datetime}}&param.shift=-1"),
+                    "rel": "item",
+                    "type": "image/png",
+                    "templated": true
+                }
+            ])
+        );
+
+        // without bindings, the links have none, but the declarations are listed
+        let (status, _, body) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{tile_matrix_set_id}"),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["parameters"], declarations);
+        assert_eq!(
+            body["links"][2]["href"],
+            format!(
+                "{base}/{tile_matrix_set_id}/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?datetime={{datetime}}"
+            )
+        );
+
+        // the landing page repeats the bindings in its links
+        let (status, _, body) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!("/ogc/{data_connector_id}/{layer_id}?param.shift=1"),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        for link in body["links"].as_array().unwrap() {
+            assert!(
+                link["href"].as_str().unwrap().ends_with("?param.shift=1"),
+                "{link}"
+            );
+        }
+
+        // the list of tilesets repeats the bindings in its links
+        let (status, _, body) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles?param.shift=1"
+            ),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["links"][0]["href"], format!("{base}?param.shift=1"));
+        assert_eq!(
+            body["tilesets"][0]["links"][0]["href"],
+            format!("{base}/{tile_matrix_set_id}?param.shift=1")
+        );
+
+        // following the template keeps the binding: the tile is the one of the bound graph
+        let (_, bound_etag, _) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{tile_matrix_set_id}/2/1/4?datetime=2014-04-01T00:00:00Z&param.shift=-1"),
+        )
+        .await;
+        let (_, default_etag, _) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{tile_matrix_set_id}/2/1/4?datetime=2014-04-01T00:00:00Z"),
+        )
+        .await;
+        assert_ne!(bound_etag, default_etag);
+
+        // metadata requests never register a bound graph
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+    }
+
+    #[ge_context::test]
+    async fn it_reports_bound_tiles_under_the_loadable_stored_graph(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::layers::listing::LayerCollectionProvider;
+        use crate::processing_graphs::{
+            processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry,
+        };
+
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let db = app_ctx
+            .session_context(crate::util::tests::admin_login(&app_ctx).await)
+            .db();
+        let layer = db.load_layer(&layer_id.clone().into()).await.unwrap();
+        let stored_id = ProcessingGraphId::from_hash(&layer.processing_graph);
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        for tiles in ["map", "coverage"] {
+            for shift in -2..=2 {
+                let uri = format!(
+                    "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/{tiles}/tiles/{TILE_MATRIX_SET_ID}/2/1/4?datetime=2014-04-01T00:00:00Z&param.shift={shift}",
+                    TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+                );
+                let res = get_tile_as(&app_ctx, session_id, &uri, None).await;
+                assert_eq!(res.status(), 200, "{uri}");
+                let computation_id =
+                    header_value(&res, header::HeaderName::from_static("x-computation-id"))
+                        .unwrap();
+
+                // the quota is logged under the stored graph, not under the bound one
+                assert_eq!(
+                    quota_log_processing_graphs(&app_ctx, &computation_id).await,
+                    [stored_id.0],
+                    "{uri}"
+                );
+            }
+        }
+
+        // the stored graph can be loaded, and the bindings added at most its row
+        assert_eq!(
+            db.load_processing_graph(&stored_id).await.unwrap(),
+            layer.processing_graph
+        );
+        assert!(number_of_processing_graphs(&app_ctx).await <= rows + 1);
+    }
+
+    #[ge_context::test]
+    async fn it_registers_the_graph_of_a_provider_layer_once_for_its_tiles(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::datasets::dataset_listing_provider::{
+            DatasetLayerListingCollection, DatasetLayerListingProviderDefinition,
+        };
+        use crate::layers::{external::TypedDataProviderDefinition, storage::LayerProviderDb};
+        use crate::processing_graphs::{
+            processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry,
+        };
+
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let (dataset_id, _) = crate::util::tests::add_ndvi_to_datasets2(&app_ctx, true, true).await;
+        let provider_id = db
+            .add_layer_provider(
+                TypedDataProviderDefinition::DatasetLayerListingProviderDefinition(
+                    DatasetLayerListingProviderDefinition {
+                        id: crate::api::model::datatypes::DataProviderId::from_u128(
+                            0xcbb2_1ee3_d15d_45c5_a175_6696_4adf_4e85,
+                        )
+                        .into(),
+                        name: "Datasets".to_string(),
+                        description: "Datasets as layers".to_string(),
+                        priority: None,
+                        collections: vec![DatasetLayerListingCollection {
+                            name: "All".to_string(),
+                            description: "All datasets".to_string(),
+                            tags: vec!["*".to_string()],
+                        }],
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        let layer = crate::layers::dispatch::load_layer(
+            &db,
+            provider_id,
+            &geoengine_datatypes::dataset::LayerId(dataset_id.to_string()),
+        )
+        .await
+        .unwrap();
+        let stored_id = ProcessingGraphId::from_hash(&layer.processing_graph);
+        assert!(db.load_processing_graph(&stored_id).await.is_err());
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        for (tiles, row) in [("map", 1), ("map", 2), ("coverage", 1)] {
+            let uri = format!(
+                "/ogc/{provider_id}/{dataset_id}/collections/{dataset_id}/{tiles}/tiles/{TILE_MATRIX_SET_ID}/2/1/{row}?datetime=2014-04-01T00:00:00Z",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            );
+            let res = get_tile_as(&app_ctx, session.id, &uri, None).await;
+            assert_eq!(res.status(), 200, "{uri}");
+            let computation_id =
+                header_value(&res, header::HeaderName::from_static("x-computation-id")).unwrap();
+            assert_eq!(
+                quota_log_processing_graphs(&app_ctx, &computation_id).await,
+                [stored_id.0],
+                "{uri}"
+            );
+        }
+
+        assert_eq!(
+            db.load_processing_graph(&stored_id).await.unwrap(),
+            layer.processing_graph
+        );
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows + 1);
+    }
+
+    /// A layer of the NDVI whose band name is the string parameter `band` (default `ndvi`).
+    async fn session_and_band_name_layer_id(
+        app_ctx: &PostgresContext<NoTls>,
+    ) -> (crate::contexts::SessionId, DataProviderId, LayerId) {
+        use crate::layers::{layer::AddLayer, listing::LayerCollectionProvider, storage::LayerDb};
+
+        let session = crate::util::tests::admin_login(app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let (_, named_data) = crate::util::tests::add_ndvi_to_datasets2(app_ctx, true, true).await;
+
+        let api_graph: crate::api::model::processing_graphs::ProcessingGraph =
+            serde_json::from_value(serde_json::json!({
+                "type": "Raster",
+                "operator": {
+                    "type": "RasterStacker",
+                    "params": { "renameBands": { "type": "rename", "values": ["ndvi"] } },
+                    "sources": {
+                        "rasters": [{
+                            "type": "GdalSource",
+                            "params": { "data": named_data.to_string() }
+                        }]
+                    }
+                },
+                "parameters": [{
+                    "name": "band",
+                    "type": "string",
+                    "targets": ["/operator/params/renameBands/values/0"]
+                }]
+            }))
+            .unwrap();
+        let processing_graph =
+            crate::processing_graphs::processing_graph::ProcessingGraph::try_from(api_graph)
+                .unwrap();
+        crate::processing_graphs::bind::validate_parameters(&processing_graph).unwrap();
+
+        let layer_id = db
+            .add_layer(
+                AddLayer {
+                    name: "NDVI with a band name".to_string(),
+                    description: String::new(),
+                    processing_graph,
+                    symbology: Some(crate::util::tests::ndvi_255_symbology()),
+                    properties: vec![],
+                    metadata: Default::default(),
+                },
+                &db.get_root_layer_collection_id().await.unwrap(),
+            )
+            .await
+            .unwrap();
+
+        (
+            session.id,
+            crate::layers::storage::INTERNAL_PROVIDER_ID.into(),
+            layer_id.into(),
+        )
+    }
+
+    #[ge_context::test]
+    async fn it_encodes_bindings_in_the_tile_link_template(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_band_name_layer_id(&app_ctx).await;
+        let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
+        let base = format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}");
+        // `{` and `}` would be template variables, `#` a fragment, `&` and `=` other parameters
+        let band = "{tileMatrix}#x&y=1 %";
+        let encoded = "%7BtileMatrix%7D%23x%26y%3D1+%25";
+
+        for tiles in ["map", "coverage"] {
+            let (status, _, body) = get_with_etag(
+                &app_ctx,
+                session_id,
+                &format!("{base}/{tiles}/tiles/{tile_matrix_set_id}?param.band={encoded}"),
+            )
+            .await;
+            assert_eq!(status, 200, "{:?}", std::str::from_utf8(&body));
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let template = body["links"][2]["href"].as_str().unwrap();
+            assert!(
+                template.ends_with(&format!(
+                    "/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?datetime={{datetime}}&param.band={encoded}"
+                )),
+                "{template}"
+            );
+
+            // a client that fills in the template gets the tile of the bound graph
+            let tile = template
+                .replace("{tileMatrix}", "2")
+                .replace("{tileRow}", "1")
+                .replace("{tileCol}", "4")
+                .replace("{datetime}", "2014-04-01T00:00:00Z");
+            let tile = tile.strip_prefix("http://127.0.0.1:3030/api").unwrap();
+            let (status, etag, body) = get_with_etag(&app_ctx, session_id, tile).await;
+            assert_eq!(status, 200, "{tile}: {:?}", std::str::from_utf8(&body));
+
+            if tiles == "coverage" {
+                // the band of the coverage tile has the bound name, so it is selected by it
+                let (status, _, _) = get_with_etag(
+                    &app_ctx,
+                    session_id,
+                    &format!("{tile}&properties={encoded}"),
+                )
+                .await;
+                assert_eq!(status, 200, "{band}");
+                let (status, _, _) =
+                    get_with_etag(&app_ctx, session_id, &format!("{tile}&properties=ndvi")).await;
+                assert_eq!(status, 400);
+            } else {
+                let (_, default_etag, _) = get_with_etag(
+                    &app_ctx,
+                    session_id,
+                    &format!(
+                        "{base}/map/tiles/{tile_matrix_set_id}/2/1/4?datetime=2014-04-01T00:00:00Z"
+                    ),
+                )
+                .await;
+                assert_ne!(etag, default_etag);
+            }
+        }
+    }
+
+    #[ge_context::test]
+    async fn it_binds_parameters_of_web_mercator_quad_tiles(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        for tiles in ["map", "coverage"] {
+            let mut bodies = Vec::new();
+            for bindings in ["", "&param.shift=0", "&param.shift=-1", "&param.shift=1"] {
+                let uri = format!(
+                    "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/{tiles}/tiles/{TILE_MATRIX_SET_ID}/1/0/1?datetime=2014-04-01T00:00:00Z{bindings}",
+                    TILE_MATRIX_SET_ID = WebMercatorQuadTMS::TILE_MATRIX_SET_ID
+                );
+                let (status, _, body) = get_with_etag(&app_ctx, session_id, &uri).await;
+                assert_eq!(status, 200, "{uri}: {:?}", std::str::from_utf8(&body));
+                bodies.push(if tiles == "coverage" {
+                    read_geotiff(&body).bands
+                } else {
+                    vec![body.iter().map(|b| f64::from(*b)).collect()]
+                });
+            }
+
+            assert_eq!(bodies[0], bodies[1], "{tiles}");
+            assert_ne!(bodies[2], bodies[3], "{tiles}");
+            assert_ne!(bodies[0], bodies[2], "{tiles}");
+            assert_ne!(bodies[0], bodies[3], "{tiles}");
+        }
+
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
     }
 }

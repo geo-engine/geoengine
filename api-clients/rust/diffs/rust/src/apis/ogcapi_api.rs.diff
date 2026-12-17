@@ -1,0 +1,110 @@
+--- rust/src/apis/ogcapi_api.rs
++++ rust/src/apis/ogcapi_api.rs
+@@ -124,7 +124,7 @@
+         req_builder = req_builder.query(&[("f", &param_value.to_string())]);
+     }
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -170,7 +170,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -215,7 +215,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -261,7 +261,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -306,7 +306,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -367,7 +367,7 @@
+         req_builder = req_builder.query(&[("f", &param_value.to_string())]);
+     }
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -412,7 +412,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -473,7 +473,7 @@
+         req_builder = req_builder.query(&[("exclude-properties", &param_value.to_string())]);
+     }
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -507,7 +507,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -560,7 +560,7 @@
+         req_builder = req_builder.query(&[("datetime", &param_value.to_string())]);
+     }
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -595,7 +595,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -640,7 +640,7 @@
+     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+ 
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

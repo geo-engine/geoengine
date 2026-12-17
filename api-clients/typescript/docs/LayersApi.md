@@ -683,9 +683,11 @@ example().catch(console.error);
 
 ## layerToDataset
 
-> TaskResponse layerToDataset(provider, layer)
+> TaskResponse layerToDataset(provider, layer, layerToDataset)
 
 Persist a raster layer from a provider as a dataset.
+
+The optional body binds values to the parameters of the layer\&#39;s processing graph. The bound graph is registered, because the dataset refers to it permanently.
 
 ### Example
 
@@ -709,6 +711,8 @@ async function example() {
     provider: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | Layer id
     layer: layer_example,
+    // LayerToDataset | Optional, e.g. to bind parameters of the layer\'s processing graph (optional)
+    layerToDataset: ...,
   } satisfies LayerToDatasetRequest;
 
   try {
@@ -730,6 +734,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **provider** | `string` | Data provider id | [Defaults to `undefined`] |
 | **layer** | `string` | Layer id | [Defaults to `undefined`] |
+| **layerToDataset** | [LayerToDataset](LayerToDataset.md) | Optional, e.g. to bind parameters of the layer\&#39;s processing graph | [Optional] |
 
 ### Return type
 
@@ -741,7 +746,7 @@ example().catch(console.error);
 
 ### HTTP request headers
 
-- **Content-Type**: Not defined
+- **Content-Type**: `application/json`
 - **Accept**: `application/json`
 
 

@@ -349,3 +349,146 @@ pub async fn session_and_ndvi_multi_band_layer_id(
 
     (session_id, INTERNAL_PROVIDER_ID.into(), layer_id)
 }
+
+/// Returns a session id, data connector id and layer id for a layer with the Modis NDVI dataset
+/// in EPSG:4326 shifted in time by the parameter `shift` (months, default 0, range -3 to 3).
+///
+/// Its graph is `TimeShift` over `GdalSource`, so a binding of `shift` changes the tiles and the
+/// time of the result descriptor.
+#[allow(clippy::missing_panics_doc)]
+pub async fn session_and_parametrized_ndvi_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    session_and_shifted_ndvi_layer_id(app_ctx, "/operator/params/value", true).await
+}
+
+/// Returns a session id, data connector id and layer id for a layer like the one of
+/// [`session_and_parametrized_ndvi_layer_id`], whose declaration of `shift` is invalid, because its
+/// target does not exist.
+///
+/// The layer database stores it as it is, because only the handlers validate declarations.
+/// It stands for a broken layer of a provider or a layer definition file.
+pub async fn session_and_layer_with_invalid_declaration(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    session_and_shifted_ndvi_layer_id(app_ctx, "/operator/params/nope", false).await
+}
+
+async fn session_and_shifted_ndvi_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+    target: &str,
+    valid: bool,
+) -> (SessionId, DataProviderId, LayerId) {
+    use crate::layers::layer::AddLayer;
+    use crate::processing_graphs::processing_graph::ProcessingGraph;
+    use crate::util::tests::add_ndvi_to_datasets2;
+    use geoengine_datatypes::primitives::TimeGranularity;
+    use geoengine_operators::{
+        engine::{RasterOperator as _, SingleRasterOrVectorSource, TypedOperator},
+        processing::{TimeShift, TimeShiftParams},
+        source::{GdalSource, GdalSourceParameters as OperatorsGdalSourceParameters},
+    };
+
+    let session = admin_login(app_ctx).await;
+    let ctx = app_ctx.session_context(session.clone());
+    let db = ctx.db();
+
+    let (_, named_data) = add_ndvi_to_datasets2(app_ctx, true, true).await;
+
+    let processing_graph = ProcessingGraph {
+        operator: TypedOperator::Raster(
+            TimeShift {
+                params: TimeShiftParams::Relative {
+                    granularity: TimeGranularity::Months,
+                    value: 0,
+                },
+                sources: SingleRasterOrVectorSource {
+                    source: GdalSource {
+                        params: OperatorsGdalSourceParameters::new(named_data),
+                    }
+                    .typed()
+                    .into(),
+                },
+            }
+            .typed(),
+        ),
+        parameters: vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "shift",
+                "type": "integer",
+                "title": "Shift",
+                "description": "Months to shift the data in time",
+                "targets": [target],
+                "minimum": -3,
+                "maximum": 3
+            }))
+            .expect("the declaration should be valid"),
+        ],
+    };
+    assert_eq!(
+        crate::processing_graphs::bind::validate_parameters(&processing_graph).is_ok(),
+        valid
+    );
+
+    let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+    let layer_id = db
+        .add_layer(
+            AddLayer {
+                name: "Shifted NDVI".to_string(),
+                description: "NDVI Layer shifted in time".to_string(),
+                processing_graph,
+                symbology: Some(ndvi_255_symbology()),
+                properties: vec![],
+                metadata: Default::default(),
+            },
+            &root_collection_id,
+        )
+        .await
+        .unwrap();
+
+    (
+        ctx.session().id(),
+        INTERNAL_PROVIDER_ID.into(),
+        layer_id.into(),
+    )
+}
+
+/// The number of rows in `processing_graphs`
+#[allow(clippy::missing_panics_doc)]
+pub async fn number_of_processing_graphs(app_ctx: &PostgresContext<NoTls>) -> i64 {
+    let conn = app_ctx.pool.get().await.unwrap();
+    conn.query_one("SELECT COUNT(*) FROM processing_graphs", &[])
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// The ids of the processing graphs under which the quota of the computation `computation_id`
+/// (the `x-computation-id` header of a response) is logged.
+///
+/// Waits until the quota is logged, which happens in the background.
+#[allow(clippy::missing_panics_doc)]
+pub async fn quota_log_processing_graphs(
+    app_ctx: &PostgresContext<NoTls>,
+    computation_id: &str,
+) -> Vec<uuid::Uuid> {
+    let computation_id = uuid::Uuid::parse_str(computation_id).unwrap();
+    let conn = app_ctx.pool.get().await.unwrap();
+    for _ in 0..100 {
+        let ids: Vec<uuid::Uuid> = conn
+            .query(
+                "SELECT DISTINCT processing_graph_id FROM quota_log WHERE computation_id = $1",
+                &[&computation_id],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        if !ids.is_empty() {
+            return ids;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the quota of computation {computation_id} is not logged");
+}

@@ -1,6 +1,6 @@
 --- python/geoengine_api_client/api/layers_api.py
 +++ python/geoengine_api_client/api/layers_api.py
-@@ -401,7 +401,7 @@
+@@ -402,7 +402,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
@@ -13,7 +13,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -667,7 +667,7 @@
+@@ -668,7 +668,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
@@ -26,7 +26,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -4274,7 +4274,7 @@
+@@ -4306,7 +4306,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
@@ -39,7 +39,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -4529,7 +4529,7 @@
+@@ -4561,7 +4561,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
@@ -52,7 +52,7 @@
              response_data=response_data,
              response_types_map=_response_types_map,
          ).data
-@@ -5046,7 +5046,7 @@
+@@ -5078,7 +5078,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()

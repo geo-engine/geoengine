@@ -20,7 +20,8 @@ mod source_parameters;
 pub(crate) use crate::api::model::processing_graphs::parameters::SpatialBoundsDerive;
 pub use crate::api::model::processing_graphs::{
     graph_parameters::{
-        ProcessingGraphParameter, ProcessingGraphParameterType, ProcessingGraphParameterValue,
+        ProcessingGraphBindings, ProcessingGraphParameter, ProcessingGraphParameterType,
+        ProcessingGraphParameterValue, parameters_to_api,
     },
     plots::{
         BoxPlot, BoxPlotParameters, ClassHistogram, ClassHistogramParameters,

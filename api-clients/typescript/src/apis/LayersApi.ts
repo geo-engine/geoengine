@@ -43,6 +43,11 @@ import {
     LayerProviderListingToJSON,
 } from '../models/LayerProviderListing';
 import {
+    type LayerToDataset,
+    LayerToDatasetFromJSON,
+    LayerToDatasetToJSON,
+} from '../models/LayerToDataset';
+import {
     type ProviderCapabilities,
     ProviderCapabilitiesFromJSON,
     ProviderCapabilitiesToJSON,
@@ -185,6 +190,10 @@ export interface LayerToDatasetRequest {
      * Layer id
      */
     layer: string;
+    /**
+     * Optional, e.g. to bind parameters of the layer's processing graph
+     */
+    layerToDataset?: LayerToDataset | null;
 }
 
 export interface LayerToProcessingGraphIdHandlerRequest {
@@ -941,6 +950,8 @@ export class LayersApi extends runtime.BaseAPI {
 
         const headerParameters: runtime.HTTPHeaders = {};
 
+        headerParameters['Content-Type'] = 'application/json';
+
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
             const tokenString = await token("session_token", []);
@@ -959,10 +970,12 @@ export class LayersApi extends runtime.BaseAPI {
             method: 'POST',
             headers: headerParameters,
             query: queryParameters,
+            body: LayerToDatasetToJSON(requestParameters['layerToDataset']),
         };
     }
 
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     async layerToDatasetRaw(requestParameters: LayerToDatasetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TaskResponse>> {
@@ -973,6 +986,7 @@ export class LayersApi extends runtime.BaseAPI {
     }
 
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     async layerToDataset(requestParameters: LayerToDatasetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TaskResponse> {

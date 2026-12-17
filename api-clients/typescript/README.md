@@ -314,6 +314,8 @@ All URIs are relative to *https://geoengine.io/api*
 - [LayerListing](docs/LayerListing.md)
 - [LayerProviderListing](docs/LayerProviderListing.md)
 - [LayerResource](docs/LayerResource.md)
+- [LayerTileSet](docs/LayerTileSet.md)
+- [LayerToDataset](docs/LayerToDataset.md)
 - [LayerUpdate](docs/LayerUpdate.md)
 - [LayerVisibility](docs/LayerVisibility.md)
 - [LineSimplification](docs/LineSimplification.md)

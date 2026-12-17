@@ -11,7 +11,7 @@ mod common;
 mod cors;
 pub(crate) mod error;
 #[cfg(test)]
-mod test_util;
+pub(crate) mod test_util;
 mod tiles;
 mod tms;
 pub(crate) mod tms_spec;

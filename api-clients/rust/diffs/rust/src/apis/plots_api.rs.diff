@@ -1,0 +1,11 @@
+--- rust/src/apis/plots_api.rs
++++ rust/src/apis/plots_api.rs
+@@ -52,7 +52,7 @@
+         req_builder = req_builder.query(&[("spatialResolution", &param_value.to_string())]);
+     }
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

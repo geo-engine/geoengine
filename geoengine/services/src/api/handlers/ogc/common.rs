@@ -5,9 +5,10 @@ use crate::{
                 OgcApiResult,
                 error::{self, OgcApiError},
                 util::{
-                    LinkCreator, crs_from_spatial_reference_option, ensure_layer_exists,
-                    get_initialized_raster_operator, link_creator, load_layer, parse_bbox_option,
-                    parse_datetime_option, raster_processing_graph_metadata, to_ogc_bbox,
+                    BoundLayer, LinkCreator, crs_from_spatial_reference_option,
+                    get_initialized_raster_operator, link_creator_with_bindings, load_bound_layer,
+                    parse_bbox_option, parse_datetime_option, raster_processing_graph_metadata,
+                    to_ogc_bbox,
                 },
             },
             processing_graphs::{ProvenanceEntry, processing_graph_provenance},
@@ -16,8 +17,8 @@ use crate::{
     },
     contexts::{ApplicationContext, SessionContext},
     layers::layer::Layer,
-    processing_graphs::registry::ProcessingGraphRegistry,
     quota::ComputationId,
+    util::extractors::OgcQueryBindings,
 };
 use actix_web::{HttpResponse, web};
 use chrono::{DateTime, Utc};
@@ -104,6 +105,7 @@ impl std::fmt::Display for CollectionItemType {
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -113,12 +115,22 @@ pub async fn landing_page<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<LandingPage>> {
     let (data_connector_id, layer_id) = path.into_inner();
 
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
+    // the bindings are checked and kept in the links, so that a client that follows them keeps them
+    let ctx = app_ctx.session_context(session);
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings.into_inner(),
+    )
+    .await?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings);
 
     Ok(web::Json(LandingPage {
         title: Some(format!(
@@ -142,9 +154,11 @@ pub async fn landing_page_head<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<HttpResponse> {
     let (data_connector_id, layer_id) = path.into_inner();
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
+    let ctx = app_ctx.session_context(session);
+    load_bound_layer::<C>(&ctx, data_connector_id, layer_id, bindings.into_inner()).await?;
 
     Ok(HttpResponse::Ok().content_type(JSON).finish()) // return 200 OK with no body
 }
@@ -180,6 +194,7 @@ pub async fn landing_page_head<C: ApplicationContext>(
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -189,9 +204,12 @@ pub async fn conformance<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<Conformance>> {
     let (data_connector_id, layer_id) = path.into_inner();
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
+    // the conformance does not depend on the bindings, but undeclared ones are rejected as everywhere
+    let ctx = app_ctx.session_context(session);
+    load_bound_layer::<C>(&ctx, data_connector_id, layer_id, bindings.into_inner()).await?;
 
     Ok(web::Json(Conformance::new(&[
         "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/core",
@@ -255,6 +273,10 @@ pub enum CollectionsResponseFormat {
 ///
 /// Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
 ///
+/// The collection lists the parameters of the layer's processing graph in the extension field
+/// `parameters`. Its metadata describes the graph with the bindings of the request, or with
+/// the defaults of the parameters if there are none.
+///
 /// Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint.
 /// Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection).
 /// Therefore, the list of collections for a given layer will always contain exactly one collection,
@@ -271,6 +293,7 @@ pub enum CollectionsResponseFormat {
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
         CollectionsQueryParams,
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -281,23 +304,32 @@ pub async fn collections<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
     _query: web::Query<CollectionsQueryParams>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<Collections>> {
     let (data_connector_id, layer_id) = path.into_inner();
 
     let ctx = app_ctx.session_context(session);
-    let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings.into_inner(),
+    )
+    .await?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings.clone());
 
     let collections = vec![
         build_collection(
             layer_id,
             &create_link,
+            &layer,
             raster_processing_graph_metadata::<C::SessionContext>(
-                layer.processing_graph.clone(),
+                layer.layer.processing_graph.clone(),
                 ctx.execution_context()?,
             ),
-            processing_graph_provenance(&layer.processing_graph, &ctx).map_err(Into::into),
+            processing_graph_provenance(&layer.layer.processing_graph, &ctx).map_err(Into::into),
             no_timestamps(),
         )
         .await?,
@@ -334,6 +366,10 @@ pub struct CollectionQueryParams {
 
 /// OGC API Collection Metadata
 ///
+/// The collection lists the parameters of the layer's processing graph in the extension field
+/// `parameters`. Its metadata describes the graph with the bindings of the request, or with
+/// the defaults of the parameters if there are none.
+///
 /// Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
 #[utoipa::path(
     tag = "OGC API",
@@ -345,6 +381,8 @@ pub struct CollectionQueryParams {
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        CollectionQueryParams,
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -355,6 +393,7 @@ pub async fn collection<C: ApplicationContext>(
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, LayerId)>,
     _query: web::Query<CollectionQueryParams>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<Collection>> {
     let (data_connector_id, layer_id, collection_id) = path.into_inner();
 
@@ -363,31 +402,37 @@ pub async fn collection<C: ApplicationContext>(
     }
 
     let ctx = app_ctx.session_context(session);
-    let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings.into_inner(),
+    )
+    .await?;
 
-    let processing_graph_id = ctx
-        .db()
-        .register_processing_graph(layer.processing_graph.clone())
-        .await?;
-
-    let query_context = ctx.query_context(processing_graph_id, ComputationId::new())?;
+    // the time query is reported under the layer's stored graph; the bound graph is not stored
+    layer.register_stored_graph(&ctx).await?;
+    let query_context =
+        ctx.query_context(layer.stored_processing_graph_id, ComputationId::new())?;
 
     let descriptor = raster_processing_graph_metadata::<C::SessionContext>(
-        layer.processing_graph.clone(),
+        layer.layer.processing_graph.clone(),
         ctx.execution_context()?,
     )
     .await?;
 
     let raster_query_processor =
-        raster_query_processor::<C::SessionContext>(&layer, ctx.execution_context()?).await?;
+        raster_query_processor::<C::SessionContext>(&layer.layer, ctx.execution_context()?).await?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings.clone());
 
     let collection = build_collection(
         layer_id,
         &create_link,
+        &layer,
         futures::future::ready(Ok(descriptor.clone())),
-        processing_graph_provenance(&layer.processing_graph, &ctx).map_err(Into::into),
+        processing_graph_provenance(&layer.layer.processing_graph, &ctx).map_err(Into::into),
         Some(
             time_stream::<C::SessionContext>(
                 &query_context,
@@ -458,6 +503,7 @@ fn no_timestamps() -> Option<impl Stream<Item = OgcApiResult<TimeInterval>>> {
 async fn build_collection(
     collection_id: LayerId,
     create_link: &LinkCreator,
+    layer: &BoundLayer,
     descriptor: impl Future<Output = OgcApiResult<RasterResultDescriptor>>,
     provenance: impl Future<Output = OgcApiResult<Vec<ProvenanceEntry>>>,
     timestamps: Option<impl Stream<Item = OgcApiResult<TimeInterval>> + Unpin>,
@@ -475,6 +521,17 @@ async fn build_collection(
             descriptor.spatial_reference,
         )?)
     };
+
+    let mut additional_properties = serde_json::Map::new();
+    let parameters = layer.parameter_declarations()?;
+    if !parameters.is_empty() {
+        additional_properties.insert(
+            "parameters".to_string(),
+            serde_json::to_value(parameters).map_err(|source| OgcApiError::Internal {
+                source: source.into(),
+            })?,
+        );
+    }
 
     Ok(Collection {
         title: Some(format!("Raster Layer [{collection_id}]")),
@@ -507,6 +564,7 @@ async fn build_collection(
         }),
         crs: crs.into_iter().collect(),
         attribution: attribution_from_provenance(&provenance),
+        additional_properties,
         ..Collection::new(collection_id.to_string())
     })
 }
@@ -544,7 +602,10 @@ fn time_instance_to_ogc_datetime(time_instance: TimeInstance) -> Option<DateTime
 mod tests {
     use super::*;
     use crate::{
-        api::handlers::ogc::test_util::session_and_4326_layer_id,
+        api::handlers::ogc::test_util::{
+            number_of_processing_graphs, session_and_4326_layer_id,
+            session_and_parametrized_ndvi_layer_id,
+        },
         contexts::PostgresContext,
         ge_context,
         util::tests::{read_body_json, send_test_request},
@@ -758,5 +819,91 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[ge_context::test]
+    async fn it_lists_parameters_and_binds_collection_metadata(app_ctx: PostgresContext<NoTls>) {
+        let server_url = "http://127.0.0.1:3030";
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        let get = |uri: String| {
+            let app_ctx = app_ctx.clone();
+            async move {
+                let req = test::TestRequest::get()
+                    .uri(&uri)
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let status = res.status();
+                let body = read_body_json(res).await;
+                assert_eq!(status, 200, "{uri}: {body}");
+                body
+            }
+        };
+
+        let declarations = serde_json::json!([{
+            "name": "shift",
+            "type": "integer",
+            "title": "Shift",
+            "description": "Months to shift the data in time",
+            "targets": ["/operator/params/value"],
+            "minimum": -3.0,
+            "maximum": 3.0
+        }]);
+
+        let collection_uri = format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}");
+        let default = get(collection_uri.clone()).await;
+        let default_binding = get(format!("{collection_uri}?param.shift=0")).await;
+        let shifted = get(format!("{collection_uri}?param.shift=1")).await;
+
+        assert_eq!(default["parameters"], declarations);
+        assert_eq!(shifted["parameters"], declarations);
+        // binding the default describes the same graph; only the links repeat the binding
+        assert_eq!(default["extent"], default_binding["extent"]);
+
+        // the metadata is the one of the bound graph: the data is shifted by a month
+        let intervals = |collection: &serde_json::Value| {
+            collection["extent"]["temporal"]["interval"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            intervals(&default)[0],
+            serde_json::json!(["2014-01-01T00:00:00Z", "2014-02-01T00:00:00Z"])
+        );
+        assert_eq!(intervals(&default).len(), intervals(&shifted).len());
+        assert_ne!(intervals(&default), intervals(&shifted));
+
+        // the links repeat the bindings
+        assert_eq!(
+            shifted["links"][1]["href"],
+            format!(
+                "{server_url}/api/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles?param.shift=1"
+            )
+        );
+        assert_eq!(
+            default["links"][1]["href"],
+            format!(
+                "{server_url}/api/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles"
+            )
+        );
+
+        // the list of collections lists the parameters too
+        let collections = get(format!(
+            "/ogc/{data_connector_id}/{layer_id}/collections?param.shift=-1"
+        ))
+        .await;
+        assert_eq!(collections["collections"][0]["parameters"], declarations);
+        assert_eq!(
+            collections["links"][0]["href"],
+            format!(
+                "{server_url}/api/ogc/{data_connector_id}/{layer_id}/collections?param.shift=-1"
+            )
+        );
+
+        // metadata requests never register a bound graph
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
     }
 }

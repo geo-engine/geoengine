@@ -169,6 +169,8 @@ __exportStar(require("./LayerCollectionResource"), exports);
 __exportStar(require("./LayerListing"), exports);
 __exportStar(require("./LayerProviderListing"), exports);
 __exportStar(require("./LayerResource"), exports);
+__exportStar(require("./LayerTileSet"), exports);
+__exportStar(require("./LayerToDataset"), exports);
 __exportStar(require("./LayerUpdate"), exports);
 __exportStar(require("./LayerVisibility"), exports);
 __exportStar(require("./LineSimplification"), exports);

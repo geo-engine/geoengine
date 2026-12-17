@@ -6,7 +6,7 @@ use crate::{
         handlers::tasks::TaskResponse,
         model::{
             datatypes::LayerId,
-            processing_graphs::ProcessingGraphId,
+            processing_graphs::{ProcessingGraphBindings, ProcessingGraphId},
             responses::IdResponse,
             services::{
                 AddLayer, Layer, LayerProviderListing, TypedDataProviderDefinition, UpdateLayer,
@@ -30,7 +30,7 @@ use crate::{
         },
         storage::{LayerDb, LayerProviderDb, LayerProviderListingOptions},
     },
-    processing_graphs::registry::ProcessingGraphRegistry,
+    processing_graphs::{bind::resolve_layer_graph, registry::ProcessingGraphRegistry},
     util::{
         extractors::{ValidatedJson, ValidatedQuery},
         processing_graphs::validate_processing_graph,
@@ -41,7 +41,8 @@ use geoengine_datatypes::dataset::DataProviderId;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use utoipa::IntoParams;
+use snafu::ResultExt;
+use utoipa::{IntoParams, ToSchema};
 
 pub const ROOT_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0x1c3b_8042_300b_485c_95b5_0147_d9dc_068d);
@@ -745,11 +746,25 @@ async fn layer_to_processing_graph_id_handler<C: ApplicationContext>(
     Ok(web::Json(IdResponse::from(processing_graph_id)))
 }
 
+/// Options for persisting a layer as a dataset.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LayerToDataset {
+    /// Values for the parameters of the layer's processing graph.
+    /// The dataset is computed from the graph with these values; unbound parameters keep their defaults.
+    #[serde(default)]
+    pub bindings: ProcessingGraphBindings,
+}
+
 /// Persist a raster layer from a provider as a dataset.
+///
+/// The optional body binds values to the parameters of the layer's processing graph.
+/// The bound graph is registered, because the dataset refers to it permanently.
 #[utoipa::path(
     tag = "Layers",
     post,
     path = "/layers/{provider}/{layer}/dataset",
+    request_body(content = Option<LayerToDataset>, description = "Optional, e.g. to bind parameters of the layer's processing graph"),
     responses(
         (status = 200, description = "Id of created task", body = TaskResponse,
             example = json!({
@@ -769,7 +784,17 @@ async fn layer_to_dataset<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    body: web::Bytes,
 ) -> Result<impl Responder> {
+    // the body is optional, so it is read as bytes: no body, an empty body and `null` mean no options
+    let options: LayerToDataset = if body.iter().all(u8::is_ascii_whitespace) {
+        LayerToDataset::default()
+    } else {
+        serde_json::from_slice::<Option<LayerToDataset>>(&body)
+            .context(crate::error::SerdeJson)?
+            .unwrap_or_default()
+    };
+
     let ctx = Arc::new(app_ctx.into_inner().session_context(session));
 
     let (provider, item) = path.into_inner();
@@ -779,9 +804,8 @@ async fn layer_to_dataset<C: ApplicationContext>(
 
     let layer = load_layer(&db, provider, &item).await?;
 
-    let processing_graph_id = db
-        .register_processing_graph(layer.processing_graph.clone())
-        .await?;
+    let bound = resolve_layer_graph(layer.processing_graph, &options.bindings.into()).await?;
+    let processing_graph_id = db.register_processing_graph(bound.graph).await?;
 
     let from_processing_graph = RasterDatasetFromProcessingGraphParams {
         name: None,
@@ -2962,5 +2986,139 @@ mod tests {
 
         assert_eq!(f, "time");
         assert_eq!(c, "is None");
+    }
+
+    #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_binds_parameters_of_a_layer_to_dataset(app_ctx: PostgresContext<NoTls>) {
+        use crate::api::handlers::ogc::test_util::{
+            number_of_processing_graphs, session_and_parametrized_ndvi_layer_id,
+        };
+        use crate::processing_graphs::bind::{Bindings, resolve_layer_graph};
+
+        let (session_id, provider_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+        let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
+
+        let post = |body: Option<serde_json::Value>| {
+            let app_ctx = app_ctx.clone();
+            let uri = format!("/layers/{provider_id}/{layer_id}/dataset");
+            async move {
+                let mut req = TestRequest::post()
+                    .uri(&uri)
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                if let Some(body) = body {
+                    req = req.set_json(body);
+                }
+                send_test_request(req, app_ctx).await
+            }
+        };
+
+        // invalid bindings and bodies are rejected before anything is registered
+        let rows = number_of_processing_graphs(&app_ctx).await;
+        for (body, error) in [
+            (
+                serde_json::json!({ "bindings": { "nope": 1 } }),
+                "UnknownParameter",
+            ),
+            (
+                serde_json::json!({ "bindings": { "shift": 9 } }),
+                "InvalidParameterValue",
+            ),
+            (
+                serde_json::json!({ "bindings": { "shift": "nine" } }),
+                "InvalidParameterValue",
+            ),
+            (serde_json::json!({ "bindingz": {} }), "SerdeJson"),
+        ] {
+            let res = post(Some(body.clone())).await;
+            assert_eq!(res.status(), 400, "{body}");
+            let error_response: serde_json::Value = read_body_json(res).await;
+            assert_eq!(error_response["error"], error, "{body}: {error_response}");
+        }
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+
+        // the bound graph is registered, because the dataset refers to it
+        let res = post(Some(serde_json::json!({ "bindings": { "shift": -1 } }))).await;
+        assert_eq!(res.status(), 200, "{:?}", res.response());
+        let task_response = serde_json::from_str::<TaskResponse>(&read_body_string(res).await)
+            .expect("should be a task response");
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows + 1);
+
+        let bound = resolve_layer_graph(
+            layer.processing_graph.clone(),
+            &Bindings::from_query_string("param.shift=-1").unwrap(),
+        )
+        .await
+        .unwrap();
+        let registered = ctx.db().load_processing_graph(&bound.id).await.unwrap();
+        assert_eq!(registered, bound.graph);
+        assert_eq!(registered.parameters, vec![]);
+
+        let task_manager = Arc::new(ctx.tasks());
+        wait_for_task_to_finish(task_manager.clone(), task_response.task_id).await;
+        let status = task_manager
+            .get_task_status(task_response.task_id)
+            .await
+            .unwrap();
+        let TaskStatus::Completed { info, .. } = status else {
+            panic!("the task should complete, but is {status:?}");
+        };
+        let result = info
+            .as_any_arc()
+            .downcast::<RasterDatasetFromProcessingGraphResult>()
+            .unwrap();
+        let _test_uploads = TestDataUploads {
+            uploads: vec![result.upload],
+        };
+    }
+
+    #[ge_context::test]
+    async fn it_reports_invalid_declarations_of_layers_as_server_errors(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::api::handlers::ogc::test_util::session_and_layer_with_invalid_declaration;
+
+        let (session_id, provider_id, layer_id) =
+            session_and_layer_with_invalid_declaration(&app_ctx).await;
+
+        // the declarations of a stored layer are a fault of the catalogue, with and without bindings
+        for bindings in ["", "&param.shift=1"] {
+            let plot = TestRequest::get()
+                .uri(&format!(
+                    "/plot/{provider_id}/{layer_id}?bbox=-180,-90,180,90&time=2014-04-01T00:00:00.0Z{bindings}"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            let res = send_test_request(plot, app_ctx.clone()).await;
+            assert_eq!(res.status(), 500, "{bindings}");
+            let error: serde_json::Value = read_body_json(res).await;
+            assert_eq!(error["error"], "InvalidParameterDeclaration", "{error}");
+
+            let tile = TestRequest::get()
+                .uri(&format!(
+                    "/ogc/{provider_id}/{layer_id}/collections/{layer_id}/map/tiles/Custom/0/0/0?datetime=2014-04-01T00:00:00Z{bindings}"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            let res = send_test_request(tile, app_ctx.clone()).await;
+            assert_eq!(res.status(), 500, "{bindings}");
+        }
+
+        for body in [
+            None,
+            Some(serde_json::json!({ "bindings": { "shift": 1 } })),
+        ] {
+            let mut req = TestRequest::post()
+                .uri(&format!("/layers/{provider_id}/{layer_id}/dataset"))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+            if let Some(body) = &body {
+                req = req.set_json(body);
+            }
+            let res = send_test_request(req, app_ctx.clone()).await;
+            assert_eq!(res.status(), 500, "{body:?}");
+            let error: serde_json::Value = read_body_json(res).await;
+            assert_eq!(error["error"], "InvalidParameterDeclaration", "{error}");
+        }
     }
 }

@@ -294,8 +294,10 @@ Name | Type | Description  | Required | Notes
 
 ## layer_to_dataset
 
-> models::TaskResponse layer_to_dataset(provider, layer)
+> models::TaskResponse layer_to_dataset(provider, layer, layer_to_dataset)
 Persist a raster layer from a provider as a dataset.
+
+The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
 
 ### Parameters
 
@@ -304,6 +306,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **provider** | **uuid::Uuid** | Data provider id | [required] |
 **layer** | **String** | Layer id | [required] |
+**layer_to_dataset** | Option<[**LayerToDataset**](LayerToDataset.md)> | Optional, e.g. to bind parameters of the layer's processing graph |  |
 
 ### Return type
 
@@ -315,7 +318,7 @@ Name | Type | Description  | Required | Notes
 
 ### HTTP request headers
 
-- **Content-Type**: Not defined
+- **Content-Type**: application/json
 - **Accept**: application/json
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
