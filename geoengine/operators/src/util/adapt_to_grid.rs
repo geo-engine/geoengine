@@ -321,8 +321,9 @@ mod tests {
         wrapped.operator
     }
 
-    /// Adapts a raster with tiles of twice the service tile size to `resolution`.
-    async fn adapt_large_tiles(resolution: Option<SpatialResolution>) -> AdaptToGrid {
+    /// A raster with tiles of twice the service tile size, warped to the service tile size
+    #[tokio::test]
+    async fn it_warps_large_tiles_to_the_service_tile_size_without_a_retile() {
         let exe_ctx = MockExecutionContext::test_default();
         let service_tile_size = exe_ctx.tiling_specification().tile_size;
         let source = MockRasterSource::<u8> {
@@ -362,7 +363,7 @@ mod tests {
             .adapt_to_grid(
                 TargetGrid {
                     spatial_reference: SpatialReference::epsg_4326(),
-                    resolution,
+                    resolution: Some(SpatialResolution::new_unchecked(0.5, 0.5)),
                     origin: None,
                 },
                 WarpMethods::NEAREST,
@@ -386,21 +387,6 @@ mod tests {
                 .tile_size(),
             service_tile_size
         );
-        wrapped
-    }
-
-    /// The source of the `ReTile` that `operator` should be
-    fn retiled(operator: &TypedRasterOperator) -> &TypedRasterOperator {
-        let TypedRasterOperator::ReTile(retile) = operator else {
-            panic!("the operator should be re-tiled, was {operator:?}");
-        };
-        &retile.sources.raster
-    }
-
-    #[tokio::test]
-    async fn it_warps_large_tiles_to_the_service_tile_size_without_a_retile() {
-        let wrapped = adapt_large_tiles(Some(SpatialResolution::new_unchecked(0.5, 0.5))).await;
-
         let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
             panic!("the operator should be warped, was {:?}", wrapped.operator);
         };
@@ -409,8 +395,14 @@ mod tests {
             wrapped.initialized_operator.canonic_name(),
             CanonicOperatorName::from(warp.as_ref())
         );
+        let TypedRasterOperator::ReTile(retile) = &warp.sources.raster else {
+            panic!(
+                "the warp should read the ReTile, was {:?}",
+                warp.sources.raster
+            );
+        };
         assert!(matches!(
-            retiled(&warp.sources.raster),
+            retile.sources.raster,
             TypedRasterOperator::MockRasterSourceu8(_)
         ));
     }

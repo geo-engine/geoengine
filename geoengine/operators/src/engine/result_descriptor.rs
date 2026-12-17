@@ -533,12 +533,10 @@ impl RasterResultDescriptor {
             data_type,
             spatial_reference: SpatialReferenceOption::Unreferenced,
             time,
-            spatial_grid: SpatialGridDescriptor {
-                spatial_grid: SpatialGridDefinition::new(geo_transform, pixel_bounds),
-                state: SpatialGridDescriptorState::Source,
-                max_overview_level: None,
-                tile_size: TileSize::default_512(),
-            },
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                geo_transform,
+                pixel_bounds,
+            )),
             bands: RasterBandDescriptors::new_multiple_bands(num_bands),
         }
     }

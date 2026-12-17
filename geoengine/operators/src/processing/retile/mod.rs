@@ -96,14 +96,9 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
             .tile_size
             .unwrap_or_else(|| context.tiling_specification().tile_size);
 
-        let output_spatial_grid = in_descriptor.spatial_grid.with_tile_size(output_tile_size);
-
         let output_result_descriptor = RasterResultDescriptor {
-            spatial_reference: in_descriptor.spatial_reference,
-            data_type: in_descriptor.data_type,
-            time: in_descriptor.time,
-            spatial_grid: output_spatial_grid,
-            bands: in_descriptor.bands.clone(),
+            spatial_grid: in_descriptor.spatial_grid.with_tile_size(output_tile_size),
+            ..in_descriptor.clone()
         };
 
         Self {
@@ -328,7 +323,7 @@ where
                 // union grid of a `RasterStacker`), in which case the fold sees no
                 // input tiles. Fall back to the query interval rather than failing
                 // the query.
-                time: Some(query_rect.time_interval()),
+                time: query_rect.time_interval(),
                 cache_hint: CacheHint::max_duration(),
                 pool,
             })
@@ -363,7 +358,7 @@ where
 pub struct ReTileAccu<T: Pixel> {
     pub output_tile_info: TileInformation,
     pub output_grid: GridOrEmpty<GridBoundingBox2D, T>,
-    pub time: Option<TimeInterval>,
+    pub time: TimeInterval,
     pub cache_hint: CacheHint,
     pub pool: Arc<ThreadPool>,
 }
@@ -373,9 +368,8 @@ impl<T: Pixel> FoldTileAccu for ReTileAccu<T> {
     type RasterType = T;
 
     async fn into_tile(self) -> Result<RasterTile2D<Self::RasterType>> {
-        let time = self.time.unwrap_or_default();
         let output_tile = RasterTile2D::new_with_tile_info(
-            time,
+            self.time,
             self.output_tile_info,
             0,
             self.output_grid.unbounded(),
@@ -391,7 +385,7 @@ impl<T: Pixel> FoldTileAccu for ReTileAccu<T> {
 
 impl<T: Pixel> FoldTileAccuMut for ReTileAccu<T> {
     fn set_time(&mut self, time: TimeInterval) {
-        self.time = Some(time);
+        self.time = time;
     }
 
     fn set_cache_hint(&mut self, cache_hint: CacheHint) {
@@ -540,7 +534,7 @@ mod tests {
             output_grid: GridOrEmpty::new_empty_shape(
                 GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
             ),
-            time: None,
+            time: TimeInterval::default(),
             cache_hint: CacheHint::max_duration(),
             pool: std::sync::Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap()),
         };
