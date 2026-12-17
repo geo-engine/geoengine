@@ -18,13 +18,14 @@ pub mod settings;
 #[cfg(target_endian = "big")]
 compile_error!("the inference worker supports little-endian hosts only");
 
-use actix_web::{
-    App, HttpRequest, HttpResponse, HttpServer, ResponseError,
-    body::MessageBody,
-    dev::{Server, ServiceRequest, ServiceResponse},
-    http::StatusCode,
-    middleware::{Next, from_fn},
-    web,
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    extract::{self, Request},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use base64::Engine;
 use moka::future::Cache;
@@ -116,30 +117,39 @@ impl State {
     }
 }
 
-/// Starts the HTTP server, which accepts HTTP/1.1 and HTTP/2 without TLS (h2c, detected by `bind`).
-pub fn serve(state: State, address: &str) -> std::io::Result<(Server, Vec<SocketAddr>)> {
-    let http_workers = state.config.http_workers;
-    let state = web::Data::new(state);
+/// The runtime of the worker: `http_workers` threads serve the requests, and inferences and model loads
+/// run on its blocking threads.
+pub fn runtime(config: &Config) -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(config.http_workers)
+        .enable_all()
+        .build()
+}
 
-    // the handlers read the bodies themselves, with the limits of the `Config`
-    let server = HttpServer::new(move || App::new().app_data(state.clone()).configure(routes))
-        .workers(http_workers)
-        .bind(address)?;
-    let addresses = server.addrs();
-
-    Ok((server.run(), addresses))
+/// The HTTP server, which accepts HTTP/1.1 and HTTP/2 without TLS (h2c), and the address it listens on.
+pub async fn serve(
+    state: State,
+    address: &str,
+) -> std::io::Result<(
+    axum::serve::Serve<tokio::net::TcpListener, Router, Router>,
+    SocketAddr,
+)> {
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    let address = listener.local_addr()?;
+    Ok((axum::serve(listener, router(Arc::new(state))), address))
 }
 
 /// Starts the worker on a free local port in a thread of its own, e.g. for tests of its clients.
 #[cfg(feature = "test-util")]
 pub fn spawn(config: Config, environment: Environment) -> std::io::Result<SocketAddr> {
     let (sender, receiver) = std::sync::mpsc::channel();
+    let runtime = runtime(&config)?;
 
     std::thread::spawn(move || {
-        actix_rt::System::new().block_on(async move {
-            match serve(State::new(config, environment), "127.0.0.1:0") {
-                Ok((server, addresses)) => {
-                    let _ = sender.send(Ok(addresses[0]));
+        runtime.block_on(async move {
+            match serve(State::new(config, environment), "127.0.0.1:0").await {
+                Ok((server, address)) => {
+                    let _ = sender.send(Ok(address));
                     let _ = server.await;
                 }
                 Err(error) => {
@@ -179,40 +189,37 @@ pub fn test_worker() -> SocketAddr {
 }
 
 /// The routes of the worker, see the crate documentation.
-pub fn routes(config: &mut web::ServiceConfig) {
-    config
-        .service(
-            web::scope("/v2/health")
-                .route("/live", web::get().to(HttpResponse::Ok))
-                .route("/ready", web::get().to(HttpResponse::Ok)),
-        )
-        .service(
-            web::scope("/v2")
-                .wrap(from_fn(require_api_key))
-                .route("/repository/models/{name}/load", web::post().to(load))
-                .route("/repository/models/{name}/unload", web::post().to(unload))
-                .route("/models/{name}", web::get().to(metadata))
-                .route("/models/{name}/ready", web::get().to(ready))
-                .route("/models/{name}/infer", web::post().to(infer)),
-        );
+/// The handlers read the bodies themselves, with the limits of the `Config`.
+pub fn router(state: Arc<State>) -> Router {
+    Router::new()
+        .route("/v2/repository/models/{name}/load", post(load))
+        .route("/v2/repository/models/{name}/unload", post(unload))
+        .route("/v2/models/{name}", get(metadata))
+        .route("/v2/models/{name}/ready", get(ready))
+        .route("/v2/models/{name}/infer", post(infer))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_api_key,
+        ))
+        .route("/v2/health/live", get(StatusCode::OK))
+        .route("/v2/health/ready", get(StatusCode::OK))
+        .with_state(state)
 }
 
 async fn require_api_key(
-    request: ServiceRequest,
-    next: Next<impl MessageBody>,
-) -> Result<ServiceResponse<impl MessageBody>, actix_web::Error> {
-    let state = request
-        .app_data::<web::Data<State>>()
-        .expect("the app has the state");
+    extract::State(state): extract::State<Arc<State>>,
+    request: Request,
+    next: Next,
+) -> Response {
     let authorized = request
         .headers()
-        .get(actix_web::http::header::AUTHORIZATION)
+        .get(header::AUTHORIZATION)
         .is_some_and(|value| value.as_bytes() == state.authorization);
 
     if !authorized {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "missing or wrong API key").into());
+        return ApiError::new(StatusCode::UNAUTHORIZED, "missing or wrong API key").into_response();
     }
-    next.call(request).await
+    next.run(request).await
 }
 
 /// An error answer in the format of the `KServe` protocol, `{"error": "…"}`.
@@ -259,24 +266,26 @@ impl std::fmt::Display for ApiError {
     }
 }
 
-impl From<actix_web::error::BlockingError> for ApiError {
-    fn from(error: actix_web::error::BlockingError) -> Self {
+impl From<tokio::task::JoinError> for ApiError {
+    fn from(error: tokio::task::JoinError) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
     }
 }
 
-impl ResponseError for ApiError {
-    fn status_code(&self) -> StatusCode {
-        self.status
-    }
-
-    fn error_response(&self) -> HttpResponse {
-        let mut response = HttpResponse::build(self.status);
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let mut response = (
+            self.status,
+            axum::Json(serde_json::json!({ "error": self.message })),
+        )
+            .into_response();
         if self.status == StatusCode::SERVICE_UNAVAILABLE {
             // the longest pause a client should make; a slot may free up any moment
-            response.insert_header((actix_web::http::header::RETRY_AFTER, 1));
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
         }
-        response.json(serde_json::json!({ "error": self.message }))
+        response
     }
 }
 
@@ -622,25 +631,24 @@ fn model_file(body: &[u8]) -> Result<Vec<u8>, ApiError> {
 }
 
 async fn load(
-    state: web::Data<State>,
-    name: web::Path<String>,
-    payload: web::Payload,
-) -> Result<HttpResponse, ApiError> {
-    let name = name.into_inner();
+    extract::State(state): extract::State<Arc<State>>,
+    extract::Path(name): extract::Path<String>,
+    body: Body,
+) -> Result<StatusCode, ApiError> {
     validate_name(&name)?;
 
     if state.models.contains_key(&name) {
-        return Ok(HttpResponse::Ok().finish());
+        return Ok(StatusCode::OK);
     }
     // before the body is read, so that `parallel_loads` bounds the memory of the bodies
     let _loading = acquire(&state.loads, Instant::now() + state.config.queue_timeout).await?;
     if state.models.contains_key(&name) {
-        return Ok(HttpResponse::Ok().finish());
+        return Ok(StatusCode::OK);
     }
 
-    let body = read_body(payload, state.config.max_model_bytes).await?;
-    // decoding hundreds of MB takes a second, in which the HTTP thread would stall every request of its connections
-    let bytes = web::block(move || model_file(&body)).await??;
+    let body = read_body(body, state.config.max_model_bytes).await?;
+    // decoding hundreds of MB takes a second, in which the HTTP thread would stall its other requests
+    let bytes = tokio::task::spawn_blocking(move || model_file(&body)).await??;
     let weight_mb = model_weight_mb(bytes.len(), state.config.sessions_per_model);
     if weight_mb > state.config.max_models_mb {
         return Err(ApiError::new(
@@ -658,7 +666,7 @@ async fn load(
         .models
         .try_get_with(name.clone(), async move {
             let sessions_per_model = loader_state.config.sessions_per_model;
-            web::block(move || {
+            tokio::task::spawn_blocking(move || {
                 let _entered = span.enter();
                 Model::new(&loader_state.environment, bytes, sessions_per_model).map(Arc::new)
             })
@@ -667,34 +675,40 @@ async fn load(
         .await
         .map_err(|error| (*error).clone())?;
 
-    Ok(HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
-async fn unload(state: web::Data<State>, name: web::Path<String>) -> HttpResponse {
-    state.models.invalidate(name.as_str()).await;
-    HttpResponse::Ok().finish()
+async fn unload(
+    extract::State(state): extract::State<Arc<State>>,
+    extract::Path(name): extract::Path<String>,
+) -> StatusCode {
+    state.models.invalidate(&name).await;
+    StatusCode::OK
 }
 
-async fn ready(state: web::Data<State>, name: web::Path<String>) -> Result<HttpResponse, ApiError> {
-    if state.models.contains_key(name.as_str()) {
-        Ok(HttpResponse::Ok().finish())
+async fn ready(
+    extract::State(state): extract::State<Arc<State>>,
+    extract::Path(name): extract::Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if state.models.contains_key(&name) {
+        Ok(StatusCode::OK)
     } else {
         Err(ApiError::not_found(&name))
     }
 }
 
 async fn metadata(
-    state: web::Data<State>,
-    name: web::Path<String>,
-) -> Result<HttpResponse, ApiError> {
+    extract::State(state): extract::State<Arc<State>>,
+    extract::Path(name): extract::Path<String>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let model = state
         .models
-        .get(name.as_str())
+        .get(&name)
         .await
         .ok_or_else(|| ApiError::not_found(&name))?;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({
-        "name": name.as_str(),
+    Ok(axum::Json(serde_json::json!({
+        "name": name,
         "versions": ["1"],
         "platform": "onnxruntime_onnx",
         "inputs": model.inputs,
@@ -764,25 +778,28 @@ impl Drop for TerminateOnDrop {
     }
 }
 
-async fn read_body(payload: web::Payload, limit: usize) -> Result<web::Bytes, ApiError> {
-    payload
-        .to_bytes_limited(limit)
-        .await
-        .map_err(|_| {
+async fn read_body(body: Body, limit: usize) -> Result<Bytes, ApiError> {
+    axum::body::to_bytes(body, limit).await.map_err(|error| {
+        // `to_bytes` wraps the limit's error
+        if std::error::Error::source(&error)
+            .is_some_and(<dyn std::error::Error>::is::<http_body_util::LengthLimitError>)
+        {
             ApiError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("the body is larger than {limit} bytes"),
             )
-        })?
-        .map_err(|error| ApiError::bad_request(format!("the body cannot be read: {error}")))
+        } else {
+            ApiError::bad_request(format!("the body cannot be read: {error}"))
+        }
+    })
 }
 
 /// The input of an inference request, its data, the requested output and the parameters, checked against the model.
 fn parse_infer_request(
     model: &Model,
     header_length: usize,
-    body: &web::Bytes,
-) -> Result<(InferInput, web::Bytes, String, InferParameters), ApiError> {
+    body: &Bytes,
+) -> Result<(InferInput, Bytes, String, InferParameters), ApiError> {
     if header_length > body.len() {
         return Err(ApiError::bad_request("the body is shorter than its header"));
     }
@@ -831,19 +848,18 @@ fn parse_infer_request(
 }
 
 async fn infer(
-    state: web::Data<State>,
-    name: web::Path<String>,
-    request: HttpRequest,
-    payload: web::Payload,
-) -> Result<HttpResponse, ApiError> {
+    extract::State(state): extract::State<Arc<State>>,
+    extract::Path(name): extract::Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
     let model = state
         .models
-        .get(name.as_str())
+        .get(&name)
         .await
         .ok_or_else(|| ApiError::not_found(&name))?;
 
-    let header_length: usize = request
-        .headers()
+    let header_length: usize = headers
         .get(INFERENCE_HEADER_CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse().ok())
         .ok_or_else(|| {
@@ -856,7 +872,7 @@ async fn infer(
     let queue_deadline = queued + state.config.queue_timeout;
     // before the body is read, so that `max_in_flight` bounds the memory of the bodies
     let in_flight = acquire(&state.in_flight, queue_deadline).await?;
-    let body = read_body(payload, state.config.max_infer_bytes).await?;
+    let body = read_body(body, state.config.max_infer_bytes).await?;
 
     let (input, data, output_name, parameters) = parse_infer_request(&model, header_length, &body)?;
 
@@ -896,7 +912,7 @@ async fn infer(
         output_bytes = tracing::field::Empty,
     );
     let run_options = Arc::new(RunOptions::new().map_err(|error| ApiError::onnx(&error))?);
-    // stops the inference if this request ends before it: at its deadline, or if actix drops it
+    // stops the inference if this request ends before it: at its deadline, or if the client goes away
     let _terminate = TerminateOnDrop(run_options.clone());
     // held until all runs are done, even if the request gets cancelled
     let in_flight = Arc::new(in_flight);
@@ -906,7 +922,7 @@ async fn infer(
         let (in_flight, output_name, span) = (in_flight.clone(), output_name.clone(), span.clone());
         async move {
             let session_permit = acquire(&model.permits, session_deadline).await?;
-            web::block(move || {
+            tokio::task::spawn_blocking(move || {
                 let _permits = (in_flight, session_permit);
                 let _entered = span.enter();
                 model.run(
@@ -929,18 +945,29 @@ async fn infer(
     let output = answer_body(&name, &output_name, &outputs)?;
     span.record("output_bytes", output.body.len() - output.header_length);
 
-    Ok(HttpResponse::Ok()
-        .content_type("application/octet-stream")
-        .insert_header((INFERENCE_HEADER_CONTENT_LENGTH, output.header_length))
-        .body(output.body))
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_static("application/octet-stream"),
+            ),
+            (
+                header::HeaderName::from_static("inference-header-content-length"),
+                header::HeaderValue::from(output.header_length),
+            ),
+        ],
+        output.body,
+    )
+        .into_response())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use actix_web::test;
+    use axum::http::request::Builder;
     use ort::value::Tensor;
     use std::sync::LazyLock;
+    use tower::ServiceExt;
 
     const KEY: &str = "test-key"; // from `Settings-test.toml`
 
@@ -963,37 +990,40 @@ mod tests {
         .unwrap()
     }
 
-    async fn app(
-        state: web::Data<State>,
-    ) -> impl actix_web::dev::Service<
-        actix_http::Request,
-        Response = ServiceResponse,
-        Error = actix_web::Error,
-    > {
-        test::init_service(App::new().app_data(state).configure(routes)).await
+    fn app(state: State) -> (Router, Arc<State>) {
+        let state = Arc::new(state);
+        (router(state.clone()), state)
     }
 
-    fn with_key(request: test::TestRequest) -> test::TestRequest {
-        request.insert_header(("Authorization", format!("Bearer {KEY}")))
+    async fn call(app: &Router, request: Request) -> Response {
+        app.clone().oneshot(request).await.unwrap()
     }
 
-    fn load_request(model: &str, bytes: &[u8]) -> test::TestRequest {
-        with_key(test::TestRequest::post().uri(&format!("/v2/repository/models/{model}/load")))
-            .set_json(serde_json::json!({
-                "parameters": {
-                    "config": "{}",
-                    "file:1/model.onnx": base64::engine::general_purpose::STANDARD.encode(bytes),
-                }
-            }))
+    async fn body(response: Response) -> Bytes {
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+    }
+
+    fn with_key(request: Builder) -> Builder {
+        request.header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+    }
+
+    fn load_request(model: &str, bytes: &[u8]) -> Request {
+        let body = serde_json::json!({
+            "parameters": {
+                "config": "{}",
+                "file:1/model.onnx": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }
+        });
+        with_key(Request::post(format!("/v2/repository/models/{model}/load")))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
     }
 
     /// `pixels` are rows of `width` values
-    fn infer_request(
-        model: &str,
-        input_name: &str,
-        pixels: &[f32],
-        width: usize,
-    ) -> test::TestRequest {
+    fn infer_request(model: &str, input_name: &str, pixels: &[f32], width: usize) -> Request {
         let data: &[u8] = bytemuck::cast_slice(pixels);
         let header = serde_json::to_vec(&serde_json::json!({
             "inputs": [{
@@ -1007,13 +1037,14 @@ mod tests {
         let mut body = header.clone();
         body.extend_from_slice(data);
 
-        with_key(test::TestRequest::post().uri(&format!("/v2/models/{model}/infer")))
-            .insert_header((INFERENCE_HEADER_CONTENT_LENGTH, header.len()))
-            .set_payload(body)
+        with_key(Request::post(format!("/v2/models/{model}/infer")))
+            .header(INFERENCE_HEADER_CONTENT_LENGTH, header.len())
+            .body(Body::from(body))
+            .unwrap()
     }
 
     /// The JSON header and the data of an inference answer
-    async fn answer(response: ServiceResponse) -> (serde_json::Value, Vec<u8>) {
+    async fn answer(response: Response) -> (serde_json::Value, Vec<u8>) {
         assert_eq!(response.status(), StatusCode::OK);
         let header_length: usize = response
             .headers()
@@ -1023,82 +1054,70 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let body = test::read_body(response).await;
+        let body = body(response).await;
         (
             serde_json::from_slice(&body[..header_length]).unwrap(),
             body[header_length..].to_vec(),
         )
     }
 
-    async fn input_name(
-        app: &impl actix_web::dev::Service<
-            actix_http::Request,
-            Response = ServiceResponse,
-            Error = actix_web::Error,
-        >,
-        model: &str,
-    ) -> String {
-        let metadata: serde_json::Value = test::call_and_read_body_json(
-            app,
-            with_key(test::TestRequest::get().uri(&format!("/v2/models/{model}"))).to_request(),
-        )
-        .await;
-        metadata["inputs"][0]["name"].as_str().unwrap().to_string()
+    async fn metadata(app: &Router, model: &str) -> serde_json::Value {
+        let request = with_key(Request::get(format!("/v2/models/{model}")))
+            .body(Body::empty())
+            .unwrap();
+        serde_json::from_slice(&body(call(app, request).await).await).unwrap()
     }
 
-    #[actix_web::test]
-    async fn it_requires_the_api_key_except_for_health() {
-        let app = app(web::Data::new(State::new(config(), ENVIRONMENT.clone()))).await;
+    async fn input_name(app: &Router, model: &str) -> String {
+        metadata(app, model).await["inputs"][0]["name"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
 
-        let health = test::call_service(
+    #[tokio::test]
+    async fn it_requires_the_api_key_except_for_health() {
+        let (app, _) = app(State::new(config(), ENVIRONMENT.clone()));
+
+        let health = call(
             &app,
-            test::TestRequest::get()
-                .uri("/v2/health/ready")
-                .to_request(),
+            Request::get("/v2/health/ready")
+                .body(Body::empty())
+                .unwrap(),
         )
         .await;
         assert_eq!(health.status(), StatusCode::OK);
 
         for authorization in [None, Some("Bearer wrong-key"), Some(KEY)] {
-            let mut request = test::TestRequest::get().uri("/v2/models/classification");
+            let mut request = Request::get("/v2/models/classification");
             if let Some(authorization) = authorization {
-                request = request.insert_header(("Authorization", authorization));
+                request = request.header(header::AUTHORIZATION, authorization);
             }
-            let response = test::try_call_service(&app, request.to_request()).await;
-            let status = match response {
-                Ok(response) => response.status(),
-                Err(error) => error.as_response_error().status_code(),
-            };
-            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            let response = call(&app, request.body(Body::empty()).unwrap()).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_runs_a_pushed_model_like_onnx_runtime() {
-        let app = app(web::Data::new(State::new(config(), ENVIRONMENT.clone()))).await;
+        let (app, _) = app(State::new(config(), ENVIRONMENT.clone()));
         let bytes = model_file("test_classification.onnx");
 
-        let load =
-            test::call_service(&app, load_request("classification", &bytes).to_request()).await;
+        let load = call(&app, load_request("classification", &bytes)).await;
         assert_eq!(load.status(), StatusCode::OK);
         // loading again is a no-op
-        let load =
-            test::call_service(&app, load_request("classification", &bytes).to_request()).await;
+        let load = call(&app, load_request("classification", &bytes)).await;
         assert_eq!(load.status(), StatusCode::OK);
 
-        let metadata: serde_json::Value = test::call_and_read_body_json(
-            &app,
-            with_key(test::TestRequest::get().uri("/v2/models/classification")).to_request(),
-        )
-        .await;
+        let metadata = metadata(&app, "classification").await;
         assert_eq!(metadata["inputs"][0]["datatype"], "FP32");
         assert_eq!(metadata["outputs"][0]["datatype"], "INT64");
         let input_name = metadata["inputs"][0]["name"].as_str().unwrap();
 
         let pixels = [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
-        let response = test::call_service(
+        let response = call(
             &app,
-            infer_request("classification", input_name, &pixels, 2).to_request(),
+            infer_request("classification", input_name, &pixels, 2),
         )
         .await;
         let (header, data) = answer(response).await;
@@ -1118,20 +1137,15 @@ mod tests {
 
     /// Pushes `file` as `model`, runs `pixels` (rows of `width` values) and returns the output bytes.
     async fn predict(file: &str, model: &str, pixels: &[f32], width: usize) -> Vec<u8> {
-        let app = app(web::Data::new(State::new(config(), ENVIRONMENT.clone()))).await;
-        let load =
-            test::call_service(&app, load_request(model, &model_file(file)).to_request()).await;
+        let (app, _) = app(State::new(config(), ENVIRONMENT.clone()));
+        let load = call(&app, load_request(model, &model_file(file))).await;
         assert_eq!(load.status(), StatusCode::OK);
         let input_name = input_name(&app, model).await;
-        let response = test::call_service(
-            &app,
-            infer_request(model, &input_name, pixels, width).to_request(),
-        )
-        .await;
+        let response = call(&app, infer_request(model, &input_name, pixels, width)).await;
         answer(response).await.1
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_classifies() {
         let pixels = [0.1f32, 0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.1];
         let labels: Vec<i64> =
@@ -1139,7 +1153,7 @@ mod tests {
         assert_eq!(labels, [33, 33, 42, 42]);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_regresses() {
         let pixels = [
             0.1f32, 0.1, 0.2, 0.1, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.1,
@@ -1152,31 +1166,27 @@ mod tests {
         assert_eq!(values.len(), 4);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_rejects_models_with_inputs_it_cannot_feed() {
-        let app = app(web::Data::new(State::new(config(), ENVIRONMENT.clone()))).await;
-        let load = test::call_service(
+        let (app, _) = app(State::new(config(), ENVIRONMENT.clone()));
+        let load = call(
             &app,
-            load_request("fp16", &model_file("test_fp16_input.onnx")).to_request(),
+            load_request("fp16", &model_file("test_fp16_input.onnx")),
         )
         .await;
         assert_eq!(load.status(), StatusCode::BAD_REQUEST);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_rejects_unknown_models_and_short_bodies() {
-        let app = app(web::Data::new(State::new(config(), ENVIRONMENT.clone()))).await;
+        let (app, _) = app(State::new(config(), ENVIRONMENT.clone()));
 
-        let unknown = test::call_service(
-            &app,
-            infer_request("classification", "x", &[0.0, 0.0], 2).to_request(),
-        )
-        .await;
+        let unknown = call(&app, infer_request("classification", "x", &[0.0, 0.0], 2)).await;
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 
-        test::call_service(
+        call(
             &app,
-            load_request("classification", &model_file("test_classification.onnx")).to_request(),
+            load_request("classification", &model_file("test_classification.onnx")),
         )
         .await;
         let input_name = input_name(&app, "classification").await;
@@ -1188,30 +1198,29 @@ mod tests {
         .unwrap();
         let mut body = header.clone();
         body.extend_from_slice(bytemuck::cast_slice(&[0.0f32, 0.0]));
-        let short = test::call_service(
+        let short = call(
             &app,
-            with_key(test::TestRequest::post().uri("/v2/models/classification/infer"))
-                .insert_header((INFERENCE_HEADER_CONTENT_LENGTH, header.len()))
-                .set_payload(body)
-                .to_request(),
+            with_key(Request::post("/v2/models/classification/infer"))
+                .header(INFERENCE_HEADER_CONTENT_LENGTH, header.len())
+                .body(Body::from(body))
+                .unwrap(),
         )
         .await;
         assert_eq!(short.status(), StatusCode::BAD_REQUEST);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_answers_busy_when_all_sessions_are_in_use() {
-        let state = web::Data::new(State::new(
+        let (app, state) = app(State::new(
             Config {
                 sessions_per_model: 1,
                 ..config()
             },
             ENVIRONMENT.clone(),
         ));
-        let app = app(state.clone()).await;
-        test::call_service(
+        call(
             &app,
-            load_request("classification", &model_file("test_classification.onnx")).to_request(),
+            load_request("classification", &model_file("test_classification.onnx")),
         )
         .await;
         let input_name = input_name(&app, "classification").await;
@@ -1219,36 +1228,29 @@ mod tests {
         let model = state.models.get("classification").await.unwrap();
         let busy_session = model.permits.clone().acquire_owned().await.unwrap();
 
-        let response = test::call_service(
+        let response = call(
             &app,
-            infer_request("classification", &input_name, &[0.1, 0.2], 2).to_request(),
+            infer_request("classification", &input_name, &[0.1, 0.2], 2),
         )
         .await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            response
-                .headers()
-                .get(actix_web::http::header::RETRY_AFTER)
-                .unwrap(),
-            "1"
-        );
+        assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "1");
 
         drop(busy_session);
-        let response = test::call_service(
+        let response = call(
             &app,
-            infer_request("classification", &input_name, &[0.1, 0.2], 2).to_request(),
+            infer_request("classification", &input_name, &[0.1, 0.2], 2),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_admits_requests_before_it_reads_their_bodies() {
-        let state = web::Data::new(State::new(config(), ENVIRONMENT.clone()));
-        let app = app(state.clone()).await;
-        test::call_service(
+        let (app, state) = app(State::new(config(), ENVIRONMENT.clone()));
+        call(
             &app,
-            load_request("classification", &model_file("test_classification.onnx")).to_request(),
+            load_request("classification", &model_file("test_classification.onnx")),
         )
         .await;
         let input_name = input_name(&app, "classification").await;
@@ -1259,51 +1261,66 @@ mod tests {
             .acquire_many_owned(state.config.max_in_flight as u32)
             .await
             .unwrap();
-        let response = test::call_service(
+        let response = call(
             &app,
-            infer_request("classification", &input_name, &[0.1, 0.2], 2).to_request(),
+            infer_request("classification", &input_name, &[0.1, 0.2], 2),
         )
         .await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
         let all_loads = state.loads.clone().acquire_owned().await.unwrap();
-        let response = test::call_service(
+        let response = call(
             &app,
-            load_request("regression", &model_file("test_regression.onnx")).to_request(),
+            load_request("regression", &model_file("test_regression.onnx")),
         )
         .await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
         drop((all_slots, all_loads));
-        let response = test::call_service(
+        let response = call(
             &app,
-            infer_request("classification", &input_name, &[0.1, 0.2], 2).to_request(),
+            infer_request("classification", &input_name, &[0.1, 0.2], 2),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_rejects_models_beyond_its_memory() {
         // the file is less than 1 MiB, so the model weighs 1 MiB times (2 sessions + 1)
-        let state = web::Data::new(State::new(
+        let (app, _) = app(State::new(
             Config {
                 max_models_mb: 2,
                 ..config()
             },
             ENVIRONMENT.clone(),
         ));
-        let app = app(state).await;
-        let response = test::call_service(
+        let response = call(
             &app,
-            load_request("classification", &model_file("test_classification.onnx")).to_request(),
+            load_request("classification", &model_file("test_classification.onnx")),
         )
         .await;
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
-    // `test` is actix's here
-    #[::core::prelude::v1::test]
+    #[tokio::test]
+    async fn it_rejects_bodies_beyond_its_limit() {
+        let (app, _) = app(State::new(
+            Config {
+                max_model_bytes: 16,
+                ..config()
+            },
+            ENVIRONMENT.clone(),
+        ));
+        let response = call(
+            &app,
+            load_request("classification", &model_file("test_classification.onnx")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
     fn it_splits_only_dynamic_first_dimensions() {
         assert_eq!(
             row_blocks(&[-1, 4], &[7, 4], 3),
@@ -1314,7 +1331,7 @@ mod tests {
         assert_eq!(row_blocks(&[1, -1, -1, 4], &[1, 512, 512, 4], 3), None);
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_ends_inferences_that_were_terminated() {
         let model = Model::new(&ENVIRONMENT, model_file("test_classification.onnx"), 1).unwrap();
         let input = InferInput {

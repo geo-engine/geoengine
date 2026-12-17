@@ -2,8 +2,12 @@ use crate::api::model::datatypes::{
     AxisLabels, BoundingBox2D, Coordinate2D, SpatialReference, SpatialReferenceAuthority,
 };
 use crate::contexts::ApplicationContext;
+use crate::util::extractors::Path;
+use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{error::Error, error::Result};
-use actix_web::{FromRequest, Responder, web};
+use axum::extract::{FromRequestParts, State};
+use axum::{Json, Router};
 use dashmap::DashMap;
 use geoengine_datatypes::spatial_reference::{StaticAxisOrder, StaticEpsgMetadataProvider};
 use proj_sys::PJ_PROJ_STRING_TYPE_PJ_PROJ_4;
@@ -12,15 +16,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 use utoipa::ToSchema;
 
-pub(crate) fn init_spatial_reference_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_spatial_reference_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(
-        web::resource("/spatialReferenceSpecification/{srs_string}")
-            .route(web::get().to(get_spatial_reference_specification_handler::<C>)),
-    );
+    routes!(Router::new(),
+        GET "/spatialReferenceSpecification/{srs_string}" -> get_spatial_reference_specification_handler::<C>,
+    )
 }
 
 /// The specification of a spatial reference, where extent and axis labels are given
@@ -227,15 +230,16 @@ fn proj_proj_string(srs_string: &str) -> Option<String> {
     )
 )]
 pub(crate) async fn get_spatial_reference_specification_handler<C: ApplicationContext>(
-    srs_string: web::Path<String>,
+    State(state): State<AppState<C>>,
+    Path(srs_string): Path<String>,
     _session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+) -> Result<Json<SpatialReferenceSpecification>> {
     let spatial_ref = SpatialReference::from_str(&srs_string)?;
-    app_ctx
+    state
+        .app_ctx
         .spatial_reference_cache()
         .specification(spatial_ref)
-        .map(web::Json)
+        .map(Json)
 }
 
 /// The spatial reference specifications that PROJ resolved, kept for the lifetime of the
@@ -388,9 +392,8 @@ mod tests {
     use crate::ge_context;
     use crate::users::UserAuth;
     use crate::util::tests::send_test_request;
-    use actix_web;
-    use actix_web::http::header;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use crate::util::tests::{Bearer, TestRequest, read_body_json_as};
+    use axum::http::header;
     use float_cmp::assert_approx_eq;
     use geoengine_datatypes::primitives::BoundingBox2D;
     use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
@@ -662,7 +665,7 @@ mod tests {
 
         let session_id = session.id();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/spatialReferenceSpecification/EPSG:4326")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -670,7 +673,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let spec: SpatialReferenceSpecification = actix_web::test::read_body_json(res).await;
+        let spec: SpatialReferenceSpecification = read_body_json_as(res).await;
         assert_eq!(
             SpatialReferenceSpecification {
                 name: "WGS 84".to_owned(),

@@ -518,7 +518,7 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, Machi
     if status.is_success() {
         return Ok(response);
     }
-    // the worker's own errors are JSON; those of actix (e.g. a too large body) or of a proxy are text
+    // the worker's own errors are JSON; those of axum (e.g. an unknown route) or of a proxy are text
     let body = response.text().await.unwrap_or_default();
     let mut message =
         serde_json::from_str::<ErrorAnswer>(&body).map_or(body, |answer| answer.error);

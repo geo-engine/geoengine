@@ -1,26 +1,25 @@
-use crate::contexts::ApplicationContext;
+use crate::contexts::{ApplicationContext, SessionContext};
 use crate::error::Result;
-use crate::tasks::{TaskListOptions, TaskManager, TaskStatus, TaskStatusWithId};
-use crate::util::extractors::ValidatedQuery;
-use crate::{contexts::SessionContext, tasks::TaskId};
-use actix_web::{FromRequest, HttpResponse, Responder, web};
+use crate::tasks::{TaskId, TaskListOptions, TaskManager, TaskStatus, TaskStatusWithId};
+use crate::util::extractors::{Path, Query, ValidatedQuery};
+use crate::util::server::AppState;
+use crate::util::server::routes;
+use axum::extract::{FromRequestParts, State};
+use axum::http::StatusCode;
+use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-pub(crate) fn init_task_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_task_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(
-        web::scope("/tasks")
-            .service(web::resource("/list").route(web::get().to(list_handler::<C>)))
-            .service(
-                web::scope("/{task_id}")
-                    .service(web::resource("/status").route(web::get().to(status_handler::<C>)))
-                    .service(web::resource("").route(web::delete().to(abort_handler::<C>))),
-            ),
-    );
+    routes!(Router::new(),
+        GET "/tasks/list" -> list_handler::<C>,
+        GET "/tasks/{task_id}/status" -> status_handler::<C>,
+        DELETE "/tasks/{task_id}" -> abort_handler::<C>,
+    )
 }
 
 /// Create a task somewhere and respond with a task id to query the task status.
@@ -61,20 +60,19 @@ impl TaskResponse {
         ("session_token" = [])
     )
 )]
-async fn status_handler<C: ApplicationContext>(
+pub(crate) async fn status_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session, // TODO: check for session auth
-    app_ctx: web::Data<C>,
-    task_id: web::Path<TaskId>,
-) -> Result<impl Responder> {
-    let task_id = task_id.into_inner();
-
-    let task = app_ctx
+    Path(task_id): Path<TaskId>,
+) -> Result<Json<TaskStatus>> {
+    let task = state
+        .app_ctx
         .session_context(session)
         .tasks()
         .get_task_status(task_id)
         .await?;
 
-    Ok(web::Json(task))
+    Ok(Json(task))
 }
 
 /// Retrieve the status of all tasks.
@@ -104,20 +102,19 @@ async fn status_handler<C: ApplicationContext>(
         ("session_token" = [])
     )
 )]
-async fn list_handler<C: ApplicationContext>(
+pub(crate) async fn list_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    task_list_options: ValidatedQuery<TaskListOptions>,
-) -> Result<web::Json<Vec<TaskStatusWithId>>> {
-    let task_list_options = task_list_options.into_inner();
-
-    let task = app_ctx
+    ValidatedQuery(task_list_options): ValidatedQuery<TaskListOptions>,
+) -> Result<Json<Vec<TaskStatusWithId>>> {
+    let task = state
+        .app_ctx
         .session_context(session)
         .tasks()
         .list_tasks(task_list_options)
         .await?;
 
-    Ok(web::Json(task))
+    Ok(Json(task))
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, ToSchema, IntoParams)]
@@ -147,21 +144,20 @@ pub struct TaskAbortOptions {
         ("session_token" = [])
     )
 )]
-async fn abort_handler<C: ApplicationContext>(
+pub(crate) async fn abort_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session, // TODO: check for session auth
-    app_ctx: web::Data<C>,
-    task_id: web::Path<TaskId>,
-    options: web::Query<TaskAbortOptions>,
-) -> Result<HttpResponse> {
-    let task_id = task_id.into_inner();
-
-    app_ctx
+    Path(task_id): Path<TaskId>,
+    Query(options): Query<TaskAbortOptions>,
+) -> Result<StatusCode> {
+    state
+        .app_ctx
         .session_context(session)
         .tasks()
         .abort_tasks(task_id, options.force)
         .await?;
 
-    Ok(HttpResponse::Accepted().finish())
+    Ok(StatusCode::ACCEPTED)
 }
 
 #[cfg(test)]
@@ -175,9 +171,8 @@ mod tests {
         Task, TaskContext, TaskStatus, TaskStatusInfo, util::test::wait_for_task_to_finish,
     };
     use crate::users::UserAuth;
-    use crate::util::tests::{read_body_json, send_test_request};
-    use actix_http::header;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use crate::util::tests::{Bearer, TestRequest, read_body_json, send_test_request};
+    use axum::http::header;
     use futures::{channel::oneshot, lock::Mutex};
     use geoengine_datatypes::error::ErrorSource;
     use serde_json::json;
@@ -369,7 +364,7 @@ mod tests {
 
         // 1. initially, we should get a running status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -394,7 +389,7 @@ mod tests {
 
         // 3. finally, it should complete
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -425,7 +420,7 @@ mod tests {
 
         // 1. initially, we should get a running status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -459,7 +454,7 @@ mod tests {
 
         wait_for_task_to_finish(tasks, task_id).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/tasks/list")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -494,14 +489,14 @@ mod tests {
 
         // 2. Abort task
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // 3. Wait for abortion to complete
 
@@ -511,14 +506,14 @@ mod tests {
 
         // 4. check status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response().error());
+        assert_eq!(res.status(), 200);
 
         let status = read_body_json(res).await;
 
@@ -550,14 +545,14 @@ mod tests {
 
         // 2. Abort task
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}?force=true"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // 3. Wait for abortion to complete
 
@@ -565,14 +560,14 @@ mod tests {
 
         // 4. check status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response().error());
+        assert_eq!(res.status(), 200);
 
         let status = read_body_json(res).await;
 
@@ -603,27 +598,27 @@ mod tests {
 
         // 2. Abort task
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // do not call `_complete_tx`
 
         // 3. Abort again without force
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "{:?}", res.response().error());
+        assert_eq!(res.status(), 400);
 
         let status = read_body_json(res).await;
 
@@ -637,25 +632,25 @@ mod tests {
 
         // 5. Abort again with force
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/tasks/{task_id}?force=true"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 202, "{:?}", res.response().error());
+        assert_eq!(res.status(), 202);
 
         // 6. Check abortion status
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/tasks/{task_id}/status"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response().error());
+        assert_eq!(res.status(), 200);
 
         let status = read_body_json(res).await;
 

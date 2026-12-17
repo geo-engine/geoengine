@@ -1,5 +1,5 @@
 use geoengine_inference_worker::{
-    State, create_environment, serve,
+    State, create_environment, runtime, serve,
     settings::{Logging, OpenTelemetry, Settings},
 };
 use opentelemetry::trace::TracerProvider as _;
@@ -19,8 +19,7 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<()> {
     let settings = Settings::load().map_err(std::io::Error::other)?;
     let config = settings.config().map_err(std::io::Error::other)?;
 
@@ -29,9 +28,13 @@ async fn main() -> std::io::Result<()> {
         init_subscriber(&settings.logging, &settings.open_telemetry)?;
 
     let environment = create_environment(config.intra_threads).map_err(std::io::Error::other)?;
-    let (server, addresses) = serve(State::new(config, environment), &settings.web.bind_address)?;
-    tracing::info!(?addresses, "inference worker listens");
-    let result = server.await;
+    let result = runtime(&config)?.block_on(async {
+        let (server, address) =
+            serve(State::new(config, environment), &settings.web.bind_address).await?;
+        tracing::info!(%address, "inference worker listens");
+        // open requests finish before the worker ends
+        server.with_graceful_shutdown(shutdown_signal()).await
+    });
 
     if let Some(provider) = provider
         && let Err(error) = provider.shutdown()
@@ -39,6 +42,30 @@ async fn main() -> std::io::Result<()> {
         tracing::error!("Failed to flush OpenTelemetry provider: {error}");
     }
     result
+}
+
+/// Ctrl-C, or `SIGTERM` from e.g. `docker stop`
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::warn!("Cannot listen for SIGTERM: {error}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        () = terminate => {},
+    }
+    tracing::info!("inference worker stops");
 }
 
 /// Logs to stderr and, if enabled, to a daily log file and to OpenTelemetry, all filtered by `log_spec`,

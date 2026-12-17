@@ -15,12 +15,13 @@ path = "src/main.rs"
 bench = false
 
 [dependencies]
-actix-rt = { workspace = true }
-actix-web = { workspace = true }
+# `http2`: the server sends HTTP/2 without TLS, see `serve`
+axum = { workspace = true, features = ["http2"] }
 base64 = { workspace = true }
 bytemuck = { workspace = true }
 config = { workspace = true }
 futures = { workspace = true }
+http-body-util = { workspace = true }
 moka = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
@@ -40,7 +41,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 test-util = []
 
 [dev-dependencies]
-actix-http = { workspace = true }
+tower = { workspace = true }
 
 [lints]
 workspace = true
