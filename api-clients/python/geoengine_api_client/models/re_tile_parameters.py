@@ -28,7 +28,7 @@ class ReTileParameters(BaseModel):
     """
     Parameters for the `ReTile` operator.
     """ # noqa: E501
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Override the output tile size. If `None`, the configured default tile size is used.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Override the output tile size. If `None`, the configured default tile size is used. A size smaller than the input's reads each input tile once per output tile.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["tileSize"]
 
     model_config = ConfigDict(
