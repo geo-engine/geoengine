@@ -456,7 +456,7 @@ mod tests {
     use crate::processing_graphs::processing_graph::ProcessingGraph;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::users::UserAuth;
-    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body};
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body, read_body_json_as};
     use crate::util::tests::{
         add_land_cover_to_datasets, admin_login, check_allowed_http_methods, read_body_string,
         register_ndvi_processing_graph_helper,
