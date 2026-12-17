@@ -1996,8 +1996,9 @@ impl TryFrom<NeighborhoodAggregate> for OperatorsNeighborhoodAggregate {
 ///
 /// A model that is registered as resolution independent runs on the resolution that is asked
 /// for, e.g. on overview levels when zoomed out. Any other model runs on the full resolution of
-/// its input for every zoom level and its output is downsampled, which is expensive when zoomed
-/// out.
+/// its input for every zoom level and its output is downsampled with the method the request asks
+/// for, which is expensive when zoomed out. The whole graph is then computed on the full
+/// resolution, including inputs that do not lead to the model.
 #[api_operator(
     title = "ONNX",
     examples(json!({

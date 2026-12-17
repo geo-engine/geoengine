@@ -21,7 +21,8 @@ pub enum OptimizationError {
         data: String,
         overview_level: u32,
     },
-    OptimizationNotYetImplementedForOperator {
+    /// The operator computes only on the resolution of its input, so it has no overview levels.
+    OptimizationNotSupported {
         operator: String,
     },
     ProjectionOptimizationFailed {

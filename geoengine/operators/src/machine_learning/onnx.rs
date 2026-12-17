@@ -12,8 +12,7 @@ use crate::{
         error::{InputTypeMismatch, InvalidInputTensorShape},
         onnx_util::{OrtEnvironment, load_onnx_model, read_model_input, run_model_blocking},
     },
-    optimization::OptimizationError,
-    processing::{Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution},
+    optimization::{OptimizationError, OptimizationNotSupported},
     util::Result,
 };
 use async_trait::async_trait;
@@ -66,7 +65,6 @@ impl RasterOperator for Onnx {
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let name = CanonicOperatorName::from(&self);
-        let source_operator = self.sources.raster.clone();
 
         let source = self
             .sources
@@ -127,7 +125,6 @@ impl RasterOperator for Onnx {
             params: self.params,
             result_descriptor: out_descriptor,
             source,
-            source_operator,
             model_loading_info,
             tiling,
             ort_environment: context.ort_environment().clone(),
@@ -143,8 +140,6 @@ pub struct InitializedOnnx {
     params: OnnxParams,
     result_descriptor: RasterResultDescriptor,
     source: Box<dyn InitializedRasterOperator>,
-    /// the source as given, for `optimize` of a model that must run on the full resolution
-    source_operator: TypedRasterOperator,
     model_loading_info: MlModelLoadingInfo,
     tiling: ModelTiling,
     ort_environment: OrtEnvironment,
@@ -191,35 +186,17 @@ impl InitializedRasterOperator for InitializedOnnx {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        if self.model_loading_info.metadata.resolution_independent {
-            return Ok(Onnx {
-                params: self.params.clone(),
-                sources: SingleRasterSource {
-                    raster: self.source.optimize(target_resolution)?,
-                },
+        ensure!(
+            self.model_loading_info.metadata.resolution_independent,
+            OptimizationNotSupported {
+                operator: Onnx::TYPE_NAME
             }
-            .typed());
-        }
-
-        // the model runs on the full resolution and its output is downsampled, so that the
-        // operators above get the resolution they asked for
-        let onnx = Onnx {
+        );
+        Ok(Onnx {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.source_operator.clone(),
+                raster: self.source.optimize(target_resolution)?,
             },
-        }
-        .typed();
-        if target_resolution == self.result_descriptor.spatial_grid.spatial_resolution() {
-            return Ok(onnx);
-        }
-        Ok(Downsampling {
-            params: DownsamplingParams {
-                sampling_method: DownsamplingMethod::NearestNeighbor,
-                output_resolution: DownsamplingResolution::Resolution(target_resolution),
-                output_origin_reference: None,
-            },
-            sources: SingleRasterSource { raster: onnx },
         }
         .typed())
     }
@@ -1995,46 +1972,52 @@ mod window_tests {
             }
             .typed();
 
-            let optimized = onnx(gdal.clone())
+            let optimized = onnx(gdal)
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
                 .await
                 .unwrap()
-                .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
-                .unwrap();
+                .optimize(SpatialResolution::new(0.8, 0.8).unwrap());
 
-            let optimized = serde_json::to_value(&optimized).unwrap();
             if resolution_independent {
+                let optimized = serde_json::to_value(optimized.unwrap()).unwrap();
                 assert_eq!(optimized["sources"]["raster"]["params"]["overviewLevel"], 8);
             } else {
-                // the model runs on the full resolution, its output is downsampled
-                assert_eq!(optimized["type"], "Downsampling");
-                assert_eq!(
-                    optimized["sources"]["raster"]["sources"]["raster"],
-                    serde_json::to_value(&gdal).unwrap()
+                assert!(
+                    matches!(
+                        optimized,
+                        Err(
+                            crate::optimization::OptimizationError::OptimizationNotSupported { .. }
+                        )
+                    ),
+                    "{optimized:?}"
                 );
             }
         }
     }
 
     #[tokio::test]
-    async fn it_outputs_the_optimized_resolution_if_not_resolution_independent() {
+    async fn it_computes_a_zoomed_out_stack_on_the_full_resolution_if_not_resolution_independent() {
         use crate::engine::MultipleRasterSources;
-        use crate::processing::{RasterStacker, RasterStackerParams};
+        use crate::processing::{
+            RasterStacker, RasterStackerParams, RasterTypeConversion, RasterTypeConversionParams,
+        };
         use crate::source::{GdalSource, GdalSourceParameters};
         use crate::util::gdal::add_ndvi_dataset;
-        use geoengine_datatypes::primitives::SpatialResolution;
+        use crate::util::{AdaptToGrid, TargetGrid, WarpMethods};
+        use geoengine_datatypes::primitives::{BoundingBox2D, SpatialResolution};
         use geoengine_datatypes::raster::RenameBands;
 
         let mut exe_ctx = MockExecutionContext::test_default();
         let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        // `test_regression.onnx`: 3 bands to 1, per pixel
         exe_ctx.ml_models.insert(
             model_name(),
             MlModelLoadingInfo {
-                storage_path: test_data!("ml/onnx/test_classification.onnx").to_owned(),
+                storage_path: test_data!("ml/onnx/test_regression.onnx").to_owned(),
                 metadata: MlModelMetadata {
-                    input_type: RasterDataType::U8,
-                    output_type: RasterDataType::U8,
-                    input_shape: MlTensorShape3D::new_single_pixel_bands(1),
+                    input_type: RasterDataType::F32,
+                    output_type: RasterDataType::F32,
+                    input_shape: MlTensorShape3D::new_single_pixel_bands(3),
                     output_shape: MlTensorShape3D::new_single_pixel_single_band(),
                     input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
@@ -2042,39 +2025,86 @@ mod window_tests {
                 },
             },
         );
-        let gdal = GdalSource {
-            params: GdalSourceParameters {
-                data: ndvi,
-                overview_level: None,
+        let ndvi = RasterTypeConversion {
+            params: RasterTypeConversionParams {
+                output_data_type: RasterDataType::F32,
+            },
+            sources: SingleRasterSource {
+                raster: GdalSource {
+                    params: GdalSourceParameters::new(ndvi),
+                }
+                .typed(),
             },
         }
         .typed();
+        let stack = |rasters| {
+            RasterStacker {
+                params: RasterStackerParams {
+                    rename_bands: RenameBands::Default,
+                },
+                sources: MultipleRasterSources { rasters },
+            }
+            .typed()
+        };
+        let graph = stack(vec![
+            onnx(stack(vec![ndvi.clone(), ndvi.clone(), ndvi.clone()])),
+            ndvi,
+        ]);
+        let initialized = graph
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
 
-        // the stacker needs both inputs on the grid of 0.8
-        let resolution = SpatialResolution::new(0.8, 0.8).unwrap();
-        let optimized = RasterStacker {
-            params: RasterStackerParams {
-                rename_bands: RenameBands::Default,
-            },
-            sources: MultipleRasterSources {
-                rasters: vec![onnx(gdal.clone()), gdal],
-            },
-        }
-        .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap()
-        .optimize(resolution)
-        .unwrap()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap();
+        let resolution = SpatialResolution::new(0.2, 0.2).unwrap();
+        let zoomed_out = AdaptToGrid::new_create_result_descriptor(graph, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(resolution),
+                    origin: None,
+                },
+                WarpMethods::NEAREST,
+                &exe_ctx,
+            )
+            .await
+            .unwrap();
         assert_eq!(
-            optimized
-                .result_descriptor()
+            zoomed_out
+                .result_descriptor
                 .spatial_grid
                 .spatial_resolution(),
             resolution
         );
+
+        // Europe has data in both bands
+        let bounds = zoomed_out
+            .result_descriptor
+            .tiling_grid_definition()
+            .tiling_geo_transform()
+            .bounding_box_2d_to_intersecting_grid_bounds(
+                &BoundingBox2D::new((10., 50.).into(), (11., 51.).into()).unwrap(),
+            );
+        let tiles: Vec<RasterTile2D<f32>> = zoomed_out
+            .initialized_operator
+            .query_processor()
+            .unwrap()
+            .get_f32()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    bounds,
+                    TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
+                    [0, 1].try_into().unwrap(),
+                ),
+                &exe_ctx.mock_query_context_test_default(),
+            )
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(tiles.len(), 2);
+        assert!(tiles.iter().all(|tile| !tile.is_empty()));
     }
 }
