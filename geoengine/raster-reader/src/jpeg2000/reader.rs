@@ -699,7 +699,9 @@ impl Jp2 {
             return invalid(location, &format!("no tile {tile}"));
         }
         // A window shows a tile-part only with its end, and its size follows the parts found. If
-        // a window shows none, the parts are longer than it: the next one is twice as long.
+        // a window shows none, the parts are longer than it: the next one is twice as long. It
+        // stays that wide after a hit on purpose: smaller windows would need more requests for
+        // the next hops.
         let mut widen = 0;
         // rounds whose window showed a tile-part; a round that widens searches the same place again
         let mut step = 0;

@@ -935,7 +935,7 @@ pub struct NativeRasterReader {
     /// whether it also reads local files, which block reads send it with `block_reads = "on"`
     pub local_files: bool,
     /// files the reader turned down that it remembers
-    pub remembered_files: u64,
+    pub remembered_files: NonZeroU64,
     pub cache: NativeReaderCache,
     pub requests: NativeReaderRequests,
     pub limits: NativeReaderLimits,
@@ -948,14 +948,15 @@ pub struct NativeRasterReader {
 pub struct NativeReaderCache {
     pub size_in_mb: u64,
     /// the unit of the cache and of sharing downloads
-    pub chunk_kb: u64,
+    pub chunk_kb: NonZeroU64,
     /// how long a file's version is trusted before it is checked again
     pub version_check_seconds: u64,
     /// how long a host and its store clients are kept after their last request, at least as long
-    /// as a request may wait for its turns
-    pub idle_host_seconds: u64,
+    /// as a request may wait for its turns; with 0, every request would get a host of its own and
+    /// no connection limit
+    pub idle_host_seconds: NonZeroU64,
     /// memory for the headers of files, per format
-    pub headers_in_mb: u64,
+    pub headers_in_mb: NonZeroU64,
 }
 
 /// The requests to the stores (`[raster.native_reader.requests]`).
@@ -968,7 +969,7 @@ pub struct NativeReaderRequests {
     /// missing ranges closer than this are fetched with one request
     pub merge_gap_kb: u64,
     /// the most one request asks for
-    pub max_size_in_mb: u64,
+    pub max_size_in_mb: NonZeroU64,
     /// retries of a failed request
     pub retries: usize,
     /// the time after which a request is not retried any more
@@ -997,34 +998,34 @@ pub enum PaceRequestsPer {
 )]
 pub struct NativeReaderLimits {
     /// megabytes of all requests under way together; requests beyond it wait
-    pub max_download_mb: u64,
+    pub max_download_mb: NonZeroU64,
     /// the most one read may need of its files: each chunk it needs counts once, cached or not;
     /// read-ahead does not count
-    pub max_read_mb: u64,
+    pub max_read_mb: NonZeroU64,
     /// the most megabytes one read may decode to
-    pub max_decoded_mb_per_read: u64,
+    pub max_decoded_mb_per_read: NonZeroU64,
     /// the most blocks (tiles) one read may read
-    pub max_tiles_per_read: u64,
+    pub max_tiles_per_read: NonZeroU64,
     /// the most pixels a block of a file may have
-    pub max_block_pixels: u64,
+    pub max_block_pixels: NonZeroU64,
     /// the most values the tags of a TIFF's header may have together
-    pub max_header_values: u64,
+    pub max_header_values: NonZeroU64,
 }
 
 /// How COGs are read (`[raster.native_reader.cog]`).
 #[derive(Debug, Deserialize, Clone, Copy)]
 pub struct NativeReaderCog {
     /// what an open fetches of a file's start, where its header is
-    pub header_kb: u64,
+    pub header_kb: NonZeroU64,
     /// the least a miss of a read downloads
-    pub fetch_kb: u64,
+    pub fetch_kb: NonZeroU64,
 }
 
 /// What the reads of a format fetch.
-fn fetch(header_kb: u64, fetch_kb: u64) -> Fetch {
+fn fetch(header_kb: NonZeroU64, fetch_kb: NonZeroU64) -> Fetch {
     Fetch {
-        open_bytes: header_kb * 1024,
-        miss_bytes: fetch_kb * 1024,
+        open_bytes: header_kb.get() * 1024,
+        miss_bytes: fetch_kb.get() * 1024,
     }
 }
 
@@ -1034,9 +1035,9 @@ pub struct NativeReaderJp2 {
     // not a flattened struct shared with the COGs: serde's flatten does not take numbers from environment
     // variables, which are strings
     /// what an open fetches of a file's start, where its main header and tile index are
-    pub header_kb: u64,
+    pub header_kb: NonZeroU64,
     /// the least a miss of a read downloads
-    pub fetch_kb: u64,
+    pub fetch_kb: NonZeroU64,
     /// the decoder of the tiles
     pub decoder: Jp2Decoder,
     /// threads of one tile decode with `OpenJPEG`
@@ -1051,8 +1052,10 @@ impl ConfigElement for NativeRasterReader {
 }
 
 impl NativeRasterReader {
-    /// Rejects sizes with which a listed format could not be read: 0, or a cache chunk larger than
-    /// a request or than all downloads together. Without a listed format, nothing is checked.
+    /// Rejects settings with which a listed format could not be read: a cache chunk larger than a
+    /// request or than all downloads together, or a trusted host with a scheme. Without a listed
+    /// format, nothing is checked. The settings that must be at least 1 are `NonZero*`, so a 0
+    /// fails when they are read.
     pub fn validate(&self) -> Result<()> {
         if self.formats.is_empty() {
             return Ok(());
@@ -1062,30 +1065,6 @@ impl NativeRasterReader {
                 reason: format!("raster.native_reader.{reason}"),
             })
         };
-        let at_least_one = [
-            ("remembered_files", self.remembered_files),
-            ("cache.headers_in_mb", self.cache.headers_in_mb),
-            ("cache.chunk_kb", self.cache.chunk_kb),
-            // without, every request would get a host of its own and no connection limit
-            ("cache.idle_host_seconds", self.cache.idle_host_seconds),
-            ("requests.max_size_in_mb", self.requests.max_size_in_mb),
-            ("limits.max_download_mb", self.limits.max_download_mb),
-            ("limits.max_read_mb", self.limits.max_read_mb),
-            (
-                "limits.max_decoded_mb_per_read",
-                self.limits.max_decoded_mb_per_read,
-            ),
-            ("limits.max_tiles_per_read", self.limits.max_tiles_per_read),
-            ("limits.max_block_pixels", self.limits.max_block_pixels),
-            ("limits.max_header_values", self.limits.max_header_values),
-            ("cog.header_kb", self.cog.header_kb),
-            ("cog.fetch_kb", self.cog.fetch_kb),
-            ("jp2.header_kb", self.jp2.header_kb),
-            ("jp2.fetch_kb", self.jp2.fetch_kb),
-        ];
-        if let Some((name, _)) = at_least_one.iter().find(|(_, value)| *value == 0) {
-            return invalid(format!("{name} must be at least 1"));
-        }
         // a host is compared without its scheme, so such an entry would never match
         let with_scheme = |host: &&String| host.contains("://") && !host.starts_with("s3://");
         if let Some(host) = self.jp2.trusted_hosts.iter().find(with_scheme) {
@@ -1093,12 +1072,12 @@ impl NativeRasterReader {
                 "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
             ));
         }
-        let chunk_kb = self.cache.chunk_kb;
+        let chunk_kb = self.cache.chunk_kb.get();
         for (name, mb) in [
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
             ("limits.max_download_mb", self.limits.max_download_mb),
         ] {
-            if mb.saturating_mul(1024) < chunk_kb {
+            if mb.get().saturating_mul(1024) < chunk_kb {
                 return invalid(format!(
                     "{name} ({mb} MB) must hold a chunk of cache.chunk_kb ({chunk_kb} KB)"
                 ));
@@ -1121,21 +1100,21 @@ impl NativeRasterReader {
             formats: self.formats.clone(),
             store: RasterStoreConfig {
                 bytes: ByteSourceConfig {
-                    chunk_size: self.cache.chunk_kb * 1024,
+                    chunk_size: self.cache.chunk_kb.get() * 1024,
                     merge_gap: self.requests.merge_gap_kb * 1024,
-                    max_request_size: self.requests.max_size_in_mb * MB,
+                    max_request_size: self.requests.max_size_in_mb.get() * MB,
                     cache_size: self.cache.size_in_mb * MB,
                     connections_per_host: self.requests.connections_per_host,
                     pace_per: match self.requests.pace_per {
                         PaceRequestsPer::Credentials => PacePer::Credentials,
                         PaceRequestsPer::Endpoint => PacePer::Endpoint,
                     },
-                    max_bytes_in_flight: self.limits.max_download_mb * MB,
-                    max_bytes_per_read: self.limits.max_read_mb * MB,
+                    max_bytes_in_flight: self.limits.max_download_mb.get() * MB,
+                    max_bytes_per_read: self.limits.max_read_mb.get() * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
                     // a host forgotten while its requests wait for their turns would meet the
                     // next reads unpaced, with a second connection limit
-                    idle_host: Duration::from_secs(self.cache.idle_host_seconds.max(
+                    idle_host: Duration::from_secs(self.cache.idle_host_seconds.get().max(
                         self.requests.rate_limit_retry_seconds
                             + self.requests.retry_timeout_seconds,
                     )),
@@ -1151,12 +1130,12 @@ impl NativeRasterReader {
                 cog: fetch(self.cog.header_kb, self.cog.fetch_kb),
                 jp2: fetch(self.jp2.header_kb, self.jp2.fetch_kb),
                 limits: HeaderLimits {
-                    max_block_pixels: self.limits.max_block_pixels,
-                    max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
-                    max_tiles_per_read: self.limits.max_tiles_per_read,
-                    max_header_values: self.limits.max_header_values,
+                    max_block_pixels: self.limits.max_block_pixels.get(),
+                    max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read.get() * MB,
+                    max_tiles_per_read: self.limits.max_tiles_per_read.get(),
+                    max_header_values: self.limits.max_header_values.get(),
                 },
-                header_cache_bytes: self.cache.headers_in_mb * MB,
+                header_cache_bytes: self.cache.headers_in_mb.get() * MB,
                 decode_threads: self.decode_threads,
                 decoded_bytes: self.decoded_cache_mb * MB,
             },
@@ -1166,7 +1145,7 @@ impl NativeRasterReader {
                 trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
-            remembered_files: self.remembered_files,
+            remembered_files: self.remembered_files.get(),
             local_files: self.local_files,
             // as the workers retry; each read takes the dataset's number of retries
             retry: worker.retry.backoff(),
@@ -1728,8 +1707,11 @@ mod tests {
             ("COG__FETCH_KB", "256"),
         ])
         .unwrap();
-        assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
-        assert_eq!(reader.cog.fetch_kb, 256);
+        assert_eq!(
+            (reader.jp2.fetch_kb.get(), reader.jp2.header_kb.get()),
+            (512, 32)
+        );
+        assert_eq!(reader.cog.fetch_kb.get(), 256);
     }
 
     /// The native reader paces per credentials by default, per endpoint if set so.
@@ -2069,13 +2051,17 @@ mod tests {
     #[test]
     fn it_rejects_native_reader_sizes_it_cannot_read_with() {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
-        settings.limits.max_download_mb = 0;
+        assert!(settings.validate().is_ok(), "the default settings");
+        settings.cache.chunk_kb = NonZeroU64::new(32 * 1024).unwrap();
         assert!(settings.validate().is_ok(), "off, so nothing is checked");
 
         settings.formats = vec![NativeFormat::Tif];
-        assert!(settings.validate().is_err());
-        settings.limits.max_download_mb = 256;
-        assert!(settings.validate().is_ok(), "the default settings");
+        assert!(
+            settings.validate().is_err(),
+            "a chunk larger than a request"
+        );
+        settings.cache.chunk_kb = NonZeroU64::new(64).unwrap();
+        assert!(settings.validate().is_ok());
 
         for (host, valid) in [
             ("eodata.example:443", true),
@@ -2086,20 +2072,19 @@ mod tests {
             settings.jp2.trusted_hosts = vec![host.to_string()];
             assert_eq!(settings.validate().is_ok(), valid, "{host}");
         }
+    }
 
-        settings.cache.chunk_kb = 0;
-        assert!(settings.validate().is_err());
-        settings.cache.chunk_kb = 32 * 1024;
+    /// A 0 where at least 1 is needed stops the start. The `config` crate names the section, not
+    /// the setting.
+    #[test]
+    fn it_rejects_a_native_reader_setting_of_zero_that_needs_at_least_one() {
+        let error = native_settings(&[("LIMITS__MAX_READ_MB", "0")])
+            .unwrap_err()
+            .to_string();
         assert!(
-            settings.validate().is_err(),
-            "a chunk larger than a request"
+            error.contains("expected a nonzero u64") && error.contains("raster.native_reader"),
+            "{error}"
         );
-        settings.cache.chunk_kb = 64;
-        settings.jp2.fetch_kb = 0;
-        assert!(settings.validate().is_err());
-        settings.jp2.fetch_kb = 4096;
-        settings.remembered_files = 0;
-        assert!(settings.validate().is_err(), "no file remembered");
     }
 
     #[test]

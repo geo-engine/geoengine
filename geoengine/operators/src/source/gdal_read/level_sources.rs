@@ -16,7 +16,21 @@ use num::FromPrimitive;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-/// The sources of block reads, and who hears of the rate limited reads of the query.
+/// Who reads a file for block reads.
+enum Route<'a> {
+    /// The native reader, which reads the file as `target`.
+    Native {
+        reader: &'a NativeRasterReader,
+        target: Target,
+    },
+    /// The GDAL workers; `reason` says why the native reader does not read the file.
+    Gdal { reason: &'static str },
+}
+
+/// The two level sources of block reads, the GDAL workers and the native reader, and who hears
+/// of the rate limited reads of the query. A level source reads any level of a raster file, the
+/// full resolution or an overview, one window at a time; `LevelSources` routes each file to one
+/// of them.
 #[derive(Clone)]
 pub struct LevelSources {
     gdal: GdalPoolReader,
@@ -44,19 +58,23 @@ impl LevelSources {
         self.gdal.has_workers()
     }
 
-    /// The native reader and `file` as it reads it, or why it does not read `file`.
-    fn native_for(
-        &self,
-        file: &GdalDatasetParameters,
-    ) -> Result<(&NativeRasterReader, Target), &'static str> {
-        let native = self.native.as_deref();
-        let native = native.ok_or("the server has no native raster reader")?;
-        Ok((native, native.target(file)?))
+    /// Who reads `file`.
+    fn route(&self, file: &GdalDatasetParameters) -> Route<'_> {
+        let Some(reader) = self.native.as_deref() else {
+            return Route::Gdal {
+                reason: "the server has no native raster reader",
+            };
+        };
+        match reader.target(file) {
+            Ok(target) => Route::Native { reader, target },
+            Err(reason) => Route::Gdal { reason },
+        }
     }
 
-    /// Without workers, the error of a file the native reader does not take for `reason`, where
-    /// the workers' error would only say that there are none.
-    fn workers_for(
+    /// Call it when the native reader does not read `file`, for `reason`, before the GDAL workers
+    /// read it. Without workers, it returns the error with `reason`, where the workers' error
+    /// would only say that there are none.
+    fn require_workers(
         &self,
         file: &GdalDatasetParameters,
         reason: &str,
@@ -64,7 +82,7 @@ impl LevelSources {
         if self.gdal.has_workers() {
             return Ok(());
         }
-        Err(LevelReadError::not_read(
+        Err(LevelReadError::declined(
             file,
             format!(
                 "{reason}, and there are no GDAL workers ([gdal_process_pool] \
@@ -79,12 +97,15 @@ impl LevelSources {
         &self,
         file: &GdalDatasetParameters,
     ) -> Result<Option<ReadHeader>, LevelReadError> {
-        match self.native_for(file) {
-            Ok((native, target)) => {
+        match self.route(file) {
+            Route::Native {
+                reader: native,
+                target,
+            } => {
                 let listener = &*self.listener;
                 let read = Box::pin(native.raster_info(&target, file));
                 match native.reporting_rate_limits(&target, listener, read).await {
-                    Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                    Err(LevelReadError::Declined { file, source }) if self.gdal.has_workers() => {
                         tracing::debug!(file, reason = &*source, "read with the GDAL workers");
                     }
                     answer => {
@@ -97,7 +118,7 @@ impl LevelSources {
                     }
                 }
             }
-            Err(reason) => self.workers_for(file, reason)?,
+            Route::Gdal { reason } => self.require_workers(file, reason)?,
         }
         self.gdal_raster_info(file).await
     }
@@ -120,7 +141,7 @@ impl LevelSources {
     /// missing and its dataset counts that as no data.
     ///
     /// # Errors
-    /// [`LevelReadError::NotRead`] if the native reader refuses the read after all; the caller
+    /// [`LevelReadError::Declined`] if the native reader refuses the read after all; the caller
     /// then reads the header again with [`Self::gdal_raster_info`].
     pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
@@ -133,7 +154,7 @@ impl LevelSources {
         if let (HeaderReader::Native(target), Some(native)) = (reader, self.native.as_deref()) {
             // turned down in a read of another dataset on the file since its header was read
             if native.has_turned_down(target) {
-                return Err(LevelReadError::not_read(
+                return Err(LevelReadError::declined(
                     file,
                     "a file it turned down in an earlier read",
                 ));
