@@ -102,7 +102,9 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
             .unwrap_or_else(|| context.tiling_specification().tile_size);
 
         // kept as given and snapped on every grid, so `optimize` passes it on unchanged
-        let tile_origin = params.tile_origin.or(in_descriptor.spatial_grid.tile_origin());
+        let tile_origin = params
+            .tile_origin
+            .or(in_descriptor.spatial_grid.tile_origin());
         let output_result_descriptor = RasterResultDescriptor {
             spatial_grid: in_descriptor
                 .spatial_grid
