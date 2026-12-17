@@ -5,33 +5,35 @@ use crate::datasets::upload::{
 };
 use crate::error::Result;
 use crate::error::{self, Error};
+use crate::util::extractors::Path;
 use crate::util::path_with_base_path;
-use actix_multipart::Multipart;
-use actix_web::{FromRequest, Responder, web};
-use futures::StreamExt;
+use crate::util::server::AppState;
+use crate::util::server::routes;
+use axum::Router;
+use axum::extract::multipart::MultipartRejection;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, State};
+use axum::handler::Handler;
+use axum::response::IntoResponse;
 use gdal::vector::LayerAccess;
 use geoengine_datatypes::util::Identifier;
 use geoengine_operators::util::gdal::gdal_open_dataset;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
-use std::path::Path;
+use std::path::Path as FsPath;
 use tokio::{fs, io::AsyncWriteExt};
 use utoipa::{PartialSchema, ToResponse, ToSchema};
 
-pub(crate) fn init_upload_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_upload_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/upload").route(web::post().to(upload_handler::<C>)))
-        .service(
-            web::resource("/uploads/{upload_id}/files")
-                .route(web::get().to(list_upload_files_handler::<C>)),
-        )
-        .service(
-            web::resource("/uploads/{upload_id}/files/{file_name}/layers")
-                .route(web::get().to(list_upload_file_layers_handler::<C>)),
-        );
+    routes!(Router::new(),
+        // uploads have no size limit; files are streamed to disk, not held in memory
+        POST "/upload" -> upload_handler::<C>.layer(DefaultBodyLimit::disable()),
+        GET "/uploads/{upload_id}/files" -> list_upload_files_handler::<C>,
+        GET "/uploads/{upload_id}/files/{file_name}/layers" -> list_upload_file_layers_handler::<C>,
+    )
 }
 
 struct FileUploadRequest;
@@ -72,9 +74,13 @@ impl PartialSchema for FileUploadRequest {
 )]
 async fn upload_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    body: Multipart,
-) -> Result<web::Json<IdResponse<UploadId>>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    multipart: Result<Multipart, MultipartRejection>,
+) -> Result<axum::Json<IdResponse<UploadId>>> {
+    let body = multipart.map_err(|rejection| Error::Multipart {
+        reason: rejection.body_text(),
+    })?;
+
     let upload_id = UploadId::new();
 
     let root = upload_id.root_path()?;
@@ -88,24 +94,21 @@ async fn upload_handler<C: ApplicationContext>(
         return Err(error);
     }
 
-    Ok(web::Json(IdResponse::from(upload_id)))
+    Ok(axum::Json(IdResponse::from(upload_id)))
 }
 
 /// Writes the files of the multipart `body` into `root` and registers them as upload `upload_id`.
 async fn store_upload<S: SessionContext>(
     session_ctx: &S,
     upload_id: UploadId,
-    root: &Path,
+    root: &FsPath,
     mut body: Multipart,
 ) -> Result<()> {
     let mut files: Vec<FileUpload> = vec![];
-    while let Some(item) = body.next().await {
-        let mut field = item?;
+    while let Some(mut field) = body.next_field().await? {
         let file_name = UploadFileName::try_from(
             field
-                .content_disposition()
-                .ok_or(error::Error::UploadFieldMissingFileName)?
-                .get_filename()
+                .file_name()
                 .ok_or(error::Error::UploadFieldMissingFileName)?
                 .to_owned(),
         )?;
@@ -115,8 +118,7 @@ async fn store_upload<S: SessionContext>(
         let mut file = fs::File::create(file_path).await.context(error::Io)?;
 
         let mut byte_size = 0_u64;
-        while let Some(chunk) = field.next().await {
-            let bytes = chunk?;
+        while let Some(bytes) = field.chunk().await? {
             file.write_all(&bytes).await.context(error::Io)?;
             byte_size += bytes.len() as u64;
         }
@@ -139,7 +141,7 @@ async fn store_upload<S: SessionContext>(
 }
 
 /// Removes the directory of an upload that could not be stored.
-async fn remove_upload_dir(root: &Path) {
+async fn remove_upload_dir(root: &FsPath) {
     if let Err(error) = fs::remove_dir_all(root).await {
         tracing::warn!(%error, path = %root.display(), "removing the directory of a failed upload failed");
     }
@@ -168,13 +170,13 @@ pub struct UploadFilesResponse {
 )]
 async fn list_upload_files_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    upload_id: web::Path<UploadId>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(upload_id): Path<UploadId>,
+) -> Result<impl IntoResponse> {
     let upload = app_ctx
         .session_context(session)
         .db()
-        .load_upload(upload_id.into_inner())
+        .load_upload(upload_id)
         .await?;
     let root = upload.id.root_path()?;
 
@@ -188,7 +190,7 @@ async fn list_upload_files_handler<C: ApplicationContext>(
         }
     }
 
-    Ok(web::Json(UploadFilesResponse { files }))
+    Ok(axum::Json(UploadFilesResponse { files }))
 }
 
 #[derive(Deserialize, Serialize, ToSchema, ToResponse)]
@@ -215,10 +217,9 @@ pub struct UploadFileLayersResponse {
 )]
 async fn list_upload_file_layers_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(UploadId, UploadFileName)>,
-) -> Result<impl Responder> {
-    let (upload_id, file_name) = path.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((upload_id, file_name)): Path<(UploadId, UploadFileName)>,
+) -> Result<impl IntoResponse> {
     let upload = app_ctx
         .session_context(session)
         .db()
@@ -234,7 +235,7 @@ async fn list_upload_file_layers_handler<C: ApplicationContext>(
     })
     .await??;
 
-    Ok(web::Json(UploadFileLayersResponse { layers }))
+    Ok(axum::Json(UploadFileLayersResponse { layers }))
 }
 
 #[cfg(test)]
@@ -246,10 +247,55 @@ mod tests {
     use crate::contexts::Session;
     use crate::ge_context;
     use crate::users::UserAuth;
-    use crate::util::tests::{SetMultipartBody, TestDataUploads, send_test_request};
-    use actix_web::{http::header, test};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use crate::util::tests::{Bearer, TestRequest, read_body_json_as};
+    use crate::util::tests::{SetMultipartBody, TestDataUploads, TestResponse, send_test_request};
+    use axum::http::header;
     use tokio_postgres::NoTls;
+
+    #[ge_context::test]
+    async fn it_uploads_files_larger_than_the_default_body_limit(app_ctx: PostgresContext<NoTls>) {
+        let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let content = vec![b'x'; 3 * 1024 * 1024];
+        let req = TestRequest::post()
+            .uri("/upload")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_multipart(vec![("large.txt", content.clone())]);
+        let res = send_test_request(req, app_ctx).await;
+
+        assert_eq!(res.status(), 200, "{res:?}");
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
+        test_data.uploads.push(upload.id);
+
+        let file = upload.id.root_path().unwrap().join("large.txt");
+        assert_eq!(std::fs::read(file).unwrap(), content);
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_bodies_that_are_not_multipart(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        for content_type in [None, Some("application/json"), Some("multipart/form-data")] {
+            let mut req = TestRequest::post()
+                .uri("/upload")
+                .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+                .set_payload("files");
+            if let Some(content_type) = content_type {
+                req = req.append_header((header::CONTENT_TYPE, content_type));
+            }
+            let res = send_test_request(req, app_ctx.clone()).await;
+
+            ErrorResponse::assert(
+                res,
+                400,
+                "Multipart",
+                "Failed loading multipart body: Invalid `boundary` for `multipart/form-data` request",
+            )
+            .await;
+        }
+    }
 
     #[ge_context::test]
     async fn upload(app_ctx: PostgresContext<NoTls>) {
@@ -261,7 +307,7 @@ mod tests {
 
         let body = vec![("bar.txt", "bar"), ("foo.txt", "foo")];
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .set_multipart(body);
@@ -270,13 +316,13 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let upload: IdResponse<UploadId> = test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         test_data.uploads.push(upload.id);
 
         let root = upload.id.root_path().unwrap();
         assert!(root.join("foo.txt").exists() && root.join("bar.txt").exists());
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/uploads/{}/files", upload.id))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -284,7 +330,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let mut files: UploadFilesResponse = test::read_body_json(res).await;
+        let mut files: UploadFilesResponse = read_body_json_as(res).await;
         files.files.sort();
 
         assert_eq!(
@@ -293,10 +339,7 @@ mod tests {
         );
     }
 
-    async fn assert_invalid_upload_file_name(
-        res: actix_web::dev::ServiceResponse,
-        file_name: &str,
-    ) {
+    async fn assert_invalid_upload_file_name(res: TestResponse, file_name: &str) {
         let expected = Error::InvalidUploadFileName {
             file_name: file_name.to_string(),
         };
@@ -321,7 +364,7 @@ mod tests {
             (&parent_relative_name, &parent_relative_target),
             (&absolute_name, &absolute_target),
         ] {
-            let req = test::TestRequest::post()
+            let req = TestRequest::post()
                 .uri("/upload")
                 .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
                 .set_multipart(vec![(file_name.as_str(), "foo")]);
@@ -339,7 +382,7 @@ mod tests {
         let upload_id = UploadId::new();
 
         let layers_request = |file_name: &str| {
-            test::TestRequest::get()
+            TestRequest::get()
                 .uri(&format!("/uploads/{upload_id}/files/{file_name}/layers"))
                 .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
         };
@@ -359,7 +402,7 @@ mod tests {
 
         let valid_name = format!("{}.txt", uuid::Uuid::new_v4());
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .set_multipart(vec![(valid_name.as_str(), "foo"), ("a/b.txt", "bar")]);
@@ -388,30 +431,30 @@ mod tests {
 
         let files =
             vec![geoengine_datatypes::test_data!("vector/data/two_layers.gpkg").to_path_buf()];
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(owner.id().to_string())))
             .set_multipart_files(&files);
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
-        let upload: IdResponse<UploadId> = test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         test_data.uploads.push(upload.id);
 
         for uri in [
             format!("/uploads/{}/files", upload.id),
             format!("/uploads/{}/files/two_layers.gpkg/layers", upload.id),
         ] {
-            let without_session = test::TestRequest::get().uri(&uri);
+            let without_session = TestRequest::get().uri(&uri);
             let res = send_test_request(without_session, app_ctx.clone()).await;
             assert_eq!(res.status(), 401, "{uri} without session");
 
-            let as_other_user = test::TestRequest::get()
+            let as_other_user = TestRequest::get()
                 .uri(&uri)
                 .append_header((header::AUTHORIZATION, Bearer::new(other.id().to_string())));
             let res = send_test_request(as_other_user, app_ctx.clone()).await;
             assert_eq!(res.status(), 400, "{uri} as other user");
 
-            let as_owner = test::TestRequest::get()
+            let as_owner = TestRequest::get()
                 .uri(&uri)
                 .append_header((header::AUTHORIZATION, Bearer::new(owner.id().to_string())));
             let res = send_test_request(as_owner, app_ctx.clone()).await;
@@ -430,7 +473,7 @@ mod tests {
         let files =
             vec![geoengine_datatypes::test_data!("vector/data/two_layers.gpkg").to_path_buf()];
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .set_multipart_files(&files);
@@ -439,10 +482,10 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let upload: IdResponse<UploadId> = test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         test_data.uploads.push(upload.id);
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/uploads/{}/files/two_layers.gpkg/layers",
                 upload.id
@@ -453,7 +496,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let layers: UploadFileLayersResponse = test::read_body_json(res).await;
+        let layers: UploadFileLayersResponse = read_body_json_as(res).await;
 
         assert_eq!(
             layers.layers,
