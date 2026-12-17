@@ -29,7 +29,7 @@ use std::{
 };
 use url::Url;
 
-pub type LinkCreator = dyn Fn(&str, &'static str, &'static str) -> OgcApiResult<Link>;
+pub type LinkCreator = dyn Fn(&str, &'static str, &'static str) -> OgcApiResult<Link> + Send + Sync;
 
 pub fn link_creator(
     data_connector_id: DataProviderId,
