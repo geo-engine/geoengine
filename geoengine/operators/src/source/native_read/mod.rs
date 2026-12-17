@@ -619,7 +619,7 @@ struct ReadRequest {
 }
 
 /// The blocks that hold a window of a level, and where the window lies in them.
-struct Plan {
+struct ReadPlan {
     /// from 0
     band: u16,
     level: usize,
@@ -634,7 +634,7 @@ fn plan(
     header: &Header,
     params: &GdalDatasetParameters,
     request: &ReadRequest,
-) -> Result<Plan, LevelReadError> {
+) -> Result<ReadPlan, LevelReadError> {
     let band = band_of(header, params)?;
     if data_type(header.data_type) != request.data_type {
         return Err(LevelReadError::not_read(
@@ -664,7 +664,7 @@ fn plan(
     }
     let columns = x0 / level_info.block_width..(x0 + width - 1) / level_info.block_width + 1;
     let rows = y0 / level_info.block_height..(y0 + height - 1) / level_info.block_height + 1;
-    Ok(Plan {
+    Ok(ReadPlan {
         band,
         level,
         crop: Crop {
@@ -679,7 +679,7 @@ fn plan(
 }
 
 /// What a read cost: on its span, and a line for the log.
-fn report(location: &Location, plan: &Plan, stats: &ReadStats, started: Instant) {
+fn report(location: &Location, plan: &ReadPlan, stats: &ReadStats, started: Instant) {
     let level = plan.level;
     let blocks = (plan.columns.end - plan.columns.start) * (plan.rows.end - plan.rows.start);
     tracing::Span::current()
