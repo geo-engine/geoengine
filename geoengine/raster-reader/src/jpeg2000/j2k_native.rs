@@ -54,6 +54,9 @@ impl TileDecoder for J2kNative {
         let rect = tile_rect(&header, tile, reduce)
             .ok_or_else(|| invalid("a tile outside the grid".to_string()))?;
         let mut context = DecoderContext::default();
+        // Serial: the crate takes no thread count, `Auto` would use the whole rayon pool, which
+        // the limit of decode threads does not see, and its `parallel` feature is off.
+        // TODO: decode in a rayon pool of `jp2.decode_threads` threads
         context.set_cpu_decode_parallelism(CpuDecodeParallelism::Serial);
         let decoded = image
             .decode_native_region_components_with_context(rect, &mut context)

@@ -152,7 +152,8 @@ fetch_kb = 4096
 # of `trusted_hosts`) or "j2k-native" (Rust without unsafe code, for files of every host). GDAL reads
 # files that j2k-native refuses: those of the 9/7 wavelet, whose pixels it would round differently.
 decoder = "openjpeg"
-# threads of one tile decode with OpenJPEG, like GDAL_NUM_THREADS of the workers
+# threads of one tile decode with OpenJPEG, like GDAL_NUM_THREADS of the workers. j2k-native always
+# uses one thread, so compare the decoders with decode_threads = 1.
 decode_threads = 4
 # With "openjpeg", the hosts whose JPEG 2000 files the server decodes, as "host" or "host:port",
 # "s3://bucket" for S3 without an endpoint, "*" for every remote host, "local" for local files ("*"

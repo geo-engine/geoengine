@@ -1453,3 +1453,84 @@ async fn it_refuses_a_cog_with_a_short_block_in_a_composed_read() {
         );
     }
 }
+
+/// Through S3 in path style from the range server, see [`RangeServer::start_s3`]: the keys are
+/// made up, the server checks only who signed.
+mod s3 {
+    use super::*;
+
+    const FILE: &str = "raster/cloud_optimized_geotiff_from_stream_compressed.tiff";
+
+    /// Serves [`FILE`] as `s3://bucket/cog.tif` to requests of `signer`.
+    fn serve_s3(signer: crate::test_server::Signer) -> (tempfile::TempDir, RangeServer) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bucket")).unwrap();
+        std::fs::copy(test_data(FILE), dir.path().join("bucket/cog.tif")).unwrap();
+        let server = RangeServer::start_s3(dir.path().into(), signer);
+        (dir, server)
+    }
+
+    fn s3_location(server: &RangeServer, key: &str, options: StoreOptions) -> Location {
+        let options = StoreOptions {
+            endpoint: Some(server.url("").trim_end_matches('/').to_string()),
+            allow_http: true,
+            ..options
+        };
+        Location::parse(&format!("s3://bucket/{key}"), options).unwrap()
+    }
+
+    fn signed_by(key_id: &str, region: &str) -> StoreOptions {
+        StoreOptions {
+            region: Some(region.to_string()),
+            access_key_id: Some(key_id.to_string()),
+            secret_access_key: Some("made-up-secret".to_string()),
+            ..StoreOptions::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn it_reads_a_cog_from_s3_signed_with_the_datasets_key() {
+        let signer = Some(("dataset-key".to_string(), "eu-central-1".to_string()));
+        let (dir, server) = serve_s3(signer);
+        let store = store();
+
+        let other = s3_location(&server, "cog.tif", signed_by("other-key", "eu-central-1"));
+        let denied = Cog::open(&store, &other).await;
+        assert!(matches!(denied, Err(Error::Denied { .. })), "{denied:?}");
+
+        let location = s3_location(&server, "cog.tif", signed_by("dataset-key", "eu-central-1"));
+        let cog = Cog::open(&store, &location).await.unwrap();
+        assert_cog_equal_to_gdal(&store, &cog, &dir.path().join("bucket/cog.tif")).await;
+        assert!(server.gets() > 1, "the blocks were read from the server");
+    }
+
+    #[tokio::test]
+    async fn it_sends_no_signature_for_unsigned_s3() {
+        let (dir, server) = serve_s3(None);
+        let store = store();
+        let unsigned = StoreOptions {
+            skip_signature: true,
+            ..signed_by("dataset-key", "eu-central-1")
+        };
+
+        let cog = Cog::open(&store, &s3_location(&server, "cog.tif", unsigned))
+            .await
+            .unwrap();
+        assert_cog_equal_to_gdal(&store, &cog, &dir.path().join("bucket/cog.tif")).await;
+    }
+
+    #[tokio::test]
+    async fn it_reports_a_missing_s3_object_as_missing() {
+        let (_dir, server) = serve_s3(None);
+        let unsigned = StoreOptions {
+            skip_signature: true,
+            ..StoreOptions::default()
+        };
+
+        let missing = Cog::open(&store(), &s3_location(&server, "missing.tif", unsigned)).await;
+        assert!(
+            matches!(missing, Err(Error::NotFound { .. })),
+            "{missing:?}"
+        );
+    }
+}

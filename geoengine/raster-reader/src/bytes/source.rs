@@ -263,6 +263,9 @@ pub struct ByteSource {
     /// all permits of `bytes_in_flight`: a request asks for at most these
     budget_kib: u32,
     next_download: AtomicU64,
+    /// the chunks that reads needed, for tests that record them
+    #[cfg(test)]
+    needed: DashSet<ChunkKey>,
 }
 
 impl ByteSource {
@@ -305,7 +308,19 @@ impl ByteSource {
             bytes_in_flight: Arc::new(Semaphore::new(budget_kib as usize)),
             budget_kib,
             next_download: AtomicU64::new(0),
+            #[cfg(test)]
+            needed: DashSet::new(),
         }
+    }
+
+    /// The chunks of the file at `location` that reads needed, read-ahead aside.
+    #[cfg(test)]
+    pub(crate) fn needed_chunks(&self, location: &Location) -> std::collections::BTreeSet<u64> {
+        self.needed
+            .iter()
+            .filter(|key| key.0.location == *location)
+            .map(|key| key.1)
+            .collect()
     }
 
     /// A budget of [`ByteSourceConfig::max_bytes_per_read`], for one read or one step of it.
@@ -422,6 +437,10 @@ impl ByteSource {
             .flat_map(|r| r.start / cs..=(r.end - 1) / cs)
             .collect();
         budget.take_chunks(file, &needed, cs)?;
+        #[cfg(test)]
+        for &index in &needed {
+            self.needed.insert((file.id.clone(), index));
+        }
         if file.location().is_local() {
             return self.read_local(file, &ranges).await;
         }

@@ -6,6 +6,11 @@
 //! [`RateLimit`] or a [`FixedWindow`], it answers requests beyond it with HTTP 429, like an object
 //! store under load. It can answer a number of `GET`s with HTTP 500, like a store that fails for a
 //! while.
+//!
+//! As S3 ([`RangeServer::start_s3`]), it serves `/<bucket>/<key>` in path style as the file
+//! `<bucket>/<key>` below its directory, and answers only requests signed by one key id for one
+//! region, or only unsigned ones. It checks that a signature is there, not the signature itself,
+//! which would need the secret. Errors come as S3 sends them, with an XML body.
 
 #![allow(
     clippy::missing_panics_doc,
@@ -44,6 +49,10 @@ pub struct RangeServer {
     limiter: Option<Arc<Limiter>>,
     failing: Arc<Failing>,
 }
+
+/// Who signs the requests to an S3 server: the key id and the region of the signature, or `None`
+/// for unsigned requests.
+pub type Signer = Option<(String, String)>;
 
 /// The `GET`s still to answer with HTTP 500, and those answered so since the last reset.
 #[derive(Default)]
@@ -208,21 +217,31 @@ impl Limiter {
 impl RangeServer {
     /// Serves the files of `root` on a free local port, waiting `latency` before each answer.
     pub fn start(root: PathBuf, latency: Duration) -> Self {
-        Self::start_with_limit(root, latency, None)
+        Self::start_with_limit(root, latency, None, None)
+    }
+
+    /// Serves the files of `root` as S3, see the module, to requests signed by `signer` only.
+    pub fn start_s3(root: PathBuf, signer: Signer) -> Self {
+        Self::start_with_limit(root, Duration::ZERO, None, Some(signer))
     }
 
     /// [`Self::start`] that answers the requests beyond `limit` with HTTP 429.
     pub fn start_rate_limited(root: PathBuf, latency: Duration, limit: RateLimit) -> Self {
-        Self::start_with_limit(root, latency, Some(Limiter::new(Some(limit), None)))
+        Self::start_with_limit(root, latency, Some(Limiter::new(Some(limit), None)), None)
     }
 
     /// [`Self::start`] that answers the requests beyond `window` with HTTP 429 and says when the
     /// next window starts.
     pub fn start_with_window(root: PathBuf, latency: Duration, window: FixedWindow) -> Self {
-        Self::start_with_limit(root, latency, Some(Limiter::new(None, Some(window))))
+        Self::start_with_limit(root, latency, Some(Limiter::new(None, Some(window))), None)
     }
 
-    fn start_with_limit(root: PathBuf, latency: Duration, limiter: Option<Limiter>) -> Self {
+    fn start_with_limit(
+        root: PathBuf,
+        latency: Duration,
+        limiter: Option<Limiter>,
+        s3: Option<Signer>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
         let port = listener.local_addr().expect("a bound address").port();
         let counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>> = Arc::default();
@@ -234,6 +253,7 @@ impl RangeServer {
         let server_limiter = limiter.clone();
         let failing: Arc<Failing> = Arc::default();
         let server_failing = failing.clone();
+        let s3 = s3.map(Arc::new);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let root = root.clone();
@@ -241,6 +261,7 @@ impl RangeServer {
                 let concurrency = server_concurrency.clone();
                 let limiter = server_limiter.clone();
                 let failing = server_failing.clone();
+                let s3 = s3.clone();
                 std::thread::spawn(move || {
                     // a broken connection only ends this connection
                     let _ = serve_connection(
@@ -251,6 +272,7 @@ impl RangeServer {
                         latency,
                         limiter.as_deref(),
                         &failing,
+                        s3.as_deref(),
                     );
                 });
             }
@@ -372,7 +394,7 @@ impl RangeServer {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn serve_connection(
     stream: TcpStream,
     root: &std::path::Path,
@@ -381,7 +403,10 @@ fn serve_connection(
     latency: Duration,
     limiter: Option<&Limiter>,
     failing: &Failing,
+    s3: Option<&Signer>,
 ) -> std::io::Result<()> {
+    // the body follows the header at once, not after the client's delayed acknowledgement of it
+    stream.set_nodelay(true)?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
 
@@ -390,6 +415,7 @@ fn serve_connection(
         path,
         range,
         if_match,
+        signer,
     }) = read_request(&mut reader)?
     {
         // from the whole request to the last byte of the answer, as a client's connection limit counts
@@ -410,6 +436,11 @@ fn serve_connection(
             continue;
         }
 
+        if s3.is_some_and(|expected| *expected != signer) {
+            write_s3_error(&mut writer, "403 Forbidden", "AccessDenied")?;
+            continue;
+        }
+
         // only relative paths without `.` and `..`: nothing outside of `root` is served
         let file_path = root.join(&path);
         let inside_root = path
@@ -419,7 +450,11 @@ fn serve_connection(
             .then(|| std::fs::File::open(&file_path).ok())
             .flatten();
         let Some(mut file) = file else {
-            writer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?;
+            if s3.is_some() {
+                write_s3_error(&mut writer, "404 Not Found", "NoSuchKey")?;
+            } else {
+                writer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?;
+            }
             continue;
         };
         let metadata = file.metadata()?;
@@ -498,12 +533,24 @@ fn serve_connection(
     Ok(())
 }
 
+/// An S3 error answer with its XML body.
+fn write_s3_error(writer: &mut impl Write, status: &str, code: &str) -> std::io::Result<()> {
+    let body =
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code></Error>");
+    let length = body.len();
+    write!(
+        writer,
+        "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {length}\r\n\r\n{body}"
+    )
+}
+
 /// What the server answers to in a request.
 struct Request {
     method: String,
     path: String,
     range: Option<(u64, Option<u64>)>,
     if_match: Option<String>,
+    signer: Signer,
 }
 
 /// The next request on a connection, or `None` when the client closed it.
@@ -525,6 +572,7 @@ fn read_request(reader: &mut impl BufRead) -> std::io::Result<Option<Request>> {
         path,
         range: None,
         if_match: None,
+        signer: None,
     };
     loop {
         let mut header = String::new();
@@ -540,9 +588,28 @@ fn read_request(reader: &mut impl BufRead) -> std::io::Result<Option<Request>> {
                 request.range = parse_range(value.trim());
             } else if name.eq_ignore_ascii_case("if-match") {
                 request.if_match = Some(value.trim().to_string());
+            } else if name.eq_ignore_ascii_case("authorization") {
+                request.signer = parse_signer(value.trim());
             }
         }
     }
+}
+
+/// The key id and region of `AWS4-HMAC-SHA256 Credential=<key id>/<date>/<region>/s3/aws4_request,
+/// SignedHeaders=..., Signature=...`, if it has a signature.
+fn parse_signer(value: &str) -> Signer {
+    let fields = value.strip_prefix("AWS4-HMAC-SHA256 ")?;
+    let field = |name: &str| {
+        fields
+            .split(',')
+            .find_map(|field| field.trim().strip_prefix(name))
+            .filter(|value| !value.is_empty())
+    };
+    field("Signature=")?;
+    let mut scope = field("Credential=")?.split('/');
+    let key_id = scope.next()?.to_string();
+    let region = scope.nth(1)?.to_string();
+    Some((key_id, region))
 }
 
 /// Parses `bytes=a-b` or `bytes=a-`. Suffix and multi ranges, which GDAL does not send, are not
@@ -562,20 +629,32 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
 mod tests {
     use super::RangeServer;
     use std::io::{BufRead, Read, Write};
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     /// Bytes `start..=end` of `file` from the server, with one raw HTTP/1.1 request.
     fn get_range(server: &RangeServer, file: &str, start: u64, end: u64) -> Vec<u8> {
-        let url = server.url(file);
-        let (authority, path) = url.trim_start_matches("http://").split_once('/').unwrap();
-        let mut stream = std::net::TcpStream::connect(authority).unwrap();
-        write!(
-            stream,
-            "GET /{path} HTTP/1.1\r\nHost: {authority}\r\nRange: bytes={start}-{end}\r\n\r\n"
-        )
-        .unwrap();
+        get_range_on(&mut connect(server), file, start, end)
+    }
+
+    fn connect(server: &RangeServer) -> std::io::BufReader<std::net::TcpStream> {
+        let authority = server.url("").replace("http://", "").replace('/', "");
+        std::io::BufReader::new(std::net::TcpStream::connect(authority).unwrap())
+    }
+
+    /// [`get_range`] on an open connection.
+    fn get_range_on(
+        reader: &mut std::io::BufReader<std::net::TcpStream>,
+        file: &str,
+        start: u64,
+        end: u64,
+    ) -> Vec<u8> {
+        // one write, as HTTP clients send a request
+        let request = format!(
+            "GET /{file} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes={start}-{end}\r\n\r\n"
+        );
+        reader.get_mut().write_all(request.as_bytes()).unwrap();
         // the server keeps the connection open, so the answer ends after its Content-Length
-        let mut reader = std::io::BufReader::new(stream);
         let mut length = 0;
         loop {
             let mut line = String::new();
@@ -628,6 +707,37 @@ mod tests {
         }
     }
 
+    /// The answers on a kept connection come at once: with Nagle's algorithm, the body would
+    /// wait for the client's delayed acknowledgement of the header, 40 ms on Linux.
+    #[test]
+    fn it_answers_at_once_on_a_kept_connection() {
+        let (dir, bytes) = served_file();
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut connection = connect(&server);
+
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            assert_eq!(get_range_on(&mut connection, "a.bin", 0, 99), bytes[..100]);
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn it_reads_who_signed_an_s3_request() {
+        let header = "AWS4-HMAC-SHA256 Credential=key/20261217/eu-central-1/s3/aws4_request, \
+                      SignedHeaders=host;range;x-amz-date, Signature=abc";
+        assert_eq!(
+            super::parse_signer(header),
+            Some(("key".to_string(), "eu-central-1".to_string()))
+        );
+        assert_eq!(super::parse_signer(&header.replace("abc", "")), None);
+        assert_eq!(super::parse_signer("Bearer token"), None);
+    }
+
     #[test]
     fn it_records_the_most_requests_served_at_once() {
         let (dir, _) = served_file();
@@ -640,9 +750,18 @@ mod tests {
         });
         assert_eq!(server.peak_concurrent_requests(), 4);
 
+        // a request counts until the server's last write returns, which may be after the client
+        // read the answer
+        let idle = || {
+            while server.concurrency.active.load(Ordering::SeqCst) > 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        idle();
         server.reset();
         for _ in 0..2 {
             get_range(&server, "a.bin", 0, 9);
+            idle();
         }
         assert_eq!(server.peak_concurrent_requests(), 1);
     }
