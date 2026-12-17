@@ -177,10 +177,7 @@ impl PlanGrid {
             self.missing[tile] == band_set && self.owner[tile].is_none()
         };
 
-        let max_width = (c0..self.cols)
-            .take_while(|&col| fits(t0, r0, col))
-            .count()
-            .min(width_limit);
+        let max_width = self.row_run(start).min(width_limit);
 
         // Per column of the widest run: the steps each row fits from `t0` on, as a running
         // minimum down the rows, so `depth[col][h - 1]` is how far a box of `h` rows can grow in

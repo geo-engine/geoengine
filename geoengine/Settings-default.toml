@@ -460,8 +460,7 @@ plan_window_tiles = 256
 tile_read_ahead = 16
 # With `enable_new_raster_cache`, the child queries that the cached operators of one query compute
 # at once, as column stripes of the tiles they miss; nested cached operators share them. 1 computes
-# the misses one after the other, which makes large cold queries of CPU-heavy operators up to twice
-# as slow (a reprojected scene 2.8 s instead of 1.5 s).
+# the misses one after the other.
 parallel_child_queries = 8
 
 [stac_cache]

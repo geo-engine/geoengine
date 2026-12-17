@@ -17,7 +17,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeInterval};
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D, TileInformation};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -53,11 +53,10 @@ where
         time_steps,
         split_step: None,
         window: None,
-        done: false,
     };
-    futures::stream::unfold(merge, |mut merge| async move {
-        let tile = merge.next_tile().await?;
-        Some((tile, merge))
+    // ends at the first error, after which the plan's state is not reliable
+    futures::stream::try_unfold(merge, |mut merge| async move {
+        Ok(merge.next_tile().await?.map(|tile| (tile, merge)))
     })
     .boxed()
 }
@@ -69,8 +68,6 @@ struct Merge<'a, T: Pixel> {
     /// windows so far did not cover
     split_step: Option<(TimeInterval, usize)>,
     window: Option<Window<'a, T>>,
-    /// set after the last tile or the first error: the stream ends there
-    done: bool,
 }
 
 /// The time steps, or the tile rows of one step, that the cache looks up and plans together.
@@ -90,9 +87,8 @@ struct Window<'a, T: Pixel> {
     inserts: VecDeque<JoinHandle<()>>,
     /// whether the window warned about a tile whose time is not its step's
     warned_time_mismatch: bool,
-    /// per planned box, by id: its child stream while it is open
-    boxes: Vec<Option<OpenBox<'a, T>>>,
-    open: usize,
+    /// the open boxes by id: their child streams until they delivered their last tile
+    boxes: BTreeMap<usize, OpenBox<'a, T>>,
     next_cell: usize,
 }
 
@@ -108,9 +104,8 @@ struct OpenBox<'a, T> {
     /// what it produces while the merge serves the boxes beside it
     read_ahead_limit: usize,
     /// A stripe beside the box the merge needs reads ahead with one of the query's permits, so
-    /// stripes run in parallel within [`crate::engine::QueryParallelism`]. Other boxes are only
-    /// polled when the merge needs their tile: measured, reading ahead in a single stream did
-    /// not pay, as the child (e.g. a GDAL source) reads ahead itself.
+    /// stripes run in parallel within [`QueryContext::raster_cache_parallelism`]. Other boxes are
+    /// only polled when the merge needs their tile; their child reads ahead itself.
     permit: Option<ParallelismPermit>,
 }
 
@@ -118,17 +113,7 @@ impl<'a, T> Merge<'a, T>
 where
     T: Pixel + SupportedRasterDataType,
 {
-    async fn next_tile(&mut self) -> Option<Result<RasterTile2D<T>>> {
-        if self.done {
-            return None;
-        }
-        let result = self.try_next_tile().await;
-        // a consumer stops at the first error, and after one the plan's state is not reliable
-        self.done = !matches!(result, Ok(Some(_)));
-        result.transpose()
-    }
-
-    async fn try_next_tile(&mut self) -> Result<Option<RasterTile2D<T>>> {
+    async fn next_tile(&mut self) -> Result<Option<RasterTile2D<T>>> {
         loop {
             match &mut self.window {
                 Some(window) if window.next_cell < window.hits.len() => {
@@ -196,7 +181,10 @@ where
             for tile in window_tiles {
                 let mut missing = Vec::new();
                 for (position, &band) in query.bands.iter().enumerate() {
-                    let entry = query.cache.get(&tile_key(query, band, time, tile)).await?;
+                    let entry = query
+                        .cache
+                        .get(&tile_key(query.operator, band, time, tile))
+                        .await?;
                     if entry.is_none() {
                         missing.push(position);
                     }
@@ -231,8 +219,7 @@ where
             next_load: 0,
             inserts: VecDeque::new(),
             warned_time_mismatch: false,
-            boxes: Vec::new(),
-            open: 0,
+            boxes: BTreeMap::new(),
             next_cell: 0,
         }))
     }
@@ -261,10 +248,7 @@ where
         } else {
             let id = match self.plan.owner(tile) {
                 Some(id) => id,
-                None => self
-                    .open_box(query, tile)
-                    .await?
-                    .expect("the merge can always open a box where it needs one, see `plan`"),
+                None => self.open_box(query, tile).await?,
             };
             self.next_from_box(query, id, tile, band_position).await?
         };
@@ -291,19 +275,17 @@ where
     /// Plans the box that starts at `tile`, where the merge needs one now, and starts its child
     /// query. With permits, it splits the row into column stripes: boxes side by side are
     /// interleaved, so each produces its part of a row while the merge serves the others, and
-    /// they run in parallel with a buffer of one row each. `None` if no box fits in the open
-    /// slots, which does not happen where the merge needs one, see [`super::plan`].
-    async fn open_box(&mut self, query: &CacheQuery<'a, T>, tile: usize) -> Result<Option<usize>> {
+    /// they run in parallel with a buffer of one row each.
+    async fn open_box(&mut self, query: &CacheQuery<'a, T>, tile: usize) -> Result<usize> {
         let max_open = query.planning.max_open_child_queries.get();
         let run = self.plan.row_run(tile);
 
         let mut permits = Vec::new();
         // Every stripe but the last is interleaved and must leave a slot free, see `plan`. A child
-        // that reads ahead is parallel already: stripes would only add child queries (measured
-        // with GDAL sources: a 6 step series took 40 instead of 30 ms with 8 stripes).
+        // that reads ahead is parallel already: stripes would only add child queries.
         while !query.source.reads_ahead()
             && permits.len() + 1 < run
-            && self.open + permits.len() + 2 < max_open
+            && self.boxes.len() + permits.len() + 2 < max_open
         {
             match query.ctx.raster_cache_parallelism().try_acquire() {
                 Some(permit) => permits.push(permit),
@@ -312,9 +294,10 @@ where
         }
         let width_limit = run.div_ceil(permits.len() + 1);
 
-        let Some(first) = self.start_box(query, tile, width_limit, None).await? else {
-            return Ok(None);
-        };
+        let first = self
+            .start_box(query, tile, width_limit, None)
+            .await?
+            .expect("the merge can always open a box where it needs one, see `plan`");
 
         // the stripes to the right of it, in the same row run
         for permit in permits {
@@ -331,7 +314,7 @@ where
             }
         }
 
-        Ok(Some(first))
+        Ok(first)
     }
 
     /// Plans the box at `tile` if it fits in the open slots and starts its child query.
@@ -344,7 +327,7 @@ where
     ) -> Result<Option<usize>> {
         let Some(planned) = self.plan.plan_box(
             tile,
-            self.open,
+            self.boxes.len(),
             query.planning.max_open_child_queries.get(),
             width_limit,
         ) else {
@@ -357,28 +340,30 @@ where
             .await?;
         query.cache.count_box_query();
 
-        debug_assert_eq!(planned.id, self.boxes.len(), "box ids count up from 0");
         let cells = planned.tile_count() * planned.bands.len();
-        self.boxes.push(Some(OpenBox {
-            stream,
-            buffer: VecDeque::new(),
-            unread: cells,
-            remaining: cells,
-            read_ahead_limit: planned.cols.len() * planned.bands.len(),
-            permit,
-        }));
-        self.open += 1;
+        self.boxes.insert(
+            planned.id,
+            OpenBox {
+                stream,
+                buffer: VecDeque::new(),
+                unread: cells,
+                remaining: cells,
+                read_ahead_limit: planned.cols.len() * planned.bands.len(),
+                permit,
+            },
+        );
         Ok(Some(planned.id))
     }
 
-    /// Polls the boxes that read ahead, and box `id` in any case, until each is pending or has
-    /// its buffer full. All streams register the merge's waker, so a tile that is ready in any
-    /// of them wakes it.
-    fn fill_buffers(&mut self, cx: &mut Context<'_>, id: usize) {
-        for (index, open_box) in self.boxes.iter_mut().enumerate() {
-            let Some(open_box) = open_box else {
-                continue;
-            };
+    /// Hands out the next tile of box `id`. First polls the boxes that read ahead, and box `id`
+    /// in any case, until each is pending or has its buffer full. All streams register the
+    /// merge's waker, so a tile that is ready in any of them wakes it.
+    fn poll_box(
+        &mut self,
+        cx: &mut Context<'_>,
+        id: usize,
+    ) -> Poll<Option<Result<RasterTile2D<T>>>> {
+        for (&index, open_box) in &mut self.boxes {
             if index != id && open_box.permit.is_none() {
                 continue;
             }
@@ -400,18 +385,10 @@ where
                 }
             }
         }
-    }
 
-    /// Fills the buffers, see [`Self::fill_buffers`], and hands out the next tile of box `id`.
-    fn poll_box(
-        &mut self,
-        cx: &mut Context<'_>,
-        id: usize,
-    ) -> Poll<Option<Result<RasterTile2D<T>>>> {
-        self.fill_buffers(cx, id);
-
-        let open_box = self.boxes[id]
-            .as_mut()
+        let open_box = self
+            .boxes
+            .get_mut(&id)
             .expect("a box is open until it delivered its last tile");
         match open_box.buffer.pop_front() {
             Some(item) => Poll::Ready(Some(item)),
@@ -461,14 +438,14 @@ where
             .await
             .ok_or(CacheError::SourceProducedNoTile)??;
 
-        let open_box = self.boxes[id]
-            .as_mut()
+        let open_box = self
+            .boxes
+            .get_mut(&id)
             .expect("a box is open until it delivered its last tile");
         open_box.remaining -= 1;
         if open_box.remaining == 0 {
             // finished: drop the stream and its permit, so its slot is free for the next box
-            self.boxes[id] = None;
-            self.open -= 1;
+            self.boxes.remove(&id);
         }
 
         self.accept(query, delivered, tile, band_position).await
@@ -502,7 +479,7 @@ where
 
         // Some operators answer a step with another time, e.g. an absolute time shift, whose
         // output depends on the query's interval. Their tile is not this step's tile, so it is
-        // passed on as the old cache did, but not cached under the step.
+        // passed on, but not cached under the step.
         if delivered.time != time {
             if !self.warned_time_mismatch {
                 self.warned_time_mismatch = true;
@@ -527,7 +504,7 @@ where
             let _ = oldest.await;
         }
         let cache = query.cache.clone();
-        let key = tile_key(query, band, time, tile_info);
+        let key = tile_key(query.operator, band, time, tile_info);
         let tile = T::map_tile_to_enum(delivered.clone());
         self.inserts.push_back(tokio::spawn(async move {
             if let Err(err) = cache.insert(key, tile).await {
@@ -539,14 +516,14 @@ where
     }
 }
 
-fn tile_key<T: Pixel>(
-    query: &CacheQuery<'_, T>,
+fn tile_key(
+    operator: &CanonicOperatorName,
     band: u32,
     time: TimeInterval,
     tile: &TileInformation,
 ) -> CacheKey {
     CacheKey::Tile((
-        query.operator.clone(),
+        operator.clone(),
         band,
         time,
         tile.global_upper_left_pixel_idx(),
@@ -794,6 +771,38 @@ mod tests {
         cache: Arc<NewRasterCacheEnum>,
     }
 
+    /// A cache over the fixture whose child counts its queries, with one child query computing
+    /// at a time and the adapters' budget at 1, so that the stripe tests fail if the cache takes
+    /// its permits from it.
+    async fn setup(
+        planning: ChildQueryPlanning,
+        delay: std::time::Duration,
+        reads_ahead: bool,
+    ) -> (
+        BoxRasterQueryProcessor<u8>,
+        crate::engine::MockQueryContext,
+        Arc<QueryLog>,
+    ) {
+        let Fixture { exe_ctx, source } = fixture().await;
+        let log = Arc::new(QueryLog::default());
+        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
+            Box::new(CountingSource {
+                inner: source,
+                log: log.clone(),
+                delay,
+                reads_ahead,
+            }),
+            operator_name(),
+        );
+        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
+        ctx.new_raster_cache = Some(Arc::new(
+            NewRasterCacheEnum::test_default().with_child_query_planning(planning),
+        ));
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(1);
+        ctx.parallelism = crate::engine::QueryParallelism::new(1);
+        (processor, ctx, log)
+    }
+
     /// Queries the cache over the fixture, with the cells for which `cached` holds in the cache.
     async fn run(
         cached: &dyn Fn(Cell) -> bool,
@@ -802,38 +811,22 @@ mod tests {
         parallelism: usize,
         delay: std::time::Duration,
     ) -> Run {
-        let Fixture { exe_ctx, source } = fixture().await;
-        let log = Arc::new(QueryLog::default());
-        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
-            Box::new(CountingSource {
-                inner: source,
-                log: log.clone(),
-                delay,
-                reads_ahead: false,
-            }),
-            operator_name(),
-        );
-
-        let cache =
-            Arc::new(NewRasterCacheEnum::test_default().with_child_query_planning(planning));
+        let (processor, mut ctx, log) = setup(planning, delay, false).await;
+        let cache = ctx.new_raster_cache.clone().expect("set up");
         for cell in all_cells().filter(|&cell| cached(cell)) {
             let tile = fixture_tile(cell);
-            let key = CacheKey::Tile((
-                operator_name(),
+            let key = tile_key(
+                &operator_name(),
                 cell.3,
                 tile.time,
-                tile.tile_information().global_upper_left_pixel_idx(),
-            ));
+                &tile.tile_information(),
+            );
             cache
                 .insert(key, TypedRasterTile2D::U8(tile))
                 .await
                 .unwrap();
         }
-        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
-        ctx.new_raster_cache = Some(cache.clone());
         ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(parallelism);
-        // the stripe tests fail if the cache takes its permits from the adapters' budget
-        ctx.parallelism = crate::engine::QueryParallelism::new(1);
 
         let tiles = processor
             .query(full_query(bands), &ctx)
@@ -913,17 +906,7 @@ mod tests {
         )
         .await;
 
-        let expected: Vec<RasterTile2D<u8>> = (0..TIMES)
-            .flat_map(|t| (0..ROWS).flat_map(move |r| (0..COLS).map(move |c| (t, r, c))))
-            .flat_map(|(t, r, c)| bands.iter().map(move |&b| fixture_tile((t, r, c, b))))
-            .collect();
-        assert_eq!(result.tiles.len(), expected.len());
-        for (index, (got, want)) in result.tiles.iter().zip(&expected).enumerate() {
-            // the fixture stamps a new creation time on every tile it builds
-            let mut got = got.clone();
-            got.cache_hint = want.cache_hint;
-            assert_eq!(&got, want, "tile {index} of the stream");
-        }
+        assert_fixture_tiles(&result.tiles, &full_query(bands));
 
         let mut requested = HashSet::new();
         for query in &result.queries {
@@ -943,12 +926,12 @@ mod tests {
 
         for cell in all_cells().filter(|cell| bands.contains(&cell.3)) {
             let tile = fixture_tile(cell);
-            let key = CacheKey::Tile((
-                operator_name(),
+            let key = tile_key(
+                &operator_name(),
                 cell.3,
                 tile.time,
-                tile.tile_information().global_upper_left_pixel_idx(),
-            ));
+                &tile.tile_information(),
+            );
             assert!(
                 result.cache.get(&key).await.unwrap().is_some(),
                 "cell {cell:?} is cached"
@@ -1003,7 +986,11 @@ mod tests {
         let one_band_step = ROWS * COLS;
         assert_eq!(queries(&[0], TIMES * one_band_step).await, 1, "all steps");
         assert_eq!(queries(&[0], TIMES * one_band_step - 1).await, 2, "3 + 1");
-        assert_eq!(queries(&[0], 1).await, TIMES * ROWS, "at least one row of a step");
+        assert_eq!(
+            queries(&[0], 1).await,
+            TIMES * ROWS,
+            "at least one row of a step"
+        );
         // two bands make a step twice as large
         assert_eq!(queries(&[0, 1], TIMES * one_band_step).await, 2, "2 + 2");
     }
@@ -1012,7 +999,8 @@ mod tests {
     async fn it_looks_up_a_step_larger_than_the_window_in_bands_of_rows() {
         // two rows of both bands: the 5 rows of a step are windows of 2, 2 and 1 rows
         let window = 2 * COLS * BANDS as usize;
-        let (processor, ctx, log) = shared(planning(16, window), std::time::Duration::ZERO).await;
+        let (processor, ctx, log) =
+            setup(planning(16, window), std::time::Duration::ZERO, false).await;
         let cache = ctx.new_raster_cache.clone().unwrap();
         let query = full_query(&[0, 1]);
 
@@ -1027,7 +1015,11 @@ mod tests {
 
         tiles.extend(stream.try_collect::<Vec<_>>().await.unwrap());
         assert_fixture_tiles(&tiles, &query);
-        assert_eq!(log.queries.lock().unwrap().len(), 3 * TIMES, "one box per window");
+        assert_eq!(
+            log.queries.lock().unwrap().len(),
+            3 * TIMES,
+            "one box per window"
+        );
     }
 
     #[tokio::test]
@@ -1047,21 +1039,8 @@ mod tests {
 
     #[tokio::test]
     async fn it_does_not_stripe_over_a_child_that_reads_ahead() {
-        let Fixture { exe_ctx, source } = fixture().await;
-        let log = Arc::new(QueryLog::default());
-        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
-            Box::new(CountingSource {
-                inner: source,
-                log: log.clone(),
-                delay: std::time::Duration::ZERO,
-                reads_ahead: true,
-            }),
-            operator_name(),
-        );
-        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
-        ctx.new_raster_cache = Some(Arc::new(
-            NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, STEP)),
-        ));
+        let (processor, mut ctx, log) =
+            setup(planning(16, STEP), std::time::Duration::ZERO, true).await;
         ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
 
         let tiles = collect(&processor, full_query(&[0, 1]), &ctx).await;
@@ -1089,20 +1068,6 @@ mod tests {
             "{} tiles at once",
             parallel.peak_computing
         );
-    }
-
-    #[tokio::test]
-    async fn it_sends_no_query_when_warm() {
-        let result = check(&|_| true, &[0, 1], planning(16, STEP)).await;
-        assert_eq!(result.queries, []);
-    }
-
-    #[tokio::test]
-    async fn it_sends_one_query_per_time_step_after_a_pan() {
-        let right = check(&|(_, _, c, _)| c < COLS / 2, &[0, 1], planning(16, STEP)).await;
-        assert_eq!(right.queries.len(), TIMES);
-        let down = check(&|(_, r, _, _)| r < 2, &[0, 1], planning(1, STEP)).await;
-        assert_eq!(down.queries.len(), TIMES);
     }
 
     #[tokio::test]
@@ -1261,34 +1226,6 @@ mod tests {
         assert_eq!(cache.stats().stored, 0);
     }
 
-    /// A cache over the fixture whose child counts its queries, for concurrent queries.
-    async fn shared(
-        planning: ChildQueryPlanning,
-        delay: std::time::Duration,
-    ) -> (
-        BoxRasterQueryProcessor<u8>,
-        crate::engine::MockQueryContext,
-        Arc<QueryLog>,
-    ) {
-        let Fixture { exe_ctx, source } = fixture().await;
-        let log = Arc::new(QueryLog::default());
-        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
-            Box::new(CountingSource {
-                inner: source,
-                log: log.clone(),
-                delay,
-                reads_ahead: false,
-            }),
-            operator_name(),
-        );
-        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
-        ctx.new_raster_cache = Some(Arc::new(
-            NewRasterCacheEnum::test_default().with_child_query_planning(planning),
-        ));
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(1);
-        (processor, ctx, log)
-    }
-
     /// The query over tile columns `cols`, all rows, steps and `bands`.
     fn columns_query(cols: std::ops::Range<usize>, bands: &[u32]) -> RasterQueryRectangle {
         RasterQueryRectangle::new(
@@ -1341,16 +1278,14 @@ mod tests {
             .unwrap()
     }
 
-    /// Concurrent queries share the tiles that are in the cache, not the ones another query is
-    /// computing: each computes what it misses when it looks, in its own child queries. Waiting
-    /// for another query's tiles was measured and removed: that query computes them only when
-    /// its consumer pulls, so the waiting one had to guess how long to wait, and every guess
-    /// cost requests/s under load or the gain for long queries.
+    /// Concurrent queries share the tiles that are in the cache, not running computations: each
+    /// computes what it misses when it looks, because another query computes its tiles only as
+    /// fast as its own consumer pulls.
     #[tokio::test]
     async fn it_answers_concurrent_queries_for_the_same_tiles() {
         let delay = std::time::Duration::from_millis(1);
         for window in [STEP, TIMES * STEP] {
-            let (processor, ctx, _) = shared(planning(16, window), delay).await;
+            let (processor, ctx, _) = setup(planning(16, window), delay, false).await;
             // also one of a single band, whose stream skips every other tile of the others
             let (both, one) = (full_query(&[0, 1]), full_query(&[1]));
 
@@ -1375,7 +1310,7 @@ mod tests {
     #[tokio::test]
     async fn it_does_not_wait_for_a_query_that_does_not_go_on() {
         let (processor, ctx, _) =
-            shared(planning(16, TIMES * STEP), std::time::Duration::ZERO).await;
+            setup(planning(16, TIMES * STEP), std::time::Duration::ZERO, false).await;
         let query = full_query(&[0, 1]);
 
         let mut stalled = processor.query(query.clone(), &ctx).await.unwrap();
@@ -1393,19 +1328,13 @@ mod tests {
 
     #[tokio::test]
     async fn it_releases_child_streams_when_dropped_midway() {
-        let Fixture { exe_ctx, source } = fixture().await;
-        let log = Arc::new(QueryLog::default());
-        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
-            Box::new(CountingSource {
-                inner: source,
-                log: log.clone(),
-                delay: std::time::Duration::ZERO,
-                reads_ahead: false,
-            }),
-            operator_name(),
-        );
-        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
-        ctx.new_raster_cache = Some(Arc::new(NewRasterCacheEnum::test_default()));
+        let (processor, mut ctx, log) = setup(
+            ChildQueryPlanning::default(),
+            std::time::Duration::ZERO,
+            false,
+        )
+        .await;
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
 
         let mut stream = processor.query(full_query(&[0, 1]), &ctx).await.unwrap();
         stream.next().await.unwrap().unwrap();
