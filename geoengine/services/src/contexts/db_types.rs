@@ -1615,6 +1615,7 @@ mod tests {
                 "GdalMetaDataRegular",
                 tile_sizes.map(|tile_size| GdalMetaDataRegular {
                     tile_size,
+                    tile_origin: None,
                     ..regular.clone()
                 }),
             )
@@ -1628,6 +1629,7 @@ mod tests {
                     result_descriptor: regular.result_descriptor.clone(),
                     cache_ttl: regular.cache_ttl,
                     tile_size,
+                    tile_origin: None,
                 }),
             )
             .await;
@@ -1643,6 +1645,7 @@ mod tests {
                     band_offset: 0,
                     cache_ttl: regular.cache_ttl,
                     tile_size,
+                    tile_origin: None,
                 }),
             )
             .await;
@@ -1657,6 +1660,7 @@ mod tests {
                         cache_ttl: regular.cache_ttl,
                     }],
                     tile_size,
+                    tile_origin: None,
                 }),
             )
             .await;

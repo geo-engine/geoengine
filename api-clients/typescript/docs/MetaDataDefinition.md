@@ -15,6 +15,7 @@ Name | Type
 `step` | [TimeStep](TimeStep.md)
 `cacheTtl` | number
 `tileSize` | Array&lt;number&gt;
+`tileOrigin` | [Coordinate2D](Coordinate2D.md)
 `time` | [TimeInterval](TimeInterval.md)
 `start` | number
 `end` | number
@@ -36,6 +37,7 @@ const example = {
   "step": null,
   "cacheTtl": null,
   "tileSize": null,
+  "tileOrigin": null,
   "time": null,
   "start": null,
   "end": null,

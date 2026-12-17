@@ -42,6 +42,8 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
     ) -> Result<MultiBandGdalFootprints>;
 
     /// The dataset's tile size override, `None` means the configured default tile size.
+    // shortcut: no tile origin, as a mosaic has one origin but many file origins; add one if a
+    // multi-band dataset of a single file needs reads aligned to its blocks
     fn tile_size(&self) -> Option<TileSize> {
         None
     }

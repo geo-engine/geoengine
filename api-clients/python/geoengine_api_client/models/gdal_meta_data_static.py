@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
+from geoengine_api_client.models.coordinate2_d import Coordinate2D
 from geoengine_api_client.models.gdal_dataset_parameters import GdalDatasetParameters
 from geoengine_api_client.models.raster_result_descriptor import RasterResultDescriptor
 from geoengine_api_client.models.time_interval import TimeInterval
@@ -37,7 +38,8 @@ class GdalMetaDataStatic(BaseModel):
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, alias="cacheTtl")
     tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
-    __properties: ClassVar[List[str]] = ["type", "time", "params", "resultDescriptor", "cacheTtl", "tileSize"]
+    tile_origin: Optional[Coordinate2D] = Field(default=None, description="Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left corner of its file: then the tiles start at the file's blocks on every overview level, and match them where the tile size is that level's block size. Coarser levels snap it to their nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel edge nearest to (0, 0).", alias="tileOrigin")
+    __properties: ClassVar[List[str]] = ["type", "time", "params", "resultDescriptor", "cacheTtl", "tileSize", "tileOrigin"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -94,6 +96,9 @@ class GdalMetaDataStatic(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of result_descriptor
         if self.result_descriptor:
             _dict['resultDescriptor'] = self.result_descriptor.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of tile_origin
+        if self.tile_origin:
+            _dict['tileOrigin'] = self.tile_origin.to_dict()
         # set to None if time (nullable) is None
         # and model_fields_set contains the field
         if self.time is None and "time" in self.model_fields_set:
@@ -108,6 +113,11 @@ class GdalMetaDataStatic(BaseModel):
         # and model_fields_set contains the field
         if self.tile_size is None and "tile_size" in self.model_fields_set:
             _dict['tileSize'] = None
+
+        # set to None if tile_origin (nullable) is None
+        # and model_fields_set contains the field
+        if self.tile_origin is None and "tile_origin" in self.model_fields_set:
+            _dict['tileOrigin'] = None
 
         return _dict
 
@@ -126,7 +136,8 @@ class GdalMetaDataStatic(BaseModel):
             "params": GdalDatasetParameters.from_dict(obj["params"]) if obj.get("params") is not None else None,
             "resultDescriptor": RasterResultDescriptor.from_dict(obj["resultDescriptor"]) if obj.get("resultDescriptor") is not None else None,
             "cacheTtl": obj.get("cacheTtl"),
-            "tileSize": obj.get("tileSize")
+            "tileSize": obj.get("tileSize"),
+            "tileOrigin": Coordinate2D.from_dict(obj["tileOrigin"]) if obj.get("tileOrigin") is not None else None
         })
         return _obj
 

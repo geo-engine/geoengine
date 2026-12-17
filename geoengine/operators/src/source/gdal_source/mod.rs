@@ -149,8 +149,8 @@ where
 
 impl<T: Pixel> GdalSourceProcessor<T> {
     /// `query` in the pixels of the meta data's own grid (its native origin, full resolution), for
-    /// `loading_info`: `query` is in the pixels of the tiling grid, which start near (0, 0) and,
-    /// at an overview level, have another size.
+    /// `loading_info`: `query` is in the pixels of the tiling grid, which start near (0, 0) unless a
+    /// tile origin is set and, at an overview level, have another size.
     fn meta_data_query(&self, query: &RasterQueryRectangle) -> RasterQueryRectangle {
         let produced = self
             .produced_result_descriptor
@@ -451,12 +451,14 @@ impl RasterOperator for GdalSource {
             )?;
         }
 
-        meta_data_result_descriptor.spatial_grid =
-            meta_data_result_descriptor.spatial_grid.with_tile_size(
+        meta_data_result_descriptor.spatial_grid = meta_data_result_descriptor
+            .spatial_grid
+            .with_tile_size(
                 meta_data
                     .tile_size()
                     .unwrap_or_else(|| context.tiling_specification().tile_size),
-            );
+            )
+            .with_tile_origin(meta_data.tile_origin());
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
             InitializedGdalSourceOperator::initialize_original_resolution(
@@ -550,9 +552,11 @@ impl InitializedGdalSourceOperator {
                 source_resolution_spatial_grid,
                 overview_level,
             ) {
+            // the tile origin is snapped on the overview level's grid, never moved
             let ovr_res = RasterResultDescriptor {
                 spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid)
-                    .with_tile_size(result_descriptor.spatial_grid.tile_size()),
+                    .with_tile_size(result_descriptor.spatial_grid.tile_size())
+                    .with_tile_origin(result_descriptor.spatial_grid.tile_origin()),
                 ..result_descriptor
             };
             (ovr_res, Some(source_resolution_spatial_grid))
@@ -1480,6 +1484,7 @@ mod tests {
             params,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
         let name = NamedData::with_system_name("blocks");
         exe_ctx.add_meta_data(

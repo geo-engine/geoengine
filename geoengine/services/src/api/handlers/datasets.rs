@@ -1012,6 +1012,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
                     cache_ttl: None,
                 }],
                 tile_size: None,
+                tile_origin: None,
             }),
         }))
     }

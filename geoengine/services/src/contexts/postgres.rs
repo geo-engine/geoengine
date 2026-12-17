@@ -2141,6 +2141,7 @@ mod tests {
             },
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let id = db
@@ -2162,6 +2163,7 @@ mod tests {
             result_descriptor: raster_descriptor.clone(),
             cache_ttl: None,
             tile_size,
+            tile_origin: None,
         };
 
         let id = db
@@ -2179,6 +2181,7 @@ mod tests {
             result_descriptor: raster_descriptor.clone(),
             params: vec![],
             tile_size: None,
+            tile_origin: None,
         };
 
         let id = db
@@ -2205,6 +2208,7 @@ mod tests {
             band_offset: 0,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let id = db

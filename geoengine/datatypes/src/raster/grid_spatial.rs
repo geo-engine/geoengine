@@ -222,6 +222,8 @@ pub struct TilingSpatialGridDefinition {
     // Don't make this public to avoid leaking inner
     element_grid_definition: SpatialGridDefinition,
     tiling_specification: TilingSpecification,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tile_origin: Option<Coordinate2D>,
 }
 
 impl TilingSpatialGridDefinition {
@@ -232,15 +234,39 @@ impl TilingSpatialGridDefinition {
         Self {
             element_grid_definition,
             tiling_specification,
+            tile_origin: None,
         }
+    }
+
+    /// Anchors the tiles at the pixel edge nearest to `tile_origin`, `None` at the one nearest to
+    /// (0, 0). The pixel grid itself is not moved, so the edge is snapped on every grid, e.g. on
+    /// each overview level.
+    #[must_use]
+    pub fn with_tile_origin(mut self, tile_origin: Option<Coordinate2D>) -> Self {
+        self.tile_origin = tile_origin;
+        self
+    }
+
+    /// This tiling as without a tile origin, and the pixel index in it minus the index in this
+    /// tiling. Resampling computes on it and shifts by whole pixels, so that float rounding does
+    /// not depend on the tile origin.
+    pub fn without_tile_origin(&self) -> (Self, GridIdx2D) {
+        let without = self.with_tile_origin(None);
+        let geo_transform = self.element_grid_definition.geo_transform;
+        let shift = geo_transform.nearest_pixel_edge(self.tiling_origin_reference())
+            - geo_transform.nearest_pixel_edge(without.tiling_origin_reference());
+        (without, shift)
     }
 
     pub fn tiling_spatial_grid_definition(&self) -> SpatialGridDefinition {
         // TODO: maybe do this in new and store it?
         self.element_grid_definition
-            .with_moved_origin_to_nearest_grid_edge(
-                self.tiling_specification.tiling_origin_reference(),
-            )
+            .with_moved_origin_to_nearest_grid_edge(self.tiling_origin_reference())
+    }
+
+    fn tiling_origin_reference(&self) -> Coordinate2D {
+        self.tile_origin
+            .unwrap_or_else(|| self.tiling_specification.tiling_origin_reference())
     }
 
     pub fn tiling_geo_transform(&self) -> GeoTransform {
@@ -255,11 +281,14 @@ impl TilingSpatialGridDefinition {
         self.element_grid_definition.is_compatible_grid_generic(g)
     }
 
-    /// Tiles start at the pixel edge nearest to the tiling origin reference, so grids on one pixel
-    /// grid with the same tiling specification have the same tiles, whatever their bounds.
+    /// Grids on one pixel grid with the same tile size whose tiles start at the same pixel edge have
+    /// the same tiles and pixel indices, whatever their bounds.
     pub fn is_same_tiled_grid(&self, other: &TilingSpatialGridDefinition) -> bool {
-        self.tiling_specification == other.tiling_specification
+        let tiling = self.tiling_geo_transform();
+        self.tiling_specification.tile_size == other.tiling_specification.tile_size
             && self.is_compatible_grid_generic(&other.element_grid_definition)
+            && tiling.nearest_pixel_edge(other.tiling_geo_transform().origin_coordinate)
+                == GridIdx2D::new([0, 0])
     }
 
     /// Returns the data tiling strategy for the given tile size in pixels.
@@ -273,8 +302,13 @@ impl TilingSpatialGridDefinition {
 
     #[must_use]
     pub fn with_other_bounds(&self, new_bounds: GridBoundingBox2D) -> Self {
-        let new_grid = SpatialGridDefinition::new(self.tiling_geo_transform(), new_bounds);
-        Self::new(new_grid, self.tiling_specification)
+        Self {
+            element_grid_definition: SpatialGridDefinition::new(
+                self.tiling_geo_transform(),
+                new_bounds,
+            ),
+            ..*self
+        }
     }
 }
 
@@ -332,7 +366,7 @@ mod tests {
     use crate::{
         operations::reproject::suggest_output_spatial_grid_like_gdal_helper,
         primitives::AxisAlignedRectangle,
-        raster::{BoundedGrid, GridShape},
+        raster::{BoundedGrid, GridShape, TileSize},
         spatial_reference::{
             DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
         },
@@ -591,6 +625,158 @@ mod tests {
                 grid_bounds: GridBoundingBox2D::new([112, 737], [623, 1248]).unwrap(),
             })
         );
+    }
+
+    /// A Sentinel-2 granule at 10 m, tiled from its upper left corner.
+    fn granule_tiling(
+        pixel_size: f64,
+        tile_origin: Option<Coordinate2D>,
+    ) -> TilingSpatialGridDefinition {
+        let native = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(399_960., 10., 5_900_040., -10.),
+            GridBoundingBox2D::new_min_max(0, 10_979, 0, 10_979).unwrap(),
+        );
+        TilingSpatialGridDefinition::new(
+            native
+                .with_changed_resolution(SpatialResolution::new_unchecked(pixel_size, pixel_size)),
+            TilingSpecification::new(TileSize::new_unchecked(512, 512)),
+        )
+        .with_tile_origin(tile_origin)
+    }
+
+    fn assert_coordinate(a: Coordinate2D, b: Coordinate2D) {
+        assert!(
+            (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6,
+            "{a:?} {b:?}"
+        );
+    }
+
+    #[test]
+    fn it_starts_the_tiles_at_the_tile_origin_on_every_overview_level() {
+        let origin = Coordinate2D::new(399_960., 5_900_040.);
+        for pixel_size in [10., 20., 40., 80.] {
+            let tiling = granule_tiling(pixel_size, Some(origin));
+            assert_coordinate(tiling.tiling_geo_transform().origin_coordinate, origin);
+            assert_eq!(
+                tiling.tiling_grid_bounds().min_index(),
+                GridIdx2D::new([0, 0])
+            );
+        }
+    }
+
+    #[test]
+    fn it_snaps_the_tile_origin_to_the_nearest_pixel_edge() {
+        for (offset, snapped) in [(4., 0.), (6., 10.), (-4., 0.)] {
+            let tiling = granule_tiling(
+                10.,
+                Some(Coordinate2D::new(399_960. + offset, 5_900_040. - offset)),
+            );
+            assert_coordinate(
+                tiling.tiling_geo_transform().origin_coordinate,
+                Coordinate2D::new(399_960. + snapped, 5_900_040. - snapped),
+            );
+        }
+    }
+
+    #[test]
+    fn it_keeps_the_columns_of_a_global_grid_tiled_from_its_corner() {
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-180., 0.1, 90., -0.1),
+            GridBoundingBox2D::new_min_max(0, 1799, 0, 3599).unwrap(),
+        );
+        let tiling = TilingSpatialGridDefinition::new(
+            grid,
+            TilingSpecification::new(TileSize::new_unchecked(512, 512)),
+        )
+        .with_tile_origin(Some(Coordinate2D::new(-180., 90.)));
+
+        assert_coordinate(
+            tiling.tiling_geo_transform().origin_coordinate,
+            Coordinate2D::new(-180., 90.),
+        );
+        assert_eq!(tiling.tiling_grid_bounds(), grid.grid_bounds());
+    }
+
+    #[test]
+    fn it_shifts_to_the_tiling_without_a_tile_origin_by_whole_pixels() {
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-180., 0.1, 90., -0.1),
+            GridBoundingBox2D::new_min_max(0, 1799, 0, 3599).unwrap(),
+        );
+        let tiling = TilingSpatialGridDefinition::new(
+            grid,
+            TilingSpecification::new(TileSize::new_unchecked(512, 512)),
+        )
+        .with_tile_origin(Some(Coordinate2D::new(-180., 90.)));
+
+        let (reference, shift) = tiling.without_tile_origin();
+        assert_eq!(reference, tiling.with_tile_origin(None));
+        assert_eq!(shift, GridIdx2D::new([-900, -1800]));
+        assert_eq!(
+            tiling.tiling_grid_bounds().shift_by_offset(shift),
+            reference.tiling_grid_bounds()
+        );
+    }
+
+    #[test]
+    fn it_has_the_same_tiling_only_for_tiles_starting_at_the_same_pixel_edge() {
+        let none = granule_tiling(10., None);
+        // the pixel edge nearest to (0, 0) on this grid
+        let zero_edge = none.tiling_geo_transform().origin_coordinate;
+        let at = |pixels: f64| Some(Coordinate2D::new(zero_edge.x + pixels * 10., zero_edge.y));
+
+        assert!(none.is_same_tiled_grid(&granule_tiling(10., at(0.))));
+        assert!(none.is_same_tiled_grid(&granule_tiling(10., at(0.3))));
+        assert!(!none.is_same_tiled_grid(&granule_tiling(10., at(60.))));
+        // whole tiles apart: the same tiles, but other pixel indices, so queries would differ
+        assert!(!none.is_same_tiled_grid(&granule_tiling(10., at(1024.))));
+        assert!(granule_tiling(10., at(60.)).is_same_tiled_grid(&granule_tiling(10., at(60.2))));
+    }
+
+    /// An origin 3 pixels off the corner is exact at full resolution and snapped on overview
+    /// levels to the nearest pixel edge, by at most half a coarse pixel; a tie (1.5 pixels at
+    /// 20 m) goes to the larger pixel index, i.e. east and south.
+    #[test]
+    fn it_snaps_an_origin_off_the_overview_grids_per_level() {
+        let origin = Coordinate2D::new(399_990., 5_900_010.);
+        for (pixel_size, snapped) in [
+            (10., origin),
+            (20., Coordinate2D::new(400_000., 5_900_000.)),
+            (40., Coordinate2D::new(400_000., 5_900_000.)),
+            (80., Coordinate2D::new(399_960., 5_900_040.)),
+        ] {
+            let tiling = granule_tiling(pixel_size, Some(origin));
+            assert_coordinate(tiling.tiling_geo_transform().origin_coordinate, snapped);
+        }
+    }
+
+    #[test]
+    fn it_snaps_ties_to_the_larger_pixel_index_at_negative_coordinates() {
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-1000., 10., -2000., -10.),
+            GridBoundingBox2D::new_min_max(0, 99, 0, 99).unwrap(),
+        );
+        let tiling = TilingSpatialGridDefinition::new(
+            grid,
+            TilingSpecification::new(TileSize::new_unchecked(16, 16)),
+        )
+        .with_tile_origin(Some(Coordinate2D::new(-1015., -2015.)));
+
+        assert_coordinate(
+            tiling.tiling_geo_transform().origin_coordinate,
+            Coordinate2D::new(-1010., -2020.),
+        );
+    }
+
+    /// Whether two tilings are the same is decided on the grid of the level that is read: origins
+    /// one fine pixel apart differ at full resolution and snap to the same edge 8× coarser.
+    #[test]
+    fn it_compares_tilings_on_the_grid_of_the_level() {
+        let a = Some(Coordinate2D::new(399_960., 5_900_040.));
+        let b = Some(Coordinate2D::new(399_970., 5_900_040.));
+
+        assert!(!granule_tiling(10., a).is_same_tiled_grid(&granule_tiling(10., b)));
+        assert!(granule_tiling(80., a).is_same_tiled_grid(&granule_tiling(80., b)));
     }
 
     #[test]

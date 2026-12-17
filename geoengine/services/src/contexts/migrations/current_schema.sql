@@ -539,7 +539,8 @@ CREATE TYPE "GdalMetaDataRegular" AS (
     data_time "TimeInterval",
     step "TimeStep",
     cache_ttl int,
-    tile_size "TileSize"
+    tile_size "TileSize",
+    tile_origin "Coordinate2D"
 );
 
 CREATE TYPE "GdalMetaDataStatic" AS (
@@ -547,7 +548,8 @@ CREATE TYPE "GdalMetaDataStatic" AS (
     params "GdalDatasetParameters",
     result_descriptor "RasterResultDescriptor",
     cache_ttl int,
-    tile_size "TileSize"
+    tile_size "TileSize",
+    tile_origin "Coordinate2D"
 );
 
 CREATE TYPE "GdalMetadataNetCdfCf" AS (
@@ -558,7 +560,8 @@ CREATE TYPE "GdalMetadataNetCdfCf" AS (
     step "TimeStep",
     band_offset bigint,
     cache_ttl int,
-    tile_size "TileSize"
+    tile_size "TileSize",
+    tile_origin "Coordinate2D"
 );
 
 CREATE TYPE "GdalLoadingInfoTemporalSlice" AS (
@@ -570,7 +573,8 @@ CREATE TYPE "GdalLoadingInfoTemporalSlice" AS (
 CREATE TYPE "GdalMetaDataList" AS (
     result_descriptor "RasterResultDescriptor",
     params "GdalLoadingInfoTemporalSlice" [],
-    tile_size "TileSize"
+    tile_size "TileSize",
+    tile_origin "Coordinate2D"
 );
 
 CREATE TYPE "GdalMultiBand" AS (

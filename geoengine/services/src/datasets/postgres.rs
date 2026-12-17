@@ -1305,6 +1305,7 @@ where
         );
 
         self.check_dataset_namespace(&name)?;
+        meta_data.validate_tile_origin()?;
 
         // TODO: check `data_path` exists?
 
@@ -1401,6 +1402,7 @@ where
         dataset: DatasetId,
         meta_data: &MetaDataDefinition,
     ) -> Result<()> {
+        meta_data.validate_tile_origin()?;
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;
@@ -1938,6 +1940,58 @@ mod tests {
         db_a.load_loading_info(&dataset_id).await.unwrap();
         let _: Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>> =
             db_a.meta_data(&DataId::from(dataset_id)).await.unwrap();
+    }
+
+    /// A tile origin too far from the dataset's grid would overflow the pixel indices, even if it
+    /// is a pixel edge, as 1e17 on the 0.1° grid of the NDVI: it is rejected when adding a dataset
+    /// and when updating its loading info.
+    #[ge_context::test]
+    async fn it_rejects_a_tile_origin_out_of_range(app_ctx: PostgresContext<NoTls>) {
+        use geoengine_datatypes::primitives::Coordinate2D;
+        use geoengine_operators::util::gdal::create_ndvi_meta_data;
+
+        let (dataset_id, _) = crate::util::tests::add_ndvi_meta_data_to_datasets(
+            &app_ctx,
+            "NDVI",
+            create_ndvi_meta_data(),
+        )
+        .await;
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+        let is_out_of_range = |result: Result<()>| {
+            matches!(
+                result,
+                Err(crate::error::Error::DataType {
+                    source: geoengine_datatypes::error::Error::TileOriginOutOfRange { .. }
+                })
+            )
+        };
+        for tile_origin in [(1e300, 90.), (1e17, 90.)] {
+            let mut meta_data = create_ndvi_meta_data();
+            meta_data.tile_origin = Some(Coordinate2D::new(tile_origin.0, tile_origin.1));
+            let meta_data = MetaDataDefinition::GdalMetaDataRegular(meta_data);
+            assert!(
+                is_out_of_range(db.update_dataset_loading_info(dataset_id, &meta_data).await),
+                "{tile_origin:?}"
+            );
+            let properties = AddDataset {
+                name: None,
+                display_name: "NDVI far off".to_string(),
+                description: String::new(),
+                source_operator: "GdalSource".to_string(),
+                symbology: None,
+                provenance: None,
+                tags: None,
+            };
+            assert!(
+                is_out_of_range(
+                    db.add_dataset(properties, meta_data, None)
+                        .await
+                        .map(|_| ())
+                ),
+                "{tile_origin:?}"
+            );
+        }
     }
 
     async fn add_single_dataset(db: &PostgresDb<NoTls>, session: &UserSession) -> DatasetIdAndName {

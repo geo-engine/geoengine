@@ -336,6 +336,7 @@ mod tests {
                     2 * service_tile_size.axis_size_y(),
                     2 * service_tile_size.axis_size_x(),
                 )),
+                tile_origin: None,
             },
             sources: SingleRasterSource { raster: source },
         }
@@ -934,6 +935,203 @@ mod tests {
                     "{resolution}"
                 );
             }
+        }
+    }
+
+    /// A dataset tiled from its upper left corner: its tiles start there at its own resolution
+    /// and on overview levels, also behind a `ReTile`; a `Warp` onto a finer grid starts its tiles
+    /// near (0, 0).
+    #[tokio::test]
+    async fn it_starts_the_tiles_of_a_dataset_at_its_tile_origin_on_overview_levels() {
+        use futures::StreamExt;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
+        use geoengine_datatypes::raster::GridIdx2D;
+        use geoengine_datatypes::util::Identifier;
+
+        let corner = Coordinate2D::new(-180., 90.);
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.tile_origin = Some(corner);
+        let id: DataId = DatasetId::new().into();
+        let name = NamedData::with_system_name("ndvi_anchored");
+        exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
+        let source = ReTile {
+            params: ReTileParams {
+                tile_size: Some(TileSize::new_unchecked(1024, 1024)),
+                tile_origin: None,
+            },
+            sources: SingleRasterSource {
+                raster: GdalSource {
+                    params: GdalSourceParameters::new(name),
+                }
+                .typed(),
+            },
+        }
+        .typed();
+
+        for (resolution, tile_origin) in [
+            (0.1, Some(corner)),
+            (0.2, Some(corner)),
+            (0.4, Some(corner)),
+            (0.05, None),
+        ] {
+            let wrapped = adapt_graph(
+                source.clone(),
+                SpatialResolution::new_unchecked(resolution, resolution),
+                SpatialReference::epsg_4326(),
+                &exe_ctx,
+            )
+            .await;
+            assert_eq!(
+                wrapped.result_descriptor.spatial_grid.tile_origin(),
+                tile_origin,
+                "{resolution}"
+            );
+            if tile_origin.is_none() {
+                continue;
+            }
+
+            let processor = wrapped
+                .initialized_operator
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap();
+            let query_ctx = exe_ctx.mock_query_context_test_default();
+            let first = processor
+                .query(
+                    RasterQueryRectangle::new(
+                        GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+                        TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .next()
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                first.tile_information().global_upper_left_pixel_idx(),
+                GridIdx2D::new([0, 0]),
+                "{resolution}"
+            );
+            let upper_left = first.global_geo_transform.origin_coordinate;
+            assert!(
+                (upper_left.x - corner.x).abs() < 1e-9 && (upper_left.y - corner.y).abs() < 1e-9,
+                "{resolution}: {upper_left:?}"
+            );
+        }
+    }
+
+    /// The tile origin only moves where tiles are cut, never data: at full resolution and on the
+    /// overview levels 2 and 4, the pixels of the NDVI are the same with tiles starting at its
+    /// corner, 3 pixels off it (a tie on level 2) or near (0, 0).
+    #[tokio::test]
+    async fn it_reads_the_same_pixels_on_overview_levels_whatever_the_tile_origin() {
+        use futures::TryStreamExt;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
+        use geoengine_datatypes::raster::{
+            BoundedGrid, GridBounds, GridContains, GridIdx2D, GridIndexAccess, GridSize,
+        };
+        use geoengine_datatypes::util::Identifier;
+        use std::collections::BTreeMap;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let mut sources = vec![];
+        for (name, tile_origin) in [
+            ("ndvi_plain", None),
+            ("ndvi_corner", Some(Coordinate2D::new(-180., 90.))),
+            ("ndvi_off", Some(Coordinate2D::new(-179.7, 89.7))),
+        ] {
+            let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+            meta_data.tile_origin = tile_origin;
+            let id: DataId = DatasetId::new().into();
+            let name = NamedData::with_system_name(name);
+            exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
+            sources.push(
+                GdalSource {
+                    params: GdalSourceParameters::new(name),
+                }
+                .typed(),
+            );
+        }
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+
+        for resolution in [0.1, 0.2, 0.4] {
+            let mut pixels = vec![];
+            for source in &sources {
+                let wrapped = adapt_graph(
+                    source.clone(),
+                    SpatialResolution::new_unchecked(resolution, resolution),
+                    SpatialReference::epsg_4326(),
+                    &exe_ctx,
+                )
+                .await;
+                assert!(warps(&wrapped.operator).is_empty(), "{resolution}");
+                // (0°, 60°) to (51.2°, 8.8°), on the pixel edges of every level
+                let tiling = wrapped
+                    .result_descriptor
+                    .tiling_grid_definition()
+                    .tiling_geo_transform();
+                let upper_left = tiling.nearest_pixel_edge(Coordinate2D::new(0., 60.));
+                let lower_right = tiling.nearest_pixel_edge(Coordinate2D::new(51.2, 8.8));
+                let bounds =
+                    GridBoundingBox2D::new(upper_left, lower_right - GridIdx2D::new([1, 1]))
+                        .unwrap();
+                let tiles: Vec<_> = wrapped
+                    .initialized_operator
+                    .query_processor()
+                    .unwrap()
+                    .get_u8()
+                    .unwrap()
+                    .query(
+                        RasterQueryRectangle::new(
+                            bounds,
+                            TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001),
+                            BandSelection::first(),
+                        ),
+                        &query_ctx,
+                    )
+                    .await
+                    .unwrap()
+                    .try_collect()
+                    .await
+                    .unwrap();
+
+                // each pixel by its index from (-180°, 90°), the corner of the NDVI
+                let mut values = BTreeMap::<_, Option<u8>>::new();
+                for tile in &tiles {
+                    let start = tile.bounding_box().min_index();
+                    let [height, width] =
+                        [tile.grid_array.axis_size_y(), tile.grid_array.axis_size_x()];
+                    let local = (0..height as isize)
+                        .flat_map(|y| (0..width as isize).map(move |x| GridIdx2D::new([y, x])));
+                    for local in local.filter(|&local| bounds.contains(&(start + local))) {
+                        let center = tile
+                            .global_geo_transform
+                            .grid_idx_to_pixel_center_coordinate_2d(start + local);
+                        let key = (
+                            ((90. - center.y) / resolution).floor() as isize,
+                            ((center.x + 180.) / resolution).floor() as isize,
+                        );
+                        values.insert(key, tile.get_at_grid_index(local).unwrap());
+                    }
+                }
+                pixels.push(values);
+            }
+            assert!(pixels[0].values().any(Option::is_some), "{resolution}");
+            assert_eq!(
+                pixels[0].len(),
+                512 * 512 / (resolution / 0.1).powi(2) as usize,
+                "{resolution}"
+            );
+            assert!(pixels[1] == pixels[0], "{resolution}: corner");
+            assert!(pixels[2] == pixels[0], "{resolution}: 3 pixels off");
         }
     }
 

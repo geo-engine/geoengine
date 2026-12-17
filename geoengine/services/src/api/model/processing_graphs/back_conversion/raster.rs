@@ -633,6 +633,7 @@ impl TryFrom<&OperatorsReTile> for ReTile {
             r#type: Default::default(),
             params: ReTileParameters {
                 tile_size: value.params.tile_size.map(Into::into),
+                tile_origin: value.params.tile_origin.map(Into::into),
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
                 raster: raster_operator_from_runtime(&value.sources.raster)?,
@@ -1050,6 +1051,7 @@ mod tests {
                 TypedRasterOperator::from(OperatorsReTile {
                     params: OperatorsReTileParams {
                         tile_size: Some(TileSize::new_unchecked(256, 256)),
+                        tile_origin: None,
                     },
                     sources: SingleRasterSource {
                         raster: raster_source(),

@@ -248,6 +248,13 @@ pub enum Error {
         x_pixel_size: f64,
         y_pixel_size: f64,
     },
+    #[snafu(display(
+        "The tile origin {tile_origin:?} is more than {max_pixels:e} pixels from the origin of the grid."
+    ))]
+    TileOriginOutOfRange {
+        tile_origin: Coordinate2D,
+        max_pixels: f64,
+    },
     #[snafu(display("Invalid tile size {y_size}x{x_size}: both axes must be non-zero."))]
     InvalidTileSize {
         y_size: usize,

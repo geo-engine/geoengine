@@ -21,3 +21,17 @@ ADD ATTRIBUTE tile_size "TileSize";
 
 ALTER TYPE "StacProviderDataset"
 ADD ATTRIBUTE tile_size "TileSize";
+
+-- optional tile origin of a dataset,
+-- `NULL` means the pixel edge nearest to (0, 0)
+ALTER TYPE "GdalMetaDataRegular"
+ADD ATTRIBUTE tile_origin "Coordinate2D";
+
+ALTER TYPE "GdalMetaDataStatic"
+ADD ATTRIBUTE tile_origin "Coordinate2D";
+
+ALTER TYPE "GdalMetadataNetCdfCf"
+ADD ATTRIBUTE tile_origin "Coordinate2D";
+
+ALTER TYPE "GdalMetaDataList"
+ADD ATTRIBUTE tile_origin "Coordinate2D";

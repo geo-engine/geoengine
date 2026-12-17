@@ -12,6 +12,7 @@ use crate::engine::{
     TypedRasterQueryProcessor,
 };
 use crate::optimization::{OptimizableOperator, OptimizationError};
+use crate::processing::downsample::ResamplingGrids;
 use crate::processing::{
     Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution, Fraction,
 };
@@ -24,8 +25,8 @@ use futures::{Future, FutureExt, TryFuture, TryFutureExt};
 use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
 use geoengine_datatypes::primitives::{RasterQueryRectangle, SpatialResolution, TimeInterval};
 use geoengine_datatypes::raster::{
-    Bilinear, ChangeGridBounds, GeoTransform, GridBlit, GridBoundingBox2D, GridOrEmpty,
-    InterpolationAlgorithm, NearestNeighbor, Pixel, RasterTile2D, TileInformation,
+    Bilinear, ChangeGridBounds, GridBlit, GridBoundingBox2D, GridBoundingBoxExt, GridBounds,
+    GridOrEmpty, InterpolationAlgorithm, NearestNeighbor, Pixel, RasterTile2D, TileInformation,
 };
 use geoengine_datatypes::util::PositiveFiniteF64;
 use rayon::ThreadPool;
@@ -442,15 +443,11 @@ where
     fn sub_query<'a>(
         &self,
     ) -> impl crate::adapters::SubQueryTileAggregator<'a, P> + 'static + use<'a, Q, P, I> {
-        let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
-        let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
         InterpolationSubQuery::<_, P, I> {
-            input_geo_transform: in_spatial_grid
-                .tiling_grid_definition()
-                .tiling_geo_transform(),
-            output_geo_transform: out_spatial_grid
-                .tiling_grid_definition()
-                .tiling_geo_transform(),
+            grids: ResamplingGrids::new(
+                self.source.result_descriptor().spatial_grid_descriptor(),
+                self.result_descriptor().spatial_grid_descriptor(),
+            ),
             fold_fn: fold_future,
             phantom: PhantomData,
             _phantom_pixel_type: PhantomData,
@@ -514,8 +511,7 @@ where
 
 #[derive(Debug, Clone)]
 pub struct InterpolationSubQuery<F, T, I> {
-    input_geo_transform: GeoTransform,
-    output_geo_transform: GeoTransform, // TODO remove because in adapter?
+    grids: ResamplingGrids,
     fold_fn: F,
     phantom: PhantomData<I>,
     _phantom_pixel_type: PhantomData<T>,
@@ -541,14 +537,7 @@ where
         query_rect: RasterQueryRectangle,
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
-        create_accu(
-            self.input_geo_transform,
-            self.output_geo_transform,
-            tile_info,
-            &query_rect,
-            pool.clone(),
-        )
-        .boxed()
+        create_accu(self.grids, tile_info, &query_rect, pool.clone()).boxed()
     }
 
     fn tile_query_rectangle(
@@ -558,29 +547,8 @@ where
         time: TimeInterval,
         band_idx: u32,
     ) -> Result<Option<RasterQueryRectangle>> {
-        // enlarge the spatial bounds in order to have the neighbor pixels for the interpolation
-
-        let tile_pixel_bounds = tile_info.global_pixel_bounds();
-        let tile_spatial_bounds = self
-            .output_geo_transform
-            .grid_to_spatial_bounds(&tile_pixel_bounds);
-        let input_pixel_bounds = self
-            .input_geo_transform
-            .spatial_to_grid_bounds(&tile_spatial_bounds);
-        let enlarged_input_pixel_bounds = GridBoundingBox2D::new(
-            [
-                input_pixel_bounds.y_min() - 1,
-                input_pixel_bounds.x_min() - 1,
-            ],
-            [
-                input_pixel_bounds.y_max() + 1,
-                input_pixel_bounds.x_max() + 1,
-            ],
-        )
-        .expect("max bounds must be larger then min bounds already");
-
         Ok(Some(RasterQueryRectangle::new(
-            enlarged_input_pixel_bounds,
+            enlarged_input_bounds(self.grids, tile_info).shift_by_offset(-self.grids.input_shift),
             time,
             BandSelection::new_single(band_idx),
         )))
@@ -594,8 +562,9 @@ where
 #[derive(Clone, Debug)]
 pub struct InterpolationAccu<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>> {
     pub output_info: TileInformation,
+    /// on `grids.input`
     pub input_tile: GridOrEmpty<GridBoundingBox2D, T>,
-    pub input_geo_transform: GeoTransform,
+    pub grids: ResamplingGrids,
     pub time: TimeInterval,
     pub cache_hint: CacheHint,
     pub pool: Arc<ThreadPool>,
@@ -605,7 +574,7 @@ pub struct InterpolationAccu<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox
 impl<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>> InterpolationAccu<T, I> {
     pub fn new(
         input_tile: GridOrEmpty<GridBoundingBox2D, T>,
-        input_geo_transform: GeoTransform,
+        grids: ResamplingGrids,
         time: TimeInterval,
         cache_hint: CacheHint,
         output_info: TileInformation,
@@ -613,7 +582,7 @@ impl<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>> InterpolationAcc
     ) -> Self {
         InterpolationAccu {
             input_tile,
-            input_geo_transform,
+            grids,
             time,
             cache_hint,
             output_info,
@@ -635,10 +604,12 @@ impl<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>> FoldTileAccu
         let output_tile = crate::util::spawn_blocking_with_thread_pool(self.pool, move || {
             let _span = tracing::debug_span!("interpolate").entered();
             I::interpolate(
-                self.input_geo_transform,
+                self.grids.input,
                 &self.input_tile,
-                self.output_info.global_geo_transform,
-                self.output_info.global_pixel_bounds(),
+                self.grids.output,
+                self.output_info
+                    .global_pixel_bounds()
+                    .shift_by_offset(self.grids.output_shift),
             )
         })
         .await??;
@@ -671,9 +642,17 @@ impl<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>> FoldTileAccuMut
     }
 }
 
+/// The input pixels of the output tile and their neighbours, on `grids.input`
+fn enlarged_input_bounds(grids: ResamplingGrids, tile_info: TileInformation) -> GridBoundingBox2D {
+    let input_pixel_bounds = grids.input_bounds(tile_info.global_pixel_bounds());
+    GridBoundingBox2D::new_unchecked(
+        input_pixel_bounds.min_index() - 1,
+        input_pixel_bounds.max_index() + 1,
+    )
+}
+
 pub fn create_accu<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>>(
-    input_geo_transform: GeoTransform,
-    output_geo_transform: GeoTransform,
+    grids: ResamplingGrids,
     tile_info: TileInformation,
     query_rect: &RasterQueryRectangle,
     pool: Arc<ThreadPool>,
@@ -684,27 +663,12 @@ pub fn create_accu<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>>(
     let time_interval = query_rect.time_interval();
 
     crate::util::spawn_blocking(move || {
-        let tile_pixel_bounds = tile_info.global_pixel_bounds();
-        let tile_spatial_bounds = output_geo_transform.grid_to_spatial_bounds(&tile_pixel_bounds);
-        let input_pixel_bounds = input_geo_transform.spatial_to_grid_bounds(&tile_spatial_bounds);
-        let enlarged_input_pixel_bounds = GridBoundingBox2D::new(
-            [
-                input_pixel_bounds.y_min() - 1,
-                input_pixel_bounds.x_min() - 1,
-            ],
-            [
-                input_pixel_bounds.y_max() + 1,
-                input_pixel_bounds.x_max() + 1,
-            ],
-        )
-        .expect("max bounds must be larger then min bounds already");
-
         // create a non-aligned (w.r.t. the tiling specification) grid by setting the origin to the top-left of the tile and the tile-index to [0, 0]
-        let grid = GridOrEmpty::new_empty_shape(enlarged_input_pixel_bounds);
+        let grid = GridOrEmpty::new_empty_shape(enlarged_input_bounds(grids, tile_info));
 
         InterpolationAccu::new(
             grid,
-            input_geo_transform,
+            grids,
             time_interval,
             CacheHint::max_duration(),
             tile_info,
@@ -747,9 +711,11 @@ where
     let _span = tracing::debug_span!("interpolation_fold").entered();
 
     // copy all input tiles into the accu to have all data for interpolation
-    let in_tile = &tile.into_inner_positioned_grid();
+    let in_tile = tile
+        .into_inner_positioned_grid()
+        .shift_by_offset(accu.grids.input_shift);
 
-    accu.input_tile.grid_blit_from(in_tile);
+    accu.input_tile.grid_blit_from(&in_tile);
 
     accu
 }
@@ -758,7 +724,7 @@ where
 mod tests {
     use super::*;
     use futures::StreamExt;
-    use geoengine_datatypes::raster::{TileIdx, TileSize};
+    use geoengine_datatypes::raster::{GeoTransform, TileIdx, TileSize};
     use geoengine_datatypes::{
         primitives::{
             Coordinate2D, RasterQueryRectangle, SpatialResolution, TimeInterval, TimeStep,
@@ -1379,5 +1345,36 @@ mod tests {
             )
             .await;
         }
+    }
+
+    /// Where the tiles are cut never changes the pixels: the NDVI interpolated with its tiles
+    /// starting at any of `TEST_TILE_ORIGINS` is the NDVI interpolated, at 2×, 3× and 2.5×.
+    #[tokio::test]
+    async fn it_interpolates_alike_for_every_tile_origin() {
+        let mut differing = vec![];
+        for fraction in [2., 3., 2.5] {
+            let counts = crate::processing::retile::differing_pixels_per_tile_origin(|raster| {
+                Interpolation {
+                    params: InterpolationParams {
+                        interpolation: InterpolationMethod::BiLinear,
+                        output_resolution: InterpolationResolution::Fraction(Fraction {
+                            x: fraction,
+                            y: fraction,
+                        }),
+                        output_origin_reference: None,
+                    },
+                    sources: SingleRasterSource { raster },
+                }
+                .typed()
+            })
+            .await;
+            differing.push((fraction, counts));
+        }
+        assert!(
+            differing
+                .iter()
+                .all(|(_, counts)| counts.iter().all(|&count| count == 0)),
+            "{differing:?}"
+        );
     }
 }

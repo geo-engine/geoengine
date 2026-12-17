@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataId, NamedData};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
-    CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
+    CacheTtlSeconds, Coordinate2D, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{TileSize, TilingSpecification};
 use geoengine_datatypes::util::test::TestDefault;
@@ -122,6 +122,11 @@ where
 
     /// The dataset's tile size override, `None` means the configured default tile size.
     fn tile_size(&self) -> Option<TileSize> {
+        None
+    }
+
+    /// Where the dataset's tile (0, 0) is anchored, `None` means the pixel edge nearest to (0, 0).
+    fn tile_origin(&self) -> Option<Coordinate2D> {
         None
     }
 

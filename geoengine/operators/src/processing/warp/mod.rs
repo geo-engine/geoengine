@@ -30,6 +30,7 @@ use crate::optimization::{OptimizableOperator, OptimizationError};
 use crate::processing::downsample::DownsampleProcessor;
 use crate::processing::interpolation::InterploationProcessor;
 use crate::processing::reprojection::{RasterReprojectionProcessor, compute_output_spatial_grid};
+use crate::processing::retile::ReTileProcessor;
 use crate::processing::{DeriveOutRasterSpecsSource, ReprojectionParams};
 use crate::util::Result;
 use async_trait::async_trait;
@@ -157,7 +158,10 @@ pub fn warped_spatial_grid(
     params: &WarpParams,
 ) -> Result<SpatialGridDescriptor> {
     let in_srs = source_srs(in_descriptor)?;
-    let in_grid = *in_descriptor.spatial_grid_descriptor();
+    // a new grid: its tiles start near (0, 0), not at the input's tile origin
+    let in_grid = in_descriptor
+        .spatial_grid_descriptor()
+        .with_tile_origin(None);
 
     let grid = match params.target_spatial_reference {
         Some(target_srs) if target_srs != in_srs => compute_output_spatial_grid(
@@ -603,15 +607,30 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         let in_descriptor = self.source.result_descriptor();
         let out_data_type = self.result_descriptor.data_type;
 
-        // the same grid and tile size: nothing to warp
         if !self.reproject
             && in_descriptor.spatial_grid.as_parts().1
                 == self.result_descriptor.spatial_grid.as_parts().1
-            && in_descriptor.spatial_grid.tile_size()
-                == self.result_descriptor.spatial_grid.tile_size()
         {
+            // the same grid and tiling: nothing to warp
+            if in_descriptor
+                .spatial_grid
+                .has_same_tiling(&self.result_descriptor.spatial_grid)
+            {
+                return Ok(converted_processor(
+                    source,
+                    &self.result_descriptor,
+                    out_data_type,
+                ));
+            }
+            // the same grid, tiles starting at another pixel edge: shift by whole pixels
+            let descriptor = RasterResultDescriptor {
+                data_type: in_descriptor.data_type,
+                ..self.result_descriptor.clone()
+            };
+            let retiled = call_on_generic_raster_processor!(source, p =>
+                ReTileProcessor::new(p, descriptor).boxed().into());
             return Ok(converted_processor(
-                source,
+                retiled,
                 &self.result_descriptor,
                 out_data_type,
             ));
@@ -1154,6 +1173,87 @@ mod tests {
         for tile in &tiles {
             assert_eq!(tile.tile_information().tile_size, tile_size);
         }
+    }
+
+    /// A `Warp` onto the grid of its input with tiles starting one pixel right and down shifts the
+    /// pixels by whole pixels: each output pixel has the input value at its coordinate.
+    #[tokio::test]
+    async fn it_re_tiles_the_source_on_the_same_grid_with_another_tile_origin() {
+        let exe_ctx = mock_exe_ctx();
+        let source = input()
+            .mock_raster_source::<u8>()
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let in_grid = source.result_descriptor().spatial_grid;
+        let out_grid = in_grid.with_tile_origin(Some(Coordinate2D::new(1., -1.)));
+        let params = resample_params(SpatialResolution::new_unchecked(1., 1.));
+        let warp = InitializedWarp::with_output_grid(
+            WarpOrigin {
+                name: CanonicOperatorName::from(&Warp {
+                    params,
+                    sources: SingleRasterSource {
+                        raster: input().mock_raster_source::<u8>().typed(),
+                    },
+                }),
+                path: ProcessingGraphOperatorPath::initialize_root(),
+                operator_name: Warp::TYPE_NAME,
+                always_reproject: false,
+            },
+            source,
+            params,
+            out_grid,
+            &exe_ctx,
+        )
+        .unwrap();
+
+        let out_tiling = out_grid.tiling_grid_definition().tiling_geo_transform();
+        let in_tiling = in_grid.tiling_grid_definition().tiling_geo_transform();
+        // input pixel index = output pixel index + shift
+        let shift = in_tiling.nearest_pixel_edge(Coordinate2D::new(0., 0.))
+            - out_tiling.nearest_pixel_edge(Coordinate2D::new(0., 0.));
+        assert_eq!(shift, GridIdx2D::new([1, 1]));
+
+        let processor = warp.query_processor().unwrap().get_u8().unwrap();
+        let tiles: Vec<_> = processor
+            .raster_query(
+                RasterQueryRectangle::new(
+                    out_grid
+                        .tiling_grid_definition()
+                        .tiling_spatial_grid_definition()
+                        .grid_bounds(),
+                    TimeInterval::new_unchecked(0, 10),
+                    BandSelection::first(),
+                ),
+                &exe_ctx.mock_query_context(TestDefault::test_default()),
+            )
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+            .await;
+
+        // the input has rows -6..=-1 and columns 0..=5 with values 10 * (row + 6) + column
+        let mut checked = 0;
+        for tile in &tiles {
+            let start = tile.tile_information().global_pixel_bounds().min_index();
+            for local in (0..3).flat_map(|y| (0..3).map(move |x| GridIdx2D::new([y, x]))) {
+                let [y, x] = (start + local + shift).0;
+                let value: Option<u8> = tile.get_at_grid_index(local).unwrap();
+                if (-6..0).contains(&y) && (0..6).contains(&x) {
+                    assert_eq!(
+                        value,
+                        Some((10 * (y + 6) + x) as u8),
+                        "input pixel {y}, {x}"
+                    );
+                    checked += 1;
+                } else {
+                    assert_eq!(value, None, "input pixel {y}, {x}");
+                }
+            }
+        }
+        assert_eq!(checked, 36);
     }
 
     /// 2014-04-01 of the NDVI test data
@@ -2285,6 +2385,7 @@ mod tests {
                 result_descriptor: raster_descriptor_from_dataset(&input_dataset, 1).unwrap(),
                 cache_ttl: None,
                 tile_size: None,
+                tile_origin: None,
             }),
         );
         (exe_ctx, name)

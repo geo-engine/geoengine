@@ -19,6 +19,13 @@ import {
     TimeIntervalToJSON,
     TimeIntervalToJSONTyped,
 } from './TimeInterval';
+import type { Coordinate2D } from './Coordinate2D';
+import {
+    Coordinate2DFromJSON,
+    Coordinate2DFromJSONTyped,
+    Coordinate2DToJSON,
+    Coordinate2DToJSONTyped,
+} from './Coordinate2D';
 import type { RasterResultDescriptor } from './RasterResultDescriptor';
 import {
     RasterResultDescriptorFromJSON,
@@ -64,6 +71,14 @@ export interface GdalMetaDataStatic {
      * The dataset's tile size. If absent, the configured default tile size is used.
      */
     tileSize?: Array<number> | null;
+    /**
+     * Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
+     * corner of its file: then the tiles start at the file's blocks on every overview level, and
+     * match them where the tile size is that level's block size. Coarser levels snap it to their
+     * nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel
+     * edge nearest to (0, 0).
+     */
+    tileOrigin?: Coordinate2D | null;
 }
 
 
@@ -104,6 +119,7 @@ export function GdalMetaDataStaticFromJSONTyped(json: any, ignoreDiscriminator: 
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : Coordinate2DFromJSON(json['tileOrigin']),
     };
 }
 
@@ -124,6 +140,7 @@ export function GdalMetaDataStaticToJSONTyped(value?: GdalMetaDataStatic | null,
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'cacheTtl': value['cacheTtl'],
         'tileSize': value['tileSize'],
+        'tileOrigin': Coordinate2DToJSON(value['tileOrigin']),
     };
 }
 

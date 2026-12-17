@@ -451,6 +451,7 @@ mod tests {
         let retile = ReTile {
             params: ReTileParams {
                 tile_size: Some(TileSize::new_unchecked(128, 128)),
+                tile_origin: None,
             },
             sources: SingleRasterSource { raster: source },
         }

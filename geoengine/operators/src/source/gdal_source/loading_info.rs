@@ -6,8 +6,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::primitives::{
-    CacheTtlSeconds, RasterQueryRectangle, TimeFilledItem, TimeInstance, TimeInterval, TimeStep,
-    TimeStepIter,
+    CacheTtlSeconds, Coordinate2D, RasterQueryRectangle, TimeFilledItem, TimeInstance,
+    TimeInterval, TimeStep, TimeStepIter,
 };
 use geoengine_datatypes::raster::TileSize;
 use postgres_types::{FromSql, ToSql};
@@ -25,6 +25,10 @@ pub struct GdalMetaDataStatic {
     /// The dataset's tile size, `None` means the configured default tile size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<TileSize>,
+    /// Where the dataset's tile (0, 0) is anchored, a pixel edge of its grid; `None` means the
+    /// pixel edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 #[async_trait]
@@ -78,6 +82,10 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         self.tile_size
     }
 
+    fn tile_origin(&self) -> Option<Coordinate2D> {
+        self.tile_origin
+    }
+
     fn box_clone(
         &self,
     ) -> Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>> {
@@ -102,6 +110,10 @@ pub struct GdalMetaDataRegular {
     /// The dataset's tile size, `None` means the configured default tile size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<TileSize>,
+    /// Where the dataset's tile (0, 0) is anchored, a pixel edge of its grid; `None` means the
+    /// pixel edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 #[async_trait]
@@ -170,6 +182,10 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         self.tile_size
     }
 
+    fn tile_origin(&self) -> Option<Coordinate2D> {
+        self.tile_origin
+    }
+
     fn box_clone(
         &self,
     ) -> Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>> {
@@ -197,6 +213,10 @@ pub struct GdalMetadataNetCdfCf {
     /// The dataset's tile size, `None` means the configured default tile size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<TileSize>,
+    /// Where the dataset's tile (0, 0) is anchored, a pixel edge of its grid; `None` means the
+    /// pixel edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 #[async_trait]
@@ -218,6 +238,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
                 result_descriptor: self.result_descriptor.clone(),
                 cache_ttl: self.cache_ttl,
                 tile_size: None,
+                tile_origin: None,
             }
             .loading_info(query)
             .await;
@@ -255,6 +276,10 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         self.tile_size
     }
 
+    fn tile_origin(&self) -> Option<Coordinate2D> {
+        self.tile_origin
+    }
+
     fn box_clone(
         &self,
     ) -> Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>> {
@@ -271,6 +296,10 @@ pub struct GdalMetaDataList {
     /// The dataset's tile size, `None` means the configured default tile size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<TileSize>,
+    /// Where the dataset's tile (0, 0) is anchored, a pixel edge of its grid; `None` means the
+    /// pixel edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 #[async_trait]
@@ -346,6 +375,10 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
 
     fn tile_size(&self) -> Option<TileSize> {
         self.tile_size
+    }
+
+    fn tile_origin(&self) -> Option<Coordinate2D> {
+        self.tile_origin
     }
 
     fn box_clone(
@@ -751,6 +784,7 @@ mod tests {
             step: TimeStep::millis(11).unwrap(),
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         }
     }
 
@@ -767,6 +801,7 @@ mod tests {
             result_descriptor: regular_metadata.result_descriptor,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let loading_info = metadata
@@ -1085,6 +1120,7 @@ mod tests {
                 },
             ],
             tile_size: None,
+            tile_origin: None,
         };
 
         assert_eq!(
@@ -1168,6 +1204,7 @@ mod tests {
             band_offset: 0,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let query = RasterQueryRectangle::new(
@@ -1238,6 +1275,7 @@ mod tests {
             band_offset: 1,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let query = RasterQueryRectangle::new(
@@ -1311,6 +1349,7 @@ mod tests {
             band_offset: 0,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let query = RasterQueryRectangle::new(

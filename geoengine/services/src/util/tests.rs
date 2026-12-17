@@ -286,7 +286,12 @@ pub async fn add_ndvi_to_datasets_with_tile_size(
     .await
 }
 
-async fn add_ndvi_meta_data_to_datasets(
+/// Adds the NDVI with `meta_data` as `name`
+///
+/// # Panics
+///
+/// Panics if the dataset could not be added.
+pub async fn add_ndvi_meta_data_to_datasets(
     app_ctx: &PostgresContext<NoTls>,
     name: &str,
     meta_data: GdalMetaDataRegular,
@@ -442,6 +447,7 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
             },
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         }),
     };
 

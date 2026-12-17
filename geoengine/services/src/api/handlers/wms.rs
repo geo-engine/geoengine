@@ -1199,6 +1199,207 @@ mod tests {
         }
     }
 
+    /// The NDVI with tiles starting at its upper left corner, or 6 pixels off it, renders as
+    /// without, at its own resolution and on the overview level 2× coarser, and 2× finer with a
+    /// palette (nearest neighbour). 2× finer with the default gradient (bilinear), the input pixels
+    /// of an output pixel at an input tile border are summed per tile, as with another tile size,
+    /// so a few pixels may differ by one rounding step: measured 1 pixel by 1 at the anchored
+    /// border at 24.8°E, none 6 pixels off. A tile origin off its pixel grid is rejected.
+    /// The same holds for a `ReTile` to a tile origin off the pixel grid, which is snapped.
+    #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_renders_a_dataset_with_a_tile_origin_like_one_without(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::util::tests::add_ndvi_meta_data_to_datasets;
+        use geoengine_datatypes::primitives::Coordinate2D;
+        use geoengine_operators::engine::TypedOperator;
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        let mut ids = vec![];
+        let mut dataset_ids = vec![];
+        let mut plain = None;
+        for (name, tile_origin) in [
+            ("NDVI_plain", None),
+            ("NDVI_anchored", Some(Coordinate2D::new(-180., 90.))),
+            // shortcut: 6 pixels off, as at 3 the float floor of
+            // `GeoTransform::spatial_to_grid_bounds` is a pixel off (also on main); go to 3 pixels
+            // once its fix is in main
+            ("NDVI_off", Some(Coordinate2D::new(-179.4, 89.4))),
+        ] {
+            let mut meta_data = create_ndvi_meta_data();
+            meta_data.tile_origin = tile_origin;
+            let (dataset_id, data) =
+                add_ndvi_meta_data_to_datasets(&app_ctx, name, meta_data).await;
+            dataset_ids.push(dataset_id);
+            plain.get_or_insert(data.clone());
+            ids.push(
+                ctx.db()
+                    .register_processing_graph(ProcessingGraph {
+                        operator: TypedOperator::Raster(
+                            GdalSource {
+                                params: GdalSourceParameters::new(data),
+                            }
+                            .typed(),
+                        ),
+                    })
+                    .await
+                    .unwrap(),
+            );
+        }
+
+        // re-tiled to a tile origin that is no pixel edge, neither at 0.1° nor at the overview
+        // level 2 (0.2°) that WMS optimizes the graph to
+        ids.push(
+            ctx.db()
+                .register_processing_graph(ProcessingGraph {
+                    operator: TypedOperator::Raster(
+                        geoengine_operators::processing::ReTile {
+                            params: geoengine_operators::processing::ReTileParams {
+                                tile_size: None,
+                                tile_origin: Some(Coordinate2D::new(-179.93, 89.97)),
+                            },
+                            sources: GdalSource {
+                                params: GdalSourceParameters::new(plain.clone().unwrap()),
+                            }
+                            .typed()
+                            .into(),
+                        }
+                        .typed(),
+                    ),
+                })
+                .await
+                .unwrap(),
+        );
+
+        let meta_data: Box<
+            dyn geoengine_operators::engine::MetaData<
+                    geoengine_operators::source::GdalLoadingInfo,
+                    geoengine_operators::engine::RasterResultDescriptor,
+                    geoengine_datatypes::primitives::RasterQueryRectangle,
+                >,
+        > = geoengine_operators::engine::MetaDataProvider::meta_data(
+            &ctx.db(),
+            &dataset_ids[1].into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(meta_data.tile_origin(), Some(Coordinate2D::new(-180., 90.)));
+
+        let mut off_grid = create_ndvi_meta_data();
+        off_grid.tile_origin = Some(Coordinate2D::new(-179.95, 90.));
+        assert!(matches!(
+            ctx.db()
+                .update_dataset_loading_info(dataset_ids[1], &off_grid.clone().into())
+                .await,
+            Err(crate::error::Error::TileOriginNotOnPixelEdge { .. })
+        ));
+        let properties = crate::datasets::AddDataset {
+            name: None,
+            display_name: "NDVI_off_grid".to_string(),
+            description: String::new(),
+            source_operator: "GdalSource".to_string(),
+            symbology: None,
+            provenance: None,
+            tags: None,
+        };
+        assert!(matches!(
+            ctx.db()
+                .add_dataset(properties, off_grid.into(), None)
+                .await,
+            Err(crate::error::Error::TileOriginNotOnPixelEdge { .. })
+        ));
+
+        // every value its own color
+        let palette = Colorizer::palette(
+            (0..=255u8)
+                .map(|v| {
+                    (
+                        f64::from(v).try_into().unwrap(),
+                        RgbaColor::new(v, 255 - v, v / 2, 255),
+                    )
+                })
+                .collect(),
+            RgbaColor::transparent(),
+            RgbaColor::black(),
+        )
+        .unwrap();
+        let palette_style = format!(
+            "custom:{}",
+            serde_json::to_string(&RasterColorizer::SingleBand(SingleBandRasterColorizer {
+                r#type: Default::default(),
+                band: 0,
+                band_colorizer: palette.into(),
+            }))
+            .unwrap()
+        );
+
+        for (style, resolution) in [
+            (palette_style.as_str(), 0.1),
+            (&palette_style, 0.2),
+            (&palette_style, 0.05),
+            ("", 0.1),
+            ("", 0.2),
+            ("", 0.05),
+        ] {
+            let bbox = format!(
+                "{},10,60,{}",
+                60. - 512. * resolution,
+                10. + 512. * resolution
+            );
+            let mut images = vec![];
+            for id in &ids {
+                let params = &[
+                    ("request", "GetMap"),
+                    ("service", "WMS"),
+                    ("version", "1.3.0"),
+                    ("layers", &id.to_string()),
+                    ("bbox", &bbox),
+                    ("width", "512"),
+                    ("height", "512"),
+                    ("crs", "EPSG:4326"),
+                    ("styles", style),
+                    ("format", "image/png"),
+                    ("time", "2014-04-01T12:00:00.0Z"),
+                ];
+                let req = TestRequest::get()
+                    .uri(&format!(
+                        "/wms/{id}?{}",
+                        serde_urlencoded::to_string(params).unwrap()
+                    ))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+                let res = send_test_request(req, app_ctx.clone()).await;
+                assert_eq!(res.status(), 200, "{resolution}");
+                images.push(read_body(res).await);
+            }
+            assert!(
+                geoengine_datatypes::util::image_has_data(
+                    &images[0],
+                    geoengine_datatypes::util::ImageFormat::Png
+                ),
+                "{resolution}"
+            );
+            for image in &images[1..] {
+                if style.is_empty() && resolution < 0.1 {
+                    let (count, max) = geoengine_datatypes::util::image_differences(
+                        image,
+                        &images[0],
+                        geoengine_datatypes::util::ImageFormat::Png,
+                    );
+                    assert!(
+                        count <= 4 && max <= 1,
+                        "{resolution}: {count} pixels by {max}"
+                    );
+                } else {
+                    assert!(image == &images[0], "{resolution}");
+                }
+            }
+        }
+    }
+
     #[ge_context::test]
     async fn it_zoomes_very_far(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();

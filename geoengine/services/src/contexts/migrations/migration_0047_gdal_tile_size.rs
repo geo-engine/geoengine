@@ -7,8 +7,9 @@ use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
 /// This migration adds an optional tile size to the meta data of GDAL datasets (static, regular,
-/// NetCDF-CF, list and multi-band) and to the datasets of STAC providers. Existing datasets get
-/// `NULL`, so they keep using the configured default tile size.
+/// NetCDF-CF, list and multi-band) and to the datasets of STAC providers, and an optional tile
+/// origin to the first four. Existing datasets get `NULL`, so they keep using the configured default
+/// tile size and tiles starting at the pixel edge nearest to (0, 0).
 pub struct Migration0047GdalTileSize;
 
 #[async_trait]

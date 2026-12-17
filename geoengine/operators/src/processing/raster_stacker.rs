@@ -121,8 +121,9 @@ impl RasterOperator for RasterStacker {
             })
             .expect("there must be at least one input");
         // a source only if all inputs are sources of the same grid, with their common overview levels
-        let result_spatial_grid =
-            SpatialGridDescriptor::new_source(result_grid).with_tile_size(tile_size);
+        let result_spatial_grid = SpatialGridDescriptor::new_source(result_grid)
+            .with_tile_size(tile_size)
+            .with_tile_origin(first_spatial_grid.tile_origin());
         let result_spatial_grid = if in_descriptors
             .iter()
             .all(|descriptor| descriptor.spatial_grid.is_source())
@@ -721,6 +722,7 @@ mod tests {
         let large_tiles = ReTile {
             params: ReTileParams {
                 tile_size: Some(large),
+                tile_origin: None,
             },
             sources: SingleRasterSource { raster: source(1) },
         }
@@ -785,6 +787,7 @@ mod tests {
             ReTile {
                 params: ReTileParams {
                     tile_size: Some(tile_size),
+                    tile_origin: None,
                 },
                 sources: SingleRasterSource {
                     raster: MockRasterSource::<u8> {
@@ -1705,6 +1708,96 @@ mod tests {
                 "F".to_string()
             ]
         );
+    }
+
+    /// An input whose tiles start 60 pixels off is re-tiled onto the output's tiles, by whole
+    /// pixels: the stack has the values of the same stack without tile origins. So has a stack
+    /// with a `ReTile` to a tile origin off the pixel grid as its second input.
+    #[tokio::test]
+    async fn it_stacks_inputs_of_other_tile_origins_like_without() {
+        use geoengine_datatypes::dataset::{DatasetId, NamedData};
+        use geoengine_datatypes::util::Identifier;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.tile_origin = Some(Coordinate2D::new(-174., 84.)); // 60 pixels of 0.1°
+        let anchored = NamedData::with_system_name("ndvi_anchored");
+        exe_ctx.add_meta_data(
+            DatasetId::new().into(),
+            anchored.clone(),
+            Box::new(meta_data),
+        );
+
+        let gdal = |data: NamedData| {
+            GdalSource {
+                params: GdalSourceParameters::new(data),
+            }
+            .typed()
+        };
+        let retiled = crate::processing::ReTile {
+            params: crate::processing::ReTileParams {
+                tile_size: None,
+                tile_origin: Some(Coordinate2D::new(-174.03, 83.96)),
+            },
+            sources: gdal(ndvi.clone()).into(),
+        }
+        .typed();
+
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let mut stacks = vec![];
+        for second in [gdal(ndvi.clone()), gdal(anchored), retiled] {
+            let processor = RasterStacker {
+                params: RasterStackerParams {
+                    rename_bands: RenameBands::Default,
+                },
+                sources: MultipleRasterSources {
+                    rasters: vec![gdal(ndvi.clone()), second],
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
+            let tiles = processor
+                .raster_query(
+                    RasterQueryRectangle::new(
+                        GridBoundingBox2D::new([-700, 0], [-1, 1199]).unwrap(),
+                        TimeInterval::new_instant(
+                            TimeInstance::from_str("2014-04-01T00:00:00.000Z").unwrap(),
+                        )
+                        .unwrap(),
+                        [0, 1].try_into().unwrap(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            stacks.push(tiles);
+        }
+
+        assert!(stacks[0].iter().any(|tile| !tile.is_empty()));
+        for stack in &stacks[1..] {
+            assert_eq!(stacks[0].len(), stack.len());
+            for (a, b) in stacks[0].iter().zip(stack) {
+                assert_eq!(
+                    (a.time, a.tile_position, a.band, a.global_geo_transform),
+                    (b.time, b.tile_position, b.band, b.global_geo_transform)
+                );
+                assert_eq!(
+                    a.grid_array, b.grid_array,
+                    "{:?} {}",
+                    a.tile_position, a.band
+                );
+            }
+        }
     }
 }
 

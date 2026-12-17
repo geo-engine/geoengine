@@ -255,6 +255,11 @@ pub enum Error {
         dataset_name: String,
     },
     InvalidDatasetName,
+    #[snafu(display("The tile origin ({x}, {y}) is not a pixel edge of the dataset's grid"))]
+    TileOriginNotOnPixelEdge {
+        x: f64,
+        y: f64,
+    },
     #[snafu(display("Layer name '{layer_name}' is invalid"))]
     DatasetInvalidLayerName {
         layer_name: String,

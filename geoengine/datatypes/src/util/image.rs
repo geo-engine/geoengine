@@ -96,6 +96,34 @@ pub fn image_has_data(bytes: &[u8], format: ImageFormat) -> bool {
     }
 }
 
+/// The number of pixels of two images of the same size that differ, and the largest difference of
+/// a channel
+///
+/// # Panics
+/// - if the bytes cannot be loaded as images
+///
+pub fn image_differences(a: &[u8], b: &[u8], format: ImageFormat) -> (usize, u8) {
+    let load = |bytes| {
+        image::load_from_memory_with_format(bytes, format.into())
+            .expect("Failed to make image from bytes")
+            .to_rgba8()
+    };
+    load(a)
+        .pixels()
+        .zip(load(b).pixels())
+        .map(|(a, b)| {
+            a.0.iter()
+                .zip(b.0)
+                .map(|(a, b)| a.abs_diff(b))
+                .max()
+                .unwrap_or(0)
+        })
+        .filter(|&difference| difference > 0)
+        .fold((0, 0), |(count, max), difference| {
+            (count + 1, max.max(difference))
+        })
+}
+
 /// Image format
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 

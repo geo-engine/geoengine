@@ -2598,7 +2598,7 @@ impl PartialSchema for TileSize {
             .min_items(Some(2))
             .max_items(Some(2))
             .description(Some(
-                "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
+                "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0) unless a tile origin is set, not at the corner of a file or of the data, so a tile size equal to a file's size gives one tile per file only with the file's corner as tile origin.",
             ))
             .examples([serde_json::json!([512, 512])])
             .into()

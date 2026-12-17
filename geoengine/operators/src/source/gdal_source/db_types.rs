@@ -8,7 +8,7 @@ use crate::{
 };
 use geoengine_datatypes::{
     delegate_from_to_sql,
-    primitives::{CacheTtlSeconds, TimeInstance, TimeInterval, TimeStep},
+    primitives::{CacheTtlSeconds, Coordinate2D, TimeInstance, TimeInterval, TimeStep},
     raster::TileSize,
 };
 use postgres_types::{FromSql, ToSql};
@@ -29,6 +29,7 @@ pub struct GdalMetaDataRegularDbType {
     pub step: TimeStep,
     pub cache_ttl: Option<CacheTtlSeconds>,
     pub tile_size: Option<TileSize>,
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl From<&GdalMetaDataRegular> for GdalMetaDataRegularDbType {
@@ -48,6 +49,7 @@ impl From<&GdalMetaDataRegular> for GdalMetaDataRegularDbType {
             step: other.step,
             cache_ttl: other.cache_ttl,
             tile_size: other.tile_size,
+            tile_origin: other.tile_origin,
         }
     }
 }
@@ -68,6 +70,7 @@ impl TryFrom<GdalMetaDataRegularDbType> for GdalMetaDataRegular {
             step: other.step,
             cache_ttl: other.cache_ttl,
             tile_size: other.tile_size,
+            tile_origin: other.tile_origin,
         })
     }
 }
@@ -83,6 +86,7 @@ pub struct GdalMetadataNetCdfCfDbType {
     pub band_offset: i64,
     pub cache_ttl: Option<CacheTtlSeconds>,
     pub tile_size: Option<TileSize>,
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl From<&GdalMetadataNetCdfCf> for GdalMetadataNetCdfCfDbType {
@@ -96,6 +100,7 @@ impl From<&GdalMetadataNetCdfCf> for GdalMetadataNetCdfCfDbType {
             band_offset: other.band_offset as i64,
             cache_ttl: other.cache_ttl,
             tile_size: other.tile_size,
+            tile_origin: other.tile_origin,
         }
     }
 }
@@ -113,6 +118,7 @@ impl TryFrom<GdalMetadataNetCdfCfDbType> for GdalMetadataNetCdfCf {
             band_offset: other.band_offset as usize,
             cache_ttl: other.cache_ttl,
             tile_size: other.tile_size,
+            tile_origin: other.tile_origin,
         })
     }
 }

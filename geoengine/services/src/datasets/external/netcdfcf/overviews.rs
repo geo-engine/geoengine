@@ -884,6 +884,7 @@ mod tests {
                     },
                 ],
                 tile_size: None,
+                tile_origin: None,
             }
         );
     }
@@ -1086,6 +1087,7 @@ mod tests {
                     }
                 ],
                 tile_size: None,
+                tile_origin: None,
             }
         );
     }

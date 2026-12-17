@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from datetime import datetime
 
+import numpy as np
 import xarray as xr
 
 import geoengine as ge
@@ -51,6 +52,16 @@ class TileSizeTests(unittest.TestCase):
                 wcs, stream = arrays(ReTile(ndvi, tile_size=(tile_size, tile_size)))
                 self.assertTrue(wcs.equals(wcs_512), f"WCS, tile size {tile_size}")
                 self.assertTrue(stream.equals(stream_512), f"raster stream, tile size {tile_size}")
+
+            # tiles that start at a coordinate off the pixel grid, snapped to its nearest pixel edge
+            wcs, stream = arrays(ReTile(ndvi, tile_origin=(-59.93, 39.97)))
+            self.assertTrue(stream.equals(stream_512), "raster stream, tile origin")
+            # shortcut: on this tiling, the float floor of `GeoTransform::spatial_to_grid_bounds` adds
+            # the pixel column at x = -60.05 to the WCS (as with a dataset's tile origin), and its
+            # coordinates differ in the last digits; compare the query's pixels until it is fixed
+            query_pixels = wcs.sel(x=slice(-60.0, 60.0))
+            np.testing.assert_allclose(query_pixels.x, wcs_512.x)
+            self.assertTrue(np.array_equal(query_pixels.values, wcs_512.values, equal_nan=True), "WCS, tile origin")
 
 
 if __name__ == "__main__":

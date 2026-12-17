@@ -16,6 +16,9 @@ pub struct ReTileParameters {
     /// Override the output tile size. If `None`, the configured default tile size is used. A size smaller than the input's reads each input tile once per output tile that overlaps it.
     #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<Option<Vec<i32>>>,
+    /// Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference. Snapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need not be a pixel edge. If `None`, the output keeps the tile origin of the input.
+    #[serde(rename = "tileOrigin", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Option<Box<models::Coordinate2D>>>,
 }
 
 impl ReTileParameters {
@@ -23,6 +26,7 @@ impl ReTileParameters {
     pub fn new() -> ReTileParameters {
         ReTileParameters {
             tile_size: None,
+            tile_origin: None,
         }
     }
 }

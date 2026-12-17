@@ -16,8 +16,9 @@ use futures::{Future, FutureExt, TryFuture, TryFutureExt};
 use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
 use geoengine_datatypes::primitives::{RasterQueryRectangle, SpatialResolution, TimeInterval};
 use geoengine_datatypes::raster::{
-    ChangeGridBounds, GeoTransform, GridBoundingBox2D, GridContains, GridIdx2D, GridIndexAccess,
-    GridOrEmpty, Pixel, RasterTile2D, TileInformation, UpdateIndexedElementsParallel,
+    ChangeGridBounds, GeoTransform, GridBoundingBox2D, GridBoundingBoxExt, GridContains, GridIdx2D,
+    GridIndexAccess, GridOrEmpty, PIXEL_EDGE_TOLERANCE, Pixel, RasterTile2D, TileInformation,
+    UpdateIndexedElementsParallel,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -203,15 +204,11 @@ where
     fn sub_query<'a>(
         &self,
     ) -> impl crate::adapters::SubQueryTileAggregator<'a, P> + 'static + use<'a, Q, P> {
-        let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
-        let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
         DownsampleSubQuery::<_, P> {
-            input_geo_transform: in_spatial_grid
-                .tiling_grid_definition()
-                .tiling_geo_transform(),
-            output_geo_transform: out_spatial_grid
-                .tiling_grid_definition()
-                .tiling_geo_transform(),
+            grids: ResamplingGrids::new(
+                self.source.result_descriptor().spatial_grid_descriptor(),
+                self.result_descriptor().spatial_grid_descriptor(),
+            ),
             fold_fn: fold_future,
             _phantom_pixel_type: PhantomData,
         }
@@ -320,10 +317,45 @@ where
     }
 }
 
+/// The input and output tilings of a resampling as without tile origins, and the shifts of the
+/// pixel indices into them (see
+/// [`geoengine_datatypes::raster::TilingSpatialGridDefinition::without_tile_origin`]): positions
+/// are computed on them, so the input pixels an output pixel reads do not depend on the tile origins.
+#[derive(Debug, Clone, Copy)]
+pub struct ResamplingGrids {
+    pub input: GeoTransform,
+    /// the pixel index in `input` minus the index in the input's tiling
+    pub input_shift: GridIdx2D,
+    pub output: GeoTransform,
+    /// the pixel index in `output` minus the index in the output's tiling
+    pub output_shift: GridIdx2D,
+}
+
+impl ResamplingGrids {
+    pub fn new(input: &SpatialGridDescriptor, output: &SpatialGridDescriptor) -> Self {
+        let (input, input_shift) = input.tiling_grid_definition().without_tile_origin();
+        let (output, output_shift) = output.tiling_grid_definition().without_tile_origin();
+        Self {
+            input: input.tiling_geo_transform(),
+            input_shift,
+            output: output.tiling_geo_transform(),
+            output_shift,
+        }
+    }
+
+    /// The pixels of `input` under the pixels `output_bounds` of the output's tiling.
+    pub fn input_bounds(&self, output_bounds: GridBoundingBox2D) -> GridBoundingBox2D {
+        self.input.spatial_to_grid_bounds(
+            &self
+                .output
+                .grid_to_spatial_bounds(&output_bounds.shift_by_offset(self.output_shift)),
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DownsampleSubQuery<F, T> {
-    input_geo_transform: GeoTransform,
-    output_geo_transform: GeoTransform,
+    grids: ResamplingGrids,
     fold_fn: F,
     _phantom_pixel_type: PhantomData<T>,
 }
@@ -347,14 +379,7 @@ where
         query_rect: RasterQueryRectangle,
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
-        create_accu(
-            self.input_geo_transform,
-            self.output_geo_transform,
-            tile_info,
-            &query_rect,
-            pool.clone(),
-        )
-        .boxed()
+        create_accu(self.grids, tile_info, &query_rect, pool.clone()).boxed()
     }
 
     fn tile_query_rectangle(
@@ -364,15 +389,10 @@ where
         time: TimeInterval,
         band_idx: u32,
     ) -> Result<Option<RasterQueryRectangle>> {
-        let out_tile_pixel_bounds = tile_info.global_pixel_bounds();
-        //.intersection(&query_rect.spatial_query.grid_bounds());
-        //let out_tile_pixel_bounds = out_tile_pixel_bounds;
-        let out_tile_spatial_bounds = self
-            .output_geo_transform
-            .grid_to_spatial_bounds(&out_tile_pixel_bounds);
         let input_pixel_bounds = self
-            .input_geo_transform
-            .spatial_to_grid_bounds(&out_tile_spatial_bounds);
+            .grids
+            .input_bounds(tile_info.global_pixel_bounds())
+            .shift_by_offset(-self.grids.input_shift);
 
         Ok(Some(RasterQueryRectangle::new(
             input_pixel_bounds,
@@ -390,7 +410,7 @@ where
 pub struct DownsampleAccu<T: Pixel> {
     pub output_tile_info: TileInformation,
     pub output_grid: GridOrEmpty<GridBoundingBox2D, T>,
-    pub input_global_geo_transform: GeoTransform,
+    pub grids: ResamplingGrids,
 
     pub time: Option<TimeInterval>,
     pub cache_hint: CacheHint,
@@ -400,7 +420,7 @@ pub struct DownsampleAccu<T: Pixel> {
 impl<T: Pixel> DownsampleAccu<T> {
     pub fn new(
         output_tile_info: TileInformation,
-        input_global_geo_transform: GeoTransform,
+        grids: ResamplingGrids,
         time: Option<TimeInterval>,
         cache_hint: CacheHint,
         pool: Arc<ThreadPool>,
@@ -408,7 +428,7 @@ impl<T: Pixel> DownsampleAccu<T> {
         DownsampleAccu {
             output_tile_info,
             output_grid: GridOrEmpty::new_empty_shape(output_tile_info.global_pixel_bounds()),
-            input_global_geo_transform,
+            grids,
             time,
             cache_hint,
             pool,
@@ -450,8 +470,7 @@ impl<T: Pixel> FoldTileAccuMut for DownsampleAccu<T> {
 }
 
 pub fn create_accu<T: Pixel>(
-    input_geo_transform: GeoTransform,
-    _output_geo_transform: GeoTransform,
+    grids: ResamplingGrids,
     tile_info: TileInformation,
     _query_rect: &RasterQueryRectangle,
     pool: Arc<ThreadPool>,
@@ -459,7 +478,7 @@ pub fn create_accu<T: Pixel>(
     crate::util::spawn_blocking(move || {
         DownsampleAccu::new(
             tile_info,
-            input_geo_transform,
+            grids,
             None,
             CacheHint::max_duration(),
             pool.clone(),
@@ -503,13 +522,24 @@ where
 
     // copy all input tiles into the accu to have all data for interpolation
     let mut accu_tile = accu.output_grid.into_materialized_masked_grid();
-    let in_tile_grid = tile.into_inner_positioned_grid();
-    let accu_geo_transform = accu.output_tile_info.global_geo_transform;
-    let in_geo_transform = accu.input_global_geo_transform;
+    let grids = accu.grids;
+    let in_tile_grid = tile
+        .into_inner_positioned_grid()
+        .shift_by_offset(grids.input_shift);
+    // a center on a source pixel edge, as at 2×, takes the pixel right of and below the edge,
+    // whatever the float noise
+    let edge_tolerance = Coordinate2D::new(
+        grids.input.x_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
+        grids.input.y_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
+    );
 
     let map_fn = |grid_idx: GridIdx2D, current_value: Option<T>| -> Option<T> {
-        let accu_pixel_coord = accu_geo_transform.grid_idx_to_pixel_center_coordinate_2d(grid_idx); // use center coordinate similar to ArcGIS
-        let source_pixel_idx = in_geo_transform.coordinate_to_grid_idx_2d(accu_pixel_coord);
+        let accu_pixel_coord = grids
+            .output
+            .grid_idx_to_pixel_center_coordinate_2d(grid_idx + grids.output_shift); // use center coordinate similar to ArcGIS
+        let source_pixel_idx = grids
+            .input
+            .coordinate_to_grid_idx_2d(accu_pixel_coord + edge_tolerance);
 
         if in_tile_grid.contains(&source_pixel_idx) {
             in_tile_grid.get_at_grid_index_unchecked(source_pixel_idx)
@@ -961,5 +991,89 @@ mod tests {
             .typed(),
         )
         .await;
+    }
+
+    /// A coarse pixel center on a source pixel edge, as at 2×, takes the pixel right of and below
+    /// the edge, also where float noise puts it a hair left of it: the center of column -2 of 0.2°
+    /// pixels, -0.3°, is -3.0000000000000004 columns of 0.1°.
+    #[test]
+    fn it_takes_the_pixel_right_of_and_below_an_edge() {
+        let grids = ResamplingGrids {
+            input: GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 0.1, -0.1),
+            input_shift: GridIdx2D::new([0, 0]),
+            output: GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 0.2, -0.2),
+            output_shift: GridIdx2D::new([0, 0]),
+        };
+        // rows 0..=3, columns -4..=-1, with the values 10 * row + column + 4
+        let input = RasterTile2D::new_with_tile_info(
+            TimeInterval::new_unchecked(0, 5),
+            TileInformation {
+                tile_position: TileIdx::new_y_x(0, -1),
+                tile_size: TileSize::new_unchecked(4, 4),
+                global_geo_transform: grids.input,
+            },
+            0,
+            Grid::new(
+                [4, 4].into(),
+                (0..4u8)
+                    .flat_map(|y| (0..4).map(move |x| 10 * y + x))
+                    .collect(),
+            )
+            .unwrap()
+            .into(),
+            CacheHint::no_cache(),
+        );
+        // rows 0..=1, columns -2..=-1
+        let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+        let accu = DownsampleAccu::new(
+            TileInformation {
+                tile_position: TileIdx::new_y_x(0, -1),
+                tile_size: TileSize::new_unchecked(2, 2),
+                global_geo_transform: grids.output,
+            },
+            grids,
+            None,
+            CacheHint::max_duration(),
+            pool.clone(),
+        );
+
+        let output = pool
+            .install(|| fold_impl(accu, input))
+            .output_grid
+            .into_materialized_masked_grid();
+
+        // the input pixels (1, -3), (1, -1), (3, -3) and (3, -1)
+        assert_eq!(output.inner_grid.data, [11, 13, 31, 33]);
+    }
+
+    /// Where the tiles are cut never changes the pixels: the NDVI downsampled with its tiles
+    /// starting at any of `TEST_TILE_ORIGINS` is the NDVI downsampled, at 2×, 3× and 2.5×.
+    #[tokio::test]
+    async fn it_downsamples_alike_for_every_tile_origin() {
+        let mut differing = vec![];
+        for fraction in [2., 3., 2.5] {
+            let counts = crate::processing::retile::differing_pixels_per_tile_origin(|raster| {
+                Downsampling {
+                    params: DownsamplingParams {
+                        sampling_method: DownsamplingMethod::NearestNeighbor,
+                        output_resolution: DownsamplingResolution::Fraction(Fraction {
+                            x: fraction,
+                            y: fraction,
+                        }),
+                        output_origin_reference: None,
+                    },
+                    sources: SingleRasterSource { raster },
+                }
+                .typed()
+            })
+            .await;
+            differing.push((fraction, counts));
+        }
+        assert!(
+            differing
+                .iter()
+                .all(|(_, counts)| counts.iter().all(|&count| count == 0)),
+            "{differing:?}"
+        );
     }
 }

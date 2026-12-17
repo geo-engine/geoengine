@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
+from geoengine_api_client.models.coordinate2_d import Coordinate2D
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -29,7 +30,8 @@ class ReTileParameters(BaseModel):
     Parameters for the `ReTile` operator.
     """ # noqa: E501
     tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Override the output tile size. If `None`, the configured default tile size is used. A size smaller than the input's reads each input tile once per output tile that overlaps it.", alias="tileSize")
-    __properties: ClassVar[List[str]] = ["tileSize"]
+    tile_origin: Optional[Coordinate2D] = Field(default=None, description="Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference. Snapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need not be a pixel edge. If `None`, the output keeps the tile origin of the input.", alias="tileOrigin")
+    __properties: ClassVar[List[str]] = ["tileSize", "tileOrigin"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -70,10 +72,18 @@ class ReTileParameters(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of tile_origin
+        if self.tile_origin:
+            _dict['tileOrigin'] = self.tile_origin.to_dict()
         # set to None if tile_size (nullable) is None
         # and model_fields_set contains the field
         if self.tile_size is None and "tile_size" in self.model_fields_set:
             _dict['tileSize'] = None
+
+        # set to None if tile_origin (nullable) is None
+        # and model_fields_set contains the field
+        if self.tile_origin is None and "tile_origin" in self.model_fields_set:
+            _dict['tileOrigin'] = None
 
         return _dict
 
@@ -87,7 +97,8 @@ class ReTileParameters(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "tileSize": obj.get("tileSize")
+            "tileSize": obj.get("tileSize"),
+            "tileOrigin": Coordinate2D.from_dict(obj["tileOrigin"]) if obj.get("tileOrigin") is not None else None
         })
         return _obj
 

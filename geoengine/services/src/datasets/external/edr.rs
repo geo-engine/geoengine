@@ -1222,6 +1222,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
                 .get_raster_result_descriptor(geo_transform, grid_shape)?,
             params,
             tile_size: None,
+            tile_origin: None,
         }))
     }
 }
