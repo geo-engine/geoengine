@@ -1,5 +1,5 @@
 mod oidc;
-mod postgres_userdb;
+pub(crate) mod postgres_userdb;
 mod session;
 mod user;
 mod userdb;

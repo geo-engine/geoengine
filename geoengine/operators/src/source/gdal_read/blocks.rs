@@ -774,9 +774,13 @@ fn grid_error(
 /// # Panics
 /// Never: dataset parameters always serialize to JSON.
 pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
-    serde_json::to_string(params)
-        .expect("dataset parameters serialize to JSON")
-        .into()
+    let json = serde_json::to_string(params.read_identity().as_ref())
+        .expect("dataset parameters serialize to JSON");
+    // the scope is not serialized; a JSON object never starts like this prefix
+    match params.s3_read_scope() {
+        Some(scope) => format!("s3-read-scope:{scope}:{json}").into(),
+        None => json.into(),
+    }
 }
 
 fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usize; 2]) -> BlockKey {

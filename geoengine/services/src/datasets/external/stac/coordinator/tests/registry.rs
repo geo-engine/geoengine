@@ -7,13 +7,107 @@ fn origin(label: &str) -> Url {
 }
 
 fn registry_with_capacity(capacity: usize) -> StacRequestRegistry {
+    registry_with_capacities(capacity, MAX_DELEGATED_COORDINATORS)
+}
+
+fn registry_with_capacities(capacity: usize, delegated_capacity: usize) -> StacRequestRegistry {
     StacRequestRegistry {
+        ted_grants: Default::default(),
         coordinators: Arc::new(CoordinatorMap {
             entries: DashMap::new(),
             capacity: Arc::new(Semaphore::new(capacity)),
+            delegated_capacity: Arc::new(Semaphore::new(delegated_capacity)),
         }),
         ..StacRequestRegistry::default()
     }
+}
+
+/// The coordinator of the delegated account `subject` at a shared STAC origin.
+fn delegated(
+    registry: &StacRequestRegistry,
+    subject: &str,
+) -> Result<Arc<ActorChannels>, StacClientError> {
+    let mut identity = identity_for(&origin("delegated"), None);
+    identity.delegated_account = Some((
+        Url::parse("https://issuer.registry.test").unwrap(),
+        subject.to_owned(),
+    ));
+    registry.shared_with_dispatch(identity, |job, completed_before| {
+        Box::pin(run_attempt(job, completed_before))
+    })
+}
+
+#[tokio::test]
+async fn it_evicts_the_longest_unused_idle_delegated_coordinator_when_full() {
+    let registry = registry_with_capacities(1, 2);
+    // more distinct users than capacity, one after another
+    for user in 0..8 {
+        drop(delegated(&registry, &format!("user-{user}")).unwrap());
+    }
+    assert_eq!(registry.coordinators.entries.len(), 2);
+
+    let first = Arc::downgrade(&delegated(&registry, "first").unwrap());
+    let second = Arc::downgrade(&delegated(&registry, "second").unwrap());
+    // a later lookup makes the first one the most recently used
+    let first_again = delegated(&registry, "first").unwrap();
+    assert!(first.ptr_eq(&Arc::downgrade(&first_again)));
+    drop(first_again);
+    drop(delegated(&registry, "third").unwrap());
+    assert!(first.upgrade().is_some());
+    assert!(
+        second.upgrade().is_none(),
+        "the longest unused one is evicted"
+    );
+}
+
+#[tokio::test]
+async fn it_prefers_evicting_delegated_coordinators_without_a_cooldown() {
+    let registry = registry_with_capacities(1, 2);
+    let cooling = delegated(&registry, "cooling").unwrap();
+    cooling.cooldown.send_replace(Some(ObservedThrottle {
+        event: geoengine_operators::source::gdal_worker_process::ThrottleEvent {
+            http_status: 429,
+            retry_in: Duration::from_mins(1),
+        },
+        at: Instant::now(),
+    }));
+    let cooling = Arc::downgrade(&cooling);
+    let idle = Arc::downgrade(&delegated(&registry, "idle").unwrap());
+    drop(delegated(&registry, "new").unwrap());
+    assert!(cooling.upgrade().is_some());
+    assert!(idle.upgrade().is_none());
+}
+
+#[tokio::test]
+async fn it_does_not_evict_busy_delegated_coordinators() {
+    let registry = registry_with_capacities(1, 2);
+    let busy = delegated(&registry, "busy").unwrap();
+    drop(delegated(&registry, "idle").unwrap());
+    let new = delegated(&registry, "new").unwrap();
+    assert!(Arc::ptr_eq(&busy, &delegated(&registry, "busy").unwrap()));
+    assert!(!busy.jobs.is_closed());
+    // every delegated coordinator is in use
+    assert!(matches!(
+        delegated(&registry, "another"),
+        Err(StacClientError::RegistryFull)
+    ));
+    assert!(Arc::ptr_eq(&new, &delegated(&registry, "new").unwrap()));
+    assert!(!new.jobs.is_closed());
+}
+
+#[tokio::test]
+async fn it_creates_provider_coordinators_while_delegated_ones_fill_the_registry() {
+    let registry = registry_with_capacities(1, 2);
+    let _users = [
+        delegated(&registry, "first").unwrap(),
+        delegated(&registry, "second").unwrap(),
+    ];
+    registry.shared(&origin("delegated"), None).unwrap();
+    // providers keep their own limit and never evict
+    assert!(matches!(
+        registry.shared(&origin("other-provider"), None),
+        Err(StacClientError::RegistryFull)
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -208,7 +302,7 @@ fn it_returns_an_error_when_submission_races_with_actor_shutdown() {
         .build()
         .unwrap();
     let error = caller_runtime
-        .block_on(client.execute_attempt(&channels, &request, || {}))
+        .block_on(client.execute_attempt(&channels, &request, None, || {}))
         .unwrap_err();
     assert!(matches!(error, StacClientError::CoordinatorStopped));
 }

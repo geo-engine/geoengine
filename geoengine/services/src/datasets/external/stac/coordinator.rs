@@ -27,7 +27,11 @@
 //! waits in the coordinator for admission is told about it, since all of them wait for
 //! the rate limit. Requests whose attempts already run, or that back off from other
 //! failures, are not. Pacing by learned quota windows is not reported.
-use super::{StacProviderAuthentication, auth::StacAuthentication};
+use super::{
+    StacProviderAuthentication,
+    auth::StacAuthentication,
+    delegation::{AccessMode, ProviderAccess},
+};
 
 mod aggregation;
 mod collection;
@@ -39,6 +43,7 @@ use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use geoengine_operators::source::gdal_worker_process::{
     ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
 };
+use oauth2::AccessToken;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde::de::DeserializeOwned;
 use snafu::Snafu;
@@ -61,6 +66,9 @@ const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_PENDING_ATTEMPTS: usize = 256;
 /// Bound retained quota identities per application or harvesting operation.
 const MAX_COORDINATORS: usize = 1024;
+/// Bound retained quota identities of delegated accounts separately, so that signed-in users
+/// never take the capacity of providers and anonymous visitors.
+const MAX_DELEGATED_COORDINATORS: usize = 1024;
 /// Keep recent starts and idle coordinators long enough to learn further policies
 /// and preserve quota accounting when providers are reconstructed.
 const MIN_RETENTION: Duration = Duration::from_mins(5);
@@ -80,6 +88,7 @@ struct Identity {
     client_id: Option<String>,
     username: Option<String>,
     password: Option<String>,
+    delegated_account: Option<(Url, String)>,
 }
 
 impl fmt::Debug for Identity {
@@ -346,6 +355,8 @@ struct AttemptJob {
     client: reqwest::Client,
     request: reqwest::Request,
     authentication: Option<StacAuthentication>,
+    access: Option<ProviderAccess>,
+    rejected: Option<AccessToken>,
     reply: oneshot::Sender<Result<AttemptReply, StacClientError>>,
     permit: OwnedSemaphorePermit,
     admission: Admission,
@@ -375,7 +386,8 @@ impl Admission {
 
 #[derive(Debug)]
 struct AttemptReply {
-    response: reqwest::Result<reqwest::Response>,
+    response: Result<reqwest::Response, StacClientError>,
+    delegated_token: Option<AccessToken>,
     server_controls_retry: bool,
     /// The 429 of this attempt, as the actor published it in the cooldown.
     throttle: Option<ObservedThrottle>,
@@ -461,6 +473,8 @@ pub(super) struct ActorChannels {
     registry: Weak<CoordinatorMap>,
     // Replacement actors for the same identity share its registry slot.
     registry_slot: Arc<OwnedSemaphorePermit>,
+    /// Last lookup of this coordinator, which selects the delegated coordinator to evict.
+    last_used: std::sync::Mutex<Instant>,
 }
 
 /// Close the reply before notifying the actor, so a cancellation wakeup cannot
@@ -486,7 +500,8 @@ struct AttemptCompletion {
     completed_before: usize,
     reply: oneshot::Sender<Result<AttemptReply, StacClientError>>,
     /// `None` indicates that the caller cancelled the attempt.
-    response: Option<reqwest::Result<reqwest::Response>>,
+    response: Option<Result<reqwest::Response, StacClientError>>,
+    delegated_token: Option<AccessToken>,
     permit: OwnedSemaphorePermit,
 }
 
@@ -496,6 +511,8 @@ type RunningAttempt = Pin<Box<dyn Future<Output = AttemptCompletion> + Send>>;
 struct CoordinatorMap {
     entries: DashMap<Identity, Arc<ActorChannels>>,
     capacity: Arc<Semaphore>,
+    /// Capacity of identities with a delegated account.
+    delegated_capacity: Arc<Semaphore>,
 }
 
 impl Default for CoordinatorMap {
@@ -503,6 +520,47 @@ impl Default for CoordinatorMap {
         Self {
             entries: DashMap::new(),
             capacity: Arc::new(Semaphore::new(MAX_COORDINATORS)),
+            delegated_capacity: Arc::new(Semaphore::new(MAX_DELEGATED_COORDINATORS)),
+        }
+    }
+}
+
+impl CoordinatorMap {
+    /// Removes the delegated coordinator that has been unused longest among those that no request
+    /// uses, preferring one without a cooldown in force. Returns whether one was removed, which
+    /// frees its registry slot and stops its actor.
+    fn evict_idle_delegated(&self) -> bool {
+        loop {
+            // Only the registry owns an idle coordinator: requests own theirs while they are
+            // queued, run or back off.
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.key().delegated_account.is_some() && Arc::strong_count(entry.value()) == 1
+                })
+                .map(|entry| {
+                    (
+                        (
+                            entry.value().cooldown.borrow().is_some(),
+                            entry.value().last_used(),
+                        ),
+                        entry.key().clone(),
+                        Arc::downgrade(entry.value()),
+                    )
+                })
+                .min_by_key(|(order, _, _)| *order);
+            let Some((_, identity, coordinator)) = candidate else {
+                return false;
+            };
+            let removed = self.entries.remove_if(&identity, |_, current| {
+                std::ptr::eq(Arc::as_ptr(current), coordinator.as_ptr())
+                    && Arc::strong_count(current) == 1
+            });
+            if removed.is_some() {
+                return true;
+            }
+            // A racing lookup took or replaced it; try the next one.
         }
     }
 }
@@ -514,9 +572,16 @@ impl Default for CoordinatorMap {
 /// coordinators are removed after at least five minutes, extended by learned
 /// policy windows and server deadlines. Relevant quota history is never evicted
 /// to make room for another identity.
+///
+/// Delegated accounts of signed-in users have their own capacity of 1024 identities,
+/// so they never prevent provider or anonymous coordinators. When it is full, the
+/// delegated coordinator that has been unused longest and that no request uses is
+/// evicted with its quota history, preferably one without a cooldown in force. New
+/// delegated identities fail only if every delegated coordinator is in use.
 #[derive(Clone, Debug, Default)]
 pub struct StacRequestRegistry {
     coordinators: Arc<CoordinatorMap>,
+    pub(super) ted_grants: super::ted::TedGrants,
     /// The settings of `[stac_cache]`, which the contexts read. Without them (tests, harvester)
     /// providers get a standalone cache.
     config: Option<crate::config::StacCache>,
@@ -526,6 +591,10 @@ impl StacRequestRegistry {
     /// Create an empty request registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn invalidate_session_grants(&self, session: crate::contexts::SessionId) {
+        self.ted_grants.invalidate_session(session);
     }
 
     /// Configures the registry and the caches of the providers that use it.
@@ -564,33 +633,45 @@ impl StacRequestRegistry {
     where
         F: Fn(AttemptJob, usize) -> RunningAttempt + Send + 'static,
     {
+        let delegated = identity.delegated_account.is_some();
+        let capacity = if delegated {
+            &self.coordinators.delegated_capacity
+        } else {
+            &self.coordinators.capacity
+        };
         // A closed actor is replaced only for this identity. Other entries
         // retire themselves after their retained quota history expires.
-        let (channels, receiver) = match self.coordinators.entries.entry(identity.clone()) {
-            Entry::Occupied(mut entry) if entry.get().jobs.is_closed() => {
-                let (channels, receivers) = Self::new_coordinator(
-                    identity,
-                    Arc::downgrade(&self.coordinators),
-                    entry.get().registry_slot.clone(),
-                );
-                entry.insert(channels.clone());
-                (channels, Some(receivers))
-            }
-            Entry::Occupied(entry) => (entry.get().clone(), None),
-            Entry::Vacant(entry) => {
-                let slot = self
-                    .coordinators
-                    .capacity
-                    .clone()
-                    .try_acquire_owned()
-                    .map_err(|_| StacClientError::RegistryFull)?;
-                let (channels, receivers) = Self::new_coordinator(
-                    identity,
-                    Arc::downgrade(&self.coordinators),
-                    Arc::new(slot),
-                );
-                entry.insert(channels.clone());
-                (channels, Some(receivers))
+        let (channels, receiver) = loop {
+            match self.coordinators.entries.entry(identity.clone()) {
+                Entry::Occupied(mut entry) if entry.get().jobs.is_closed() => {
+                    let (channels, receivers) = Self::new_coordinator(
+                        identity,
+                        Arc::downgrade(&self.coordinators),
+                        entry.get().registry_slot.clone(),
+                    );
+                    entry.insert(channels.clone());
+                    break (channels, Some(receivers));
+                }
+                Entry::Occupied(entry) => {
+                    entry.get().mark_used();
+                    break (entry.get().clone(), None);
+                }
+                Entry::Vacant(entry) => {
+                    if let Ok(slot) = capacity.clone().try_acquire_owned() {
+                        let (channels, receivers) = Self::new_coordinator(
+                            identity,
+                            Arc::downgrade(&self.coordinators),
+                            Arc::new(slot),
+                        );
+                        entry.insert(channels.clone());
+                        break (channels, Some(receivers));
+                    }
+                    // Release the entry lock before scanning the registry.
+                    drop(entry);
+                    if !(delegated && self.coordinators.evict_idle_delegated()) {
+                        return Err(StacClientError::RegistryFull);
+                    }
+                }
             }
         };
 
@@ -621,6 +702,7 @@ impl StacRequestRegistry {
                 identity,
                 registry,
                 registry_slot,
+                last_used: std::sync::Mutex::new(Instant::now()),
             }),
             job_receiver,
         )
@@ -639,6 +721,7 @@ fn identity_for(
         client_id: authentication.map(|a| a.client_id.clone()),
         username: authentication.map(|a| a.username.clone()),
         password: authentication.map(|a| a.password.clone()),
+        delegated_account: None,
     }
 }
 
@@ -647,6 +730,20 @@ fn identity_for(
 /// The actor owns FIFO admission and quota state. Provider and client clones only
 /// submit owned jobs; they never hold a scheduler lock while waiting or sending.
 impl ActorChannels {
+    fn mark_used(&self) {
+        *self
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+    }
+
+    fn last_used(&self) -> Instant {
+        *self
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[cfg(test)]
     pub(super) fn is_closed(&self) -> bool {
         self.jobs.is_closed()
@@ -691,6 +788,7 @@ pub(crate) struct StacClient {
     pub(super) request_registry: StacRequestRegistry,
     coordinator_authentication: Option<StacProviderAuthentication>,
     pub(super) authentication: Option<StacAuthentication>,
+    pub(super) access: Option<ProviderAccess>,
 }
 
 impl fmt::Debug for StacClient {
@@ -720,6 +818,10 @@ pub(crate) enum StacClientError {
     RequestNotReplayable,
     #[snafu(display("STAC response contains a rate-limit duration that cannot form a deadline"))]
     InvalidRateLimitTiming,
+    #[snafu(display("STAC delegation is unavailable for this request"))]
+    DelegationUnavailable,
+    #[snafu(display("STAC response returned HTTP {status}"))]
+    UnexpectedStatus { status: reqwest::StatusCode },
 }
 
 impl StacClientError {
@@ -727,7 +829,9 @@ impl StacClientError {
     pub(crate) fn status(&self) -> Option<reqwest::StatusCode> {
         match self {
             Self::Http { source } => source.status(),
-            Self::CoordinatorStopped
+            Self::UnexpectedStatus { status } => Some(*status),
+            Self::DelegationUnavailable
+            | Self::CoordinatorStopped
             | Self::RegistryFull
             | Self::RequestNotReplayable
             | Self::InvalidRateLimitTiming => None,
@@ -749,6 +853,7 @@ impl StacClient {
             request_registry,
             coordinator_authentication: None,
             authentication: None,
+            access: None,
         })
     }
 
@@ -765,6 +870,10 @@ impl StacClient {
             None => None,
         };
         Ok(self)
+    }
+
+    pub(super) fn http_client(&self) -> &reqwest::Client {
+        &self.client
     }
 
     /// Builds a GET request using this provider's HTTP transport.
@@ -789,10 +898,8 @@ impl StacClient {
         listener: &dyn ReadStatusListener,
     ) -> Result<T, StacClientError> {
         let request = request.build()?;
-        let channels = self
-            .request_registry
-            .shared(&self.origin, self.coordinator_authentication.as_ref())?;
-        let operation_name = format!("Fetch STAC items from {}", request.url());
+        let channels = self.channels_for(&request)?;
+        let forced_refresh = std::sync::atomic::AtomicBool::new(false);
         let (phase, mut phases) = watch::channel(AttemptPhase::Waiting);
         let attempts = retry_http_with_action(
             || async {
@@ -800,10 +907,30 @@ impl StacClient {
                 let admitted = || {
                     phase.send_replace(AttemptPhase::Running);
                 };
-                let reply = match self.execute_attempt(&channels, &request, admitted).await {
+                let mut reply = match self
+                    .execute_attempt(&channels, &request, None, admitted)
+                    .await
+                {
                     Ok(reply) => reply,
                     Err(error) => return (Err(error), RetryAction::Abort),
                 };
+                if reply
+                    .response
+                    .as_ref()
+                    .is_ok_and(|response| response.status() == 401)
+                    && let Some(rejected) = reply.delegated_token.take()
+                    && !forced_refresh.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    reply = match self
+                        .execute_attempt(&channels, &request, Some(rejected), || {
+                            phase.send_replace(AttemptPhase::Running);
+                        })
+                        .await
+                    {
+                        Ok(reply) => reply,
+                        Err(error) => return (Err(error), RetryAction::Abort),
+                    };
+                }
                 phase.send_replace(
                     reply
                         .throttle
@@ -814,10 +941,36 @@ impl StacClient {
                 } else {
                     RetryAction::Backoff
                 };
-                let result = async { reply.response?.error_for_status()?.json::<T>().await }.await;
-                (result.map_err(StacClientError::from), action)
+                let result = async {
+                    let response = reply.response?;
+                    if self.access.is_some() && !response.status().is_success() {
+                        return Err(StacClientError::UnexpectedStatus {
+                            status: response.status(),
+                        });
+                    }
+                    response
+                        .error_for_status()?
+                        .json::<T>()
+                        .await
+                        .map_err(|error| StacClientError::from(error.without_url()))
+                }
+                .await;
+                let action = if matches!(&result, Err(StacClientError::DelegationUnavailable))
+                    || (self.access.is_some()
+                        && result
+                            .as_ref()
+                            .err()
+                            .and_then(StacClientError::status)
+                            .is_some_and(|status| {
+                                status.is_redirection() || status == 401 || status == 403
+                            })) {
+                    RetryAction::Abort
+                } else {
+                    action
+                };
+                (result, action)
             },
-            &operation_name,
+            "Fetch STAC items",
             policy,
             |error| error.status().map(|status| status.as_u16()),
             |delay| {
@@ -840,12 +993,45 @@ impl StacClient {
         }
     }
 
+    /// The coordinator channels of `request`: the delegated account's own for an OIDC session, so
+    /// its quota is not shared with other accounts, else the ones of the provider's credentials.
+    fn channels_for(
+        &self,
+        request: &reqwest::Request,
+    ) -> Result<Arc<ActorChannels>, StacClientError> {
+        let channels = if let Some(access) = &self.access {
+            if !access.policy.permits_stac_url(request.url()) {
+                return Err(StacClientError::DelegationUnavailable);
+            }
+            match &access.mode {
+                AccessMode::Oidc { subject, .. } => {
+                    let mut identity = identity_for(&self.origin, None);
+                    identity.delegated_account =
+                        Some((access.policy.issuer.clone(), subject.clone()));
+                    self.request_registry
+                        .shared_with_dispatch(identity, |job, completed_before| {
+                            Box::pin(run_attempt(job, completed_before))
+                        })?
+                }
+                AccessMode::Unavailable => return Err(StacClientError::DelegationUnavailable),
+                AccessMode::Service | AccessMode::Anonymous(_) => self
+                    .request_registry
+                    .shared(&self.origin, self.coordinator_authentication.as_ref())?,
+            }
+        } else {
+            self.request_registry
+                .shared(&self.origin, self.coordinator_authentication.as_ref())?
+        };
+        Ok(channels)
+    }
+
     /// Submit one owned attempt and wait for quota feedback before decoding.
     /// Calls `on_admitted` when the actor admits the attempt.
     async fn execute_attempt(
         &self,
         channels: &ActorChannels,
         request: &reqwest::Request,
+        rejected: Option<AccessToken>,
         on_admitted: impl FnOnce(),
     ) -> Result<AttemptReply, StacClientError> {
         let request_copy = request
@@ -871,6 +1057,8 @@ impl StacClient {
                 .as_ref()
                 .filter(|_| self.origin.origin() == request.url().origin())
                 .cloned(),
+            access: self.access.clone(),
+            rejected,
             reply,
             permit,
             admission,
@@ -912,16 +1100,41 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
         client,
         request,
         authentication,
+        access,
+        rejected,
         mut reply,
         permit,
         admission: _,
     } = job;
+    let mut delegated_token = None;
     let send = async {
-        let mut request = reqwest::RequestBuilder::from_parts(client, request);
-        if let Some(authentication) = authentication {
-            request = request.bearer_auth(authentication.access_token().await);
+        let mut builder = reqwest::RequestBuilder::from_parts(client, request);
+        match access.as_ref().map(|access| &access.mode) {
+            Some(AccessMode::Oidc { session, .. }) => {
+                let token = session
+                    .token(rejected.as_ref())
+                    .await
+                    .map_err(|_| StacClientError::DelegationUnavailable)?;
+                builder = builder.bearer_auth(token.secret());
+                delegated_token = Some(token);
+            }
+            Some(AccessMode::Unavailable) => return Err(StacClientError::DelegationUnavailable),
+            mode => {
+                if let Some(AccessMode::Anonymous(session)) = mode {
+                    session
+                        .validate()
+                        .await
+                        .map_err(|_| StacClientError::DelegationUnavailable)?;
+                }
+                if let Some(authentication) = authentication {
+                    builder = builder.bearer_auth(authentication.access_token().await);
+                }
+            }
         }
-        request.send().await
+        builder
+            .send()
+            .await
+            .map_err(|error| StacClientError::from(error.without_url()))
     };
     let response = tokio::select! {
         () = reply.closed() => None,
@@ -931,6 +1144,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
         completed_before,
         reply,
         response,
+        delegated_token,
         permit,
     }
 }
@@ -1027,6 +1241,7 @@ fn complete_attempt(
         completed_before,
         reply,
         response,
+        delegated_token,
         permit: _permit,
     } = completion;
     state.release();
@@ -1066,6 +1281,7 @@ fn complete_attempt(
     };
     let _ = reply.send(Ok(AttemptReply {
         response,
+        delegated_token,
         server_controls_retry,
         throttle,
     }));

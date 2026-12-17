@@ -14,6 +14,7 @@ use geoengine_datatypes::{
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     hash::{Hash, Hasher},
     path::PathBuf,
@@ -47,7 +48,17 @@ pub struct GdalDatasetParameters {
     #[serde(default)]
     pub allow_alphaband_as_mask: bool,
     pub retry: Option<GdalRetryOptions>,
+    /// The scope that the reads of an S3 object are shared in, see [`Self::share_s3_reads`].
+    /// It is never serialized or deserialized, so that no definition from the API, the database
+    /// or a file can choose one and join the reads of another account.
+    #[serde(skip)]
+    pub s3_read_scope: S3ReadScope,
 }
+
+/// The scope that the reads of an S3 object are shared in, see
+/// [`GdalDatasetParameters::share_s3_reads`], which alone sets one. The default is none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct S3ReadScope(Option<uuid::Uuid>);
 
 impl GdalDatasetParameters {
     pub fn dataset_bounds(&self) -> GridBoundingBox2D {
@@ -114,6 +125,10 @@ impl GdalDatasetParameters {
 
     /// The data source that rate limits the reads of this dataset together with those of other
     /// datasets, see [`RateLimitDomain`]; `None` for local files.
+    ///
+    /// Like the read identity, the domain of S3 reads shared within a scope leaves out the AWS
+    /// credentials and includes the scope, see [`Self::share_s3_reads`]: all reads of an account
+    /// pause together, whichever of its credentials they carry.
     pub fn rate_limit_domain(&self) -> Option<RateLimitDomain> {
         let path = self.file_path_for_open();
         let path = path.to_string_lossy();
@@ -130,7 +145,8 @@ impl GdalDatasetParameters {
             rest.split('/').next().unwrap_or_default()
         };
 
-        let mut credentials: Vec<&(String, String)> = self
+        let identity = self.read_identity();
+        let mut credentials: Vec<&(String, String)> = identity
             .gdal_config_options
             .iter()
             .flatten()
@@ -145,6 +161,10 @@ impl GdalDatasetParameters {
             .hash(&mut hasher);
         root.to_ascii_lowercase().hash(&mut hasher);
         credentials.hash(&mut hasher);
+        // the scope stands in for the credentials that the read identity leaves out
+        if let Some(scope) = identity.s3_read_scope() {
+            scope.hash(&mut hasher);
+        }
         Some(RateLimitDomain(hasher.finish()))
     }
 
@@ -170,6 +190,48 @@ impl GdalDatasetParameters {
         Some(options)
     }
 
+    /// Shares the reads of this S3 object among the parameters with the same `scope`, which the
+    /// caller defines, e.g. one per upstream account. The AWS credentials are left out of the
+    /// read identity, so concurrent reads, cached headers and cached blocks stay shared when the
+    /// credentials of a scope are renewed. Parameters of different scopes never share them.
+    ///
+    /// The credentials still go to the worker for signing any upstream request. Concurrent reads
+    /// share the request of the first caller, signed with its credentials. If it fails, each
+    /// caller with other credentials reads once more with its own, still within the scope, so
+    /// that a renewed grant resumes a read that failed under an expired one. `scope` is part of
+    /// cache keys that may be logged, so it must not carry personal data or secrets.
+    ///
+    /// Only code sets the scope: it is not part of the serialized parameters, see
+    /// [`Self::s3_read_scope`].
+    pub fn share_s3_reads(&mut self, scope: uuid::Uuid) {
+        self.s3_read_scope = S3ReadScope(Some(scope));
+    }
+
+    /// The scope set by [`Self::share_s3_reads`], if any.
+    pub fn s3_read_scope(&self) -> Option<uuid::Uuid> {
+        self.s3_read_scope.0
+    }
+
+    /// The parameters that identify a read: all of them, including the scope, except the AWS
+    /// credentials of an S3 object whose reads are shared within a scope, see
+    /// [`Self::share_s3_reads`].
+    pub(crate) fn read_identity(&self) -> Cow<'_, Self> {
+        if self.file_path.to_string_lossy().starts_with("s3://") && self.s3_read_scope.0.is_some() {
+            let mut identity = self.clone();
+            if let Some(options) = &mut identity.gdal_config_options {
+                options.retain(|(key, _)| {
+                    !matches!(
+                        key.as_str(),
+                        "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN"
+                    )
+                });
+            }
+            Cow::Owned(identity)
+        } else {
+            Cow::Borrowed(self)
+        }
+    }
+
     pub fn max_retries(&self) -> Option<usize> {
         self.retry.map(|r| r.max_retries)
     }
@@ -182,7 +244,12 @@ impl GdalDatasetParameters {
         self.gdal_open_options.hash(state);
 
         // 3. Hash gdal_config_options
-        self.gdal_config_options.hash(state);
+        self.read_identity().gdal_config_options.hash(state);
+
+        // 4. Hash the scope of shared S3 reads, which stands in for the credentials
+        if let Some(scope) = self.s3_read_scope() {
+            scope.hash(state);
+        }
     }
 
     pub fn full_hash<H: Hasher>(&self, state: &mut H) {
@@ -378,7 +445,9 @@ impl GdalMetadataMapping {
 /// system with its host (`/vsicurl/`) or bucket or container (`/vsis3/`, `/vsigs/`, `/vsiaz/`,
 /// …), and the credentials and endpoint among the GDAL config options of a dataset, see
 /// [`is_credential_option`]. Datasets of another user with own credentials thus get another
-/// domain.
+/// domain. For S3 reads shared within a scope, the scope takes the place of the AWS credentials,
+/// so that the reads of an account share one domain across its sessions and renewed credentials,
+/// see [`GdalDatasetParameters::share_s3_reads`].
 ///
 /// It is a hash of these values, never the values themselves, so that secrets do not end up in
 /// logs or in memory of the broker. Equal hashes of different data sources only make them wait
@@ -446,6 +515,7 @@ mod rate_limit_domain_tests {
             }),
             allow_alphaband_as_mask: false,
             retry: None,
+            s3_read_scope: Default::default(),
         }
     }
 

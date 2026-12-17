@@ -533,6 +533,10 @@ where
 
     fn session_context(&self, session: Self::Session) -> Self::SessionContext {
         PostgresSessionContext {
+            stac_session_access: Arc::new(crate::users::postgres_userdb::StacSessionAccess {
+                context: self.clone(),
+                id: session.id,
+            }),
             session,
             context: self.clone(),
         }
@@ -559,8 +563,8 @@ where
                 source: Box::new(Error::OperationRequiresAdminPrivilige),
             });
         }
-        let gdal_result = self.gdal_process_pool.clear_caches().await;
         self.provider_registry.clear_caches().await;
+        let gdal_result = self.gdal_process_pool.clear_caches().await;
         self.tile_cache.clear().await;
         if let Some(cache) = &self.new_raster_cache {
             cache.clear();
@@ -582,6 +586,7 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     session: UserSession,
+    stac_session_access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
     context: PostgresContext<Tls>,
 }
 
@@ -610,6 +615,7 @@ where
             self.context.gdal_process_pool.clone(),
             self.context.oidc_manager.clone(),
         )
+        .with_stac_session_access(self.stac_session_access.clone())
     }
 
     fn tasks(&self) -> Self::TaskManager {
@@ -622,8 +628,6 @@ where
         computation: ComputationId,
         reported_processing_graph: ProcessingGraphId,
     ) -> Result<Self::QueryContext> {
-        // TODO: load config only once
-
         Ok(QueryContextImpl::new_with_extensions(
             self.context.query_ctx_chunk_size,
             self.context.exe_ctx_tiling_spec,
@@ -705,6 +709,8 @@ where
 {
     pub(crate) conn_pool: Pool<PostgresConnectionManager<Tls>>,
     pub(crate) session: UserSession,
+    pub(crate) stac_session_access:
+        Option<Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>>,
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
@@ -729,11 +735,20 @@ where
         Self {
             conn_pool,
             session,
+            stac_session_access: None,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
             oidc_manager,
         }
+    }
+
+    fn with_stac_session_access(
+        mut self,
+        access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
+    ) -> Self {
+        self.stac_session_access = Some(access);
+        self
     }
 
     /// Check whether the namepsace of the given dataset is allowed for insertion
@@ -2097,6 +2112,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let meta = StaticMetaData {
@@ -5367,7 +5383,7 @@ mod tests {
         assert_eq!(db.quota_used_by_user(&user2).await.unwrap(), 3);
     }
 
-    async fn it_handles_oidc_tokens(app_ctx: PostgresContext<NoTls>) {
+    async fn it_handles_oidc_tokens(app_ctx: PostgresContext<NoTls>, expected_refresh_token: &str) {
         let external_user_claims = UserClaims {
             external_id: SubjectIdentifier::new("Foo bar Id".into()),
             email: "foo@bar.de".into(),
@@ -5376,7 +5392,8 @@ mod tests {
         let tokens = OidcTokens {
             access: AccessToken::new("FIRST_ACCESS_TOKEN".into()),
             refresh: Some(RefreshToken::new("FIRST_REFRESH_TOKEN".into())),
-            expires_in: Duration::seconds(2),
+            // longer than the refresh margin, so that the first access uses this token
+            expires_in: Duration::seconds(6),
         };
 
         let login_result = app_ctx
@@ -5393,26 +5410,44 @@ mod tests {
             access_token.secret().to_owned()
         );
 
-        //Access token duration oidc_login_refresh is 2 sec, i.e., session times out after 2 sec.
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        // The access token and thus the session expire after 6 sec.
+        tokio::time::sleep(std::time::Duration::from_secs(7)).await;
 
-        let access_token = app_ctx.get_access_token(session_id).await.unwrap();
-
-        assert_eq!(
-            "SECOND_ACCESS_TOKEN".to_string(),
-            access_token.secret().to_owned()
+        let (first, session, second) = tokio::join!(
+            app_ctx.get_access_token(session_id),
+            app_ctx.user_session_by_id(session_id),
+            app_ctx.get_access_token(session_id),
         );
+        assert_eq!(session.unwrap().id, session_id);
+        assert_eq!(first.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+        assert_eq!(second.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+
+        let row = app_ctx.pool.get().await.unwrap()
+            .query_one(
+                "SELECT refresh_token, refresh_token_encryption_nonce FROM oidc_session_tokens WHERE session_id = $1",
+                &[&session_id],
+            )
+            .await.unwrap();
+        let refresh = app_ctx
+            .oidc_manager()
+            .maybe_decrypt_refresh_token(crate::util::encryption::MaybeEncryptedBytes {
+                value: row.get(0),
+                nonce: row.get(1),
+            })
+            .unwrap();
+        assert_eq!(refresh.secret(), expected_refresh_token);
     }
 
     pub fn oidc_only_refresh() -> (Server, impl Fn() -> OidcManager) {
         let mock_refresh_server_config = MockRefreshServerConfig {
             expected_discoveries: 1,
-            token_duration: std::time::Duration::from_secs(2),
+            // longer than the refresh margin, so that the refreshed token is not refreshed again
+            token_duration: std::time::Duration::from_secs(60),
             creates_first_token: false,
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
             second_access_token: "SECOND_ACCESS_TOKEN".to_string(),
-            second_refresh_token: "SECOND_REFRESH_TOKEN".to_string(),
+            second_refresh_token: Some("SECOND_REFRESH_TOKEN".to_string()),
             client_side_password: None,
         };
 
@@ -5425,7 +5460,7 @@ mod tests {
 
     #[ge_context::test(oidc_db = "oidc_only_refresh")]
     async fn it_handles_oidc_tokens_without_encryption(app_ctx: PostgresContext<NoTls>) {
-        it_handles_oidc_tokens(app_ctx).await;
+        it_handles_oidc_tokens(app_ctx, "SECOND_REFRESH_TOKEN").await;
     }
 
     #[ge_context::test(oidc_db = "oidc_only_refresh")]
@@ -5459,15 +5494,99 @@ mod tests {
         assert_eq!(second.unwrap().secret(), "SECOND_ACCESS_TOKEN");
     }
 
+    #[ge_context::test(oidc_db = "oidc_only_refresh")]
+    async fn it_reads_valid_oidc_tokens_without_waiting_for_the_session_lock(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let external_user_claims = UserClaims {
+            external_id: SubjectIdentifier::new("Foo bar Id".into()),
+            email: "foo@bar.de".into(),
+            real_name: "Foo Bar".into(),
+        };
+        let tokens = OidcTokens {
+            access: AccessToken::new("FIRST_ACCESS_TOKEN".into()),
+            refresh: Some(RefreshToken::new("FIRST_REFRESH_TOKEN".into())),
+            expires_in: Duration::seconds(60),
+        };
+        let session_id = app_ctx
+            .login_external(external_user_claims, tokens)
+            .await
+            .unwrap()
+            .id;
+
+        // a refresh in progress, e.g. on another replica
+        let mut locker = app_ctx.pool.get().await.unwrap();
+        let lock = locker.transaction().await.unwrap();
+        lock.execute(
+            "SELECT id FROM sessions WHERE id = $1 FOR UPDATE",
+            &[&session_id],
+        )
+        .await
+        .unwrap();
+
+        // more concurrent callers than the pool has connections
+        let valid = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            futures::future::join_all(
+                (0..20).map(|_| app_ctx.access_token_for_dispatch(session_id, None)),
+            ),
+        )
+        .await
+        .expect("a valid token should not wait for the session lock");
+        for token in valid {
+            assert_eq!(token.unwrap().secret(), "FIRST_ACCESS_TOKEN");
+        }
+        let wildlive = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            oidc_access_token_of_session(&app_ctx.pool, app_ctx.oidc_manager(), session_id),
+        )
+        .await
+        .expect("a valid token should not wait for the session lock")
+        .unwrap()
+        .unwrap();
+        assert_eq!(wildlive.secret(), "FIRST_ACCESS_TOKEN");
+
+        // callers that need a refresh wait for the lock without each holding a connection
+        let refreshes = tokio::spawn({
+            let app_ctx = app_ctx.clone();
+            async move {
+                let rejected = AccessToken::new("FIRST_ACCESS_TOKEN".into());
+                futures::future::join_all(
+                    (0..20).map(|_| app_ctx.access_token_for_dispatch(session_id, Some(&rejected))),
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!refreshes.is_finished());
+        drop(
+            tokio::time::timeout(std::time::Duration::from_secs(5), app_ctx.pool.get())
+                .await
+                .expect("waiting refreshes should leave connections for other users")
+                .unwrap(),
+        );
+
+        lock.commit().await.unwrap();
+        // the mock identity provider answers only one refresh
+        let refreshed = tokio::time::timeout(std::time::Duration::from_secs(10), refreshes)
+            .await
+            .expect("the refresh should finish once the lock is released")
+            .unwrap();
+        for token in refreshed {
+            assert_eq!(token.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+        }
+    }
+
     pub fn oidc_only_refresh_with_encryption() -> (Server, impl Fn() -> OidcManager) {
         let mock_refresh_server_config = MockRefreshServerConfig {
             expected_discoveries: 1,
-            token_duration: std::time::Duration::from_secs(2),
+            // longer than the refresh margin, so that the refreshed token is not refreshed again
+            token_duration: std::time::Duration::from_secs(60),
             creates_first_token: false,
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
             second_access_token: "SECOND_ACCESS_TOKEN".to_string(),
-            second_refresh_token: "SECOND_REFRESH_TOKEN".to_string(),
+            second_refresh_token: None,
             client_side_password: Some("password123".to_string()),
         };
 
@@ -5480,7 +5599,7 @@ mod tests {
 
     #[ge_context::test(oidc_db = "oidc_only_refresh_with_encryption")]
     async fn it_handles_oidc_tokens_with_encryption(app_ctx: PostgresContext<NoTls>) {
-        it_handles_oidc_tokens(app_ctx).await;
+        it_handles_oidc_tokens(app_ctx, "FIRST_REFRESH_TOKEN").await;
     }
 
     #[ge_context::test]

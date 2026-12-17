@@ -1162,6 +1162,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         }
     }
 
@@ -1338,6 +1339,7 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
+                s3_read_scope: Default::default(),
             },
             read_id: None,
             request: GdalRequest::Read {
@@ -1427,6 +1429,7 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
+                s3_read_scope: Default::default(),
             },
             read_id: None,
             request: GdalRequest::Read {
@@ -1508,6 +1511,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let mut gdc = GdalDatasetHolder::default();
@@ -1638,6 +1642,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -1682,6 +1687,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         // invalid channel => error
@@ -1725,6 +1731,7 @@ mod tests {
             ),
             allow_alphaband_as_mask: true,
             retry: Some(super::super::GdalRetryOptions { max_retries: 99 }),
+            s3_read_scope: Default::default(),
         }
     }
 
@@ -2035,6 +2042,7 @@ mod tests {
             ]),
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         // 404 => no data
@@ -2087,6 +2095,7 @@ mod tests {
             ]),
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         // 500 => error
@@ -2144,6 +2153,7 @@ mod tests {
             ]),
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         // The `/vsicurl/` prefix is added when the dataset is opened
@@ -2248,6 +2258,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let ge_global_dataset_grid = SpatialGridDefinition::new(
@@ -2362,6 +2373,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -2453,6 +2465,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -2519,6 +2532,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -2712,6 +2726,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
+            s3_read_scope: Default::default(),
         }
     }
 

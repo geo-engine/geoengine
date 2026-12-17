@@ -13,6 +13,7 @@ use geoengine_operators::{
 };
 use moka::{Expiry, future::Cache};
 use std::{
+    convert::Infallible,
     future::Future,
     num::NonZeroUsize,
     panic::AssertUnwindSafe,
@@ -59,17 +60,23 @@ pub(crate) fn result_bytes(result: &[StacTileFile]) -> usize {
 
 /// Moka-backed cache and in-flight request coalescer.
 ///
-/// Moka's `try_get_with` is the sole owner of same-key in-flight matching.
+/// Completed searches are kept for every caller of the provider. Running searches are shared only
+/// by the callers of one upstream account (see [`SearchKey`]): a caller of another account would
+/// wait for that account's rate limit, hear about it and get its errors, so it runs its own search.
+/// Moka's `try_get_with` on `searches` is the sole owner of in-flight matching.
 /// The dataset registry assigns stable compact keys while retaining full
 /// `PartialEq` comparisons, including fields containing floating-point data.
 ///
 /// The rate limits of a running search reach every caller that waits for it, see `in_flight`.
 pub(crate) struct StacQueryCache {
     cache: Cache<Key, Arc<Vec<StacTileFile>>>,
+    /// The running searches. It keeps nothing: a search returns its result as an error, which Moka
+    /// shares with the callers that wait for it, and stores it in `cache` itself.
+    searches: Cache<SearchKey, Infallible>,
     /// The rate limited reads of each running search, which all of its callers forward to their
     /// own listener, like the callers of a deduplicated read in the GDAL pool, see
     /// [`InFlightHandle`].
-    in_flight: DashMap<Key, InFlightSearch>,
+    in_flight: DashMap<SearchKey, InFlightSearch>,
     datasets: Mutex<Vec<StacProviderDataset>>,
     max_bytes: usize,
     ttl: Duration,
@@ -77,6 +84,8 @@ pub(crate) struct StacQueryCache {
     max_footprint_searches: usize,
     /// the steps with items per search box and chunk, from the aggregation of the calendar
     aggregations: Cache<AggregationKey, Arc<Vec<TimeInterval>>>,
+    /// the running aggregations per upstream account, like `searches`
+    aggregation_searches: Cache<(AggregationKey, Option<uuid::Uuid>), Infallible>,
     /// the temporal extent of the provider's collection, or that asking for it failed
     collection_time: Cache<(), CollectionTime>,
     /// the last answer of `collection_time`, which callers get while it is asked again
@@ -165,12 +174,12 @@ struct InFlightSearch {
 /// that join it later must watch the same channel. The entry goes when its last holder drops.
 struct InFlightHandle {
     cache: Arc<StacQueryCache>,
-    key: Key,
+    key: SearchKey,
     throttles: watch::Sender<ActiveThrottles>,
 }
 
 impl InFlightHandle {
-    fn join(cache: &Arc<StacQueryCache>, key: Key) -> Self {
+    fn join(cache: &Arc<StacQueryCache>, key: SearchKey) -> Self {
         let throttles = match cache.in_flight.entry(key) {
             dashmap::Entry::Occupied(mut occupied) => {
                 let search = occupied.get_mut();
@@ -227,6 +236,36 @@ impl Key {
     }
 }
 
+/// A search of a key by one upstream account, so that concurrent callers share a search only
+/// within their account. `None` for a provider without delegation, whose searches all use the
+/// provider's account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SearchKey {
+    key: Key,
+    account: Option<uuid::Uuid>,
+}
+
+/// Runs `run` once for concurrent callers of `key` and gives each of them its output. `searches`
+/// keeps nothing: Moka shares the error of an initializer with the callers that wait for it, but
+/// does not cache it.
+async fn run_once<K, T>(
+    searches: &Cache<K, Infallible>,
+    key: K,
+    run: impl Future<Output = T> + Send,
+) -> T
+where
+    K: std::hash::Hash + Eq + Send + Sync + 'static,
+    T: Clone + Send + Sync + 'static,
+{
+    match searches
+        .try_get_with(key, async move { Err::<Infallible, T>(run.await) })
+        .await
+    {
+        Ok(never) => match never {},
+        Err(output) => T::clone(&output),
+    }
+}
+
 /// Runs a shared fetch in a detached task, like [`StacQueryCache::get_or_fetch`]: dropping the
 /// caller that started it must not cancel it for the others waiting on it.
 async fn detached<T: Send + 'static>(
@@ -243,14 +282,6 @@ fn aggregation_cache(entries: u64, ttl: Duration) -> Cache<AggregationKey, Arc<V
         .max_capacity(entries)
         .time_to_live(ttl)
         .build()
-}
-
-#[derive(Debug)]
-enum InitError {
-    Fetch(Arc<Error>),
-    /// Moka shares initializer errors with current waiters but does not cache
-    /// them, so successful results rejected by admission use this variant.
-    Uncached(Arc<Vec<StacTileFile>>),
 }
 
 impl StacQueryCache {
@@ -351,6 +382,7 @@ impl StacQueryCache {
             .build();
         Self {
             cache,
+            searches: Cache::new(0),
             in_flight: DashMap::new(),
             datasets: Mutex::new(Vec::new()),
             max_bytes,
@@ -358,6 +390,7 @@ impl StacQueryCache {
             search_chunk_steps: std::num::NonZeroU32::new(30).expect("is not zero"),
             max_footprint_searches: 1_000,
             aggregations: aggregation_cache(1_000, ttl),
+            aggregation_searches: Cache::new(0),
             // a failure is asked again at once, as tests expect
             collection_time: collection_time_cache(ttl, Duration::ZERO),
             last_collection_time: Mutex::new(None),
@@ -365,10 +398,12 @@ impl StacQueryCache {
     }
 
     /// The steps with items of an aggregation over `bbox` and `range`, aggregated once for
-    /// concurrent callers and kept while the server tells something.
+    /// concurrent callers of the same upstream `account` (see [`Self::get_or_fetch`]) and kept for
+    /// every caller while the server tells something.
     pub(crate) async fn get_or_aggregate(
         self: &Arc<Self>,
         dataset_id: u64,
+        account: Option<uuid::Uuid>,
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         range: TimeInterval,
         aggregate: impl Future<Output = Option<Vec<TimeInterval>>> + Send + 'static,
@@ -388,12 +423,21 @@ impl StacQueryCache {
         if !self.stores_results() {
             return aggregate.await.map(Arc::new);
         }
+        if let Some(found) = self.aggregations.get(&key).await {
+            return Some(found);
+        }
         let cache = self.clone();
         detached(async move {
-            cache
-                .aggregations
-                .optionally_get_with(key, async move { aggregate.await.map(Arc::new) })
-                .await
+            run_once(&cache.aggregation_searches, (key, account), async {
+                // another account may have aggregated it meanwhile
+                if let Some(found) = cache.aggregations.get(&key).await {
+                    return Some(found);
+                }
+                let found = Arc::new(aggregate.await?);
+                cache.aggregations.insert(key, found.clone()).await;
+                Some(found)
+            })
+            .await
         })
         .await
     }
@@ -440,6 +484,12 @@ impl StacQueryCache {
         self.max_bytes > 0 && !self.ttl.is_zero()
     }
 
+    /// Whether the cache keeps this result, by its size.
+    fn admits(&self, result: &[StacTileFile]) -> bool {
+        let bytes = result_bytes(result);
+        self.stores_results() && bytes <= self.max_bytes && u32::try_from(bytes).is_ok()
+    }
+
     /// Stores what a wider search found for one cell and time step, so that step needs no search.
     pub(crate) async fn insert(
         &self,
@@ -448,8 +498,7 @@ impl StacQueryCache {
         time: TimeInterval,
         files: Vec<StacTileFile>,
     ) {
-        let bytes = result_bytes(&files);
-        if !self.stores_results() || bytes > self.max_bytes || u32::try_from(bytes).is_err() {
+        if !self.admits(&files) {
             return;
         }
 
@@ -457,7 +506,12 @@ impl StacQueryCache {
         self.cache.insert(key, Arc::new(files)).await;
     }
 
-    /// Fetches a cell once for concurrent callers and caches successful results that fit.
+    /// Fetches a cell once for concurrent callers of the same upstream `account` and caches
+    /// successful results that fit for every caller.
+    ///
+    /// `account` is the upstream account whose credentials and rate limit the search uses, `None`
+    /// for a provider without delegation. Callers of another account run their own search, so that
+    /// they neither wait for this account's rate limit nor get its errors.
     ///
     /// Fetches run in a detached task so cancellation of the initiating tile
     /// request does not cancel work shared with other callers. Errors are shared
@@ -471,6 +525,7 @@ impl StacQueryCache {
         dataset: StacProviderDataset,
         cell: GridIdx2D,
         time: TimeInterval,
+        account: Option<uuid::Uuid>,
         listener: Arc<dyn ReadStatusListener>,
         fetch: F,
     ) -> StacQueryCacheResult
@@ -494,9 +549,10 @@ impl StacQueryCache {
             return Ok(result);
         }
 
-        // concurrent callers share the channel, so whichever caller's `fetch` Moka runs, its
-        // rate limits reach all of them
-        let in_flight = InFlightHandle::join(self, key);
+        // concurrent callers of the account share the channel, so whichever caller's `fetch` Moka
+        // runs, its rate limits reach all of them
+        let search = SearchKey { key, account };
+        let in_flight = InFlightHandle::join(self, search);
         let active_throttles = in_flight.throttles.subscribe();
         let search_listener: Arc<dyn ReadStatusListener> =
             Arc::new(WatchReadStatusListener(in_flight.throttles.clone()));
@@ -506,7 +562,7 @@ impl StacQueryCache {
         // missed must not cancel Moka's initializer and restart the HTTP call.
         let cache = self.clone();
         let task = tokio::spawn(async move {
-            let output = cache.get_or_initialize(key, fetch).await;
+            let output = cache.get_or_initialize(search, fetch).await;
             // held in the detached task, so that callers that join later find the channel also
             // if this caller stopped waiting, and so that it goes when all callers are done
             drop(in_flight);
@@ -520,74 +576,64 @@ impl StacQueryCache {
         }
     }
 
-    /// Runs Moka's shared initializer, translating fetch panics and uncached successes
-    /// into values that current waiters can share without retaining them in the cache.
+    /// Runs the search of `search` once for the concurrent callers of its account, translating
+    /// fetch panics into an error that they can share, and stores a successful result that the
+    /// cache admits for every caller.
     #[tracing::instrument(
         name = "stac_cell_lookup",
         level = "trace",
         skip_all,
-        fields(dataset_id = key.dataset_id, cell_y = key.cell.0[0], cell_x = key.cell.0[1],
-            time_start = key.time_start, time_end = key.time_end)
+        fields(dataset_id = search.key.dataset_id, cell_y = search.key.cell.0[0],
+            cell_x = search.key.cell.0[1], time_start = search.key.time_start,
+            time_end = search.key.time_end)
     )]
-    async fn get_or_initialize<F, Fut>(&self, key: Key, fetch: F) -> StacQueryCacheResult
+    async fn get_or_initialize<F, Fut>(&self, search: SearchKey, fetch: F) -> StacQueryCacheResult
     where
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
-        let cache = &self.cache;
-        let max_bytes = self.max_bytes;
-        let ttl = self.ttl;
+        let key = search.key;
 
         trace!(
             event = "lookup_started",
             "STAC cell lookup awaiting a shared search"
         );
-        let output = match cache
-            .try_get_with(key, async move {
-                trace!(event = "fetch_started", "STAC cell search started");
-                // Invocation is inside the caught async body, so both a
-                // synchronous panic and a panic while polling the future are
-                // published as one shared terminal error.
-                let fetched = AssertUnwindSafe(async move { fetch().await })
-                    .catch_unwind()
-                    .await;
-                let result = match fetched {
-                    Ok(Ok(result)) => Arc::new(result),
-                    Ok(Err(error)) => return Err(InitError::Fetch(Arc::new(error))),
-                    Err(_) => {
-                        return Err(InitError::Fetch(Arc::new(Error::QueryingProcessorFailed {
-                            source: "STAC cell search worker panicked".into(),
-                        })));
-                    }
-                };
-
-                trace!(
-                    event = "fetch_finished",
-                    result_id = Arc::as_ptr(&result) as usize,
-                    files = result.len(),
-                    "STAC cell search finished"
-                );
-                let bytes = result_bytes(result.as_slice());
-                // These successful values must reach current waiters while
-                // remaining absent from the reusable cache.
-                if max_bytes == 0
-                    || ttl.is_zero()
-                    || bytes > max_bytes
-                    || u32::try_from(bytes).is_err()
-                {
-                    return Err(InitError::Uncached(result));
+        let output = run_once(&self.searches, search, async move {
+            // a search of another account may have finished meanwhile
+            if let Some(result) = self.cache.get(&key).await {
+                return Ok(result);
+            }
+            trace!(event = "fetch_started", "STAC cell search started");
+            // Invocation is inside the caught async body, so both a
+            // synchronous panic and a panic while polling the future are
+            // published as one shared terminal error.
+            let fetched = AssertUnwindSafe(async move { fetch().await })
+                .catch_unwind()
+                .await;
+            let result = match fetched {
+                Ok(Ok(result)) => Arc::new(result),
+                Ok(Err(error)) => return Err(Arc::new(error)),
+                Err(_) => {
+                    return Err(Arc::new(Error::QueryingProcessorFailed {
+                        source: "STAC cell search worker panicked".into(),
+                    }));
                 }
+            };
 
-                Ok(result)
-            })
-            .await
-        {
-            Ok(result) => Ok(result),
-            Err(error) => match error.as_ref() {
-                InitError::Fetch(error) => Err(error.clone()),
-                InitError::Uncached(result) => Ok(result.clone()),
-            },
-        };
+            trace!(
+                event = "fetch_finished",
+                result_id = Arc::as_ptr(&result) as usize,
+                files = result.len(),
+                "STAC cell search finished"
+            );
+            // Results rejected by admission reach current waiters while remaining absent from the
+            // reusable cache.
+            if self.admits(&result) {
+                self.cache.insert(key, result.clone()).await;
+            }
+            Ok(result)
+        })
+        .await;
         if let Ok(result) = &output {
             trace!(
                 event = "lookup_finished",
@@ -618,7 +664,8 @@ impl StacQueryCache {
 #[cfg(test)]
 mod tests {
     use super::{
-        InFlightHandle, Key, StacQueryCache, StacQueryCacheResult, StacTileFile, result_bytes,
+        InFlightHandle, Key, SearchKey, StacQueryCache, StacQueryCacheResult, StacTileFile,
+        result_bytes,
     };
 
     #[tokio::test]
@@ -752,6 +799,7 @@ mod tests {
                 dataset,
                 GridIdx2D::new_y_x(0, x),
                 time,
+                None,
                 noop_read_status_listener(),
                 move |_listener| fetch(),
             )
@@ -994,6 +1042,7 @@ mod tests {
                         dataset("same"),
                         GridIdx2D::new_y_x(0, 0),
                         time,
+                        None,
                         listener,
                         move |search_listener| async move {
                             search_listener.read_throttled(
@@ -1028,6 +1077,7 @@ mod tests {
                         dataset("same"),
                         GridIdx2D::new_y_x(0, 0),
                         time,
+                        None,
                         listener,
                         |_listener| async { panic!("the search runs already") },
                     )
@@ -1060,6 +1110,8 @@ mod tests {
             time_end: 10,
         };
 
+        let key = SearchKey { key, account: None };
+
         // a caller that took the channel, but has not reached Moka before the search ended
         let joined = InFlightHandle::join(&cache, key);
         let active_throttles = joined.throttles.subscribe();
@@ -1075,8 +1127,9 @@ mod tests {
         cache
             .get_or_fetch(
                 dataset("same"),
-                key.cell,
+                key.key.cell,
                 time,
+                None,
                 noop_read_status_listener(),
                 move |search_listener| async move {
                     search_listener.read_throttled(
@@ -1107,6 +1160,7 @@ mod tests {
             time_start: 0,
             time_end: 10,
         };
+        let key = SearchKey { key, account: None };
         for _ in 0..1000 {
             let handles: Vec<_> = (0..8).map(|_| InFlightHandle::join(&cache, key)).collect();
             let barrier = std::sync::Barrier::new(handles.len());
@@ -1343,5 +1397,347 @@ mod tests {
         }
         c.cache.run_pending_tasks().await;
         assert!(c.cache.weighted_size() <= max as u64);
+    }
+
+    /// A result with one file.
+    fn found() -> Vec<StacTileFile> {
+        use geoengine_datatypes::{primitives::SpatialPartition2D, util::NonZeroFiniteF64};
+        use geoengine_operators::source::{
+            TileFile,
+            gdal_worker_process::{
+                FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+            },
+        };
+
+        vec![StacTileFile {
+            item_id: "item".into(),
+            factor: std::num::NonZeroU32::MIN,
+            file: TileFile {
+                time: TimeInterval::new_unchecked(0_i64, 10_i64),
+                spatial_partition: SpatialPartition2D::new((0., 1.).into(), (1., 0.).into())
+                    .unwrap(),
+                band: 0,
+                z_index: 0,
+                params: GdalDatasetParameters {
+                    file_path: "https://assets.example/item.tif".into(),
+                    rasterband_channel: 1,
+                    geo_transform: GdalDatasetGeoTransform {
+                        origin_coordinate: (0., 1.).into(),
+                        x_pixel_size: NonZeroFiniteF64::new_unchecked(1.),
+                        y_pixel_size: NonZeroFiniteF64::new_unchecked(-1.),
+                    },
+                    width: 1,
+                    height: 1,
+                    file_not_found_handling: FileNotFoundHandling::Error,
+                    no_data_value: None,
+                    properties_mapping: None,
+                    gdal_open_options: None,
+                    gdal_config_options: None,
+                    allow_alphaband_as_mask: false,
+                    retry: None,
+                    s3_read_scope: Default::default(),
+                },
+            },
+        }]
+    }
+
+    fn throttle() -> ObservedThrottle {
+        ObservedThrottle::now(ThrottleEvent {
+            http_status: 429,
+            retry_in: Duration::from_secs(1),
+        })
+    }
+
+    /// Searches cell 0 as `account`, reporting to `listener`.
+    async fn search<F, Fut>(
+        cache: &Arc<StacQueryCache>,
+        account: Option<uuid::Uuid>,
+        listener: Arc<dyn ReadStatusListener>,
+        fetch: F,
+    ) -> StacQueryCacheResult
+    where
+        F: FnOnce(Arc<dyn ReadStatusListener>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
+    {
+        cache
+            .get_or_fetch(
+                dataset("same"),
+                GridIdx2D::new_y_x(0, 0),
+                TimeInterval::new_unchecked(0_i64, 10_i64),
+                account,
+                listener,
+                fetch,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn it_shares_a_completed_search_with_every_account() {
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let alice = Some(uuid::Uuid::new_v4());
+        let bob = Some(uuid::Uuid::new_v4());
+        let anonymous = Some(uuid::Uuid::nil());
+
+        let stored = search(&cache, alice, noop_read_status_listener(), |_| async {
+            Ok(found())
+        })
+        .await
+        .unwrap();
+
+        // another account, the anonymous visitors, another session of the same account and a
+        // provider without delegation
+        for account in [bob, anonymous, alice, None] {
+            let reused = search(&cache, account, noop_read_status_listener(), |_| async {
+                panic!("expected a cache hit")
+            })
+            .await
+            .unwrap();
+            assert!(Arc::ptr_eq(&stored, &reused));
+        }
+    }
+
+    #[tokio::test]
+    async fn it_shares_a_completed_aggregation_with_every_account() {
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let bbox = geoengine_datatypes::primitives::BoundingBox2D::new_unchecked(
+            (0., 0.).into(),
+            (1., 1.).into(),
+        );
+        let range = TimeInterval::new_unchecked(0_i64, 10_i64);
+        let step = TimeInterval::new_unchecked(0_i64, 1_i64);
+        let aggregations = Arc::new(AtomicUsize::new(0));
+        let aggregate = |steps: Vec<TimeInterval>| {
+            let aggregations = aggregations.clone();
+            async move {
+                aggregations.fetch_add(1, Ordering::SeqCst);
+                Some(steps)
+            }
+        };
+
+        let alice = Some(uuid::Uuid::new_v4());
+        let stored = cache
+            .get_or_aggregate(0, alice, bbox, range, aggregate(vec![step]))
+            .await
+            .unwrap();
+        for account in [Some(uuid::Uuid::new_v4()), Some(uuid::Uuid::nil()), alice] {
+            let reused = cache
+                .get_or_aggregate(0, account, bbox, range, aggregate(Vec::new()))
+                .await
+                .unwrap();
+            assert!(Arc::ptr_eq(&stored, &reused));
+        }
+        assert_eq!(aggregations.load(Ordering::SeqCst), 1);
+
+        // an aggregation without any step is kept for every account, too
+        let other_range = TimeInterval::new_unchecked(10_i64, 20_i64);
+        let empty = cache
+            .get_or_aggregate(0, alice, bbox, other_range, aggregate(Vec::new()))
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+        for account in [Some(uuid::Uuid::new_v4()), Some(uuid::Uuid::nil()), alice] {
+            let reused = cache
+                .get_or_aggregate(0, account, bbox, other_range, aggregate(vec![step]))
+                .await
+                .unwrap();
+            assert!(Arc::ptr_eq(&empty, &reused));
+        }
+        assert_eq!(aggregations.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn it_does_not_join_the_running_search_of_another_account() {
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let read = ReadId::next();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let fetches = Arc::new(AtomicUsize::new(0));
+
+        // alice's search is rate limited and waits
+        let alice_listener = Arc::new(RecordingListener::default());
+        let alice = tokio::spawn({
+            let cache = cache.clone();
+            let listener = alice_listener.clone();
+            let release = release.clone();
+            let fetches = fetches.clone();
+            async move {
+                search(
+                    &cache,
+                    Some(uuid::Uuid::new_v4()),
+                    listener,
+                    move |search_listener| async move {
+                        fetches.fetch_add(1, Ordering::SeqCst);
+                        search_listener.read_throttled(read, throttle(), true);
+                        release.notified().await;
+                        search_listener.throttled_read_ended(read);
+                        Ok(found())
+                    },
+                )
+                .await
+            }
+        });
+        alice_listener.wait_for(1).await;
+
+        // bob runs his own search, without waiting for alice's and without hearing of her limit
+        let bob_listener = Arc::new(RecordingListener::default());
+        let bob = tokio::time::timeout(
+            Duration::from_secs(2),
+            search(&cache, Some(uuid::Uuid::new_v4()), bob_listener.clone(), {
+                let fetches = fetches.clone();
+                move |_| async move {
+                    fetches.fetch_add(1, Ordering::SeqCst);
+                    Ok(found())
+                }
+            }),
+        )
+        .await
+        .expect("bob does not wait for alice's search")
+        .unwrap();
+        assert_eq!(fetches.load(Ordering::SeqCst), 2);
+
+        release.notify_one();
+        let alice = alice.await.unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&alice, &bob));
+        assert_eq!(
+            alice_listener.recorded(),
+            vec![
+                Recorded::Throttled { read, first: true },
+                Recorded::Ended(read),
+            ]
+        );
+        assert_eq!(bob_listener.recorded(), Vec::new());
+        assert!(cache.in_flight.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_joins_the_running_search_of_the_same_account() {
+        // two sessions of one delegated account, and two anonymous visitors
+        for account in [Some(uuid::Uuid::new_v4()), Some(uuid::Uuid::nil())] {
+            let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+            let read = ReadId::next();
+            let release = Arc::new(tokio::sync::Notify::new());
+
+            let first_listener = Arc::new(RecordingListener::default());
+            let first = tokio::spawn({
+                let cache = cache.clone();
+                let listener = first_listener.clone();
+                let release = release.clone();
+                async move {
+                    search(
+                        &cache,
+                        account,
+                        listener,
+                        move |search_listener| async move {
+                            search_listener.read_throttled(read, throttle(), true);
+                            release.notified().await;
+                            search_listener.throttled_read_ended(read);
+                            Ok(found())
+                        },
+                    )
+                    .await
+                }
+            });
+            first_listener.wait_for(1).await;
+
+            let second_listener = Arc::new(RecordingListener::default());
+            let second = tokio::spawn({
+                let cache = cache.clone();
+                let listener = second_listener.clone();
+                async move {
+                    search(&cache, account, listener, |_| async {
+                        panic!("the search of the account runs already")
+                    })
+                    .await
+                }
+            });
+            second_listener.wait_for(1).await;
+
+            release.notify_one();
+            let first = first.await.unwrap().unwrap();
+            let second = second.await.unwrap().unwrap();
+            assert!(Arc::ptr_eq(&first, &second));
+            let expected = vec![
+                Recorded::Throttled { read, first: true },
+                Recorded::Ended(read),
+            ];
+            assert_eq!(first_listener.recorded(), expected);
+            assert_eq!(second_listener.recorded(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn it_does_not_fail_a_search_because_another_account_failed() {
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+
+        // alice's token is rejected, after a while
+        let alice = tokio::spawn({
+            let cache = cache.clone();
+            let release = release.clone();
+            async move {
+                search(
+                    &cache,
+                    Some(uuid::Uuid::new_v4()),
+                    noop_read_status_listener(),
+                    move |_| async move {
+                        let _ = started_tx.send(());
+                        release.notified().await;
+                        Err(Error::QueryingProcessorFailed {
+                            source: "403 Forbidden".into(),
+                        })
+                    },
+                )
+                .await
+            }
+        });
+        started_rx.await.unwrap();
+
+        let bob = search(
+            &cache,
+            Some(uuid::Uuid::new_v4()),
+            noop_read_status_listener(),
+            |_| async { Ok(found()) },
+        )
+        .await
+        .unwrap();
+
+        release.notify_one();
+        assert!(alice.await.unwrap().is_err());
+        // the failure is not kept, bob's result is
+        let reused = search(&cache, None, noop_read_status_listener(), |_| async {
+            panic!("expected a cache hit")
+        })
+        .await
+        .unwrap();
+        assert!(Arc::ptr_eq(&bob, &reused));
+    }
+
+    #[tokio::test]
+    async fn it_shares_an_empty_search_with_every_account() {
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let alice = Some(uuid::Uuid::new_v4());
+
+        let empty = search(&cache, alice, noop_read_status_listener(), |_| async {
+            Ok(Vec::new())
+        })
+        .await
+        .unwrap();
+        assert!(empty.is_empty());
+
+        // another account, the anonymous visitors, another session of the same account and a
+        // provider without delegation reuse it without a new search
+        for account in [
+            Some(uuid::Uuid::new_v4()),
+            Some(uuid::Uuid::nil()),
+            alice,
+            None,
+        ] {
+            let reused = search(&cache, account, noop_read_status_listener(), |_| async {
+                panic!("expected a cache hit")
+            })
+            .await
+            .unwrap();
+            assert!(Arc::ptr_eq(&empty, &reused));
+        }
     }
 }

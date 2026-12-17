@@ -1877,7 +1877,7 @@ impl GdalPoolDispatcher {
         &self,
         request: IpcChannelMessage,
     ) -> Result<GdalIpcPayload<P>, GdalProcessPoolError> {
-        let shared_res = self.dispatch_dedup(request).await?;
+        let shared_res = self.dispatch_dedup(request, false).await?;
 
         let result_ref = shared_res.0.as_ref().map_err(Clone::clone)?;
 
@@ -1924,7 +1924,7 @@ impl GdalPoolDispatcher {
         &self,
         request: IpcChannelMessage,
     ) -> Result<RasterInfo, GdalProcessPoolError> {
-        let shared_res = self.dispatch_dedup(request).await?;
+        let shared_res = self.dispatch_dedup(request, false).await?;
         match shared_res.0.clone()? {
             IpcChannelResult::RasterInfo(info) => Ok(info),
             IpcChannelResult::Raster(_) => Err(GdalProcessPoolError::IpcProcessError {
@@ -1937,9 +1937,14 @@ impl GdalPoolDispatcher {
 
     /// Shared leader/follower dispatch: hashes the request, coalesces identical
     /// concurrent requests, submits to the broker and waits for the result.
+    ///
+    /// `retry` is set when a caller reads again with its own credentials after a shared read
+    /// failed. It then joins only a read in flight with exactly its credentials, so that it never
+    /// fails under someone else's again, and never retries a second time.
     async fn dispatch_dedup(
         &self,
         request: IpcChannelMessage,
+        retry: bool,
     ) -> Result<
         Arc<(
             Result<IpcChannelResult, GdalProcessPoolError>,
@@ -1947,11 +1952,9 @@ impl GdalPoolDispatcher {
         )>,
         GdalProcessPoolError,
     > {
-        let mut s = rustc_hash::FxHasher::default();
-        request.full_hash(&mut s);
-        let tile_key = s.finish();
+        let tile_key = tile_key(&request);
 
-        let (mut rx, mut status_rx, read_id) = {
+        let (mut rx, mut status_rx, read_id, different_credentials) = {
             // holds the shard lock of the key until the entry is dropped
             let entry = self.pool.in_flight_tiles.entry(tile_key);
 
@@ -1960,13 +1963,17 @@ impl GdalPoolDispatcher {
                 Entry::Occupied(occupied) => Some(occupied.get()),
                 Entry::Vacant(_) => None,
             };
-            if let Some(in_flight) = in_flight.filter(|r| same_read(&r.request, &request)) {
+            if let Some(in_flight) = in_flight.filter(|r| {
+                same_read(&r.request, &request)
+                    && (!retry || same_credentials(&r.request, &request))
+            }) {
                 tracing::trace!("Follower attached to existing fetch: {tile_key}");
                 self.pool.counters.count(&request, true);
                 (
                     in_flight.tx.subscribe(),
                     in_flight.status.subscribe(),
                     in_flight.id,
+                    !same_credentials(&in_flight.request, &request),
                 )
             } else {
                 self.pool.counters.count(&request, false);
@@ -1976,8 +1983,9 @@ impl GdalPoolDispatcher {
                 let (status, status_rx) = tokio::sync::watch::channel(None);
                 let status = Arc::new(status);
                 let read_id = ReadId::next();
-                // a different request with the same hash reads on its own, unregistered; either
-                // way the shard lock is released here, before the leader is spawned
+                // a different request with the same hash, or a retry whose credentials differ
+                // from those of the read in flight, reads on its own, unregistered; either way the
+                // shard lock is released here, before the leader is spawned
                 if let Entry::Vacant(vacant) = entry {
                     vacant.insert(InFlightRead {
                         request: request.clone(),
@@ -1993,7 +2001,7 @@ impl GdalPoolDispatcher {
 
                 // DETACHED LEADER: runs to completion as long as at least one caller waits for the result
                 tokio::spawn(async move {
-                    let _cleanup_guard = LeaderCleanupGuard {
+                    let cleanup_guard = LeaderCleanupGuard {
                         pool: pool_clone.clone(),
                         tile_key,
                         tx: tx.clone(),
@@ -2035,11 +2043,14 @@ impl GdalPoolDispatcher {
                         span.follows_from(parent_span.id());
                     }
 
+                    // Unregister the read before its callers see the result, so that a caller
+                    // that retries joins a new read, not this finished one.
+                    drop(cleanup_guard);
                     // Broadcast to all waiting tasks. (Arc preserves perfect memory alignment)
                     let _ = tx.send(Some(std::sync::Arc::new((leader_res, companion_span))));
                 });
 
-                (rx, status_rx, read_id)
+                (rx, status_rx, read_id, false)
             }
         };
 
@@ -2064,13 +2075,39 @@ impl GdalPoolDispatcher {
             tracing::Span::current().follows_from(span.id());
         }
 
+        // A shared S3 read is signed with the leader's credentials. Within one sharing scope, the
+        // credentials of a follower only differ if they were renewed, e.g. while the leader's
+        // expired during the read, so a failure under the leader's credentials does not decide
+        // this caller's read, which retries once with its own. The retry stays in the scope: it
+        // is shared with the callers of the same credentials and with later reads of the scope,
+        // and waits in the scope's queue.
+        // Every error triggers the retry, as GDAL does not reliably tell an expired grant apart
+        // from other failures. At worst, a failed read is repeated once per other set of
+        // credentials of the scope, e.g. a file that does not exist or a rate limit.
+        if different_credentials && shared_res.0.is_err() {
+            return Box::pin(self.dispatch_dedup(request, true)).await;
+        }
+
         Ok(shared_res)
     }
 }
 
+/// The key that identical concurrent requests share an in-flight read under.
+fn tile_key(request: &IpcChannelMessage) -> u64 {
+    let mut s = rustc_hash::FxHasher::default();
+    request.full_hash(&mut s);
+    s.finish()
+}
+
 /// Whether two requests read the same data. The tracing id differs per request.
 fn same_read(a: &IpcChannelMessage, b: &IpcChannelMessage) -> bool {
-    a.0.dataset_params == b.0.dataset_params && a.0.request == b.0.request
+    a.0.dataset_params.read_identity() == b.0.dataset_params.read_identity()
+        && a.0.request == b.0.request
+}
+
+/// Whether two requests are signed with the same credentials, if any.
+fn same_credentials(a: &IpcChannelMessage, b: &IpcChannelMessage) -> bool {
+    a.0.dataset_params.gdal_config_options == b.0.dataset_params.gdal_config_options
 }
 
 impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
@@ -2284,7 +2321,7 @@ mod tests {
     // --- BrokerState dispatch tests ---
 
     use crate::source::gdal_worker_process::gdal_dataset_params::{
-        FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+        FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, S3ReadScope,
     };
     use crate::source::gdal_worker_process::process_common::{
         GdalDataGridByteVariant, GdalIpcBytePayload, GdalIpcRasterProperties, GdalReadAdvise,
@@ -2351,6 +2388,7 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
+            s3_read_scope: Default::default(),
         }
     }
 
@@ -4307,57 +4345,660 @@ mod tests {
         assert_eq!(dropped, 3);
     }
 
-    #[tokio::test]
-    async fn dedup_sends_only_one_broker_read() {
-        let (broker_tx, mut broker_rx) = mpsc::channel::<BrokerCommand>(64);
-        let read_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let read_count_clone = read_count.clone();
+    fn s3_read_options(identity: &str) -> Vec<(String, String)> {
+        [
+            ("AWS_S3_ENDPOINT", "https://s3.example"),
+            ("AWS_ACCESS_KEY_ID", identity),
+            ("AWS_SECRET_ACCESS_KEY", identity),
+            ("AWS_SESSION_TOKEN", identity),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+    }
 
-        let pool = Arc::new(GdalProcessPool {
-            broker_tx,
-            in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
-            counters: PoolCounters::default(),
-        });
-
-        // Mock broker: respond to every Read with a fixed success result.
-        tokio::spawn(async move {
-            while let Some(cmd) = broker_rx.recv().await {
-                if let BrokerCommand::Read(req) = cmd {
-                    read_count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let _ = req.respond_to.send(empty_read_result());
-                }
-            }
-        });
-
-        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+    #[test]
+    fn only_opt_in_s3_read_identities_omit_credentials() {
+        use crate::source::gdal_read::file_id;
 
         let w = window([0, 0], [255, 255]);
-        let (msg_a, _) = make_request(42, 1, w);
-        let (msg_b, _) = make_request(42, 1, w);
+        let mut a = make_request(42, 1, w).0.request;
+        a.0.dataset_params.file_path = "s3://bucket/data.tif".into();
+        a.0.dataset_params.gdal_config_options = Some(s3_read_options("first"));
+        let mut b = a.clone();
+        b.0.dataset_params.gdal_config_options = Some(s3_read_options("second"));
 
-        let d1 = dispatcher.clone();
-        let d2 = dispatcher.clone();
-        let (r1, r2) = tokio::join!(
-            async move { d1.read_data::<u8>(msg_a.request).await },
-            async move { d2.read_data::<u8>(msg_b.request).await },
-        );
+        assert!(!same_read(&a, &b));
+        a.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(42));
+        b.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(42));
+        assert!(same_read(&a, &b));
+        let key = file_id(&a.0.dataset_params);
+        assert_eq!(key, file_id(&b.0.dataset_params));
+        assert!(!key.contains("first"));
+        assert!(!key.contains("AWS_SECRET_ACCESS_KEY"));
 
-        assert!(r1.is_ok());
-        assert!(r2.is_ok());
+        b.0.dataset_params.gdal_config_options.as_mut().unwrap()[0].1 =
+            "https://other.example".to_owned();
+        assert!(!same_read(&a, &b));
+        assert_ne!(key, file_id(&b.0.dataset_params));
+
+        b.0.dataset_params = a.0.dataset_params.clone();
+        b.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(43));
+        assert!(!same_read(&a, &b));
+        assert_ne!(key, file_id(&b.0.dataset_params));
+    }
+
+    /// A read of `s3://bucket/data.tif`, signed with the credentials `identity`, that is shared
+    /// within `scope`, e.g. the upstream account of the credentials.
+    fn scoped_s3_request(identity: &str, scope: u128) -> IpcChannelMessage {
+        let mut request = make_request(42, 1, window([0, 0], [255, 255])).0.request;
+        let params = &mut request.0.dataset_params;
+        params.file_path = "s3://bucket/data.tif".into();
+        params.gdal_config_options = Some(s3_read_options(identity));
+        params.share_s3_reads(uuid::Uuid::from_u128(scope));
+        request
+    }
+
+    fn routing_hash(request: &IpcChannelMessage) -> u64 {
+        let mut hasher = rustc_hash::FxHasher::default();
+        request.0.dataset_params.partial_hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[test]
+    fn it_shares_s3_reads_within_a_scope_only() {
+        use crate::source::gdal_read::file_id;
+
+        let account_a = scoped_s3_request("a", 1);
+        let account_a_renewed = scoped_s3_request("a-renewed", 1);
+        let account_b = scoped_s3_request("b", 2);
+
+        // renewed credentials of the same scope keep the identity
+        assert!(same_read(&account_a, &account_a_renewed));
         assert_eq!(
-            read_count.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "only one BrokerCommand::Read should have been sent (dedup)"
+            file_id(&account_a.0.dataset_params),
+            file_id(&account_a_renewed.0.dataset_params)
         );
+        assert_eq!(routing_hash(&account_a), routing_hash(&account_a_renewed));
+        assert_eq!(tile_key(&account_a), tile_key(&account_a_renewed));
+
+        // another scope reads the same file on its own
+        assert!(!same_read(&account_a, &account_b));
+        assert_ne!(
+            file_id(&account_a.0.dataset_params),
+            file_id(&account_b.0.dataset_params)
+        );
+        assert_ne!(routing_hash(&account_a), routing_hash(&account_b));
+        assert_ne!(tile_key(&account_a), tile_key(&account_b));
+    }
+
+    #[test]
+    fn it_ignores_an_s3_read_scope_in_deserialized_parameters() {
+        use crate::source::gdal_read::file_id;
+
+        let victim = scoped_s3_request("victim", 1);
+        let scope = uuid::Uuid::from_u128(1).to_string();
+        let deserialize = |forge: &dyn Fn(&mut serde_json::Value)| {
+            let mut request = scoped_s3_request("attacker", 1);
+            request.0.dataset_params.s3_read_scope = S3ReadScope::default();
+            let unscoped = request.clone();
+            let mut json = serde_json::to_value(&request.0.dataset_params).unwrap();
+            assert!(
+                json.get("s3ReadScope").is_none(),
+                "the scope is not serialized"
+            );
+            forge(&mut json);
+            request.0.dataset_params = serde_json::from_value(json).unwrap();
+            (unscoped, request)
+        };
+
+        // the scope as a field or under the key of the former config option marker
+        let field = |json: &mut serde_json::Value| {
+            for key in ["s3ReadScope", "shareS3Reads", "s3_read_scope"] {
+                json[key] = serde_json::json!(scope);
+            }
+        };
+        let marker = |json: &mut serde_json::Value| {
+            json["gdalConfigOptions"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!(["GEOENGINE_SHARE_S3_READS", scope]));
+        };
+
+        let (unscoped, forged) = deserialize(&field);
+        assert_eq!(forged.0.dataset_params.s3_read_scope(), None);
+        assert_eq!(forged.0.dataset_params, unscoped.0.dataset_params);
+        assert!(same_read(&forged, &unscoped));
+        assert_eq!(
+            file_id(&forged.0.dataset_params),
+            file_id(&unscoped.0.dataset_params)
+        );
+        assert_eq!(tile_key(&forged), tile_key(&unscoped));
+
+        for forge in [
+            &field as &dyn Fn(&mut serde_json::Value),
+            &marker,
+            &|json| {
+                field(json);
+                marker(json);
+            },
+        ] {
+            let (_, forged) = deserialize(forge);
+            let params = &forged.0.dataset_params;
+            assert_eq!(params.s3_read_scope(), None);
+            // identified by its own credentials, so it neither joins nor reads the cache of the scope
+            assert!(file_id(params).contains("attacker"));
+            assert!(!same_read(&forged, &victim));
+            assert_ne!(file_id(params), file_id(&victim.0.dataset_params));
+            assert_ne!(routing_hash(&forged), routing_hash(&victim));
+            assert_ne!(tile_key(&forged), tile_key(&victim));
+            assert_ne!(
+                params.rate_limit_domain(),
+                victim.0.dataset_params.rate_limit_domain()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn it_does_not_join_the_in_flight_s3_read_of_another_scope() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let broker = async {
+            let first = held.recv().await.unwrap();
+            let second = held.recv().await.unwrap();
+            assert_ne!(
+                first.dataset_hash, second.dataset_hash,
+                "each scope has its own queue"
+            );
+            assert_ne!(first.domain, second.domain);
+            for read in [first, second] {
+                read.respond_to.send(empty_read_result()).ok().unwrap();
+            }
+        };
+
+        let (a, b, a_renewed, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                dispatcher.read_data::<u8>(scoped_s3_request("a", 1)),
+                dispatcher.read_data::<u8>(scoped_s3_request("b", 2)),
+                dispatcher.read_data::<u8>(scoped_s3_request("a-renewed", 1)),
+                broker,
+            )
+        })
+        .await
+        .unwrap();
+
+        assert!(a.is_ok() && b.is_ok() && a_renewed.is_ok());
         assert_eq!(
             pool.request_stats(),
             PoolRequestStats {
-                reads: 1,
+                reads: 2,
+                reads_joined: 1,
+                ..Default::default()
+            },
+            "only the renewed credentials of the first scope join its read"
+        );
+    }
+
+    #[test]
+    fn it_does_not_tell_a_read_of_another_scope_about_a_rate_limit_of_the_same_file() {
+        let queued = |identity, scope| {
+            let request = scoped_s3_request(identity, scope);
+            let (respond_to, response) = oneshot::channel();
+            let queued = Box::new(QueuedRequest {
+                dataset_hash: routing_hash(&request),
+                domain: request.0.dataset_params.rate_limit_domain(),
+                request,
+                respond_to,
+                status: Arc::default(),
+                deferred: None,
+            });
+            (queued, response)
+        };
+        let (w0, mut rx0) = dummy_worker(0);
+        let (w1, mut rx1) = dummy_worker(1);
+        let mut state = BrokerState::new(vec![w0, w1], 2, 2, SchedulingStrategy::GlobalMatrix);
+        let (account_a, _a_rx) = queued("a", 1);
+        let (account_a_again, _a_again_rx) = queued("a", 1);
+        let a_again_status = account_a_again.status.clone();
+        let (account_b, _b_rx) = queued("b", 2);
+        let b_status = account_b.status.clone();
+        let b_hash = account_b.dataset_hash;
+
+        state.enqueue_request(account_a);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(account_a_again);
+        let now = Instant::now();
+        defer(&mut state, WorkerId(0), job, now, Duration::from_secs(5));
+
+        // the other account reads the same file on a free worker
+        state.enqueue_request(account_b);
+        state.try_dispatch();
+        let dispatched: Vec<u64> = [rx0.try_recv(), rx1.try_recv()]
+            .into_iter()
+            .flatten()
+            .map(|command| read_job(command).dataset_hash)
+            .collect();
+        assert_eq!(dispatched, vec![b_hash]);
+
+        state.tell_queue_about_rate_limits(Instant::now());
+        assert_eq!(
+            a_again_status.borrow().map(|throttle| throttle.at),
+            Some(now),
+            "a read of the same account waits behind the rate limited one"
+        );
+        assert_eq!(*b_status.borrow(), None, "the other account is not told");
+    }
+
+    #[test]
+    fn it_pauses_the_s3_reads_of_an_account_together_whichever_credentials_they_carry() {
+        // a read of `file` with the credentials `identity`, shared within `scope` if any
+        let request = |file: &str, identity: &str, scope: Option<u128>| {
+            let mut request = make_request(42, 1, window([0, 0], [255, 255])).0.request;
+            let params = &mut request.0.dataset_params;
+            params.file_path = format!("s3://bucket/{file}").into();
+            params.gdal_config_options = Some(s3_read_options(identity));
+            if let Some(scope) = scope {
+                params.share_s3_reads(uuid::Uuid::from_u128(scope));
+            }
+            request
+        };
+        let domain = |request: &IpcChannelMessage| request.0.dataset_params.rate_limit_domain();
+
+        let grant_1 = request("x.tif", "grant-1", Some(1));
+        let grant_2 = request("y.tif", "grant-2", Some(1));
+        assert_eq!(domain(&grant_1), domain(&grant_2));
+        for other in [
+            request("y.tif", "grant-1", Some(2)),
+            request("y.tif", "grant-1", None),
+            request("y.tif", "grant-2", None),
+        ] {
+            assert_ne!(domain(&grant_1), domain(&other));
+            assert_ne!(domain(&grant_2), domain(&other));
+        }
+        // reads without a scope keep their domain per credentials
+        assert_ne!(
+            domain(&request("x.tif", "grant-1", None)),
+            domain(&request("y.tif", "grant-2", None))
+        );
+        assert_eq!(
+            domain(&request("x.tif", "grant-1", None)),
+            domain(&request("y.tif", "grant-1", None))
+        );
+
+        let queued = |request: IpcChannelMessage| {
+            let (respond_to, response) = oneshot::channel();
+            let queued = Box::new(QueuedRequest {
+                dataset_hash: routing_hash(&request),
+                domain: domain(&request),
+                request,
+                respond_to,
+                status: Arc::default(),
+                deferred: None,
+            });
+            (queued, response)
+        };
+        let workers: Vec<_> = (0..4).map(dummy_worker).collect();
+        let (workers, mut receivers): (Vec<_>, Vec<_>) = workers.into_iter().unzip();
+        let mut state = BrokerState::new(workers, 2, 4, SchedulingStrategy::GlobalMatrix);
+        let (first, _first_rx) = queued(grant_1);
+        let (renewed, _renewed_rx) = queued(grant_2);
+        let (other_account, _other_account_rx) = queued(request("y.tif", "grant-1", Some(2)));
+        let other_account_hash = other_account.dataset_hash;
+        let (unscoped, _unscoped_rx) = queued(request("y.tif", "grant-2", None));
+        let unscoped_hash = unscoped.dataset_hash;
+
+        state.enqueue_request(first);
+        state.try_dispatch();
+        let (worker, job) = receivers
+            .iter_mut()
+            .enumerate()
+            .find_map(|(id, rx)| {
+                rx.try_recv()
+                    .ok()
+                    .map(|command| (WorkerId(id), read_job(command)))
+            })
+            .unwrap();
+        defer(
+            &mut state,
+            worker,
+            job,
+            Instant::now(),
+            Duration::from_secs(5),
+        );
+        state.enqueue_request(renewed);
+        state.enqueue_request(other_account);
+        state.enqueue_request(unscoped);
+
+        state.try_dispatch();
+        let mut dispatched: Vec<u64> = receivers
+            .iter_mut()
+            .filter_map(|rx| rx.try_recv().ok())
+            .map(|command| read_job(command).dataset_hash)
+            .collect();
+        dispatched.sort_unstable();
+        let mut expected = vec![other_account_hash, unscoped_hash];
+        expected.sort_unstable();
+        assert_eq!(
+            dispatched, expected,
+            "the other file of the account waits under its renewed credentials, other accounts go on"
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_s3_reads_use_the_first_callers_credentials() {
+        check_shared_s3_read(false).await;
+    }
+
+    #[tokio::test]
+    async fn follower_reads_with_its_own_s3_credentials_after_leader_failure() {
+        check_shared_s3_read(true).await;
+    }
+
+    async fn check_shared_s3_read(leader_fails: bool) {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let make_s3_request = |identity| {
+            let (mut message, _) = make_request(42, 1, window([0, 0], [255, 255]));
+            let params = &mut message.request.0.dataset_params;
+            params.file_path = "s3://bucket/data.tif".into();
+            params.gdal_config_options = Some(s3_read_options(identity));
+            params.share_s3_reads(uuid::Uuid::from_u128(42));
+            message.request
+        };
+        let request_a = make_s3_request("leader");
+        let request_b = make_s3_request("follower");
+        let broker = async {
+            let first = held.recv().await.unwrap();
+            assert_eq!(
+                first
+                    .request
+                    .0
+                    .dataset_params
+                    .gdal_config_options_for_request(),
+                Some(s3_read_options("leader"))
+            );
+            let mut first_result = empty_read_result();
+            if leader_fails {
+                first_result.result = Err(GdalProcessPoolError::WorkerPanic);
+            }
+            first.respond_to.send(first_result).ok().unwrap();
+            if leader_fails {
+                let retry = held.recv().await.unwrap();
+                assert_eq!(
+                    retry
+                        .request
+                        .0
+                        .dataset_params
+                        .gdal_config_options_for_request(),
+                    Some(s3_read_options("follower"))
+                );
+                retry.respond_to.send(empty_read_result()).ok().unwrap();
+            }
+        };
+
+        let (r1, r2, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                dispatcher.read_data::<u8>(request_a),
+                dispatcher.read_data::<u8>(request_b),
+                broker,
+            )
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(r1.is_err(), leader_fails);
+        assert!(r2.is_ok());
+        assert_eq!(
+            pool.request_stats(),
+            PoolRequestStats {
+                reads: 1 + u64::from(leader_fails),
                 reads_joined: 1,
                 ..Default::default()
             }
         );
+    }
+
+    /// Reads `s3://bucket/data.tif` in the scope 1 with the credentials `identity`, see
+    /// [`scoped_s3_request`].
+    fn spawn_scoped_read(
+        dispatcher: &GdalPoolDispatcher,
+        identity: &'static str,
+    ) -> tokio::task::JoinHandle<Result<GdalIpcPayload<u8>, GdalProcessPoolError>> {
+        let dispatcher = dispatcher.clone();
+        tokio::spawn(async move {
+            dispatcher
+                .read_data::<u8>(scoped_s3_request(identity, 1))
+                .await
+        })
+    }
+
+    async fn next_read(
+        held: &mut mpsc::UnboundedReceiver<Box<QueuedRequest>>,
+    ) -> Box<QueuedRequest> {
+        tokio::time::timeout(Duration::from_secs(5), held.recv())
+            .await
+            .expect("a read should reach the broker")
+            .expect("the broker forwards reads")
+    }
+
+    async fn wait_until_joined(pool: &GdalProcessPool, reads_joined: u64) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while pool.request_stats().reads_joined < reads_joined {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the callers should join the read in flight");
+    }
+
+    /// The credentials that the worker signs `read` with.
+    fn credentials_of(read: &QueuedRequest) -> Option<Vec<(String, String)>> {
+        read.request
+            .0
+            .dataset_params
+            .gdal_config_options_for_request()
+    }
+
+    fn failed_read_result() -> ReadResult {
+        ReadResult {
+            result: Err(GdalProcessPoolError::WorkerPanic),
+            companion_span: None,
+        }
+    }
+
+    fn reads(reads: u64, reads_joined: u64) -> PoolRequestStats {
+        PoolRequestStats {
+            reads,
+            reads_joined,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn it_shares_one_s3_read_among_callers_of_a_scope_with_mixed_credentials() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let mut callers = vec![spawn_scoped_read(&dispatcher, "a")];
+        let read = next_read(&mut held).await;
+        for identity in ["a", "b", "b", "c"] {
+            callers.push(spawn_scoped_read(&dispatcher, identity));
+        }
+        wait_until_joined(&pool, 4).await;
+
+        assert_eq!(credentials_of(&read), Some(s3_read_options("a")));
+        read.respond_to.send(empty_read_result()).ok().unwrap();
+        for caller in callers {
+            assert!(caller.await.unwrap().is_ok());
+        }
+        assert_eq!(pool.request_stats(), reads(1, 4));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_retries_with_each_callers_own_credentials_and_does_not_retry_twice() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let expired = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let b = spawn_scoped_read(&dispatcher, "b");
+        let c = spawn_scoped_read(&dispatcher, "c");
+        wait_until_joined(&pool, 2).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let mut retries = [next_read(&mut held).await, next_read(&mut held).await];
+        retries.sort_by_key(|retry| credentials_of(retry));
+        let [retry_b, retry_c] = retries;
+        assert_eq!(credentials_of(&retry_b), Some(s3_read_options("b")));
+        assert_eq!(credentials_of(&retry_c), Some(s3_read_options("c")));
+        retry_b.respond_to.send(failed_read_result()).ok().unwrap();
+        retry_c.respond_to.send(empty_read_result()).ok().unwrap();
+
+        assert!(expired.await.unwrap().is_err());
+        assert!(b.await.unwrap().is_err(), "b retries only once");
+        assert!(c.await.unwrap().is_ok());
+        assert_eq!(pool.request_stats(), reads(3, 2));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_resumes_followers_with_their_own_credentials_after_the_leaders_caller_cancels() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let leader = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let followers = [
+            spawn_scoped_read(&dispatcher, "renewed"),
+            spawn_scoped_read(&dispatcher, "renewed"),
+        ];
+        wait_until_joined(&pool, 2).await;
+
+        leader.abort();
+        assert!(leader.await.unwrap_err().is_cancelled());
+        assert!(!read.respond_to.is_closed(), "the followers still wait");
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let retry = next_read(&mut held).await;
+        assert_eq!(credentials_of(&retry), Some(s3_read_options("renewed")));
+        wait_until_joined(&pool, 3).await;
+        retry.respond_to.send(empty_read_result()).ok().unwrap();
+        for follower in followers {
+            assert!(follower.await.unwrap().is_ok());
+        }
+        assert_eq!(pool.request_stats(), reads(2, 3));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_follower_that_cancels_neither_retries_nor_affects_the_shared_read() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let leader = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let follower = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 1).await;
+
+        follower.abort();
+        assert!(follower.await.unwrap_err().is_cancelled());
+        assert!(
+            !read.respond_to.is_closed(),
+            "the leader's caller still waits"
+        );
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        assert!(leader.await.unwrap().is_err());
+        assert_eq!(pool.request_stats(), reads(1, 1), "nobody retries");
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_retry_is_abandoned_when_all_its_callers_cancel() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let expired = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let renewed = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 1).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+        assert!(expired.await.unwrap().is_err());
+
+        let mut retry = next_read(&mut held).await;
+        renewed.abort();
+        tokio::time::timeout(Duration::from_secs(5), retry.respond_to.closed())
+            .await
+            .expect("the retry should be abandoned once its only caller is gone");
+        assert!(pool.in_flight_tiles.is_empty());
+        assert_eq!(pool.request_stats(), reads(2, 1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_retries_a_failed_shared_s3_read_once_per_credentials_within_the_scope() {
+        use crate::source::gdal_read::file_id;
+
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let mut expired = vec![spawn_scoped_read(&dispatcher, "expired")];
+        let read = next_read(&mut held).await;
+        expired.push(spawn_scoped_read(&dispatcher, "expired"));
+        let mut renewed: Vec<_> = (0..3)
+            .map(|_| spawn_scoped_read(&dispatcher, "renewed"))
+            .collect();
+        wait_until_joined(&pool, 4).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let retry = next_read(&mut held).await;
+        assert_eq!(credentials_of(&retry), Some(s3_read_options("renewed")));
+        assert!(
+            same_read(&retry.request, &read.request),
+            "the retry stays in the scope"
+        );
+        assert_eq!(tile_key(&retry.request), tile_key(&read.request));
+        assert_eq!(routing_hash(&retry.request), routing_hash(&read.request));
+        assert_eq!(
+            file_id(&retry.request.0.dataset_params),
+            file_id(&read.request.0.dataset_params)
+        );
+        // the other two renewed callers join the retry, and so does a later read of the scope
+        wait_until_joined(&pool, 6).await;
+        renewed.push(spawn_scoped_read(&dispatcher, "renewed"));
+        wait_until_joined(&pool, 7).await;
+        retry.respond_to.send(empty_read_result()).ok().unwrap();
+
+        for caller in expired {
+            assert!(
+                caller.await.unwrap().is_err(),
+                "the credentials of the failed read decide"
+            );
+        }
+        for caller in renewed {
+            assert!(caller.await.unwrap().is_ok());
+        }
+        assert_eq!(pool.request_stats(), reads(2, 7));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_retry_continues_for_its_followers_when_its_leader_cancels() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let expired = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let retry_leader = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 1).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let retry = next_read(&mut held).await;
+        let late = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 2).await;
+        retry_leader.abort();
+        assert!(retry_leader.await.unwrap_err().is_cancelled());
+        assert!(!retry.respond_to.is_closed(), "a caller still waits");
+        retry.respond_to.send(empty_read_result()).ok().unwrap();
+
+        assert!(late.await.unwrap().is_ok());
+        assert!(expired.await.unwrap().is_err());
+        assert_eq!(pool.request_stats(), reads(2, 2));
+        assert!(pool.in_flight_tiles.is_empty());
     }
 
     #[tokio::test]

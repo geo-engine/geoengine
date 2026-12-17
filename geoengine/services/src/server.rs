@@ -175,6 +175,8 @@ pub async fn start_server(
 ) -> Result<()> {
     log_server_info(&server_info)?;
 
+    crate::datasets::external::stac::delegation::validate_configured_settings()?;
+
     let oidc_config: crate::config::Oidc = get_config_element()?;
     let web_config: crate::config::Web = get_config_element()?;
     let cache_config: crate::config::Cache = get_config_element()?;

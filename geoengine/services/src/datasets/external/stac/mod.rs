@@ -24,10 +24,12 @@ mod auth;
 mod cache;
 pub(crate) mod common;
 mod coordinator;
+pub(crate) mod delegation;
 mod grid;
 mod listing;
 mod loading_info;
 mod storage;
+mod ted;
 mod throttles;
 use cache::StacQueryCache;
 pub(crate) use coordinator::StacClient;
@@ -468,6 +470,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 // `update` with the new provider as both `self` and `new`.
                 validate_authentication(new.authentication.as_ref())?;
                 validate_s3_config(new.s3_config.as_ref())?;
+                delegation::DelegationPolicy::from_provider(&new)?;
                 new.stac_grid.unwrap_or_default().validate()?;
                 positive_limit(new.max_concurrent_cell_searches, "cell searches")?;
                 positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
@@ -545,13 +548,19 @@ impl StacDataProvider {
         let max_concurrent_asset_probes =
             positive_limit(definition.max_concurrent_asset_probes, "asset probes")?;
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(
-                definition.query_timeout_secs as u64,
-            ))
-            .build()?;
+        let policy = delegation::DelegationPolicy::from_provider(&definition)?;
+        let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
+            definition.query_timeout_secs as u64,
+        ));
+        if policy.is_some() {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
         let query_cache = Arc::new(request_registry.new_query_cache());
-        let client = StacClient::new(client, &definition.api_url, request_registry)?;
+        let mut client = StacClient::new(builder.build()?, &definition.api_url, request_registry)?;
+        client.access = policy.map(|policy| delegation::ProviderAccess {
+            policy: Arc::new(policy),
+            mode: delegation::AccessMode::Service,
+        });
 
         Ok(Self {
             id: definition.id,
@@ -576,6 +585,36 @@ impl StacDataProvider {
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
         })
+    }
+
+    fn file_access(&self) -> Option<Arc<delegation::FileAccess>> {
+        self.client.access.clone().map(|access| {
+            Arc::new(delegation::FileAccess {
+                access,
+                static_s3: self.s3_config.clone(),
+                grants: self.client.request_registry.ted_grants.clone(),
+                client: self.client.http_client().clone(),
+            })
+        })
+    }
+
+    pub(crate) fn uses_delegation(&self) -> bool {
+        self.client.access.is_some()
+    }
+
+    pub(crate) async fn bind_session(
+        &self,
+        session: Option<Arc<dyn delegation::SessionAccess>>,
+    ) -> crate::error::Result<Self> {
+        let mut provider = self.clone();
+        if let Some(access) = &mut provider.client.access {
+            if let Some(session) = session {
+                access.bind(session).await?;
+            } else {
+                access.mode = delegation::AccessMode::Unavailable;
+            }
+        }
+        Ok(provider)
     }
 
     /// Replace the provider's shared metadata cache with the specified capacity and lifetime.
