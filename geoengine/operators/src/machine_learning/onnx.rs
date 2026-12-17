@@ -554,14 +554,16 @@ mod tests {
     use approx::assert_abs_diff_eq;
     use futures::StreamExt;
     use geoengine_datatypes::primitives::TimeStep;
-    use geoengine_datatypes::raster::{
-        GridBoundingBox2D, RasterTile2D, SpatialGridDefinition, TileIdx,
-        TilesEqualIgnoringCacheHint,
-    };
+    use geoengine_datatypes::raster::GridBoundingBox2D;
+    use geoengine_datatypes::raster::RasterTile2D;
+    use geoengine_datatypes::raster::SpatialGridDefinition;
+    use geoengine_datatypes::raster::TileIdx;
+    use geoengine_datatypes::raster::TileSize;
+    use geoengine_datatypes::raster::TilesEqualIgnoringCacheHint;
     use geoengine_datatypes::{
         machine_learning::{MlModelName, MlTensorShape3D},
         primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
-        raster::{Grid, GridOrEmpty, RasterDataType, RenameBands, TileSize},
+        raster::{Grid, GridOrEmpty, RasterDataType, RenameBands},
         spatial_reference::SpatialReference,
         test_data,
         util::test::TestDefault,
