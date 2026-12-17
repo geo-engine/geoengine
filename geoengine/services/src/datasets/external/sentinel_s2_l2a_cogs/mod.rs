@@ -908,8 +908,7 @@ mod tests {
     };
     use geoengine_operators::{
         engine::{
-            ChunkByteSize, ExecutionContext, MockExecutionContext, ProcessingGraphOperatorPath,
-            RasterOperator,
+            ChunkByteSize, MockExecutionContext, ProcessingGraphOperatorPath, RasterOperator,
         },
         source::{FileNotFoundHandling, GdalMetaDataStatic, GdalSource, GdalSourceParameters},
     };
@@ -930,7 +929,6 @@ mod tests {
         ))?;
 
         let session_context = app_ctx.session_context(app_ctx.create_anonymous_session().await?);
-        let exe_ctx = session_context.execution_context().unwrap();
 
         let provider = Box::new(def).initialize(session_context.db()).await?;
 
@@ -955,7 +953,7 @@ mod tests {
         let raster_result_descriptor = meta.result_descriptor().await.unwrap();
         let tiling_grid_definition = raster_result_descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(exe_ctx.tiling_specification());
+            .tiling_grid_definition();
 
         let data_bounds_in_pixel_grid = tiling_grid_definition
             .tiling_geo_transform()
@@ -1077,7 +1075,7 @@ mod tests {
         let sp = processor
             .raster_result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(exe.tiling_specification)
+            .tiling_grid_definition()
             .tiling_geo_transform()
             .spatial_to_grid_bounds(&sp);
 
@@ -1340,7 +1338,6 @@ mod tests {
                 .await
                 .unwrap();
 
-        let exe_ctx = session_ctx.execution_context().unwrap();
         let result_descriptor = meta.result_descriptor().await.unwrap();
 
         let data_bounds = SpatialPartition2D::new_unchecked(
@@ -1350,7 +1347,7 @@ mod tests {
 
         let tiling_geo_transform = result_descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(exe_ctx.tiling_specification())
+            .tiling_grid_definition()
             .tiling_geo_transform();
 
         let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> =
@@ -1431,6 +1428,7 @@ mod tests {
                 result_descriptor,
                 params,
                 cache_ttl: None,
+                tile_size: None,
             }),
         );
 

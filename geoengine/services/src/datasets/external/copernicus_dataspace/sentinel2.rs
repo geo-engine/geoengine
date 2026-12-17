@@ -255,17 +255,8 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
         let grid_bounds = geo_transform.spatial_to_grid_bounds(&utm_extent);
         let spatial_grid = SpatialGridDefinition::new(geo_transform, grid_bounds);
 
-        // TODO: maybe get tiling_specification from self/ctx?
-        let tiling_specification = crate::config::get_config_element::<
-            crate::config::TilingSpecification,
-        >()
-        .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-            source: Box::new(e),
-        })?;
-
-        let spatial_bounds = SpatialGridDescriptor::new_source(spatial_grid)
-            .tiling_grid_definition(tiling_specification.into())
-            .tiling_geo_transform()
+        let spatial_bounds = spatial_grid
+            .geo_transform
             .grid_to_spatial_bounds(&query.spatial_bounds());
 
         let spatial_bounds_query =
@@ -640,5 +631,159 @@ mod tests {
         let mut iter = loading_info.info;
         assert_eq!(iter.next().unwrap().unwrap(), expected);
         assert!(iter.next().is_none());
+    }
+
+    /// Records the `bbox` parameter of every STAC search and answers with an error
+    struct RecordingStac(std::sync::Arc<std::sync::Mutex<Vec<[f64; 4]>>>);
+
+    impl httptest::responders::Responder for RecordingStac {
+        fn respond<'a>(
+            &mut self,
+            request: &'a httptest::http::Request<httptest::bytes::Bytes>,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = httptest::http::Response<httptest::bytes::Bytes>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            let query = request.uri().query().unwrap_or_default();
+            let (_, bbox) = url::form_urlencoded::parse(query.as_bytes())
+                .find(|(key, _)| key == "bbox")
+                .expect("the search should have a bbox");
+            let bbox: Vec<f64> = bbox.split(',').map(|n| n.parse().unwrap()).collect();
+            self.0.lock().unwrap().push(bbox.try_into().unwrap());
+            let response = httptest::http::Response::builder()
+                .status(500)
+                .body(httptest::bytes::Bytes::new())
+                .expect("the headers are valid");
+            Box::pin(async move { response })
+        }
+    }
+
+    /// At an overview level, the GDAL source queries the pixels of its tiling grid, whose pixels
+    /// are larger and whose origin is not the zone's (at level 4, 199 980 / 40 = 4999.5 pixels).
+    /// The search still covers the queried area, not a shifted one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    #[serial_test::serial]
+    async fn it_searches_the_area_of_a_query_at_overview_levels() {
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::operations::reproject::ReprojectClipped;
+        use geoengine_datatypes::primitives::BandSelection;
+        use geoengine_datatypes::spatial_reference::{
+            CoordinateProjection, DefaultCoordinateProjector,
+        };
+        use geoengine_datatypes::util::Identifier;
+        use geoengine_datatypes::util::test::TestDefault;
+        use geoengine_operators::engine::{
+            MockExecutionContext, ProcessingGraphOperatorPath, RasterOperator,
+        };
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let mock_server = httptest::Server::run();
+        let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        mock_server.expect(
+            Expectation::matching(request::path("/stac/collections/SENTINEL-2/items"))
+                .times(..)
+                .respond_with(RecordingStac(recorded.clone())),
+        );
+        let metadata = Sentinel2Metadata {
+            stac_url: mock_server.url_str("/stac"),
+            s3_url: format!("{}", mock_server.addr()),
+            s3_use_https: false,
+            s3_access_key: "ACCESS_KEY".to_string(),
+            s3_secret_key: "SECRET_KEY".to_string(),
+            product_band: Sentinel2ProductBand::L2A(L2ABand::B04),
+            zone: UtmZone {
+                zone: 32,
+                direction: UtmZoneDirection::North,
+            },
+            gdal_config: vec![],
+        };
+        let projector = DefaultCoordinateProjector::from_known_srs(
+            metadata.zone.spatial_reference(),
+            SpatialReference::epsg_4326(),
+        )
+        .unwrap();
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let name = NamedData::with_system_name("sentinel2_b04");
+        exe_ctx.add_meta_data(
+            DataId::from(DatasetId::new()),
+            name.clone(),
+            Box::new(metadata),
+        );
+
+        for overview_level in [None, Some(1), Some(2), Some(4)] {
+            let initialized = GdalSource {
+                params: GdalSourceParameters {
+                    data: name.clone(),
+                    overview_level: overview_level.and_then(std::num::NonZeroU32::new),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+            let produced = initialized
+                .result_descriptor()
+                .tiling_grid_definition()
+                .tiling_geo_transform();
+            let pixels = produced.spatial_to_grid_bounds(&SpatialPartition2D::new_unchecked(
+                (482_500., 5_628_500.).into(),
+                (483_500., 5_627_500.).into(),
+            ));
+            let area = produced.grid_to_spatial_bounds(&pixels);
+
+            recorded.lock().unwrap().clear();
+            // the failed search fails the query
+            let processor = initialized.query_processor().unwrap().get_u16().unwrap();
+            assert!(
+                processor
+                    .raster_query(
+                        RasterQueryRectangle::new(
+                            pixels,
+                            TimeInterval::new_unchecked(
+                                DateTime::parse_from_rfc3339("2020-07-01T12:00:00.000Z").unwrap(),
+                                DateTime::parse_from_rfc3339("2020-07-03T12:00:00.000Z").unwrap(),
+                            ),
+                            BandSelection::first(),
+                        ),
+                        &query_ctx,
+                    )
+                    .await
+                    .is_err()
+            );
+
+            // the area, grown to the native pixels of 10 m, and rounded outward to the 5 decimals of the bbox
+            let native_pixel = 10.;
+            let wgs84 = |grow: f64| {
+                SpatialPartition2D::new_unchecked(
+                    (area.upper_left().x - grow, area.upper_left().y + grow).into(),
+                    (area.lower_right().x + grow, area.lower_right().y - grow).into(),
+                )
+                .as_bbox()
+                .reproject_clipped(&projector)
+                .unwrap()
+                .unwrap()
+            };
+            let (outer, inner) = (wgs84(native_pixel), wgs84(0.));
+            let digits = 1e-5;
+            let recorded = recorded.lock().unwrap().clone();
+            assert_eq!(recorded.len(), 1, "level {overview_level:?}: {recorded:?}");
+            let [min_x, min_y, max_x, max_y] = recorded[0];
+            assert!(
+                outer.lower_left().x - digits <= min_x
+                    && min_x <= inner.lower_left().x
+                    && outer.lower_left().y - digits <= min_y
+                    && min_y <= inner.lower_left().y
+                    && inner.upper_right().x <= max_x
+                    && max_x <= outer.upper_right().x + digits
+                    && inner.upper_right().y <= max_y
+                    && max_y <= outer.upper_right().y + digits,
+                "level {overview_level:?}: searched {:?}, area between {inner:?} and {outer:?}",
+                recorded[0]
+            );
+        }
     }
 }

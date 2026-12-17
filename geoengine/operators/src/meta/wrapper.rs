@@ -331,6 +331,9 @@ where
                     self.path.clone(),
                     self.operator_name,
                     self.data.clone(),
+                    self.processor
+                        .result_descriptor()
+                        .quota_units(ctx.tiling_specification().tile_size),
                 )
                 .boxed())
             }
@@ -368,5 +371,133 @@ where
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
         self.processor.footprint_query(query, detail, ctx).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{
+        ChunkByteSize, MockExecutionContext, RasterBandDescriptors, RasterOperator,
+        SingleRasterSource, SpatialGridDescriptor, StatisticsWrappingMockExecutionContext,
+        TimeDescriptor,
+    };
+    use crate::meta::quota::{QuotaCheck, QuotaMessage, QuotaTracking};
+    use crate::mock::{MockRasterSource, MockRasterSourceParams};
+    use crate::processing::{ReTile, ReTileParams};
+    use geoengine_datatypes::primitives::{CacheHint, Coordinate2D, RasterQueryRectangle};
+    use geoengine_datatypes::raster::{
+        GeoTransform, Grid, GridBoundingBox2D, RasterDataType, TileIdx, TileSize,
+        TilingSpecification,
+    };
+    use geoengine_datatypes::spatial_reference::SpatialReference;
+    use geoengine_datatypes::util::test::TestDefault;
+    use std::collections::HashMap;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    struct UnlimitedQuota;
+
+    #[async_trait]
+    impl QuotaCheck for UnlimitedQuota {
+        async fn ensure_quota_available(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn it_charges_a_tile_one_unit_per_service_tile_of_pixels() {
+        let service_tile_size = TileSize::new_unchecked(64, 64);
+        let exe_ctx = StatisticsWrappingMockExecutionContext {
+            inner: MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+                service_tile_size,
+            )),
+            cache_raster_operators: false,
+        };
+        let geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.);
+        let data = (0..2)
+            .flat_map(|y| (0..2).map(move |x| TileIdx::new_y_x(y, x)))
+            .map(|tile_position| RasterTile2D::<u8> {
+                time: TimeInterval::new_unchecked(0, 5),
+                tile_position,
+                band: 0,
+                global_geo_transform: geo_transform,
+                grid_array: Grid::new(
+                    service_tile_size.into(),
+                    vec![1; service_tile_size.number_of_elements()],
+                )
+                .unwrap()
+                .into(),
+                properties: Default::default(),
+                cache_hint: CacheHint::no_cache(),
+            })
+            .collect();
+        let source = MockRasterSource {
+            params: MockRasterSourceParams {
+                data,
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(TimeInterval::new_unchecked(0, 5))),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        geo_transform,
+                        GridBoundingBox2D::new_min_max(0, 127, 0, 127).unwrap(),
+                    )
+                    .with_tile_size(service_tile_size),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed();
+        let retile = ReTile {
+            params: ReTileParams {
+                tile_size: Some(TileSize::new_unchecked(128, 128)),
+            },
+            sources: SingleRasterSource { raster: source },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+
+        let (quota_sender, mut quota_receiver) = unbounded_channel();
+        let query_ctx = exe_ctx.mock_query_context_with_query_extensions(
+            ChunkByteSize::test_default(),
+            None,
+            Some(QuotaTracking::new(
+                quota_sender,
+                uuid::Uuid::new_v4(),
+                uuid::Uuid::new_v4(),
+                uuid::Uuid::new_v4(),
+            )),
+            Some(Box::new(UnlimitedQuota)),
+        );
+        let tiles = retile
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    GridBoundingBox2D::new_min_max(0, 127, 0, 127).unwrap(),
+                    TimeInterval::new_unchecked(0, 5),
+                    [0].try_into().unwrap(),
+                ),
+                &query_ctx,
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        assert_eq!(tiles.len(), 1);
+
+        let mut units = HashMap::<&str, u64>::new();
+        while let Ok(QuotaMessage::ComputationUnit(unit)) = quota_receiver.try_recv() {
+            *units.entry(unit.operator_name).or_default() += unit.count;
+        }
+        // four tiles of the service tile size, and one tile of four times its pixels
+        assert_eq!(
+            units,
+            HashMap::from([("MockRasterSource", 4), ("ReTile", 4)])
+        );
     }
 }

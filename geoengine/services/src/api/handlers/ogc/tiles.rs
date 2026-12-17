@@ -1333,6 +1333,116 @@ mod tests {
         }
     }
 
+    /// The NDVI read in tiles of 1024 and 2048 renders the same map tiles as in tiles of 512: in
+    /// the `Custom` tile matrix set at its own resolution and 2× coarser, on its pixel grid, and in
+    /// `WebMercatorQuad` coarser and finer, off its grid.
+    #[ge_context::test]
+    async fn it_renders_the_tiles_of_a_dataset_of_another_tile_size_like_of_the_service_tile_size(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::layers::{
+            layer::AddLayer,
+            listing::LayerCollectionProvider,
+            storage::{INTERNAL_PROVIDER_ID, LayerDb},
+        };
+        use crate::processing_graphs::processing_graph::ProcessingGraph;
+        use crate::util::tests::{
+            add_ndvi_to_datasets_with_tile_size, admin_login, ndvi_255_symbology,
+        };
+        use geoengine_datatypes::raster::TileSize;
+        use geoengine_operators::engine::{RasterOperator, TypedOperator};
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let root = db.get_root_layer_collection_id().await.unwrap();
+
+        let mut layers = vec![];
+        for size in [512, 1024, 2048] {
+            let (_, data) =
+                add_ndvi_to_datasets_with_tile_size(&app_ctx, TileSize::new_unchecked(size, size))
+                    .await;
+            let layer_id = db
+                .add_layer(
+                    AddLayer {
+                        name: format!("NDVI {size}"),
+                        description: String::new(),
+                        processing_graph: ProcessingGraph {
+                            operator: TypedOperator::Raster(
+                                GdalSource {
+                                    params: GdalSourceParameters::new(data),
+                                }
+                                .typed(),
+                            ),
+                        },
+                        symbology: Some(ndvi_255_symbology()),
+                        properties: vec![],
+                        metadata: Default::default(),
+                    },
+                    &root,
+                )
+                .await
+                .unwrap();
+            layers.push((
+                size,
+                format!("/ogc/{INTERNAL_PROVIDER_ID}/{layer_id}/collections/{layer_id}"),
+            ));
+        }
+
+        let tms = format!(
+            "/ogc/{INTERNAL_PROVIDER_ID}/{}/tileMatrixSets/{}",
+            layers[0].1.rsplit('/').next().unwrap(),
+            CustomNativeTMS::TILE_MATRIX_SET_ID
+        );
+        let res = get_tile(&app_ctx, &session, &tms, None).await;
+        let tile_matrices = read_body_json(res).await["tileMatrices"].clone();
+        let native = tile_matrices.as_array().unwrap().last().unwrap().clone();
+        let max_zoom: u32 = native["id"].as_str().unwrap().parse().unwrap();
+        let (width, height) = (
+            native["matrixWidth"].as_u64().unwrap(),
+            native["matrixHeight"].as_u64().unwrap(),
+        );
+
+        let mut tiles = vec![];
+        for (zoom, row, col) in [
+            (max_zoom, 0, 0),
+            (max_zoom, 1, 2),
+            (max_zoom, height - 1, width - 1),
+            (max_zoom - 1, 0, 0),
+            (max_zoom - 1, 1, 1),
+        ] {
+            tiles.push(format!(
+                "{}/{zoom}/{row}/{col}",
+                CustomNativeTMS::TILE_MATRIX_SET_ID
+            ));
+        }
+        // about 20 km and 5 km per pixel around (10°, 50°); the NDVI has 0.1°, about 11 km
+        for zoom in [3, 5] {
+            let (row, col) = web_mercator_quad_tile(zoom, 10., 50.);
+            tiles.push(format!("WebMercatorQuad/{zoom}/{row}/{col}"));
+        }
+
+        for tile in tiles {
+            let mut images = vec![];
+            for (size, collection) in &layers {
+                let uri = format!("{collection}/map/tiles/{tile}?datetime=2014-04-01T00:00:00Z");
+                let res = get_tile(&app_ctx, &session, &uri, None).await;
+                assert_eq!(res.status(), 200, "{uri}");
+                images.push((size, read_body(res).await));
+            }
+            assert!(
+                geoengine_datatypes::util::image_has_data(
+                    &images[0].1,
+                    geoengine_datatypes::util::ImageFormat::Png
+                ),
+                "tile {tile}: the tile of 512 has no data"
+            );
+            for (size, image) in &images[1..] {
+                assert!(image == &images[0].1, "tiles of {size}, tile {tile}");
+            }
+        }
+    }
+
     /// The `WebMercatorQuad` tile at `zoom` that contains `(lon, lat)`
     fn web_mercator_quad_tile(zoom: u8, lon: f64, lat: f64) -> (u64, u64) {
         let tiles = f64::from(1_u32 << zoom);

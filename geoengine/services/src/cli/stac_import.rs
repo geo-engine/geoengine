@@ -196,6 +196,10 @@ pub struct StacImport {
     // /// whether to share the layers with registered and anonymous users
     // #[arg(long, value_enum, default_value_t = LayerShareMode::Share)]
     // share_layers: LayerShareMode,
+    /// Tile size `ROWSxCOLUMNS` (e.g. `1024x1024`) the dataset is read in; default: the server's
+    /// configured tile size
+    #[arg(long, value_parser = super::parse_tile_size)]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 /// Example call for Sentinel 2 from Element 84:
@@ -877,6 +881,7 @@ impl StacImporter {
                             .context(format!("Failed to create band descriptors {bands:?}"))?,
                     },
                     cache_ttl: None,
+                    tile_size: self.params.tile_size,
                 }),
             },
         };
@@ -2652,6 +2657,7 @@ mod tests {
             s3_secret_key: None,
             file_types: vec![ImportFileType::Cog],
             filter_item_fields: false,
+            tile_size: None,
         }
     }
 
@@ -2717,12 +2723,17 @@ mod tests {
             ),
         );
 
+        // the dataset is read in the tile size of the import
         geo_server.expect(
-            Expectation::matching(request::method_path("POST", "/api/dataset")).respond_with(
-                responders::json_encoded(serde_json::json!({
-                    "datasetName": "sentinel-2-l2a_EPSG32632_U16_10"
+            Expectation::matching(all_of![
+                request::method_path("POST", "/api/dataset"),
+                request::body(matchers::json_decoded(|value: &serde_json::Value| {
+                    value["definition"]["metaData"]["tileSize"] == serde_json::json!([1024, 2048])
                 })),
-            ),
+            ])
+            .respond_with(responders::json_encoded(serde_json::json!({
+                "datasetName": "sentinel-2-l2a_EPSG32632_U16_10"
+            }))),
         );
 
         geo_server.expect(
@@ -2731,12 +2742,14 @@ mod tests {
                 .respond_with(responders::status_code(200)),
         );
 
-        let mut importer = StacImporter::new(stac_params(
+        let mut params = stac_params(
             stac_server.url_str("/").trim_end_matches('/').to_string(),
             geo_server.url_str("/api").trim_end_matches('/').to_string(),
-        ))
-        .await
-        .expect("importer should initialize");
+        );
+        params.tile_size = Some([1024, 2048].try_into().unwrap());
+        let mut importer = StacImporter::new(params)
+            .await
+            .expect("importer should initialize");
 
         let query_state = QueryState::FirstPage {
             query_url: format!(
@@ -2861,12 +2874,17 @@ mod tests {
             ),
         );
 
+        // without a tile size, the dataset is read in the server's default
         geo_server.expect(
-            Expectation::matching(request::method_path("POST", "/api/dataset")).respond_with(
-                responders::json_encoded(serde_json::json!({
-                    "datasetName": "sentinel-2-l2a_EPSG32632_U16_10"
+            Expectation::matching(all_of![
+                request::method_path("POST", "/api/dataset"),
+                request::body(matchers::json_decoded(|value: &serde_json::Value| {
+                    value["definition"]["metaData"]["tileSize"].is_null()
                 })),
-            ),
+            ])
+            .respond_with(responders::json_encoded(serde_json::json!({
+                "datasetName": "sentinel-2-l2a_EPSG32632_U16_10"
+            }))),
         );
 
         geo_server.expect(

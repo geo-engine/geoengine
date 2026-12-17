@@ -2,10 +2,10 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::engine::{
-    Footprint, FootprintBounds, FootprintDetail, MockExecutionContext, MultipleRasterSources,
-    ProcessingGraphOperatorPath, RasterBandDescriptor, RasterBandDescriptors, RasterOperator,
-    RasterQueryProcessor as _, RasterResultDescriptor, SpatialGridDescriptor, TimeDescriptor,
-    TypedRasterOperator,
+    Footprint, FootprintBounds, FootprintDetail, InitializedRasterOperator, MockExecutionContext,
+    MultipleRasterSources, ProcessingGraphOperatorPath, RasterBandDescriptor,
+    RasterBandDescriptors, RasterOperator, RasterQueryProcessor as _, RasterResultDescriptor,
+    SpatialGridDescriptor, TimeDescriptor, TypedRasterOperator,
 };
 use crate::mock::{MockRasterSource, MockRasterSourceParams};
 use crate::processing::{RasterStacker, RasterStackerParams};
@@ -152,13 +152,39 @@ pub(crate) async fn checked_footprints(
     operator: TypedRasterOperator,
     bands: &[u32],
 ) -> Vec<Footprint> {
-    checked_footprints_and_bounds(operator, bands).await.0
+    checked_footprints_and_bounds(initialized(operator).await, bands)
+        .await
+        .0
+}
+
+/// The execution context of the footprint tests, whose sources have tiles of 2×2 pixels.
+pub(crate) fn footprint_test_context() -> MockExecutionContext {
+    let mut exe_ctx = MockExecutionContext::test_default();
+    exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
+    exe_ctx
+}
+
+async fn initialized(operator: TypedRasterOperator) -> Box<dyn InitializedRasterOperator> {
+    operator
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &footprint_test_context(),
+        )
+        .await
+        .unwrap()
 }
 
 /// For an operator over [`one_of_four_tiles_source`] that keeps the time steps: checks the footprints
 /// like [`checked_footprints`], and that they tell where the data is, i.e. the first step has boxes
 /// that leave out the end of the row, and the second step is empty.
 pub(crate) async fn assert_footprints_follow_the_data(operator: TypedRasterOperator) {
+    assert_initialized_footprints_follow_the_data(initialized(operator).await).await;
+}
+
+/// Like [`assert_footprints_follow_the_data`], for an operator initialized with [`footprint_test_context`].
+pub(crate) async fn assert_initialized_footprints_follow_the_data(
+    operator: Box<dyn InitializedRasterOperator>,
+) {
     let (footprints, bounds) = checked_footprints_and_bounds(operator, &[0]).await;
     assert_eq!(footprints.len(), 2);
 
@@ -180,27 +206,18 @@ pub(crate) async fn assert_footprints_follow_the_data(operator: TypedRasterOpera
 
 /// [`checked_footprints`], with the pixel bounds of the operator that were queried.
 async fn checked_footprints_and_bounds(
-    operator: TypedRasterOperator,
+    operator: Box<dyn InitializedRasterOperator>,
     bands: &[u32],
 ) -> (Vec<Footprint>, GridBoundingBox2D) {
-    let mut exe_ctx = MockExecutionContext::test_default();
-    exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
-    let query_ctx = exe_ctx.mock_query_context_test_default();
+    let query_ctx = footprint_test_context().mock_query_context_test_default();
 
-    let processor = operator
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap()
-        .query_processor()
-        .unwrap()
-        .get_u8()
-        .unwrap();
+    let processor = operator.query_processor().unwrap().get_u8().unwrap();
 
     // all of the operator's data, on whole tiles
     let bounds = processor
         .result_descriptor()
         .spatial_grid_descriptor()
-        .tiling_grid_definition(exe_ctx.tiling_specification)
+        .tiling_grid_definition()
         .tiling_grid_bounds();
     let query = RasterQueryRectangle::new(
         bounds,

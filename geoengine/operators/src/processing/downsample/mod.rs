@@ -17,8 +17,7 @@ use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
 use geoengine_datatypes::primitives::{RasterQueryRectangle, SpatialResolution, TimeInterval};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, GeoTransform, GridBoundingBox2D, GridContains, GridIdx2D, GridIndexAccess,
-    GridOrEmpty, Pixel, RasterTile2D, TileInformation, TilingSpecification,
-    UpdateIndexedElementsParallel,
+    GridOrEmpty, Pixel, RasterTile2D, TileInformation, UpdateIndexedElementsParallel,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -180,7 +179,6 @@ where
 {
     source: Q,
     out_result_descriptor: RasterResultDescriptor,
-    tiling_specification: TilingSpecification,
 }
 
 impl<Q, P> DownsampleProcessor<Q, P>
@@ -188,15 +186,10 @@ where
     Q: RasterQueryProcessor<RasterType = P>,
     P: Copy,
 {
-    pub fn new(
-        source: Q,
-        out_result_descriptor: RasterResultDescriptor,
-        tiling_specification: TilingSpecification,
-    ) -> Self {
+    pub fn new(source: Q, out_result_descriptor: RasterResultDescriptor) -> Self {
         Self {
             source,
             out_result_descriptor,
-            tiling_specification,
         }
     }
 }
@@ -209,19 +202,17 @@ where
     /// How a tile of the output is computed from the source
     fn sub_query<'a>(
         &self,
-        ctx: &dyn crate::engine::QueryContext,
     ) -> impl crate::adapters::SubQueryTileAggregator<'a, P> + 'static + use<'a, Q, P> {
         let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
         let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
         DownsampleSubQuery::<_, P> {
             input_geo_transform: in_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_geo_transform(),
             output_geo_transform: out_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_geo_transform(),
             fold_fn: fold_future,
-            tiling_specification: self.tiling_specification,
             _phantom_pixel_type: PhantomData,
         }
     }
@@ -255,12 +246,12 @@ where
         if in_spatial_grid == out_spatial_grid {
             return self.source.footprint_query(query, detail, ctx).await;
         }
-        let tiling_grid = out_spatial_grid.tiling_grid_definition(ctx.tiling_specification());
+        let tiling_grid = out_spatial_grid.tiling_grid_definition();
         // an output pixel reads the input pixel under it and at most its neighbours
         let output_bounds = crate::adapters::source_box_mapping(
             [1, 1],
             in_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_geo_transform(),
             tiling_grid.tiling_geo_transform(),
             None,
@@ -270,7 +261,7 @@ where
             self.result_descriptor(),
             query,
             tiling_grid.generate_data_tiling_strategy(),
-            self.sub_query(ctx),
+            self.sub_query(),
             detail,
             ctx,
             output_bounds,
@@ -305,13 +296,12 @@ where
             return self.source.query(query, ctx).await;
         }
 
-        let tiling_grid_definition =
-            out_spatial_grid.tiling_grid_definition(ctx.tiling_specification());
+        let tiling_grid_definition = out_spatial_grid.tiling_grid_definition();
         // This is the tiling strategy we want to fill
         let tiling_strategy: geoengine_datatypes::raster::TilingStrategy =
             tiling_grid_definition.generate_data_tiling_strategy();
 
-        let sub_query = self.sub_query(ctx);
+        let sub_query = self.sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
@@ -335,7 +325,6 @@ pub struct DownsampleSubQuery<F, T> {
     input_geo_transform: GeoTransform,
     output_geo_transform: GeoTransform,
     fold_fn: F,
-    tiling_specification: TilingSpecification,
     _phantom_pixel_type: PhantomData<T>,
 }
 
@@ -364,7 +353,6 @@ where
             tile_info,
             &query_rect,
             pool.clone(),
-            self.tiling_specification,
         )
         .boxed()
     }
@@ -467,7 +455,6 @@ pub fn create_accu<T: Pixel>(
     tile_info: TileInformation,
     _query_rect: &RasterQueryRectangle,
     pool: Arc<ThreadPool>,
-    _tiling_specification: TilingSpecification,
 ) -> impl Future<Output = Result<DownsampleAccu<T>>> + use<T> {
     crate::util::spawn_blocking(move || {
         DownsampleAccu::new(
@@ -548,7 +535,9 @@ mod tests {
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use futures::StreamExt;
     use geoengine_datatypes::primitives::TimeStep;
-    use geoengine_datatypes::raster::{Grid, GridShape2D, RasterDataType, TileIdx, TileSize};
+    use geoengine_datatypes::raster::{
+        Grid, GridShape2D, RasterDataType, TileIdx, TileSize, TilingSpecification,
+    };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
 

@@ -355,7 +355,8 @@ def __init__(bands: list[RasterBandDescriptor],
              spatial_reference: str,
              grid_or_geo_transform: SpatialGridDescriptor | GeoTransform,
              time: TimeDescriptor | None = None,
-             cache_ttl: int | None = None) -> None
+             cache_ttl: int | None = None,
+             tile_size: tuple[int, int] | None = None) -> None
 ```
 
 Create a `GdalMultiBandMetaData` object.
@@ -368,6 +369,8 @@ given `geo_transform` (or a 1 by 1 unit grid), as the tile files&#x27; geo
 transforms must be compatible with the dataset grid&#x27;s geo transform.
 `cache_ttl` sets the dataset-level cache lifetime in seconds. `None`
 uses the server default and `0` disables caching.
+`tile_size` sets the size (rows, columns) of the tiles the dataset is read in. `None` uses
+the server default.
 
 #### to\_api\_dict
 
@@ -407,21 +410,22 @@ Add files (tiles) to an existing `MultiBandGdalSource` dataset
 #### add\_multiband\_gdal\_source
 
 ```python
-def add_multiband_gdal_source(name: str,
-                              bands: list[RasterBandDescriptor],
-                              data_type: RasterDataType,
-                              spatial_reference: str,
-                              files: list[MultiBandGdalFileSpec],
-                              data_store: Volume | str = "external",
-                              spatial_grid: SpatialGridDescriptor
-                              | None = None,
-                              time: TimeDescriptor | None = None,
-                              display_name: str | None = None,
-                              description: str = "",
-                              share_with: list[RoleId] | None = None,
-                              permission: Permission = Permission.READ,
-                              timeout: int = 60,
-                              cache_ttl: int | None = None) -> DatasetName
+def add_multiband_gdal_source(
+        name: str,
+        bands: list[RasterBandDescriptor],
+        data_type: RasterDataType,
+        spatial_reference: str,
+        files: list[MultiBandGdalFileSpec],
+        data_store: Volume | str = "external",
+        spatial_grid: SpatialGridDescriptor | None = None,
+        time: TimeDescriptor | None = None,
+        display_name: str | None = None,
+        description: str = "",
+        share_with: list[RoleId] | None = None,
+        permission: Permission = Permission.READ,
+        timeout: int = 60,
+        cache_ttl: int | None = None,
+        tile_size: tuple[int, int] | None = None) -> DatasetName
 ```
 
 Create a `MultiBandGdalSource` dataset, grant optional permissions and add the given files as tiles.
@@ -433,6 +437,8 @@ permissions are granted unless `share_with` is given.
 `cache_ttl` sets the dataset-level cache lifetime in seconds as a fallback
 for tiles without their own TTL. `None` uses the server default and `0`
 disables caching.
+`tile_size` sets the size (rows, columns) of the tiles the dataset is read in. `None` uses the
+server default.
 
 #### add\_or\_replace\_dataset\_with\_permissions
 

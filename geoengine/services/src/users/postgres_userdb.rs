@@ -845,6 +845,7 @@ where
         let mut operators_names = Vec::new();
         let mut operator_paths = Vec::new();
         let mut datas = Vec::new();
+        let mut counts = Vec::new();
 
         for unit in log {
             users.push(unit.user);
@@ -853,11 +854,16 @@ where
             operators_names.push(unit.operator_name);
             operator_paths.push(unit.operator_path.to_string());
             datas.push(unit.data);
+            counts.push(unit.count as i64);
         }
 
         let query = "
             INSERT INTO quota_log (user_id, processing_graph_id, computation_id, operator_name, operator_path, data)
-                (SELECT * FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[]))
+                SELECT unit.user_id, unit.processing_graph_id, unit.computation_id, unit.operator_name, unit.operator_path, unit.data
+                FROM
+                    UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::bigint[])
+                        AS unit(user_id, processing_graph_id, computation_id, operator_name, operator_path, data, count),
+                    GENERATE_SERIES(1, unit.count)
         ";
 
         conn.execute(
@@ -869,6 +875,7 @@ where
                 &operators_names,
                 &operator_paths,
                 &datas,
+                &counts,
             ],
         )
         .await?;

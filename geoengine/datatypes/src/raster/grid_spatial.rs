@@ -11,7 +11,6 @@ use crate::{
     spatial_reference::CoordinateProjection,
     util::Result,
 };
-use float_cmp::approx_eq;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use typed_floats::tf64;
@@ -253,15 +252,14 @@ impl TilingSpatialGridDefinition {
     }
 
     pub fn is_compatible_grid_generic<G: GeoTransformAccess>(&self, g: &G) -> bool {
-        // TODO: use tiling_spatial_grid_definition?
         self.element_grid_definition.is_compatible_grid_generic(g)
     }
 
+    /// Tiles start at the pixel edge nearest to the tiling origin reference, so grids on one pixel
+    /// grid with the same tiling specification have the same tiles, whatever their bounds.
     pub fn is_same_tiled_grid(&self, other: &TilingSpatialGridDefinition) -> bool {
-        // TODO: re-implement when decided how to model struct
-        let a = self.tiling_spatial_grid_definition();
-        let b = other.tiling_spatial_grid_definition();
-        approx_eq!(GeoTransform, a.geo_transform(), b.geo_transform())
+        self.tiling_specification == other.tiling_specification
+            && self.is_compatible_grid_generic(&other.element_grid_definition)
     }
 
     /// Returns the data tiling strategy for the given tile size in pixels.
@@ -341,6 +339,8 @@ mod tests {
         test_data,
         util::gdal::gdal_open_dataset,
     };
+
+    use float_cmp::approx_eq;
 
     use super::*;
 

@@ -26,6 +26,9 @@ pub struct GdalMetaDataRegular {
     pub step: Box<models::TimeStep>,
     #[serde(rename = "cacheTtl", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<Option<i32>>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<Option<Vec<i32>>>,
 }
 
 impl GdalMetaDataRegular {
@@ -38,6 +41,7 @@ impl GdalMetaDataRegular {
             data_time: Box::new(data_time),
             step: Box::new(step),
             cache_ttl: None,
+            tile_size: None,
         }
     }
 }

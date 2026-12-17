@@ -2487,6 +2487,18 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn tile_size_is_rows_columns_and_rejects_zero() {
+        let tile_size: super::TileSize = serde_json::from_str("[256, 512]").unwrap();
+        assert_eq!(serde_json::to_string(&tile_size).unwrap(), "[256,512]");
+        assert!(serde_json::from_str::<super::TileSize>("[0, 512]").is_err());
+        assert!(serde_json::from_str::<super::TileSize>("[4096, 4096]").is_ok());
+        assert!(serde_json::from_str::<super::TileSize>("[512, 4097]").is_err());
+        assert!(serde_json::from_str::<super::TileSize>("[64, 64]").is_ok());
+        assert!(serde_json::from_str::<super::TileSize>("[63, 512]").is_err());
+        assert!(serde_json::from_str::<super::TileSize>("[512, 1]").is_err());
+    }
+
+    #[test]
     fn it_serializes_classification_measurement() -> Result<(), Error> {
         let measurement = ClassificationMeasurement {
             r#type: Default::default(),
@@ -2564,5 +2576,62 @@ mod tests {
             result.unwrap_err().to_string(),
             "The list must not contain duplicates"
         );
+    }
+}
+
+/// A tile size in pixels `[rows, columns]`.
+/// Both axes must be at least 64 and at most 4096.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "[usize; 2]", into = "[usize; 2]")]
+pub struct TileSize(geoengine_datatypes::raster::TileSize);
+
+impl PartialSchema for TileSize {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
+        use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, SchemaType, Type};
+        ArrayBuilder::new()
+            .items(
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::Integer))
+                    .minimum(Some(geoengine_datatypes::raster::MIN_TILE_SIZE_AXIS as f64))
+                    .maximum(Some(geoengine_datatypes::raster::MAX_TILE_SIZE_AXIS as f64)),
+            )
+            .min_items(Some(2))
+            .max_items(Some(2))
+            .description(Some(
+                "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
+            ))
+            .examples([serde_json::json!([512, 512])])
+            .into()
+    }
+}
+
+impl ToSchema for TileSize {}
+
+impl TryFrom<[usize; 2]> for TileSize {
+    type Error = String;
+
+    fn try_from([y, x]: [usize; 2]) -> Result<Self, Self::Error> {
+        geoengine_datatypes::raster::TileSize::new(y, x)
+            .and_then(geoengine_datatypes::raster::TileSize::check_limits)
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl From<TileSize> for [usize; 2] {
+    fn from(value: TileSize) -> Self {
+        value.0.into_inner()
+    }
+}
+
+impl From<geoengine_datatypes::raster::TileSize> for TileSize {
+    fn from(value: geoengine_datatypes::raster::TileSize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<TileSize> for geoengine_datatypes::raster::TileSize {
+    fn from(value: TileSize) -> Self {
+        value.0
     }
 }

@@ -409,8 +409,7 @@ impl HistogramRasterQueryProcessor {
         let raster_query_rect = RasterQueryRectangle::from_bounds_and_geo_transform(
             &query,
             BandSelection::new_single(self.band_idx),
-            rd.tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
+            rd.tiling_grid_definition().tiling_geo_transform(),
         );
 
         let query_bounds = raster_query_rect.spatial_bounds();
@@ -440,8 +439,7 @@ impl HistogramRasterQueryProcessor {
         let raster_query_rect = RasterQueryRectangle::from_bounds_and_geo_transform(
             &query,
             BandSelection::new_single(self.band_idx),
-            rd.tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
+            rd.tiling_grid_definition().tiling_geo_transform(),
         );
 
         let query_bounds = raster_query_rect.spatial_bounds();

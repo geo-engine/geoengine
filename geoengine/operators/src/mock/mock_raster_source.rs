@@ -143,7 +143,7 @@ where
     ) -> Result<futures::stream::BoxStream<crate::util::Result<Self::Output>>> {
         let tiling_strat = self
             .result_descriptor
-            .tiling_grid_definition(ctx.tiling_specification())
+            .tiling_grid_definition()
             .generate_data_tiling_strategy();
 
         let tiling_bounds = tiling_strat
@@ -357,10 +357,15 @@ where
             );
         }
 
+        let mut result_descriptor = self.params.result_descriptor;
+        result_descriptor.spatial_grid = result_descriptor
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size);
+
         Ok(InitializedMockRasterSource {
             name,
             path,
-            result_descriptor: self.params.result_descriptor,
+            result_descriptor,
             data,
             tiling_specification,
         }
@@ -466,9 +471,10 @@ mod tests {
     use geoengine_datatypes::primitives::{
         BandSelection, CacheHint, TimeInstance, TimeInterval, TimeStep,
     };
+    use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::raster::{
-        BoundedGrid, GeoTransform, Grid, Grid2D, GridBoundingBox2D, MaskedGrid, RasterDataType,
-        RasterProperties, TileIdx, TileInformation, TileSize,
+        BoundedGrid, GeoTransform, Grid, Grid2D, GridBoundingBox2D, GridShape2D, MaskedGrid,
+        RasterDataType, RasterProperties, TileIdx, TileInformation,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
@@ -572,6 +578,7 @@ mod tests {
                             }
                         },
                         "state": "source",
+                        "tileSize": {"shapeArray": [512, 512]},
                     },
                     "bands": [
                         {

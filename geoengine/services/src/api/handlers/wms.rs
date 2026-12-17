@@ -1091,6 +1091,114 @@ mod tests {
         assert_image_equals(test_data!("wms/ne2_rgb_colorizer_gray.png"), &image_bytes);
     }
 
+    /// The NDVI read in tiles of 1024 and 2048 renders as in tiles of 512: at its own resolution,
+    /// 2× coarser and 2× finer, on its pixel grid and half a pixel off.
+    #[ge_context::test]
+    async fn it_renders_a_dataset_of_another_tile_size_like_one_of_the_service_tile_size(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::util::tests::add_ndvi_to_datasets_with_tile_size;
+        use geoengine_operators::engine::TypedOperator;
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        let mut ids = vec![];
+        for size in [512, 1024, 2048] {
+            let (_, data) =
+                add_ndvi_to_datasets_with_tile_size(&app_ctx, TileSize::new_unchecked(size, size))
+                    .await;
+            let id = ctx
+                .db()
+                .register_processing_graph(ProcessingGraph {
+                    operator: TypedOperator::Raster(
+                        GdalSource {
+                            params: GdalSourceParameters::new(data),
+                        }
+                        .typed(),
+                    ),
+                })
+                .await
+                .unwrap();
+            ids.push((size, id));
+        }
+
+        let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
+            r#type: Default::default(),
+            band: 0,
+            band_colorizer: Colorizer::linear_gradient(
+                vec![
+                    (0.0, RgbaColor::white()).try_into().unwrap(),
+                    (255.0, RgbaColor::black()).try_into().unwrap(),
+                ],
+                RgbaColor::transparent(),
+                RgbaColor::white(),
+                RgbaColor::black(),
+            )
+            .unwrap()
+            .into(),
+        });
+        let style = format!(
+            "custom:{}",
+            serde_json::to_string(&raster_colorizer).unwrap()
+        );
+
+        // 512 × 512 pixels from (10°, 60°), or half a pixel of the NDVI (0.1°) to the south-east
+        for resolution in [0.1, 0.2, 0.05] {
+            for offset in [0., 0.05] {
+                let (west, north) = (10. + offset, 60. - offset);
+                let bbox = format!(
+                    "{},{west},{north},{}",
+                    north - 512. * resolution,
+                    west + 512. * resolution
+                );
+                let mut images = vec![];
+                for (size, id) in &ids {
+                    let params = &[
+                        ("request", "GetMap"),
+                        ("service", "WMS"),
+                        ("version", "1.3.0"),
+                        ("layers", &id.to_string()),
+                        ("bbox", &bbox),
+                        ("width", "512"),
+                        ("height", "512"),
+                        ("crs", "EPSG:4326"),
+                        ("styles", &style),
+                        ("format", "image/png"),
+                        ("time", "2014-04-01T12:00:00.0Z"),
+                    ];
+                    let req = TestRequest::get()
+                        .uri(&format!(
+                            "/wms/{id}?{}",
+                            serde_urlencoded::to_string(params).unwrap()
+                        ))
+                        .append_header((
+                            header::AUTHORIZATION,
+                            Bearer::new(session.id().to_string()),
+                        ));
+                    let res = send_test_request(req, app_ctx.clone()).await;
+                    assert_eq!(res.status(), 200);
+                    assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
+                    images.push((size, read_body(res).await));
+                }
+                assert!(
+                    geoengine_datatypes::util::image_has_data(
+                        &images[0].1,
+                        geoengine_datatypes::util::ImageFormat::Png
+                    ),
+                    "resolution {resolution}, offset {offset}: the image of 512 has no data"
+                );
+                for (size, image) in &images[1..] {
+                    assert!(
+                        image == &images[0].1,
+                        "tiles of {size}, resolution {resolution}, offset {offset}"
+                    );
+                }
+            }
+        }
+    }
+
     #[ge_context::test]
     async fn it_zoomes_very_far(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();

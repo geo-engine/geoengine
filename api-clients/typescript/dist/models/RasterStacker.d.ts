@@ -17,7 +17,10 @@ import type { RasterStackerParameters } from './RasterStackerParameters';
  * The output raster has as many bands as the sum of all input bands.
  * Tiles are automatically temporally aligned.
  *
- * All inputs must have the same data type and spatial reference.
+ * All inputs must have the same data type and spatial reference, and the same resolution and pixel
+ * grid: resample an input with a `Warp` otherwise.
+ * The output has the largest tile size of the inputs on each axis, e.g. `[128, 128]` for inputs of
+ * `[64, 128]` and `[128, 64]`; the tiles of the inputs are re-tiled to it.
  *
  * @export
  * @interface RasterStacker

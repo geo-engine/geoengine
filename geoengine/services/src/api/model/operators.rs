@@ -667,6 +667,9 @@ pub struct GdalMetaDataStatic {
     pub result_descriptor: RasterResultDescriptor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 impl From<geoengine_operators::source::GdalMetaDataStatic> for GdalMetaDataStatic {
@@ -677,6 +680,7 @@ impl From<geoengine_operators::source::GdalMetaDataStatic> for GdalMetaDataStati
             params: value.params.into(),
             result_descriptor: value.result_descriptor.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -688,6 +692,7 @@ impl From<GdalMetaDataStatic> for geoengine_operators::source::GdalMetaDataStati
             params: value.params.into(),
             result_descriptor: value.result_descriptor.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1175,6 +1180,9 @@ pub struct GdalMetaDataRegular {
     pub step: TimeStep,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 impl From<geoengine_operators::source::GdalMetaDataRegular> for GdalMetaDataRegular {
@@ -1191,6 +1199,7 @@ impl From<geoengine_operators::source::GdalMetaDataRegular> for GdalMetaDataRegu
             data_time: value.data_time.into(),
             step: value.step.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1208,6 +1217,7 @@ impl From<GdalMetaDataRegular> for geoengine_operators::source::GdalMetaDataRegu
             data_time: value.data_time.into(),
             step: value.step.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1400,6 +1410,9 @@ pub struct GdalMetadataNetCdfCf {
     pub band_offset: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 impl From<geoengine_operators::source::GdalMetadataNetCdfCf> for GdalMetadataNetCdfCf {
@@ -1413,6 +1426,7 @@ impl From<geoengine_operators::source::GdalMetadataNetCdfCf> for GdalMetadataNet
             step: value.step.into(),
             band_offset: value.band_offset,
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1427,6 +1441,7 @@ impl From<GdalMetadataNetCdfCf> for geoengine_operators::source::GdalMetadataNet
             step: value.step.into(),
             band_offset: value.band_offset,
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1437,6 +1452,9 @@ impl From<GdalMetadataNetCdfCf> for geoengine_operators::source::GdalMetadataNet
 pub struct GdalMetaDataList {
     pub result_descriptor: RasterResultDescriptor,
     pub params: Vec<GdalLoadingInfoTemporalSlice>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 impl From<geoengine_operators::source::GdalMetaDataList> for GdalMetaDataList {
@@ -1445,6 +1463,7 @@ impl From<geoengine_operators::source::GdalMetaDataList> for GdalMetaDataList {
             r#type: Default::default(),
             result_descriptor: value.result_descriptor.into(),
             params: value.params.into_iter().map(Into::into).collect(),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1454,6 +1473,7 @@ impl From<GdalMetaDataList> for geoengine_operators::source::GdalMetaDataList {
         Self {
             result_descriptor: value.result_descriptor.into(),
             params: value.params.into_iter().map(Into::into).collect(),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1500,6 +1520,9 @@ pub struct GdalMultiBand {
     /// Dataset-level TTL fallback used when no tile-level TTL is provided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 impl From<geoengine_operators::source::GdalMultiBand> for GdalMultiBand {
@@ -1508,6 +1531,7 @@ impl From<geoengine_operators::source::GdalMultiBand> for GdalMultiBand {
             r#type: Default::default(),
             result_descriptor: value.result_descriptor.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1517,6 +1541,7 @@ impl From<GdalMultiBand> for geoengine_operators::source::GdalMultiBand {
         Self {
             result_descriptor: value.result_descriptor.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }

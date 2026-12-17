@@ -210,6 +210,7 @@ async fn add_ndvi_multi_tile_dataset(app_ctx: &PostgresContext<NoTls>) -> Datase
             result_descriptor: create_ndvi_result_descriptor(true).into(),
             r#type: geoengine_services::api::model::operators::GdalMultiBandTypeTag::GdalMultiBandTypeTag,
             cache_ttl: None,
+            tile_size: None,
         }),
     };
 

@@ -13,6 +13,7 @@ Name | Type
 `projection` | string
 `spatialGrid` | [SpatialGridDescriptor](SpatialGridDescriptor.md)
 `bands` | [Array&lt;StacProviderDatasetBand&gt;](StacProviderDatasetBand.md)
+`tileSize` | Array&lt;number&gt;
 
 ## Example
 
@@ -28,6 +29,7 @@ const example = {
   "projection": null,
   "spatialGrid": null,
   "bands": null,
+  "tileSize": null,
 } satisfies StacProviderDataset
 
 console.log(example)

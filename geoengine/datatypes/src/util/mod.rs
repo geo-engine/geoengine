@@ -18,6 +18,7 @@ pub use byte_size::ByteSize;
 pub use db_types::{HashMapTextTextDbType, StringPair, TextTextKeyValue};
 pub use image::{
     ImageFormat, assert_image_equals, assert_image_equals_tiff, assert_image_equals_with_format,
+    image_has_data,
 };
 pub use result::Result;
 use std::path::{Path, PathBuf};

@@ -107,7 +107,10 @@ class TestGdalMetaDataRegular(unittest.TestCase):
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
                     step = 0, ),
-                cache_ttl = 0
+                cache_ttl = 0,
+                tile_size = [
+                    64
+                    ]
             )
         else:
             return GdalMetaDataRegular(

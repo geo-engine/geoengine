@@ -21,7 +21,7 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, GeoTransform, GridBlit, GridBoundingBox2D, GridBounds, GridIntersection,
     GridOrEmpty, GridSize, MapElements, MaskedGrid2D, NoDataValueGrid, Pixel, RasterTile2D,
-    TilingSpecification, TilingStrategy,
+    TileInformation, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use serde::{Deserialize, Serialize};
@@ -55,15 +55,14 @@ pub async fn raster_stream_to_multiband_geotiff_bytes<T, C: QueryContext + 'stat
     mut query_ctx: C,
     gdal_tiff_metadata: GdalGeoTiffDatasetMetadata,
     gdal_tiff_options: GdalGeoTiffOptions,
-    tile_limit: Option<usize>,
+    pixel_limit: Option<usize>,
     conn_closed: BoxFuture<'_, ()>,
-    tiling_specification: TilingSpecification,
 ) -> Result<(Vec<u8>, CacheHint)>
 where
     T: Pixel + GdalType,
 {
     let result_descriptor = processor.raster_result_descriptor(); // TODO: we can now push the "real" data bounds to the GTiff?
-    let tiling_grid_def = result_descriptor.tiling_grid_definition(tiling_specification);
+    let tiling_grid_def = result_descriptor.tiling_grid_definition();
     let tiling_strategy = tiling_grid_def.generate_data_tiling_strategy();
 
     let band_order = band_order.unwrap_or_else(|| query_rect.attributes().as_vec());
@@ -85,7 +84,7 @@ where
     // query, GeoTIFF writing and copying the bytes run as one task off the caller's runtime
     let work = async move {
         let tiles =
-            consume_stream_into_vec(processor, query_rect.clone(), query_ctx, tile_limit).await?;
+            consume_stream_into_vec(processor, query_rect.clone(), query_ctx, pixel_limit).await?;
         write_multiband_geotiff_bytes(
             tiles,
             &query_rect,
@@ -131,7 +130,7 @@ fn geotiff_band_positions(
 /// `band_names` are the names of the `GeoTIFF` bands of one time step, and
 /// `geotiff_band_positions` maps the `i`-th selected band, in stream order, to its `GeoTIFF` band.
 async fn write_multiband_geotiff_bytes<T>(
-    tiles: Vec<RasterTile2D<T>>,
+    tiles: Vec<QueriedTile<T>>,
     query_rect: &RasterQueryRectangle,
     band_names: Vec<String>,
     geotiff_band_positions: Vec<usize>,
@@ -202,10 +201,12 @@ where
 
             cache_hint.merge_with(&tile.cache_hint);
 
-            writer.write_tile_into_band(
-                tile,
-                dataset.rasterband(time_step_idx * num_bands + band_position + 1)?,
-            )?;
+            if let Some(grid) = tile.grid {
+                writer.write_grid_into_band(
+                    grid,
+                    dataset.rasterband(time_step_idx * num_bands + band_position + 1)?,
+                )?;
+            }
         }
 
         Result::<CacheHint, Error>::Ok(cache_hint)
@@ -237,7 +238,7 @@ fn describe_band(
 }
 
 fn create_multiband_dataset_and_writer<T>(
-    tiles: &[RasterTile2D<T>],
+    tiles: &[QueriedTile<T>],
     query_rect: &RasterQueryRectangle,
     tiling_strategy: TilingStrategy,
     gdal_tiff_options: GdalGeoTiffOptions,
@@ -250,7 +251,7 @@ where
         let tile = &tiles
             .first()
             .expect("tiles should not be empty because query rectangle in not empty");
-        (tile.tile_information(), tile.time)
+        (tile.tile_information, tile.time)
     };
 
     let strat = TilingStrategy {
@@ -341,28 +342,63 @@ where
     Ok((initial_tile_time, file_path, dataset, writer))
 }
 
+/// The part of a tile inside the query: only these pixels are kept until the stream ends
+#[derive(Debug)]
+struct QueriedTile<T> {
+    tile_information: TileInformation,
+    time: TimeInterval,
+    band: u32,
+    cache_hint: CacheHint,
+    grid: Option<GridOrEmpty<GridBoundingBox2D, T>>,
+}
+
+/// The part of `tile` inside `bounds`, as a grid of these global pixels
+fn crop_tile<T: Pixel>(
+    tile: RasterTile2D<T>,
+    bounds: &GridBoundingBox2D,
+) -> Option<GridOrEmpty<GridBoundingBox2D, T>> {
+    let cropped = bounds.intersection(&tile.tile_information().global_pixel_bounds())?;
+    let mut grid = GridOrEmpty::new_empty_shape(cropped);
+    grid.grid_blit_from(&tile.into_inner_positioned_grid());
+    Some(grid)
+}
+
 async fn consume_stream_into_vec<T, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: geoengine_datatypes::primitives::RasterQueryRectangle,
     query_ctx: C,
-    tile_limit: Option<usize>,
-) -> Result<Vec<RasterTile2D<T>>>
+    pixel_limit: Option<usize>,
+) -> Result<Vec<QueriedTile<T>>>
 where
     T: Pixel + GdalType,
 {
+    let query_bounds = query_rect.spatial_bounds();
     let mut tile_stream = processor
         .query_into_owned_boxed_stream(query_rect, Box::new(query_ctx))
-        .await?
-        .enumerate();
+        .await?;
     let mut tiles = Vec::new();
-    while let Some((tile_index, tile)) = tile_stream.next().await {
-        if tile_limit.map_or_else(|| false, |limit| tile_index >= limit) {
-            return Err(Error::TileLimitExceeded {
-                limit: tile_limit.expect("limit exist because it is exceeded"),
-            });
+    let mut pixels = 0;
+    while let Some(tile) = tile_stream.next().await {
+        let tile = tile?;
+        let queried = QueriedTile {
+            tile_information: tile.tile_information(),
+            time: tile.time,
+            band: tile.band,
+            cache_hint: tile.cache_hint,
+            grid: crop_tile(tile, &query_bounds),
+        };
+        // only the pixels inside the query count and are kept, so a small query on large tiles stays small
+        pixels += queried
+            .grid
+            .as_ref()
+            .map_or(0, |grid| grid.shape_ref().number_of_elements());
+        if let Some(limit) = pixel_limit
+            && pixels > limit
+        {
+            return Err(Error::PixelLimitExceeded { limit });
         }
 
-        tiles.push(tile?);
+        tiles.push(queried);
     }
     Ok(tiles)
 }
@@ -487,7 +523,7 @@ where
     let tiling_strategy = processor
         .result_descriptor()
         .spatial_grid_descriptor()
-        .tiling_grid_definition(query_ctx.tiling_specification())
+        .tiling_grid_definition()
         .generate_data_tiling_strategy();
 
     // TODO: create file path if it doesn't exist
@@ -994,24 +1030,19 @@ struct GdalDatasetWriter<P: Pixel + GdalType> {
 
 impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
     fn write_tile_into_band(&self, tile: RasterTile2D<P>, raster_band: RasterBand) -> Result<()> {
-        let tile_info = tile.tile_information();
-
-        let tile_grid_bounds = tile_info.global_pixel_bounds();
-
-        let out_data_bounds = self
-            .output_pixel_grid_bounds
-            .intersection(&tile_grid_bounds);
-
-        if out_data_bounds.is_none() {
-            return Ok(());
+        match crop_tile(tile, &self.output_pixel_grid_bounds) {
+            Some(grid) => self.write_grid_into_band(grid, raster_band),
+            None => Ok(()),
         }
+    }
 
-        let out_data_bounds = out_data_bounds.expect("was checked before");
-
-        let mut write_buffer_grid = GridOrEmpty::<_, P>::new_empty_shape(out_data_bounds);
-
-        write_buffer_grid.grid_blit_from(&tile.into_inner_positioned_grid());
-
+    /// Writes a part of the output, e.g. a tile cropped by [`crop_tile`], into its window of the band
+    fn write_grid_into_band(
+        &self,
+        write_buffer_grid: GridOrEmpty<GridBoundingBox2D, P>,
+        raster_band: RasterBand,
+    ) -> Result<()> {
+        let out_data_bounds = *write_buffer_grid.shape_ref();
         let window_start = out_data_bounds.min_index() - self.output_pixel_grid_bounds.min_index();
         let window = (window_start.x(), window_start.y());
 
@@ -1230,7 +1261,9 @@ mod tests {
     use geoengine_datatypes::primitives::{
         BandSelection, CacheHint, DateTime, Duration, SpatialPartition2D, TimeInterval,
     };
-    use geoengine_datatypes::raster::{Grid, GridBoundingBox2D, RasterDataType, TileIdx};
+    use geoengine_datatypes::raster::{
+        Grid, GridBoundingBox2D, RasterDataType, TileIdx, TilingSpecification,
+    };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::test::TestDefault;
     use geoengine_datatypes::util::{ImageFormat, assert_image_equals_with_format};
@@ -1646,6 +1679,124 @@ mod tests {
         assert!(bytes.is_err());
     }
 
+    /// Consumes a stream of empty tiles of `tile_size` over `bounds`, queried at `query`, with a limit of four
+    /// tiles of the service tile size 2×2.
+    async fn consume_with_a_limit_of_four_service_tiles(
+        tile_size: TileSize,
+        bounds: GridBoundingBox2D,
+        query: GridBoundingBox2D,
+    ) -> Result<Vec<QueriedTile<u8>>> {
+        let service_tile_size = TileSize::new_unchecked(2, 2);
+        let ecx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(service_tile_size));
+        let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
+            RasterDataType::U8,
+            1,
+            bounds,
+            GeoTransform::test_default(),
+            TimeDescriptor::new_irregular(None),
+        );
+        result_descriptor.spatial_grid = result_descriptor.spatial_grid.with_tile_size(tile_size);
+        let processor = MockRasterSourceProcessor {
+            result_descriptor,
+            data: vec![],
+            tiling_specification: TilingSpecification::new(tile_size),
+        }
+        .boxed();
+
+        consume_stream_into_vec(
+            processor,
+            RasterQueryRectangle::new(query, TimeInterval::default(), BandSelection::first()),
+            ecx.mock_query_context_test_default(),
+            Some(4 * service_tile_size.grid_shape().number_of_elements()),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn it_keeps_only_the_queried_pixels_of_a_long_time_series() {
+        let time_steps = 100;
+        let data = (0..time_steps)
+            .map(|t| RasterTile2D {
+                time: TimeInterval::new(t * 10, t * 10 + 10).unwrap(),
+                tile_position: TileIdx::new_y_x(-1, 0),
+                band: 0,
+                global_geo_transform: TestDefault::test_default(),
+                grid_array: Grid::new([8, 8].into(), vec![1_u8; 64]).unwrap().into(),
+                properties: Default::default(),
+                cache_hint: CacheHint::no_cache(),
+            })
+            .collect::<Vec<_>>();
+        let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(8, 8));
+        let ecx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
+        let processor = MockRasterSourceProcessor {
+            result_descriptor: RasterResultDescriptor::with_datatype_and_num_bands(
+                RasterDataType::U8,
+                1,
+                GridBoundingBox2D::new([-8, 0], [-1, 7]).unwrap(),
+                GeoTransform::test_default(),
+                TimeDescriptor::new_irregular(Some(TimeInterval::new(0, time_steps * 10).unwrap())),
+            ),
+            data,
+            tiling_specification,
+        }
+        .boxed();
+
+        // one pixel of each 8×8 tile
+        let tiles = consume_stream_into_vec(
+            processor,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-4, 3], [-4, 3]).unwrap(),
+                TimeInterval::new(0, time_steps * 10).unwrap(),
+                BandSelection::first(),
+            ),
+            ecx.mock_query_context_test_default(),
+            Some(time_steps as usize),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(tiles.len(), time_steps as usize);
+        let held_pixels: usize = tiles
+            .iter()
+            .map(|tile| tile.grid.as_ref().unwrap().shape_ref().number_of_elements())
+            .sum();
+        assert_eq!(held_pixels, time_steps as usize);
+    }
+
+    #[tokio::test]
+    async fn it_limits_the_pixels_of_a_stream_to_the_tile_limit() {
+        let large_tiles = consume_with_a_limit_of_four_service_tiles(
+            TileSize::new_unchecked(4, 4),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 7).unwrap(),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 7).unwrap(),
+        )
+        .await;
+        assert!(
+            matches!(large_tiles, Err(Error::PixelLimitExceeded { .. })),
+            "two tiles of 4×4 pixels exceed four tiles of 2×2 pixels, was {large_tiles:?}"
+        );
+
+        let service_tiles = consume_with_a_limit_of_four_service_tiles(
+            TileSize::new_unchecked(2, 2),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(service_tiles.len(), 4);
+
+        // only the pixels inside the query count: 2×2 of one 8×8 tile
+        let small_query = consume_with_a_limit_of_four_service_tiles(
+            TileSize::new_unchecked(8, 8),
+            GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+            GridBoundingBox2D::new_min_max(2, 3, 2, 3).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(small_query.len(), 1);
+    }
+
     #[tokio::test]
     async fn geotiff_from_stream_aborts_when_connection_closes() {
         /// signals the abort future as soon as the first tile has been written, so that the
@@ -1709,10 +1860,6 @@ mod tests {
 
     #[tokio::test]
     async fn intermediate_dataset_is_removed_when_dropped() {
-        let ecx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            TileSize::new_unchecked(600, 600),
-        ));
-        let ctx = ecx.mock_query_context_test_default();
         let metadata = create_ndvi_meta_data();
 
         let query_rect = RasterQueryRectangle::new(
@@ -1723,7 +1870,7 @@ mod tests {
         let tiling_strategy = metadata
             .result_descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(ctx.tiling_specification())
+            .tiling_grid_definition()
             .generate_data_tiling_strategy();
 
         let file_path = PathBuf::from(format!("/vsimem/{}/", uuid::Uuid::new_v4()));
@@ -1781,7 +1928,7 @@ mod tests {
 
         let query_grid_bounds = metadata
             .result_descriptor
-            .tiling_grid_definition(ctx.tiling_specification())
+            .tiling_grid_definition()
             .tiling_geo_transform()
             .spatial_to_grid_bounds(&query_bbox);
 
@@ -1998,8 +2145,6 @@ mod tests {
 
         let metadata = create_ndvi_meta_data();
 
-        let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(512, 512));
-
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
             ctx.tiling_specification(),
@@ -2027,7 +2172,6 @@ mod tests {
             },
             None,
             Box::pin(futures::future::pending()),
-            tiling_specification,
         )
         .await
         .unwrap();
@@ -2116,7 +2260,6 @@ mod tests {
             },
             None,
             Box::pin(futures::future::pending()),
-            TilingSpecification::new(TileSize::new_unchecked(2, 2)),
         )
         .await
         .unwrap();

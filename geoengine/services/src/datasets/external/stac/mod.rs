@@ -256,6 +256,9 @@ pub struct StacProviderDataset {
     pub projection: SpatialReference,
     pub spatial_grid: SpatialGridDescriptor, // TODO: this could be fetched from STAC, however it is dependent on the projection and the STAC collection API does not include this information for all projections but only the first one. so we would have to probe the items API...
     pub bands: Vec<StacProviderDatasetBand>,
+    /// The size of the tiles the dataset is read in, `None` means the configured default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<geoengine_datatypes::raster::TileSize>,
 }
 
 /// A band inside a STAC asset.

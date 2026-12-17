@@ -28,9 +28,12 @@ fn setup_gdal_source(
     meta_data: GdalMetaDataRegular,
     tiling_specification: TilingSpecification,
 ) -> GdalSourceProcessor<u8> {
+    let mut produced_result_descriptor = meta_data.result_descriptor.clone();
+    produced_result_descriptor.spatial_grid = produced_result_descriptor
+        .spatial_grid
+        .with_tile_size(tiling_specification.tile_size);
     GdalSourceProcessor::<u8> {
-        produced_result_descriptor: meta_data.result_descriptor.clone(),
-        tiling_specification,
+        produced_result_descriptor,
         overview_level: std::num::NonZeroU32::MIN,
         meta_data: Box::new(meta_data),
         original_resolution_spatial_grid: None,

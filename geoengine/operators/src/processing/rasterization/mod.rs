@@ -99,7 +99,8 @@ impl RasterOperator for Rasterization {
             spatial_reference: in_desc.spatial_reference,
             data_type: RasterDataType::F64,
             time: crate::engine::TimeDescriptor::new_irregular(in_desc.time), // FIXME: the operator really should use a regular time axis
-            spatial_grid: SpatialGridDescriptor::source_from_parts(geo_transform, pixel_bounds),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(geo_transform, pixel_bounds)
+                .with_tile_size(tiling_specification.tile_size),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -345,9 +346,7 @@ impl QueryProcessor for GridRasterizationQueryProcessor {
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> util::Result<BoxStream<'a, util::Result<Self::Output>>> {
-        let spatial_grid_desc = self
-            .result_descriptor
-            .tiling_grid_definition(ctx.tiling_specification());
+        let spatial_grid_desc = self.result_descriptor.tiling_grid_definition();
 
         let tiling_strategy = spatial_grid_desc.generate_data_tiling_strategy();
         let tiling_geo_transform = spatial_grid_desc.tiling_geo_transform();
@@ -489,9 +488,7 @@ impl QueryProcessor for DensityRasterizationQueryProcessor {
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> util::Result<BoxStream<'a, util::Result<Self::Output>>> {
-        let spatial_grid_desc = self
-            .result_descriptor
-            .tiling_grid_definition(ctx.tiling_specification());
+        let spatial_grid_desc = self.result_descriptor.tiling_grid_definition();
 
         let tiling_strategy = spatial_grid_desc.generate_data_tiling_strategy();
         let tiling_geo_transform = spatial_grid_desc.tiling_geo_transform();

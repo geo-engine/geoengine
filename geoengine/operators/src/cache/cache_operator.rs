@@ -43,39 +43,44 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
     }
 
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
+        // the same operator can change its tile size, e.g. when its dataset is updated
+        let cache_key = self
+            .source
+            .canonic_name()
+            .with_tile_size(self.source.result_descriptor().spatial_grid.tile_size());
         let processor_result = self.source.query_processor();
         match processor_result {
             Ok(p) => {
                 let res_processor = match p {
                     TypedRasterQueryProcessor::U8(p) => TypedRasterQueryProcessor::U8(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::U16(p) => TypedRasterQueryProcessor::U16(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::U32(p) => TypedRasterQueryProcessor::U32(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::U64(p) => TypedRasterQueryProcessor::U64(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::I8(p) => TypedRasterQueryProcessor::I8(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::I16(p) => TypedRasterQueryProcessor::I16(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::I32(p) => TypedRasterQueryProcessor::I32(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::I64(p) => TypedRasterQueryProcessor::I64(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::F32(p) => TypedRasterQueryProcessor::F32(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                     TypedRasterQueryProcessor::F64(p) => TypedRasterQueryProcessor::F64(Box::new(
-                        CacheQueryProcessor::new(p, self.source.canonic_name()),
+                        CacheQueryProcessor::new(p, cache_key.clone()),
                     )),
                 };
                 tracing::debug!(event = "query processor created");
@@ -564,6 +569,75 @@ mod tests {
             .unwrap();
 
         assert!(tiles.tiles_equal_ignoring_cache_hint(&tiles_from_cache));
+    }
+
+    /// After the tile size of the same operator changed, e.g. by an update of its dataset, the cache
+    /// serves no tiles of the old size.
+    #[tokio::test]
+    async fn it_keeps_tiles_of_another_size_apart() {
+        use crate::util::gdal::create_ndvi_meta_data_with_cache_ttl;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::CacheTtlSeconds;
+        use geoengine_datatypes::raster::{TileSize, TilingSpecification};
+        use geoengine_datatypes::util::Identifier;
+
+        let tile_cache = Arc::new(SharedCache::test_default());
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+            TimeInterval::default(),
+            BandSelection::first(),
+        );
+
+        for tile_size in [
+            TileSize::new_unchecked(512, 512),
+            TileSize::new_unchecked(256, 256),
+        ] {
+            // the same dataset name, so the same canonic name, but tiles of another size
+            let mut exe_ctx =
+                MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
+            // tiles without a cache TTL are not cached
+            let ndvi_id = NamedData::with_system_name("ndvi");
+            exe_ctx.add_meta_data(
+                DataId::from(DatasetId::new()),
+                ndvi_id.clone(),
+                Box::new(create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(
+                    60,
+                ))),
+            );
+            let operator = GdalSource {
+                params: GdalSourceParameters::new(ndvi_id),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+            let processor = InitializedCacheOperator::new(operator)
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap();
+            let query_ctx = exe_ctx.mock_query_context_with_query_extensions(
+                ChunkByteSize::test_default(),
+                Some(tile_cache.clone()),
+                None,
+                None,
+            );
+
+            let tiles = processor
+                .query(query.clone(), &query_ctx)
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            assert_ne!(tiles.len(), 0);
+            for tile in tiles {
+                assert_eq!(tile.tile_information().tile_size, tile_size);
+            }
+
+            // wait for the cache to be filled, which happens asynchronously
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
     }
 
     #[tokio::test]

@@ -9176,6 +9176,17 @@
             "items": {
               "$ref": "#/components/schemas/GdalLoadingInfoTemporalSlice"
             }
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9226,6 +9237,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9263,6 +9285,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CacheTtlSeconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9339,6 +9372,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9363,6 +9407,17 @@
               {
                 "$ref": "#/components/schemas/CacheTtlSeconds",
                 "description": "Dataset-level TTL fallback used when no tile-level TTL is provided."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -13669,6 +13724,9 @@
             "$ref": "#/components/schemas/RasterTypeConversion"
           },
           {
+            "$ref": "#/components/schemas/ReTile"
+          },
+          {
             "$ref": "#/components/schemas/Rasterization"
           },
           {
@@ -13713,6 +13771,7 @@
             "RasterStacker": "#/components/schemas/RasterStacker",
             "RasterTypeConversion": "#/components/schemas/RasterTypeConversion",
             "Rasterization": "#/components/schemas/Rasterization",
+            "ReTile": "#/components/schemas/ReTile",
             "Reflectance": "#/components/schemas/Reflectance",
             "Reprojection": "#/components/schemas/Reprojection",
             "Temperature": "#/components/schemas/Temperature",
@@ -13860,7 +13919,7 @@
       "RasterStacker": {
         "type": "object",
         "title": "Raster Stacker",
-        "description": "The `RasterStacker` stacks all of its inputs into a single raster time series.\nIt queries all inputs and combines them by band, space, and then time.\n\nThe output raster has as many bands as the sum of all input bands.\nTiles are automatically temporally aligned.\n\nAll inputs must have the same data type and spatial reference.\n",
+        "description": "The `RasterStacker` stacks all of its inputs into a single raster time series.\nIt queries all inputs and combines them by band, space, and then time.\n\nThe output raster has as many bands as the sum of all input bands.\nTiles are automatically temporally aligned.\n\nAll inputs must have the same data type and spatial reference, and the same resolution and pixel\ngrid: resample an input with a `Warp` otherwise.\nThe output has the largest tile size of the inputs on each axis, e.g. `[128, 128]` for inputs of\n`[64, 128]` and `[128, 64]`; the tiles of the inputs are re-tiled to it.\n",
         "required": [
           "type",
           "params",
@@ -14206,6 +14265,66 @@
               {
                 "$ref": "#/components/schemas/DensityParams",
                 "description": "Optional density parameters for a Gaussian density rasterization."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReTile": {
+        "type": "object",
+        "title": "ReTile",
+        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity).\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
+        "required": [
+          "type",
+          "params",
+          "sources"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "ReTile"
+            ]
+          },
+          "params": {
+            "$ref": "#/components/schemas/ReTileParameters"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/SingleRasterSource"
+          }
+        },
+        "examples": [
+          {
+            "type": "ReTile",
+            "params": {
+              "tileSize": [
+                512,
+                512
+              ]
+            },
+            "sources": {
+              "raster": {
+                "type": "GdalSource",
+                "params": {
+                  "data": "example"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ReTileParameters": {
+        "type": "object",
+        "description": "Parameters for the `ReTile` operator.",
+        "properties": {
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "Override the output tile size.\nIf `None`, the configured default tile size is used.\nA size smaller than the input's reads each input tile once per output tile that overlaps it."
               },
               {
                 "type": "null"
@@ -15469,6 +15588,17 @@
             "items": {
               "$ref": "#/components/schemas/StacProviderDatasetBand"
             }
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The size of the tiles the dataset is read in. If absent, the configured default tile size\nis used."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -16684,6 +16814,23 @@
             }
           }
         }
+      },
+      "TileSize": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "maximum": 4096,
+          "minimum": 64
+        },
+        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
+        "examples": [
+          [
+            512,
+            512
+          ]
+        ],
+        "maxItems": 2,
+        "minItems": 2
       },
       "TilesCrs": {
         "oneOf": [

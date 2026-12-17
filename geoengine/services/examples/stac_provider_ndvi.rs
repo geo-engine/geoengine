@@ -8,7 +8,7 @@ use geoengine_datatypes::{
     raster::{GridBoundingBox2D, GridBounds, SpatialGridDefinition},
     util::Identifier,
 };
-use geoengine_operators::engine::{ExecutionContext, ProcessingGraphOperatorPath};
+use geoengine_operators::engine::ProcessingGraphOperatorPath;
 use geoengine_services::{
     api::model::services::StacDataProviderDefinition as ApiStacDataProviderDefinition,
     contexts::{ApplicationContext, PostgresContext, SessionContext},
@@ -145,7 +145,7 @@ async fn run_profile_query(
     let full_query_grid = initialized
         .result_descriptor()
         .spatial_grid_descriptor()
-        .tiling_grid_definition(execution_ctx.tiling_specification())
+        .tiling_grid_definition()
         .tiling_spatial_grid_definition()
         .spatial_bounds_to_compatible_spatial_grid(query_bounds);
 

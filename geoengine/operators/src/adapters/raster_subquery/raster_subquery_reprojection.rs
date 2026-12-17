@@ -94,6 +94,7 @@ where
                 approximation_error: self.approximation_error,
             },
             delivered_bounds: None,
+            in_grid_bounds: self.state.in_spatial_grid.grid_bounds(),
             pool: pool.clone(),
         };
         futures::future::ok(accu).boxed()
@@ -524,6 +525,8 @@ pub struct TileWithProjectionCoordinates<T> {
     spec: InputPixelIndicesSpec,
     /// the bounds of all input tiles folded so far
     delivered_bounds: Option<GridBoundingBox2D>,
+    /// the pixels of the input tiles, so the pixels outside of them, which have no data, need no tile
+    in_grid_bounds: GridBoundingBox2D,
     pool: Arc<ThreadPool>,
 }
 
@@ -537,6 +540,7 @@ impl<T: Pixel> FoldTileAccu for TileWithProjectionCoordinates<T> {
             self.indices
                 .get()
                 .and_then(InputPixelIndices::bounds)
+                .and_then(|b| b.intersection(&self.in_grid_bounds))
                 .is_none_or(|b| self.delivered_bounds.is_some_and(|d| d.contains(&b))),
             "output pixels of tile {:?} map outside of the input tiles {:?}",
             self.accu_tile.tile_position,
@@ -642,13 +646,14 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
                 GridShape::new_2d(2, 4).bounding_box(),
-            )),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
 
-        let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
+        let tiling_grid = result_descriptor.tiling_grid_definition();
         let tiling_strat = tiling_grid.generate_data_tiling_strategy();
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_spec);
@@ -739,12 +744,13 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
                 GridShape::new_2d(2, 4).bounding_box(),
-            )),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
-        let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
+        let tiling_grid = result_descriptor.tiling_grid_definition();
         let tiling_strat = tiling_grid.generate_data_tiling_strategy();
         let in_spatial_grid = tiling_grid.tiling_spatial_grid_definition();
         // the output grid covers all three tiles, so only the adapter's source bounds check can skip the last one
@@ -854,7 +860,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
                 GridShape::new_2d(2, 4).bounding_box(),
-            )),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new(vec![
                 RasterBandDescriptor::new_unitless("band_0".into()),
                 RasterBandDescriptor::new_unitless("band_1".into()),
@@ -863,7 +870,7 @@ mod tests {
         };
 
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
-        let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
+        let tiling_grid = result_descriptor.tiling_grid_definition();
         let tiling_strat = tiling_grid.generate_data_tiling_strategy();
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_spec);
@@ -967,12 +974,13 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
                 GridShape::new_2d(2, 4).bounding_box(),
-            )),
+            ))
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
-        let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
+        let tiling_grid = result_descriptor.tiling_grid_definition();
 
         // the output grid is shifted by one pixel, so output column c reads input column c + 1
         let out_geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(1., 0.), 1., -1.);

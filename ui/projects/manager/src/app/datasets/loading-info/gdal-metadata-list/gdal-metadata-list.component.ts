@@ -42,6 +42,31 @@ import {GdalDatasetParametersComponent, GdalDatasetParametersForm} from '../gdal
 export interface GdalMetadataListForm {
     timeSlices: FormArray<FormGroup<TimeSliceForm>>;
     rasterResultDescriptor: FormGroup<RasterResultDescriptorForm>;
+    tileSize: FormGroup<TileSizeForm>;
+}
+
+/** Both empty: the server's default tile size */
+export interface TileSizeForm {
+    rows: FormControl<number | null>;
+    columns: FormControl<number | null>;
+}
+
+/** Whole pixels within the bounds of the API */
+const TILE_SIZE_AXIS_VALIDATORS = [Validators.min(64), Validators.max(4096), Validators.pattern(/^\d+$/)];
+
+function setUpTileSizeForm(tileSize: number[] | null | undefined): FormGroup<TileSizeForm> {
+    return new FormGroup<TileSizeForm>(
+        {
+            rows: new FormControl(tileSize?.[0] ?? null, {validators: TILE_SIZE_AXIS_VALIDATORS}),
+            columns: new FormControl(tileSize?.[1] ?? null, {validators: TILE_SIZE_AXIS_VALIDATORS}),
+        },
+        {
+            validators: (group: AbstractControl): ValidationErrors | null => {
+                const {rows, columns} = (group as FormGroup<TileSizeForm>).getRawValue();
+                return (rows === null) === (columns === null) ? null : {incompleteTileSize: true};
+            },
+        },
+    );
 }
 
 export interface TimeSliceForm {
@@ -241,10 +266,13 @@ export class GdalMetadataListComponent {
             },
         };
 
+        const {rows, columns} = this.form.controls.tileSize.getRawValue();
+
         return {
             type: 'GdalMetaDataList',
             params,
             resultDescriptor,
+            tileSize: rows !== null && columns !== null ? [rows, columns] : null,
         };
     }
 
@@ -331,6 +359,7 @@ export class GdalMetadataListComponent {
                     validators: [Validators.required],
                 }),
             }),
+            tileSize: setUpTileSizeForm(metaData.tileSize),
         });
 
         for (const slice of metaData.params) {
@@ -388,6 +417,7 @@ export class GdalMetadataListComponent {
                     validators: [Validators.required],
                 }),
             }),
+            tileSize: setUpTileSizeForm(null),
         });
 
         return form;

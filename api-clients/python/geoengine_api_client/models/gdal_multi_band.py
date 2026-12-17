@@ -32,7 +32,8 @@ class GdalMultiBand(BaseModel):
     type: StrictStr
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, description="Dataset-level TTL fallback used when no tile-level TTL is provided.", alias="cacheTtl")
-    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "cacheTtl"]
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
+    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "cacheTtl", "tileSize"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -88,6 +89,11 @@ class GdalMultiBand(BaseModel):
         if self.cache_ttl is None and "cache_ttl" in self.model_fields_set:
             _dict['cacheTtl'] = None
 
+        # set to None if tile_size (nullable) is None
+        # and model_fields_set contains the field
+        if self.tile_size is None and "tile_size" in self.model_fields_set:
+            _dict['tileSize'] = None
+
         return _dict
 
     @classmethod
@@ -102,7 +108,8 @@ class GdalMultiBand(BaseModel):
         _obj = cls.model_validate({
             "type": obj.get("type"),
             "resultDescriptor": RasterResultDescriptor.from_dict(obj["resultDescriptor"]) if obj.get("resultDescriptor") is not None else None,
-            "cacheTtl": obj.get("cacheTtl")
+            "cacheTtl": obj.get("cacheTtl"),
+            "tileSize": obj.get("tileSize")
         })
         return _obj
 

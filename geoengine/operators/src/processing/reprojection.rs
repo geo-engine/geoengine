@@ -484,7 +484,7 @@ where
         Ok(RasterSubQueryAdapter::<'a, P, _, _, _>::new(
             &self.source,
             query,
-            self.tiling_strategy(ctx),
+            self.tiling_strategy(),
             ctx,
             self.sub_query(),
             time_stream,
@@ -503,13 +503,10 @@ where
     P: Pixel,
 {
     /// The tiles of the output
-    fn tiling_strategy(
-        &self,
-        ctx: &dyn QueryContext,
-    ) -> geoengine_datatypes::raster::TilingStrategy {
+    fn tiling_strategy(&self) -> geoengine_datatypes::raster::TilingStrategy {
         self.result_descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(ctx.tiling_specification())
+            .tiling_grid_definition()
             .generate_data_tiling_strategy()
     }
 
@@ -562,7 +559,7 @@ where
             &self.source,
             self.result_descriptor(),
             query,
-            self.tiling_strategy(ctx),
+            self.tiling_strategy(),
             self.sub_query(),
             detail,
             ctx,
@@ -1080,7 +1077,7 @@ mod tests {
 
         let tlz = result_descritptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(query_ctx.tiling_specification())
+            .tiling_grid_definition()
             .generate_data_tiling_strategy();
         let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(-1, 0));
         let query_bounds =
@@ -1232,6 +1229,7 @@ mod tests {
             },
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
+            tile_size: None,
         };
 
         let mut exe_ctx =
@@ -1273,7 +1271,7 @@ mod tests {
             .raster_query(
                 RasterQueryRectangle::new(
                     qr.spatial_grid_descriptor()
-                        .tiling_grid_definition(query_ctx.tiling_specification())
+                        .tiling_grid_definition()
                         .tiling_grid_bounds(),
                     time_interval,
                     BandSelection::first(),
@@ -1338,6 +1336,7 @@ mod tests {
             },
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
+            tile_size: None,
         };
 
         let mut exe_ctx =

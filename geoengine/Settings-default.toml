@@ -151,7 +151,8 @@ allow_headers = ["Authorization", "Content-Type"]
 allow_methods = ["GET", "OPTIONS", "HEAD"]
 
 [wcs]
-# max number of tiles to be produced for generating output tiff
+# max size of an output tiff: the pixels of this many tiles of the tile size of `[raster.tiling_specification]`,
+# over all bands and time steps
 tile_limit = 4
 # request_timeout_seconds = 3600
 

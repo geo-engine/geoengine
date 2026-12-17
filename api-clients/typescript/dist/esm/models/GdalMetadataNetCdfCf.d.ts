@@ -52,6 +52,10 @@ export interface GdalMetadataNetCdfCf {
      *
      */
     cacheTtl?: number | null;
+    /**
+     * The dataset's tile size. If absent, the configured default tile size is used.
+     */
+    tileSize?: Array<number> | null;
 }
 /**
  * @export

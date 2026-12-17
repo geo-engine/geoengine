@@ -1,11 +1,12 @@
 use crate::engine::{
-    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
-    RasterOperator, RasterResultDescriptor, ResultDescriptor, TypedRasterOperator,
+    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, OperatorName as _,
+    ProcessingGraphOperatorPath, RasterOperator, RasterResultDescriptor, ResultDescriptor,
+    TypedRasterOperator,
 };
 use crate::error;
 use crate::processing::{
-    InitializedWarp, Warp, WarpDownsampling, WarpParams, WarpUpsampling, source_at_overview_level,
-    warped_spatial_grid,
+    InitializedWarp, Warp, WarpDownsampling, WarpOrigin, WarpParams, WarpUpsampling,
+    source_at_overview_level, warped_spatial_grid,
 };
 use crate::util::Result;
 use geoengine_datatypes::operations::image::{Colorizer, RasterColorizer};
@@ -146,12 +147,14 @@ impl AdaptToGrid {
         );
 
         // compute on an overview level if the output is coarser
-        let source = match source_at_overview_level(self.initialized_operator.as_ref(), &params)? {
-            Some(optimized) => {
-                let initialized = optimized
-                    .clone()
-                    .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
-                    .await?;
+        let source = match Self::initialized_at_overview_level(
+            self.initialized_operator.as_ref(),
+            &params,
+            exe_ctx,
+        )
+        .await?
+        {
+            Some((optimized, initialized)) => {
                 let result_descriptor = initialized.result_descriptor().clone();
                 let optimized = Self::new(optimized, initialized, result_descriptor);
 
@@ -170,17 +173,27 @@ impl AdaptToGrid {
         };
 
         // the source is initialized already, so the `Warp` is built around it instead of initializing the graph again
+        let out_grid =
+            warped_spatial_grid(source.initialized_operator.result_descriptor(), &params)?;
         let warp = Warp {
             params,
             sources: source.operator.into(),
         };
         let span = warp.span();
+        // the output has the tile size of the services, whatever the input's is; the caches keep
+        // its tiles apart from those of the same `Warp` in a graph by their tile size
+        let tile_size = exe_ctx.tiling_specification().tile_size;
         let initialized = exe_ctx.wrap_initialized_raster_operator(
-            InitializedWarp::new(
-                CanonicOperatorName::from(&warp),
-                ProcessingGraphOperatorPath::initialize_root(),
+            InitializedWarp::with_output_grid(
+                WarpOrigin {
+                    name: CanonicOperatorName::from(&warp),
+                    path: ProcessingGraphOperatorPath::initialize_root(),
+                    operator_name: Warp::TYPE_NAME,
+                    always_reproject: false,
+                },
                 source.initialized_operator,
                 params,
+                out_grid.with_tile_size(tile_size),
                 exe_ctx,
             )?
             .boxed(),
@@ -188,6 +201,46 @@ impl AdaptToGrid {
         );
         let result_descriptor = initialized.result_descriptor().clone();
         Ok(Self::new(warp.typed(), initialized, result_descriptor))
+    }
+
+    /// The operator optimized to the overview level of `params`, initialized.
+    /// If its inputs are not pixel-aligned at that level, or the level does not exist, the next
+    /// finer level is tried.
+    /// `None` if there is no coarser overview level or no level initializes: the unoptimized
+    /// operator is valid and produces the same output grid, only at a higher cost.
+    ///
+    /// # Errors
+    /// An error of optimizing, or any other error of initializing the optimized operator, e.g.
+    /// missing data.
+    async fn initialized_at_overview_level(
+        operator: &dyn InitializedRasterOperator,
+        params: &WarpParams,
+        exe_ctx: &dyn ExecutionContext,
+    ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
+        let mut params = *params;
+        loop {
+            let Some(optimized) = source_at_overview_level(operator, &params)? else {
+                return Ok(None);
+            };
+            match optimized
+                .clone()
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+                .await
+            {
+                Ok(initialized) => return Ok(Some((optimized, initialized))),
+                Err(
+                    error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
+                    | error::Error::OverviewLevelNotAvailable { .. }),
+                ) => {
+                    tracing::debug!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
+                    // half the level; at full resolution `source_at_overview_level` gives `None`
+                    params.output_resolution = params
+                        .output_resolution
+                        .and_then(|resolution| (resolution / 2.).ok());
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 }
 
@@ -200,10 +253,11 @@ mod tests {
     };
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use crate::processing::{Expression, ExpressionParams};
+    use crate::processing::{ReTile, ReTileParams};
     use crate::source::{GdalSource, GdalSourceParameters};
     use crate::util::gdal::add_ndvi_dataset;
     use geoengine_datatypes::primitives::TimeInterval;
-    use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType};
+    use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType, TileSize};
     use geoengine_datatypes::util::test::TestDefault;
 
     async fn adapt_to_resolution(target_resolution: SpatialResolution) -> TypedRasterOperator {
@@ -252,6 +306,92 @@ mod tests {
         );
 
         wrapped.operator
+    }
+
+    /// A raster with tiles of twice the service tile size, warped to the service tile size
+    #[tokio::test]
+    async fn it_warps_large_tiles_to_the_service_tile_size_without_a_retile() {
+        let exe_ctx = MockExecutionContext::test_default();
+        let service_tile_size = exe_ctx.tiling_specification().tile_size;
+        let source = MockRasterSource::<u8> {
+            params: MockRasterSourceParams {
+                data: vec![],
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
+                        GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                    ),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed();
+        // the mock source always has the service tile size
+        let source = ReTile {
+            params: ReTileParams {
+                tile_size: Some(TileSize::new_unchecked(
+                    2 * service_tile_size.axis_size_y(),
+                    2 * service_tile_size.axis_size_x(),
+                )),
+            },
+            sources: SingleRasterSource { raster: source },
+        }
+        .typed();
+        let initialized = source
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+        let wrapped = AdaptToGrid::new_create_result_descriptor(source, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(SpatialResolution::new_unchecked(0.5, 0.5)),
+                    origin: None,
+                },
+                WarpMethods::NEAREST,
+                &exe_ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            wrapped
+                .result_descriptor
+                .spatial_grid_descriptor()
+                .tile_size(),
+            service_tile_size
+        );
+        assert_eq!(
+            wrapped
+                .initialized_operator
+                .result_descriptor()
+                .spatial_grid_descriptor()
+                .tile_size(),
+            service_tile_size
+        );
+        let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
+            panic!("the operator should be warped, was {:?}", wrapped.operator);
+        };
+        // the caches keep its tiles apart from those of the same `Warp` in a graph by their tile size
+        assert_eq!(
+            wrapped.initialized_operator.canonic_name(),
+            CanonicOperatorName::from(warp.as_ref())
+        );
+        let TypedRasterOperator::ReTile(retile) = &warp.sources.raster else {
+            panic!(
+                "the warp should read the ReTile, was {:?}",
+                warp.sources.raster
+            );
+        };
+        assert!(matches!(
+            retile.sources.raster,
+            TypedRasterOperator::MockRasterSourceu8(_)
+        ));
     }
 
     /// one `Warp` directly on the source, without an overview level of the source
@@ -399,6 +539,188 @@ mod tests {
         .typed()
     }
 
+    /// The NDVI, moved by `pixels` to the west
+    fn ndvi_west(exe_ctx: &mut MockExecutionContext, pixels: u32) -> TypedRasterOperator {
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::util::Identifier;
+
+        let origin = Coordinate2D::new(-180. - 0.1 * f64::from(pixels), 90.);
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.params.geo_transform.origin_coordinate = origin;
+        let spatial_grid = &mut meta_data.result_descriptor.spatial_grid;
+        *spatial_grid = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::new(origin, 0.1, -0.1).unwrap(),
+            spatial_grid.spatial_grid_definition().grid_bounds(),
+        )
+        .with_tile_size(spatial_grid.tile_size());
+        let id: DataId = DatasetId::new().into();
+        let name = NamedData::with_system_name(format!("ndvi_{pixels}_pixels_west"));
+        exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
+        GdalSource {
+            params: GdalSourceParameters::new(name),
+        }
+        .typed()
+    }
+
+    /// At 2× the resolution, the overview levels of inputs shifted by one pixel are not
+    /// pixel-aligned, so the optimized stacker cannot be initialized.
+    #[tokio::test]
+    async fn it_warps_the_unoptimized_graph_if_the_optimized_graph_fails() {
+        use crate::engine::MultipleRasterSources;
+        use crate::processing::{RasterStacker, RasterStackerParams};
+        use geoengine_datatypes::raster::RenameBands;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let graph = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 1)],
+            },
+        }
+        .typed();
+
+        let wrapped = adapt_graph(
+            graph,
+            SpatialResolution::new_unchecked(0.2, 0.2),
+            SpatialReference::epsg_4326(),
+            &exe_ctx,
+        )
+        .await;
+
+        assert_eq!(
+            wrapped.result_descriptor.spatial_grid.spatial_resolution(),
+            SpatialResolution::new_unchecked(0.2, 0.2)
+        );
+        let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
+            panic!("the operator should be warped, was {:?}", wrapped.operator);
+        };
+        let TypedRasterOperator::RasterStacker(stacker) = &warp.sources.raster else {
+            panic!(
+                "the warp should read the stacker, was {:?}",
+                warp.sources.raster
+            );
+        };
+        for source in &stacker.sources.rasters {
+            assert!(
+                matches!(source, TypedRasterOperator::GdalSource(gdal) if gdal.params.overview_level.is_none()),
+                "the stacker should read the full resolution, was {source:?}"
+            );
+        }
+    }
+
+    /// At 4× the resolution, inputs shifted by two pixels are half a pixel apart, at 2× they are
+    /// one pixel apart: the optimized stacker reads the finer level instead of the full resolution.
+    #[tokio::test]
+    async fn it_reads_a_finer_overview_level_if_the_optimized_graph_fails() {
+        use crate::engine::MultipleRasterSources;
+        use crate::processing::{RasterStacker, RasterStackerParams};
+        use geoengine_datatypes::raster::RenameBands;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let graph = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 2)],
+            },
+        }
+        .typed();
+
+        let wrapped = adapt_graph(
+            graph,
+            SpatialResolution::new_unchecked(0.4, 0.4),
+            SpatialReference::epsg_4326(),
+            &exe_ctx,
+        )
+        .await;
+
+        assert_eq!(
+            wrapped.result_descriptor.spatial_grid.spatial_resolution(),
+            SpatialResolution::new_unchecked(0.4, 0.4)
+        );
+        let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
+            panic!("the operator should be warped, was {:?}", wrapped.operator);
+        };
+        let TypedRasterOperator::RasterStacker(stacker) = &warp.sources.raster else {
+            panic!(
+                "the warp should read the stacker, was {:?}",
+                warp.sources.raster
+            );
+        };
+        for source in &stacker.sources.rasters {
+            assert!(
+                matches!(source, TypedRasterOperator::GdalSource(gdal) if gdal.params.overview_level.map(std::num::NonZeroU32::get) == Some(2)),
+                "the stacker should read overview level 2, was {source:?}"
+            );
+        }
+    }
+
+    /// Only a grid that does not line up on an overview level falls back to the next finer one.
+    #[tokio::test]
+    async fn it_returns_other_errors_of_the_optimized_graph() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = ndvi(&mut exe_ctx);
+        let initialized = ndvi
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        // the optimized source cannot find its data any more
+        exe_ctx.named_data.clear();
+
+        let result = AdaptToGrid::new_create_result_descriptor(ndvi, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(SpatialResolution::new_unchecked(0.8, 0.8)),
+                    origin: None,
+                },
+                WarpMethods::CONTINUOUS,
+                &exe_ctx,
+            )
+            .await;
+
+        assert!(result.is_err(), "the error should be returned");
+    }
+
+    #[tokio::test]
+    async fn it_returns_an_error_of_optimizing() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        // no power-of-two level is coarser than level 3, so optimizing it fails
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new_with_overview_level(
+                add_ndvi_dataset(&mut exe_ctx),
+                std::num::NonZeroU32::new(3).unwrap(),
+            ),
+        }
+        .typed();
+        let initialized = ndvi
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+        let result = AdaptToGrid::new_create_result_descriptor(ndvi, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(SpatialResolution::new_unchecked(1.2, 1.2)),
+                    origin: None,
+                },
+                WarpMethods::CONTINUOUS,
+                &exe_ctx,
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(error::Error::Optimization { .. })),
+            "the error of optimizing should be returned"
+        );
+    }
+
     fn warp(source: TypedRasterOperator, params: WarpParams) -> TypedRasterOperator {
         Warp {
             params,
@@ -494,9 +816,7 @@ mod tests {
         use futures::StreamExt;
         use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
 
-        let tiling = wrapped
-            .result_descriptor
-            .tiling_grid_definition(exe_ctx.tiling_specification());
+        let tiling = wrapped.result_descriptor.tiling_grid_definition();
         let first_tile = tiling
             .generate_data_tiling_strategy()
             .tile_information_iterator_from_pixel_bounds(tiling.tiling_grid_bounds())
@@ -525,6 +845,96 @@ mod tests {
             .await;
         assert_eq!(tiles.len(), 1);
         tiles.into_iter().next().unwrap()
+    }
+
+    /// A source read in tiles of 1024 at its own resolution, an overview level and a finer one:
+    /// without a `Warp` the tiles have the size of the descriptor, the source's; with one, the
+    /// service tile size.
+    #[tokio::test]
+    async fn it_emits_the_tile_size_of_its_descriptor_for_a_source_of_another_tile_size() {
+        use futures::StreamExt;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
+        use geoengine_datatypes::raster::{GridBounds, GridSize};
+        use geoengine_datatypes::util::Identifier;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let service_tile_size = exe_ctx.tiling_specification().tile_size;
+        let large = TileSize::new_unchecked(1024, 1024);
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.tile_size = Some(large);
+        let id: DataId = DatasetId::new().into();
+        let name = NamedData::with_system_name("ndvi_1024");
+        exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
+        let source = GdalSource {
+            params: GdalSourceParameters::new(name),
+        }
+        .typed();
+
+        for (resolution, warped, tile_size) in [
+            (0.1, false, large),
+            (0.2, false, large),
+            (0.05, true, service_tile_size),
+        ] {
+            let wrapped = adapt_graph(
+                source.clone(),
+                SpatialResolution::new_unchecked(resolution, resolution),
+                SpatialReference::epsg_4326(),
+                &exe_ctx,
+            )
+            .await;
+            assert_eq!(
+                !warps(&wrapped.operator).is_empty(),
+                warped,
+                "{resolution}: {:?}",
+                wrapped.operator
+            );
+            assert_eq!(
+                wrapped.result_descriptor.spatial_grid.tile_size(),
+                tile_size,
+                "{resolution}"
+            );
+
+            let start = wrapped
+                .result_descriptor
+                .tiling_grid_definition()
+                .tiling_grid_bounds()
+                .min_index();
+            let processor = wrapped
+                .initialized_operator
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap();
+            let query_ctx = exe_ctx.mock_query_context_test_default();
+            let tiles: Vec<_> = processor
+                .query(
+                    RasterQueryRectangle::new(
+                        GridBoundingBox2D::new(start, start + [1099, 1099]).unwrap(),
+                        TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+                .await;
+
+            assert!(tiles.iter().any(|tile| !tile.is_empty()), "{resolution}");
+            for tile in &tiles {
+                assert_eq!(tile.tile_information().tile_size, tile_size, "{resolution}");
+                assert_eq!(
+                    [
+                        tile.grid_array.shape_ref().axis_size_y(),
+                        tile.grid_array.shape_ref().axis_size_x()
+                    ],
+                    [tile_size.axis_size_y(), tile_size.axis_size_x()],
+                    "{resolution}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
