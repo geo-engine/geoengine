@@ -1,12 +1,13 @@
 //! The reader on test files of GDAL's own tests, which lie in `test_data/gdal_autotest/files` of
 //! this crate (see the README there for where they come from and which were left out).
 //!
-//! The rule for every file: either the reader gives what GDAL gives
-//! (levels, the block sizes of TIFFs, bands, the pixels and masks of every level, and the georeference and
-//! nodata where it reports them), or it refuses the file with an error that leaves it to GDAL.
-//! Never other pixels, never a panic, never a hang. Both read the files twice, without sidecar
-//! files: over HTTP from the same range server, as the workers read remote files, and from the
-//! disk.
+//! The rule for every file: either the reader gives what GDAL gives (levels, the block sizes of
+//! TIFFs, bands, the pixels and masks of every level, and the georeference and nodata where it
+//! reports them), or it refuses the file with an error that leaves it to GDAL. Never other
+//! pixels, never a panic, never a hang. Levels of up to [`WHOLE_LEVEL_PIXELS`] pixels are compared
+//! whole, larger ones at their first, middle and last block. Both read the files twice, without
+//! sidecar files: over HTTP from the same range server, as the workers read remote files, and
+//! from the disk.
 //!
 //! `test_data/gdal_autotest/expected.tsv` says for every file what becomes of it: `same` (read as
 //! GDAL reads it), `unreferenced` (the same without the georeference or the parts of it that are
