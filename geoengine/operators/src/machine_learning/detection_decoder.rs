@@ -2,7 +2,8 @@
 //!
 //! The output is channel-major `[C, N]`, i.e. `output[c * N + n]` is candidate `n`'s value of
 //! channel `c`: the box `x_center, y_center, width, height` in input pixels, the objectness if the
-//! model has one (YOLOv5/v6/v7, not YOLOv8/v9/v10), then one score per class.
+//! model has one (YOLOv5/v6/v7, not YOLOv8/v9/11), then one score per class. Exports with
+//! built-in NMS, e.g. the end-to-end export of `YOLOv10`, have another layout.
 
 /// The most candidates that enter the non-maximum suppression, the best by score. Its worst case,
 /// all of one class and none overlapping, takes 0.5 s in release (2 s at Ultralytics' 30 000).

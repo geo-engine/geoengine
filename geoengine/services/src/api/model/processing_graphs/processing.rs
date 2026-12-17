@@ -1999,9 +1999,10 @@ impl TryFrom<NeighborhoodAggregate> for OperatorsNeighborhoodAggregate {
 /// pixel. The input may have any tile size; the input tiles under each model window are read with
 /// one query, by every window that touches them. A `ReTile` in front of a source with much larger
 /// tiles than the model's therefore pays off only with the raster cache enabled.
-/// The services (WMS, WCS, OGC API) re-tile the output to their tile size of 512: choose a
-/// `tileSize` that divides it, e.g. 256 for a model of 572 to 388, as the model otherwise runs
-/// about 3 times per output tile.
+/// Where the services (WMS, WCS, OGC API) need a `Warp` to reach the requested grid, it has tiles of
+/// 512: choose a `tileSize` that divides 512, e.g. 256 for a model of 572 to 388, as the model
+/// otherwise runs about 3 times per output tile. Output already on the requested grid is read in
+/// its own tiles.
 ///
 /// ## Resolution
 ///
@@ -2117,9 +2118,10 @@ pub struct OnnxObjectDetectionParameters {
     /// Relative tolerance for the resolution check, not negative. A source is accepted when
     /// `|actual - expected| / expected <= resolution_epsilon`.
     pub resolution_epsilon: f64,
-    /// Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an
+    /// Whether the model's raw YOLO output, channel-major `[4 (+1) + classes, candidates]`, has an
     /// objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there
-    /// (YOLOv8/v9/v10).
+    /// (YOLOv8/v9/11). Exports with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not
+    /// supported.
     pub objectness: bool,
     /// Number of object classes the model can predict, 1 to 256.
     #[schema(examples(json!(80)))]
