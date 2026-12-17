@@ -380,6 +380,8 @@ All URIs are relative to *https://geoengine.io/api*
 - [OgrSourceTimeFormatCustom](docs/OgrSourceTimeFormatCustom.md)
 - [OgrSourceTimeFormatUnixTimeStamp](docs/OgrSourceTimeFormatUnixTimeStamp.md)
 - [Onnx](docs/Onnx.md)
+- [OnnxObjectDetection](docs/OnnxObjectDetection.md)
+- [OnnxObjectDetectionParameters](docs/OnnxObjectDetectionParameters.md)
 - [OnnxParameters](docs/OnnxParameters.md)
 - [OperatorQuota](docs/OperatorQuota.md)
 - [OrderBy](docs/OrderBy.md)

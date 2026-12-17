@@ -235,6 +235,8 @@ __exportStar(require("./OgrSourceTimeFormatAuto"), exports);
 __exportStar(require("./OgrSourceTimeFormatCustom"), exports);
 __exportStar(require("./OgrSourceTimeFormatUnixTimeStamp"), exports);
 __exportStar(require("./Onnx"), exports);
+__exportStar(require("./OnnxObjectDetection"), exports);
+__exportStar(require("./OnnxObjectDetectionParameters"), exports);
 __exportStar(require("./OnnxParameters"), exports);
 __exportStar(require("./OperatorQuota"), exports);
 __exportStar(require("./OrderBy"), exports);
