@@ -20,6 +20,8 @@ pub enum Error {
     #[snafu(display("Reading {location} failed: {}", without_body(source)))]
     Store {
         location: String,
+        // not a cause: a report of the error prints every cause, and this one has the body
+        #[snafu(source(false))]
         source: Arc<object_store::Error>,
     },
 

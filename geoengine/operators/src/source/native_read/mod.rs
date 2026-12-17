@@ -2363,6 +2363,39 @@ mod tests {
         );
     }
 
+    /// A store may repeat in its answer what was sent, e.g. a token: no level of the report of a
+    /// failed read shows the answer's body, nor of the errors of the sources that wrap it.
+    #[tokio::test]
+    async fn it_keeps_the_answer_of_a_store_out_of_the_error_report() {
+        use crate::source::{GdalSourceError, MultiBandGdalSourceError};
+        use geoengine_datatypes::error::ErrorReport;
+        use httptest::{Expectation, Server, matchers::any, responders::status_code};
+
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(any())
+                .times(1..)
+                .respond_with(status_code(400).body("<Token>secret-marker</Token>")),
+        );
+        let (_dir, _range_server, mut params) = noise_file(0);
+        params.file_path = server.url_str("/a.tif").into();
+        let native = without_store_retries(NativeReaderConfig::test_default());
+        let target = native.target(&params).unwrap();
+
+        let error = native.raster_info(&target, &params).await.unwrap_err();
+
+        assert!(matches!(error, LevelReadError::Failed { .. }), "{error}");
+        let reports = [
+            ErrorReport::new(&error),
+            ErrorReport::new(&GdalSourceError::from(error.clone())),
+            ErrorReport::new(&MultiBandGdalSourceError::from(error.clone())),
+            ErrorReport::new(&crate::error::Error::from(GdalSourceError::from(error))),
+        ];
+        for report in reports {
+            assert!(!report.to_string().contains("secret-marker"), "{report}");
+        }
+    }
+
     /// GDAL reads the overviews next to a local file unless it takes the directory as empty, and
     /// so does the reader.
     #[tokio::test]

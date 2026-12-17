@@ -536,6 +536,37 @@ async fn open_failing(
     ByteSource::new(config).open(&location, FETCH).await
 }
 
+/// A store may repeat in its answer what was sent, e.g. a token: no level of the error's chain
+/// shows the answer's body, as a report of the error prints every level.
+#[tokio::test]
+async fn it_keeps_the_answer_of_a_store_out_of_every_level_of_its_error() {
+    use httptest::{Expectation, Server, matchers::any, responders::status_code};
+    let server = Server::run();
+    server.expect(
+        Expectation::matching(any())
+            .times(1..)
+            .respond_with(status_code(400).body("<Token>secret-marker</Token>")),
+    );
+    let mut config = config();
+    config.retries.max = 0;
+    let options = StoreOptions {
+        allow_http: true,
+        ..StoreOptions::default()
+    };
+    let location = Location::parse(&server.url("/a.bin").to_string(), options).unwrap();
+    let error = ByteSource::new(config)
+        .open(&location, FETCH)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Store { .. }), "{error}");
+    let mut level: Option<&dyn std::error::Error> = Some(&error);
+    while let Some(error) = level {
+        assert!(!error.to_string().contains("secret-marker"), "{error}");
+        level = error.source();
+    }
+}
+
 #[tokio::test]
 async fn it_does_not_retry_a_missing_file() {
     let result = open_failing(404, 1, config()).await;
