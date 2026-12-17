@@ -144,13 +144,15 @@ pub(crate) async fn serve(
         return;
     }
 
+    let mut immediate_shutdown =
+        shutdown.filter(|shutdown| std::future::ready(*shutdown == Shutdown::Immediate));
     tokio::select! {
         () = connections.shutdown() => {}
         () = tokio::time::sleep(GRACEFUL_SHUTDOWN_TIMEOUT) => tracing::warn!(
             timeout = ?GRACEFUL_SHUTDOWN_TIMEOUT,
             "Closed open connections after the graceful shutdown timeout"
         ),
-        Some(Shutdown::Immediate) = shutdown.next() => {}
+        Some(_) = immediate_shutdown.next() => {}
     }
 }
 
@@ -785,13 +787,20 @@ mod tests {
         }
     }
 
-    /// SIGTERM lets open requests finish, SIGINT stops at once.
+    /// SIGTERM lets open requests finish, SIGINT stops at once, also after a SIGTERM.
     #[tokio::test(flavor = "multi_thread")]
     async fn it_waits_for_open_requests_only_on_a_graceful_shutdown() {
         use super::Shutdown;
         use tokio::io::AsyncWriteExt;
 
-        for (shutdown, waits) in [(Shutdown::Graceful, true), (Shutdown::Immediate, false)] {
+        for (shutdowns_sent, waits) in [
+            (vec![Shutdown::Graceful], true),
+            (vec![Shutdown::Immediate], false),
+            (
+                vec![Shutdown::Graceful, Shutdown::Graceful, Shutdown::Immediate],
+                false,
+            ),
+        ] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let app = axum::Router::new().route(
@@ -812,14 +821,16 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(300)).await;
 
             let start = Instant::now();
-            signals.unbounded_send(shutdown).unwrap();
+            for shutdown in &shutdowns_sent {
+                signals.unbounded_send(*shutdown).unwrap();
+            }
             server.await.unwrap();
             let elapsed = start.elapsed();
 
             assert_eq!(
                 elapsed > Duration::from_secs(1),
                 waits,
-                "{shutdown:?} took {elapsed:?}"
+                "{shutdowns_sent:?} took {elapsed:?}"
             );
         }
     }
