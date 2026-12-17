@@ -618,6 +618,10 @@ pub enum Error {
     DuplicateMdTiles {
         files: Vec<String>,
     },
+    #[snafu(display("Invalid MD metadata"))]
+    InvalidMdMetaData {
+        source: Box<crate::api::model::responses::datasets::errors::CreateDatasetError>,
+    },
 }
 
 impl actix_web::error::ResponseError for Error {

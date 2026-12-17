@@ -302,22 +302,18 @@ fn validate_tile_file_path(
     data_path: &DataPath,
     data_path_file_path: &Path,
 ) -> Result<PathBuf, AddDatasetTilesError> {
-    if matches!(data_path, DataPath::External) {
-        ensure!(
-            data_path.validate_file_path(file_path).is_ok(),
-            TileFileMustBeExternalPath {
-                file_path: file_path.to_string_lossy().to_string()
+    if data_path.validate_file_path(file_path).is_err() {
+        let file_path = file_path.to_string_lossy().to_string();
+        return Err(match data_path {
+            DataPath::External => AddDatasetTilesError::TileFileMustBeExternalPath { file_path },
+            DataPath::Volume(_) | DataPath::Upload(_) => {
+                AddDatasetTilesError::TileFilePathNotRelative { file_path }
             }
-        );
+        });
+    }
+    if matches!(data_path, DataPath::External) {
         return Ok(file_path.to_path_buf());
     }
-
-    ensure!(
-        data_path.validate_file_path(file_path).is_ok(),
-        TileFilePathNotRelative {
-            file_path: file_path.to_string_lossy().to_string()
-        }
-    );
 
     let absolute_path = data_path_file_path.join(file_path);
 
@@ -647,7 +643,7 @@ async fn read_md_tile_info(
 
 /// Checks a tile's declared metadata against the array it names.
 ///
-/// This is the only place a wrong `axisMapping`, grid, slice count or CRS can be caught, so
+/// This is the only place a wrong axis size, grid, slice count or CRS can be caught, so
 /// it runs on every data path, external included. `shape` comes from [`read_md_tile_info`].
 fn check_md_tile_against_array(
     tile: &AddDatasetMdTile,
@@ -832,14 +828,16 @@ fn validate_md_tile(
             file_path: file_path.clone(),
         })?;
 
-    // a file's slices must be consecutive, which also orders them: the reader maps a global z
+    // a file's slices must be consecutive and not inverted, which orders them: the reader maps a global z
     // index onto a slice by offset (`gz - z_start + local_offset`), so a hole in the file's own
     // steps would shift every slice after it and silently read the wrong data. The dataset axis
     // fills the hole with an empty step, which no file's offset accounts for.
     ensure!(
-        tile.time_steps
-            .windows(2)
-            .all(|pair| pair[0].end == pair[1].start),
+        tile.time_steps.iter().all(|step| step.start <= step.end)
+            && tile
+                .time_steps
+                .windows(2)
+                .all(|pair| pair[0].end == pair[1].start),
         MdTileTimeAxisHoles {
             file_path: file_path.clone(),
         }
@@ -1054,8 +1052,14 @@ pub async fn update_loading_info_handler<C: ApplicationContext>(
         dataset_name: real_dataset.to_string(),
     })?;
 
+    let meta_data = meta_data.into_inner();
+    if let MetaDataDefinition::GdalMdMetaData(md) = &meta_data {
+        validate_md_meta_data(md).map_err(|source| error::Error::InvalidMdMetaData {
+            source: Box::new(source),
+        })?;
+    }
     session_ctx
-        .update_dataset_loading_info(dataset_id, &meta_data.into_inner().into())
+        .update_dataset_loading_info(dataset_id, &meta_data.into())
         .await?;
 
     Ok(HttpResponse::Ok().finish())
@@ -2003,6 +2007,35 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
     Ok(web::Json(VolumeFileLayersResponse { layers }))
 }
 
+/// The per-dataset rules every MD tile relies on: one variable per band, each with valid axis
+/// roles.
+fn validate_md_meta_data(
+    md: &crate::api::model::operators::GdalMdMetaData,
+) -> Result<(), CreateDatasetError> {
+    ensure!(!md.variables.is_empty(), MdDatasetWithoutVariables);
+    ensure!(
+        md.variables.len() == md.result_descriptor.bands.count(),
+        MdVariableCountMismatch {
+            variables: md.variables.len(),
+            bands: md.result_descriptor.bands.count(),
+        }
+    );
+    for variable in &md.variables {
+        let axis_mapping: Vec<geoengine_operators::source::MdAxisMapping> = variable
+            .axis_mapping
+            .iter()
+            .map(|&axis| axis.into())
+            .collect();
+        geoengine_operators::source::validate_md_axis_roles(&axis_mapping).map_err(|details| {
+            CreateDatasetError::MdVariableAxisMappingInvalid {
+                variable: variable.name.clone(),
+                details,
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// Creates a new dataset referencing files.
 /// Users can reference previously uploaded files.
 /// Admins can reference files from a volume.
@@ -2025,27 +2058,7 @@ async fn create_dataset_handler<C: ApplicationContext>(
 ) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
     let create = create.into_inner();
     if let MetaDataDefinition::GdalMdMetaData(md) = &create.definition.meta_data {
-        ensure!(!md.variables.is_empty(), MdDatasetWithoutVariables);
-        ensure!(
-            md.variables.len() == md.result_descriptor.bands.count(),
-            MdVariableCountMismatch {
-                variables: md.variables.len(),
-                bands: md.result_descriptor.bands.count(),
-            }
-        );
-        for variable in &md.variables {
-            let axis_mapping: Vec<geoengine_operators::source::MdAxisMapping> = variable
-                .axis_mapping
-                .iter()
-                .map(|&axis| axis.into())
-                .collect();
-            geoengine_operators::source::validate_md_axis_roles(&axis_mapping).map_err(
-                |details| CreateDatasetError::MdVariableAxisMappingInvalid {
-                    variable: variable.name.clone(),
-                    details,
-                },
-            )?;
-        }
+        validate_md_meta_data(md)?;
     }
     match create {
         CreateDataset {
@@ -7031,6 +7044,39 @@ mod tests {
         Ok(())
     }
 
+    #[ge_context::test]
+    async fn it_rejects_md_variables_that_do_not_fit_the_bands(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+
+        let (mut meta_data, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        meta_data.variables.push(meta_data.variables[0].clone());
+        let res = send_md_dataset(&app_ctx, session.id(), "md two variables", meta_data).await?;
+        crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
+            res,
+            400,
+            "MdVariableCountMismatch",
+            "An MD dataset needs one variable per band",
+        )
+        .await;
+
+        let (mut meta_data, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        meta_data.variables[0]
+            .axis_mapping
+            .retain(|axis| *axis != geoengine_operators::source::MdAxisMapping::X);
+        let res = send_md_dataset(&app_ctx, session.id(), "md without x", meta_data).await?;
+        crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
+            res,
+            400,
+            "MdVariableAxisMappingInvalid",
+            "MD variable 'temperature' has an invalid axis mapping",
+        )
+        .await;
+
+        Ok(())
+    }
+
     /// A dataset's `cache_ttl` must survive the round trip through the database and reach
     /// the loading info, mirroring `MultiBandGdalSource`. A dataset without one must fall
     /// back to the caller's context default instead of a frozen hint.
@@ -7460,7 +7506,7 @@ mod tests {
     /// External data is never opened while a row is validated, so the declared axis is the
     /// only thing that can be wrong about such a row. Out-of-order steps derive an inverted
     /// file extent and a hole shifts every later slice - both have to be rejected on every
-    /// data path, not just the ones where a file can be opened. Both are not consecutive.
+    /// data path, not just the ones where a file can be opened.
     #[test]
     fn it_rejects_a_bad_axis_on_external_rows() {
         let (md, tiles) = md_dataset_meta(
@@ -7472,6 +7518,18 @@ mod tests {
         // describe the file as covering an inverted window
         let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.reverse();
+        assert!(matches!(
+            validate_external_md_tile(&tile, md.wrap, &md),
+            Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
+        ));
+
+        // consecutive, but one step is inverted
+        let mut tile = external_md_tile(&tiles[0]);
+        let (start, end) = (tile.time_steps[1].start, tile.time_steps[1].end);
+        tile.time_steps[1].start = end;
+        tile.time_steps[1].end = start;
+        tile.time_steps[0].end = end;
+        tile.time_steps[2].start = start;
         assert!(matches!(
             validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
