@@ -173,6 +173,7 @@ pub struct QueryContextImpl {
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
     parallelism: QueryParallelism,
+    raster_cache_parallelism: QueryParallelism,
     cache: Option<Arc<SharedCache>>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     quota_tracking: Option<QuotaTracking>,
@@ -208,6 +209,7 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::test_default(),
             cache: None,
             new_raster_cache: None,
             quota_tracking: None,
@@ -247,6 +249,11 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             parallelism,
+            raster_cache_parallelism: QueryParallelism::new(
+                new_raster_cache.as_ref().map_or(1, |cache| {
+                    cache.child_query_planning().parallel_child_queries.get()
+                }),
+            ),
             cache,
             new_raster_cache,
             quota_checker,
@@ -302,6 +309,10 @@ impl QueryContext for QueryContextImpl {
 
     fn parallelism(&self) -> &QueryParallelism {
         &self.parallelism
+    }
+
+    fn raster_cache_parallelism(&self) -> &QueryParallelism {
+        &self.raster_cache_parallelism
     }
 
     fn abort_registration(&self) -> &QueryAbortRegistration {

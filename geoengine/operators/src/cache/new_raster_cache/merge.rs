@@ -277,7 +277,7 @@ where
             && permits.len() + 1 < run
             && self.open + permits.len() + 2 < max_open
         {
-            match query.ctx.parallelism().try_acquire() {
+            match query.ctx.raster_cache_parallelism().try_acquire() {
                 Some(permit) => permits.push(permit),
                 None => break,
             }
@@ -795,7 +795,9 @@ mod tests {
         }
         let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
         ctx.new_raster_cache = Some(cache.clone());
-        ctx.parallelism = crate::engine::QueryParallelism::new(parallelism);
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(parallelism);
+        // the stripe tests fail if the cache takes its permits from the adapters' budget
+        ctx.parallelism = crate::engine::QueryParallelism::new(1);
 
         let tiles = processor
             .query(full_query(bands), &ctx)
@@ -825,6 +827,8 @@ mod tests {
             plan_window_tiles: NonZeroUsize::new(window_tiles).unwrap(),
             // small, so the tests also cover a full read-ahead
             tile_read_ahead: NonZeroUsize::new(3).unwrap(),
+            // unused: the tests set the query context's budget
+            parallel_child_queries: NonZeroUsize::new(1).unwrap(),
         }
     }
 
@@ -1000,7 +1004,7 @@ mod tests {
         ctx.new_raster_cache = Some(Arc::new(
             NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, STEP)),
         ));
-        ctx.parallelism = crate::engine::QueryParallelism::new(4);
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
 
         let tiles = collect(&processor, full_query(&[0, 1]), &ctx).await;
 
@@ -1223,7 +1227,7 @@ mod tests {
         ctx.new_raster_cache = Some(Arc::new(
             NewRasterCacheEnum::test_default().with_child_query_planning(planning),
         ));
-        ctx.parallelism = crate::engine::QueryParallelism::new(1);
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(1);
         (processor, ctx, log)
     }
 

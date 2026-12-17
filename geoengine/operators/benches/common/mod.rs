@@ -50,6 +50,7 @@ use geoengine_datatypes::{
     util::Identifier,
 };
 use geoengine_operators::{
+    cache::new_raster_cache::ChildQueryPlanning,
     call_on_generic_raster_processor,
     engine::{
         GdalReadAhead, InitializedRasterOperator, MetaData, MockExecutionContext, MockQueryContext,
@@ -266,6 +267,8 @@ pub struct Env {
     read_ahead: GdalReadAhead,
     /// `available_parallelism_per_query` of the settings, for further query contexts
     parallelism: usize,
+    /// `[cache] parallel_child_queries` of the settings, for further query contexts
+    raster_cache_parallelism: usize,
 }
 
 impl Env {
@@ -357,14 +360,21 @@ impl Env {
         let parallelism = setting(
             &settings,
             "query_context.available_parallelism_per_query",
-            8,
+            1,
         );
+        let raster_cache_parallelism = setting(
+            &settings,
+            "cache.parallel_child_queries",
+            ChildQueryPlanning::default().parallel_child_queries,
+        )
+        .get();
         let query_ctx = Arc::new(query_ctx(
             &runtime,
             &exe_ctx,
             exe_ctx.thread_pool.clone(),
             read_ahead,
             parallelism,
+            raster_cache_parallelism,
         ));
         Self {
             runtime,
@@ -378,6 +388,7 @@ impl Env {
             step,
             read_ahead,
             parallelism,
+            raster_cache_parallelism,
         }
     }
 
@@ -389,6 +400,7 @@ impl Env {
             self.exe_ctx.inner.thread_pool.clone(),
             self.read_ahead,
             self.parallelism,
+            self.raster_cache_parallelism,
         )
     }
 
@@ -433,6 +445,7 @@ impl Env {
             create_rayon_thread_pool(threads),
             self.read_ahead,
             self.parallelism,
+            self.raster_cache_parallelism,
         ))
     }
 
@@ -777,6 +790,7 @@ fn query_ctx(
     thread_pool: Arc<ThreadPool>,
     read_ahead: GdalReadAhead,
     parallelism: usize,
+    raster_cache_parallelism: usize,
 ) -> MockQueryContext {
     // the query context takes the processing runtime from the current one
     let mut query_ctx = {
@@ -786,6 +800,7 @@ fn query_ctx(
     query_ctx.thread_pool = thread_pool;
     query_ctx.gdal_read_ahead = read_ahead;
     query_ctx.parallelism = QueryParallelism::new(parallelism);
+    query_ctx.raster_cache_parallelism = QueryParallelism::new(raster_cache_parallelism);
     // the statistics wrapper reports work units like in the server, whose quota manager drains them
     let (quota_sender, mut quota_receiver) = tokio::sync::mpsc::unbounded_channel();
     runtime.spawn(async move { while quota_receiver.recv().await.is_some() {} });

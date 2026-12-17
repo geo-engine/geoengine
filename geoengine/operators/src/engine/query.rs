@@ -84,7 +84,7 @@ impl QueryParallelism {
 }
 
 /// Parallel, so tests exercise concurrent work; servers read
-/// `[query_context] available_parallelism_per_query` (default 8).
+/// `[query_context] available_parallelism_per_query` (default 1).
 impl TestDefault for QueryParallelism {
     fn test_default() -> Self {
         Self::new(4)
@@ -134,6 +134,11 @@ pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn default_cache_ttl(&self) -> CacheTtlSeconds;
     fn parallelism(&self) -> &QueryParallelism;
+    /// The child queries that the raster cache operators of this query compute at once. A budget
+    /// of its own beside [`Self::parallelism`], so the cache can compute its misses in parallel
+    /// while the other operators stay sequential. One per query, so nested caches add up instead
+    /// of multiplying.
+    fn raster_cache_parallelism(&self) -> &QueryParallelism;
 
     fn gdal_read_ahead(&self) -> GdalReadAhead {
         GdalReadAhead::default()
@@ -273,6 +278,8 @@ pub struct MockQueryContext {
     pub tiling_specification: TilingSpecification,
     pub thread_pool: Arc<ThreadPool>,
     pub parallelism: QueryParallelism,
+    /// see [`QueryContext::raster_cache_parallelism`]
+    pub raster_cache_parallelism: QueryParallelism,
 
     pub cache: Option<Arc<SharedCache>>,
     pub quota_tracking: Option<QuotaTracking>,
@@ -307,6 +314,7 @@ impl MockQueryContext {
             default_cache_ttl,
             thread_pool,
             parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::test_default(),
             cache: None,
             quota_checker: None,
             quota_tracking: None,
@@ -339,6 +347,7 @@ impl MockQueryContext {
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(0),
             parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::test_default(),
             cache,
             quota_checker,
             quota_tracking,
@@ -369,6 +378,7 @@ impl MockQueryContext {
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(num_threads),
             parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::test_default(),
             gdal_process_pool,
             cache: None,
             quota_checker: None,
@@ -415,6 +425,10 @@ impl QueryContext for MockQueryContext {
 
     fn parallelism(&self) -> &QueryParallelism {
         &self.parallelism
+    }
+
+    fn raster_cache_parallelism(&self) -> &QueryParallelism {
+        &self.raster_cache_parallelism
     }
 
     fn abort_registration(&self) -> &QueryAbortRegistration {

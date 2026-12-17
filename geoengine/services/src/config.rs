@@ -868,6 +868,8 @@ pub struct Cache {
     /// With the new raster cache, cached tiles a query decompresses ahead and new tiles it
     /// compresses beside the stream
     pub tile_read_ahead: NonZeroUsize,
+    /// With the new raster cache, the child queries the cache operators of one query compute at once
+    pub parallel_child_queries: NonZeroUsize,
 }
 
 impl Cache {
@@ -897,6 +899,7 @@ impl Cache {
                         max_open_child_queries: self.max_open_child_queries,
                         plan_window_tiles: self.plan_window_tiles,
                         tile_read_ahead: self.tile_read_ahead,
+                        parallel_child_queries: self.parallel_child_queries,
                     }),
             )
         })
@@ -970,6 +973,7 @@ impl TestDefault for Cache {
             max_open_child_queries: ChildQueryPlanning::default().max_open_child_queries,
             plan_window_tiles: ChildQueryPlanning::default().plan_window_tiles,
             tile_read_ahead: ChildQueryPlanning::default().tile_read_ahead,
+            parallel_child_queries: ChildQueryPlanning::default().parallel_child_queries,
         }
     }
 }

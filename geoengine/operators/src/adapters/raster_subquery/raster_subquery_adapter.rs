@@ -896,6 +896,8 @@ mod tests {
             MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([2, 2].into()));
         let mut query_ctx = exe_ctx.mock_query_context_test_default();
         query_ctx.parallelism = QueryParallelism::new(parallelism);
+        // the parallel tests fail if the adapter takes its permits from the cache's budget
+        query_ctx.raster_cache_parallelism = QueryParallelism::new(1);
         query_ctx
     }
 

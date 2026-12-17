@@ -41,7 +41,8 @@ pub struct NewRasterCache<Store> {
 }
 
 /// How a query of the raster cache groups the tiles it misses into child queries. The server
-/// takes it from `[cache] max_open_child_queries` and `plan_window_tiles`.
+/// takes it from `[cache] max_open_child_queries`, `plan_window_tiles`, `tile_read_ahead` and
+/// `parallel_child_queries`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildQueryPlanning {
     /// Child query streams that a cache operator keeps open at the same time. A stream waiting
@@ -56,6 +57,9 @@ pub struct ChildQueryPlanning {
     /// Cached tiles a query decompresses ahead of the stream, and new tiles it compresses into
     /// the cache beside the stream, each at most.
     pub tile_read_ahead: NonZeroUsize,
+    /// Child queries that the cache operators of one query compute at once, see
+    /// [`crate::engine::QueryContext::raster_cache_parallelism`].
+    pub parallel_child_queries: NonZeroUsize,
 }
 
 impl Default for ChildQueryPlanning {
@@ -64,6 +68,7 @@ impl Default for ChildQueryPlanning {
             max_open_child_queries: NonZeroUsize::new(16).expect("not zero"),
             plan_window_tiles: NonZeroUsize::new(256).expect("not zero"),
             tile_read_ahead: NonZeroUsize::new(16).expect("not zero"),
+            parallel_child_queries: NonZeroUsize::new(8).expect("not zero"),
         }
     }
 }
