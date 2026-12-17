@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::de::DeserializeOwned;
 use validator::Validate;
 
@@ -14,72 +12,9 @@ use axum::response::{IntoResponse, Response};
 #[derive(Debug)]
 pub struct ValidatedJson<T>(pub T);
 
-impl<T> ValidatedJson<T> {
-    /// Deconstruct to an inner value
-    pub fn into_inner(self) -> T {
-        self.0
-    }
-}
-
-impl<T> AsRef<T> for ValidatedJson<T> {
-    fn as_ref(&self) -> &T {
-        &self.0
-    }
-}
-
-impl<T> std::ops::Deref for ValidatedJson<T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        &self.0
-    }
-}
-
 /// A Query extractor that validates the content after deserialization
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug)]
 pub struct ValidatedQuery<T>(pub T);
-
-impl<T> AsRef<T> for ValidatedQuery<T> {
-    fn as_ref(&self) -> &T {
-        &self.0
-    }
-}
-
-impl<T> std::ops::Deref for ValidatedQuery<T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        &self.0
-    }
-}
-
-impl<T> std::ops::DerefMut for ValidatedQuery<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        &mut self.0
-    }
-}
-
-impl<T: fmt::Debug> fmt::Debug for ValidatedQuery<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl<T: fmt::Display> fmt::Display for ValidatedQuery<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl<T> ValidatedQuery<T>
-where
-    T: Validate,
-{
-    /// Deconstruct to an inner value.
-    pub fn into_inner(self) -> T {
-        self.0
-    }
-}
 
 impl<T: DeserializeOwned + Validate, S: Send + Sync> axum::extract::FromRequest<S>
     for ValidatedJson<T>
@@ -107,8 +42,6 @@ impl<T: DeserializeOwned + Validate, S: Sync> FromRequestParts<S> for ValidatedQ
         parse_query(parts).and_then(validate).map(ValidatedQuery)
     }
 }
-
-// TODO: Validated Extractors for Path and Form
 
 /// An [`ErrorResponse`] with a status code, the rejection of the extractors in this module.
 #[derive(Debug)]
