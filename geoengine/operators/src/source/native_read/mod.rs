@@ -71,8 +71,8 @@ pub enum NativeFormat {
     /// more requests. Strips and the other features it does not read (some compressions, `YCbCr`,
     /// `SubIFDs`, …) are refused, and the GDAL workers read those files.
     Tif,
-    /// JPEG 2000 in the layout of Sentinel-2: files with the extension `jp2`, and codestreams
-    /// with `j2k` or `j2c`
+    /// JPEG 2000 of the codestreams the module doc of the reader's `jpeg2000::index` lists:
+    /// files with the extension `jp2`, and codestreams with `j2k` or `j2c`
     Jp2,
 }
 
@@ -738,7 +738,8 @@ impl NativeRasterReader {
                 self.turn_down(location.clone(), &error).await;
                 Err(LevelReadError::declined(params, error))
             }
-            // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`), not of the file
+            // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`,
+            // `max_tiles_per_read`), not of the file
             ReaderError::Changed { .. }
             | ReaderError::LimitExceeded { .. }
             | ReaderError::Store { .. }

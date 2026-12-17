@@ -15,8 +15,8 @@ use std::sync::Arc;
 pub struct RasterStoreConfig {
     /// how bytes are fetched and cached
     pub bytes: ByteSourceConfig,
-    /// What COG reads fetch. The header of a COG is at its start; a miss reads ahead 1 MiB by
-    /// default, because requests cost more than bytes.
+    /// What COG reads fetch. The header of a COG is at its start; a miss reads ahead, because
+    /// requests cost more than bytes.
     pub cog: Fetch,
     /// What JPEG 2000 reads fetch. The main header is at the start; misses read ahead, as a
     /// tile's bytes are known only after its tile-part header.
