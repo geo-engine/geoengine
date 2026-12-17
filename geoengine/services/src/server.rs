@@ -119,7 +119,7 @@ pub(crate) enum Shutdown {
 /// graceful shutdown, open requests may finish for at most [`GRACEFUL_SHUTDOWN_TIMEOUT`], unless
 /// an immediate shutdown follows.
 pub(crate) async fn serve(
-    listener: tokio::net::TcpListener,
+    mut listener: tokio::net::TcpListener,
     app: axum::Router,
     shutdown: impl futures::Stream<Item = Shutdown>,
 ) {
@@ -128,7 +128,7 @@ pub(crate) async fn serve(
 
     let first_shutdown = loop {
         let stream = tokio::select! {
-            stream = accept(&listener) => stream,
+            stream = accept(&mut listener) => stream,
             Some(shutdown) = shutdown.next() => break shutdown,
         };
 
@@ -157,38 +157,18 @@ pub(crate) async fn serve(
     }
 }
 
-/// The next connection of `listener`. Errors of single connections are skipped, others, e.g. too
-/// many open files, are retried after a second.
+/// The next connection of `listener`. axum skips errors of single connections and retries others,
+/// e.g. too many open files, after a second.
 async fn accept(
-    listener: &tokio::net::TcpListener,
+    listener: &mut tokio::net::TcpListener,
 ) -> hyper_util::rt::TokioIo<tokio::net::TcpStream> {
-    loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                // so small writes, e.g. short JSON responses, are not delayed until the client
-                // acknowledges the previous ones (Nagle's algorithm)
-                if let Err(error) = stream.set_nodelay(true) {
-                    tracing::debug!(%error, "Could not set TCP_NODELAY");
-                }
-                return hyper_util::rt::TokioIo::new(stream);
-            }
-            Err(error) if is_connection_error(&error) => {}
-            Err(error) => {
-                tracing::error!(%error, "Could not accept a connection");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        }
+    let (stream, _) = axum::serve::Listener::accept(listener).await;
+    // so small writes, e.g. short JSON responses, are not delayed until the client acknowledges
+    // the previous ones (Nagle's algorithm)
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::debug!(%error, "Could not set TCP_NODELAY");
     }
-}
-
-/// Whether `error` concerns only the connection that was accepted, not the listener.
-fn is_connection_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::ConnectionRefused
-            | std::io::ErrorKind::ConnectionAborted
-            | std::io::ErrorKind::ConnectionReset
-    )
+    hyper_util::rt::TokioIo::new(stream)
 }
 
 /// Serves the HTTP/1 requests of one connection, including websocket upgrades.
