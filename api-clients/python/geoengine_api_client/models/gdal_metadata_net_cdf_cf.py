@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
+from geoengine_api_client.models.coordinate2_d import Coordinate2D
 from geoengine_api_client.models.gdal_dataset_parameters import GdalDatasetParameters
 from geoengine_api_client.models.raster_result_descriptor import RasterResultDescriptor
 from geoengine_api_client.models.time_step import TimeStep
@@ -40,7 +41,8 @@ class GdalMetadataNetCdfCf(BaseModel):
     band_offset: Annotated[int, Field(strict=True, ge=0)] = Field(description="A band offset specifies the first band index to use for the first point in time. All other time steps are added to this offset.", alias="bandOffset")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, alias="cacheTtl")
     tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
-    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "start", "end", "step", "bandOffset", "cacheTtl", "tileSize"]
+    tile_origin: Optional[Coordinate2D] = Field(default=None, description="Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left corner of its file: then the tiles start at the file's blocks on every overview level, and match them where the tile size is that level's block size. Coarser levels snap it to their nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel edge nearest to (0, 0).", alias="tileOrigin")
+    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "start", "end", "step", "bandOffset", "cacheTtl", "tileSize", "tileOrigin"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -97,6 +99,9 @@ class GdalMetadataNetCdfCf(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of step
         if self.step:
             _dict['step'] = self.step.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of tile_origin
+        if self.tile_origin:
+            _dict['tileOrigin'] = self.tile_origin.to_dict()
         # set to None if cache_ttl (nullable) is None
         # and model_fields_set contains the field
         if self.cache_ttl is None and "cache_ttl" in self.model_fields_set:
@@ -106,6 +111,11 @@ class GdalMetadataNetCdfCf(BaseModel):
         # and model_fields_set contains the field
         if self.tile_size is None and "tile_size" in self.model_fields_set:
             _dict['tileSize'] = None
+
+        # set to None if tile_origin (nullable) is None
+        # and model_fields_set contains the field
+        if self.tile_origin is None and "tile_origin" in self.model_fields_set:
+            _dict['tileOrigin'] = None
 
         return _dict
 
@@ -127,7 +137,8 @@ class GdalMetadataNetCdfCf(BaseModel):
             "step": TimeStep.from_dict(obj["step"]) if obj.get("step") is not None else None,
             "bandOffset": obj.get("bandOffset"),
             "cacheTtl": obj.get("cacheTtl"),
-            "tileSize": obj.get("tileSize")
+            "tileSize": obj.get("tileSize"),
+            "tileOrigin": Coordinate2D.from_dict(obj["tileOrigin"]) if obj.get("tileOrigin") is not None else None
         })
         return _obj
 

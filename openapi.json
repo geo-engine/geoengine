@@ -9187,6 +9187,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileOrigin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate2D",
+                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9248,6 +9259,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileOrigin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate2D",
+                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9296,6 +9318,17 @@
               {
                 "$ref": "#/components/schemas/TileSize",
                 "description": "The dataset's tile size. If absent, the configured default tile size is used."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileOrigin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate2D",
+                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
               },
               {
                 "type": "null"
@@ -9378,6 +9411,17 @@
               {
                 "$ref": "#/components/schemas/TileSize",
                 "description": "The dataset's tile size. If absent, the configured default tile size is used."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileOrigin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate2D",
+                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
               },
               {
                 "type": "null"
@@ -14330,6 +14374,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileOrigin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate2D",
+                "description": "Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference.\nSnapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need\nnot be a pixel edge. If `None`, the output keeps the tile origin of the input."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -16822,7 +16877,7 @@
           "maximum": 4096,
           "minimum": 64
         },
-        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
+        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0) unless a tile origin is set, not at the corner of a file or of the data, so a tile size equal to a file's size gives one tile per file only with the file's corner as tile origin.",
         "examples": [
           [
             512,
