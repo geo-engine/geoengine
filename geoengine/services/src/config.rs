@@ -207,10 +207,10 @@ pub struct Web {
     #[serde(deserialize_with = "deserialize_api_prefix")]
     pub api_prefix: String,
     pub version_api: bool,
-    /// HTTP worker threads, `0` for actix' default (one per core)
+    /// Worker threads of the runtime that serves HTTP requests, `0` for one per core
     pub workers: usize,
-    /// Max. blocking threads of each HTTP worker, `0` for `max(512 / workers, 32)`
-    pub max_blocking_threads_per_worker: usize,
+    /// Max. threads of the blocking pool of that runtime, e.g. for file uploads and GDAL calls of handlers
+    pub max_blocking_threads: NonZeroUsize,
 }
 
 impl Web {
@@ -409,7 +409,6 @@ pub struct Logging {
     pub log_to_file: bool,
     pub filename_prefix: String,
     pub log_directory: Option<String>,
-    pub raw_error_messages: bool,
 }
 
 impl ConfigElement for Logging {
@@ -1988,10 +1987,12 @@ mod tests {
     }
 
     #[test]
-    fn it_web_pool_defaults_are_the_previous_values() {
+    fn it_http_runtime_defaults_are_the_tokio_defaults() {
         let config: Web = default_element();
         assert_eq!(config.workers, 0);
-        assert_eq!(config.max_blocking_threads_per_worker, 0);
+        assert_eq!(config.max_blocking_threads.get(), 512);
+
+        assert!(rejects::<Web>("max_blocking_threads", 0));
     }
 
     #[test]

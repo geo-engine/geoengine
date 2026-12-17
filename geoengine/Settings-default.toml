@@ -8,10 +8,11 @@ api_prefix = "/api"
 
 version_api = true
 
-# HTTP worker threads, each with its own single-threaded Tokio runtime; 0 = one per core (actix default)
+# worker threads of the Tokio runtime that serves HTTP requests; 0 = one per core
+# (queries run on the runtime of [processing_runtime])
 workers = 0
-# max. blocking threads of each HTTP worker; 0 = max(512 / workers, 32)
-max_blocking_threads_per_worker = 0
+# max. threads of the Tokio blocking pool (spawn_blocking) of this runtime, e.g. for file uploads and GDAL calls of handlers
+max_blocking_threads = 512
 
 [project_service]
 list_limit = 20
@@ -247,12 +248,6 @@ filename_prefix = "geo_engine"
 # By default logs are saved in the current working directory.
 # Use this option if another folder should be used.
 #log_directory = "/var/log/"
-
-# Whether unshortened error messages should be logged.
-# If true, messages will contain redundant information at the end of the line
-# when the source is part of #[snafu(display())]. But in some cases this could
-# improve debugging.
-raw_error_messages = false
 
 [ogc]
 # How WMS GetMap and OGC API tiles resample rasters onto the requested grid: "symbology" uses the
