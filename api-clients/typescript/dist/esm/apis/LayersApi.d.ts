@@ -35,11 +35,11 @@ export interface AddExistingCollectionToCollectionRequest {
     /**
      * Parent layer collection id
      */
-    parent: string;
+    collection: string;
     /**
      * Layer collection id
      */
-    collection: string;
+    subCollection: string;
 }
 export interface AddExistingLayerToCollectionRequest {
     /**
@@ -189,11 +189,11 @@ export interface RemoveCollectionFromCollectionRequest {
     /**
      * Parent layer collection id
      */
-    parent: string;
+    collection: string;
     /**
      * Layer collection id
      */
-    collection: string;
+    subCollection: string;
 }
 export interface RemoveLayerRequest {
     /**

@@ -1010,10 +1010,10 @@ struct CollectionAndSubCollectionParams {
 #[utoipa::path(
     tag = "Layers",
     post,
-    path = "/layerDb/collections/{parent}/collections/{collection}",
+    path = "/layerDb/collections/{collection}/collections/{sub_collection}",
     params(
-        ("parent" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
-        ("collection" = LayerId, description = "Layer collection id"),
+        ("collection" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
+        ("sub_collection" = LayerId, description = "Layer collection id"),
     ),
     responses(
         (status = 200, description = "OK")
@@ -1040,10 +1040,10 @@ async fn add_existing_collection_to_collection<C: ApplicationContext>(
 #[utoipa::path(
     tag = "Layers",
     delete,
-    path = "/layerDb/collections/{parent}/collections/{collection}",
+    path = "/layerDb/collections/{collection}/collections/{sub_collection}",
     params(
-        ("parent" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
-        ("collection" = LayerId, description = "Layer collection id"),
+        ("collection" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
+        ("sub_collection" = LayerId, description = "Layer collection id"),
     ),
     responses(
         (status = 200, description = "OK")

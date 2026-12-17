@@ -1169,6 +1169,84 @@
         ]
       }
     },
+    "/layerDb/collections/{collection}/collections/{sub_collection}": {
+      "post": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Add an existing collection to a collection",
+        "operationId": "add_existing_collection_to_collection",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "description": "Parent layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerCollectionId"
+            },
+            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
+          },
+          {
+            "name": "sub_collection",
+            "in": "path",
+            "description": "Layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete a collection from a collection",
+        "operationId": "remove_collection_from_collection",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "description": "Parent layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerCollectionId"
+            },
+            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
+          },
+          {
+            "name": "sub_collection",
+            "in": "path",
+            "description": "Layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/layerDb/collections/{collection}/layers": {
       "post": {
         "tags": [
@@ -1268,84 +1346,6 @@
             "name": "layer",
             "in": "path",
             "description": "Layer id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session_token": []
-          }
-        ]
-      }
-    },
-    "/layerDb/collections/{parent}/collections/{collection}": {
-      "post": {
-        "tags": [
-          "Layers"
-        ],
-        "summary": "Add an existing collection to a collection",
-        "operationId": "add_existing_collection_to_collection",
-        "parameters": [
-          {
-            "name": "parent",
-            "in": "path",
-            "description": "Parent layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerCollectionId"
-            },
-            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
-          },
-          {
-            "name": "collection",
-            "in": "path",
-            "description": "Layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session_token": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Layers"
-        ],
-        "summary": "Delete a collection from a collection",
-        "operationId": "remove_collection_from_collection",
-        "parameters": [
-          {
-            "name": "parent",
-            "in": "path",
-            "description": "Parent layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerCollectionId"
-            },
-            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
-          },
-          {
-            "name": "collection",
-            "in": "path",
-            "description": "Layer collection id",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
