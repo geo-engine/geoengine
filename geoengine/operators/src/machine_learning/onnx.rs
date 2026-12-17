@@ -1567,6 +1567,31 @@ pub(crate) mod window_tests {
     }
 
     #[tokio::test]
+    async fn it_feeds_nan_to_a_model_without_no_data_value_where_the_halo_leaves_the_data() {
+        let mut model = conv_model(4, 2);
+        model.metadata.input_no_data_handling = MlModelInputNoDataHandling::SkipIfNoData;
+        let tiles = query(
+            onnx(data_source(2), None),
+            &exe_ctx(2, model),
+            [0, 1, 2, 3],
+            t0(),
+        )
+        .await;
+
+        // the window of tile (0, 1) has the rows -1..=2: the sum of row -1 is NaN, so no data
+        let expected = conv_output(0, 1);
+        assert_eq!(
+            data(&tiles[0]),
+            Some(vec![
+                None,
+                Some(expected[1]),
+                Some(expected[2]),
+                Some(expected[3])
+            ])
+        );
+    }
+
+    #[tokio::test]
     async fn it_reads_inputs_of_other_tile_sizes() {
         let bounds = [0, 5, 0, 5];
         let reference = query(

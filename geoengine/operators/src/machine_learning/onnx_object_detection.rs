@@ -540,9 +540,18 @@ mod window_tests {
         times: &[TimeInterval],
         objects: &[(TimeInterval, isize, isize)],
     ) -> TypedRasterOperator {
+        objects_in_tiles(4, times, objects)
+    }
+
+    /// [`objects`] in tiles of `tile_size`.
+    fn objects_in_tiles(
+        tile_size: usize,
+        times: &[TimeInterval],
+        objects: &[(TimeInterval, isize, isize)],
+    ) -> TypedRasterOperator {
         source(
             [16, 16],
-            4,
+            tile_size,
             times,
             1,
             |time, _, y, x| {
@@ -746,6 +755,33 @@ mod window_tests {
             .collect::<Vec<_>>();
         assert_eq!(found, expected);
         assert_eq!(found.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn it_detects_the_same_in_source_tiles_of_other_sizes() {
+        let objects = [(t0(), 0, 0), (t0(), 3, 4), (t0(), 7, 8), (t0(), 15, 9)];
+        let reference = boxes(
+            &detect(
+                objects_in_tiles(4, &[t0()], &objects),
+                2,
+                everything(),
+                t0(),
+            )
+            .await,
+        );
+        assert_eq!(reference.len(), 4);
+        for tile_size in [3, 16] {
+            let found = detect_with(
+                objects_in_tiles(tile_size, &[t0()], &objects),
+                params(2),
+                &exe_ctx(tile_size),
+                everything(),
+                t0(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(boxes(&found), reference, "source tiles of {tile_size}");
+        }
     }
 
     #[tokio::test]

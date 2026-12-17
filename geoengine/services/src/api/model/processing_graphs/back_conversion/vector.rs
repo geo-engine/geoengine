@@ -423,6 +423,32 @@ mod tests {
     }
 
     #[test]
+    fn it_converts_onnx_object_detection_both_ways() {
+        let operator = TypedVectorOperator::from(OperatorsOnnxObjectDetection {
+            params: geoengine_operators::machine_learning::onnx_object_detection::OnnxObjectDetectionParams {
+                model: geoengine_datatypes::machine_learning::MlModelName::new_unchecked(None, "yolo"),
+                expected_resolution: 0.1,
+                resolution_epsilon: 0.02,
+                objectness: true,
+                num_classes: 80,
+                conf_threshold: 0.25,
+                iou_threshold: 0.45,
+                overlap: [32, 16],
+            },
+            sources: geoengine_operators::engine::SingleRasterSource {
+                raster: raster_source(),
+            },
+        });
+
+        let api = vector_operator_from_runtime(&operator).unwrap();
+        let back = OperatorsTypedVectorOperator::try_from(api).unwrap();
+        assert_eq!(
+            serde_json::to_value(&back).unwrap(),
+            serde_json::to_value(&operator).unwrap()
+        );
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines, clippy::type_complexity)]
     fn it_converts_runtime_vector_operators_to_processing_graph() {
         let cases: Vec<(OperatorsTypedVectorOperator, fn(VectorOperator) -> bool)> = vec![
