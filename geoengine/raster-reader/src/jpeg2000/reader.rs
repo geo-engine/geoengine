@@ -47,7 +47,8 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// GDAL lists one more overview while the level before is larger than this in either direction.
+/// GDAL lists one more overview while the level before is larger than this in either direction
+/// (`nW > 128 || nH > 128` in `jp2opjlikedataset.cpp`, checked in GDAL 3.8.5 and 3.12.2).
 const GDAL_OVERVIEW_THRESHOLD: u64 = 128;
 /// What a read fetches of a tile-part first: its header and, at coarse levels, all it needs.
 const TILE_PART_PREFIX: u64 = 64 * 1024;
@@ -881,11 +882,12 @@ fn widen(bits: &Pixels, data_type: DataType, scale: u8) -> Option<Pixels> {
     })
 }
 
-/// The levels as GDAL lists them (`jp2opjlikedataset.cpp`): one per dropped resolution while the
-/// level before is larger than 128 pixels in either direction and the tiles halve evenly. GDAL
-/// does not ask the tiles to halve if they are under 32 pixels in an image of up to 1024, if one
-/// tile is an image over 1024 pixels, or if the image is smaller than its tile. The block of each
-/// level is the tile, cut to the level.
+/// The levels as GDAL lists them (`jp2opjlikedataset.cpp`), so that a file gives the same picture
+/// whether the workers or this reader read it: one per dropped resolution while the level before
+/// is larger than 128 pixels in either direction and the tiles halve evenly. GDAL does not ask the
+/// tiles to halve if they are under 32 pixels in an image of up to 1024, if one tile is an image
+/// over 1024 pixels, or if the image is smaller than its tile. The block of each level is the
+/// tile, cut to the level.
 fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     let (width, height) = (u64::from(main.size.0), u64::from(main.size.1));
     let (tile_width, tile_height) = (u64::from(main.tile.0), u64::from(main.tile.1));
