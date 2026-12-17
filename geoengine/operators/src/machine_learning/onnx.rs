@@ -74,6 +74,10 @@ impl RasterOperator for Onnx {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
+        self.params
+            .tile_size
+            .map(TileSize::check_limits)
+            .transpose()?;
         let name = CanonicOperatorName::from(&self);
         let source_operator = self.sources.raster.clone();
 
@@ -1849,7 +1853,7 @@ pub(crate) mod window_tests {
     async fn it_rejects_unsupported_model_geometries() {
         for (model, tile_size) in [
             // an odd difference between the output and the tile
-            (conv_model(4, 2), Some(1)),
+            (conv_model(512, 512), Some(511)),
             // an output larger than the input
             (conv_model(2, 4), None),
         ] {
@@ -1863,6 +1867,33 @@ pub(crate) mod window_tests {
                 panic!("the model must be rejected")
             };
             assert!(error.to_string().contains("not supported"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn it_checks_the_limits_of_its_tile_size() {
+        // a per-pixel model fits any tile size
+        for (size, valid) in [(32, false), (64, true), (4096, true), (8192, false)] {
+            let result = onnx(data_source(2), Some(size))
+                .initialize(
+                    ProcessingGraphOperatorPath::initialize_root(),
+                    &exe_ctx(2, conv_model(1, 1)),
+                )
+                .await;
+
+            match result {
+                Ok(_) => assert!(valid, "{size} is outside the limits"),
+                Err(error) => assert!(
+                    !valid
+                        && matches!(
+                            error,
+                            crate::error::Error::DataType {
+                                source: geoengine_datatypes::error::Error::TileSizeOutOfLimits { .. }
+                            }
+                        ),
+                    "{size}: {error}"
+                ),
+            }
         }
     }
 
