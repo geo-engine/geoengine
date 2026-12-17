@@ -625,12 +625,10 @@ pub fn build_tile_matrices(
     let tile_width = to_non_zero_u16(tile_width);
     let tile_height = to_non_zero_u16(tile_height);
 
-    let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-        result_descriptor
-            .spatial_grid_descriptor()
-            .spatial_grid_definition(),
-        tiling_specification,
-    );
+    let tiling_spatial_grid_definition = result_descriptor
+        .spatial_grid
+        .with_tile_size(tiling_specification.tile_size)
+        .tiling_grid_definition();
     let tiling_geo_transform = tiling_spatial_grid_definition.tiling_geo_transform();
     let (x_resolution, y_resolution) = (
         tiling_geo_transform.x_pixel_size().get(),
@@ -777,10 +775,9 @@ pub fn calculate_tiles_for_zoom_level(
     let downsampled_grid = original_spatial_grid.with_changed_resolution(downsampled_resolution);
 
     // Create the tiling definition for this resolution
-    let tiling_def = TilingSpatialGridDefinition::new(
-        downsampled_grid.spatial_grid_definition(),
-        *tiling_specification,
-    );
+    let tiling_def = downsampled_grid
+        .with_tile_size(tiling_specification.tile_size)
+        .tiling_grid_definition();
 
     // Calculate actual tiles (accounts for origin alignment)
     let grid_bounds = tiling_def.tiling_grid_bounds();
@@ -825,10 +822,9 @@ fn calculate_tiles_for_zoom_levels(
             original_spatial_grid.with_changed_resolution(downsampled_resolution);
 
         // Create the tiling definition for this resolution
-        let tiling_def = TilingSpatialGridDefinition::new(
-            downsampled_grid.spatial_grid_definition(),
-            *tiling_specification,
-        );
+        let tiling_def = downsampled_grid
+            .with_tile_size(tiling_specification.tile_size)
+            .tiling_grid_definition();
 
         // Calculate actual tiles (accounts for origin alignment)
         let grid_bounds = tiling_def.tiling_grid_bounds();
@@ -1094,12 +1090,10 @@ mod tests {
         .result_descriptor()
         .clone();
 
-        let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            result_descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition(),
-            tiling_specification,
-        );
+        let tiling_spatial_grid_definition = result_descriptor
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size)
+            .tiling_grid_definition();
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
 
         let tiling_iterator = tiling_strategy.tile_information_iterator_from_pixel_bounds(
@@ -1160,12 +1154,10 @@ mod tests {
         .result_descriptor()
         .clone();
 
-        let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            result_descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition(),
-            tiling_specification,
-        );
+        let tiling_spatial_grid_definition = result_descriptor
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size)
+            .tiling_grid_definition();
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
 
         let tiling_iterator = tiling_strategy.tile_information_iterator_from_pixel_bounds(
@@ -1239,12 +1231,10 @@ mod tests {
             .unwrap();
         let result_descriptor = initialized_operator.result_descriptor();
 
-        let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            result_descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition(),
-            tiling_specification,
-        );
+        let tiling_spatial_grid_definition = result_descriptor
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size)
+            .tiling_grid_definition();
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
 
         let tiling_iterator = tiling_strategy.tile_information_iterator_from_pixel_bounds(
@@ -1324,20 +1314,18 @@ mod tests {
         for (tile_matrix, tile_row, tile_col) in [(0, 0, 0), (1, 0, 1), (1, 1, 0), (5, 10, 16)] {
             let (_, origin) = tms_spec.grid_shape_and_origin(tile_matrix);
             let resolution = tms_spec.spatial_resolution(tile_matrix);
-            let grid = TilingSpatialGridDefinition::new(
-                geoengine_operators::processing::warped_spatial_grid(
-                    &result_descriptor,
-                    &geoengine_operators::processing::WarpParams {
-                        target_spatial_reference: None,
-                        output_resolution: Some(resolution),
-                        output_origin_reference: Some(origin),
-                        ..geoengine_operators::processing::WarpParams::default()
-                    },
-                )
-                .unwrap()
-                .spatial_grid_definition(),
-                tiling_specification,
-            );
+            let grid = geoengine_operators::processing::warped_spatial_grid(
+                &result_descriptor,
+                &geoengine_operators::processing::WarpParams {
+                    target_spatial_reference: None,
+                    output_resolution: Some(resolution),
+                    output_origin_reference: Some(origin),
+                    ..geoengine_operators::processing::WarpParams::default()
+                },
+            )
+            .unwrap()
+            .with_tile_size(tiling_specification.tile_size)
+            .tiling_grid_definition();
 
             let bounds = tms_spec
                 .tile_grid_bbox(&grid, tile_matrix, tile_row, tile_col)
@@ -1420,12 +1408,10 @@ mod tests {
 
             // Calculate actual tiles from the initialized operator's descriptor
             let resampled_descriptor = initialized_operator.result_descriptor();
-            let resampled_tiling_def = TilingSpatialGridDefinition::new(
-                resampled_descriptor
-                    .spatial_grid_descriptor()
-                    .spatial_grid_definition(),
-                tiling_spec,
-            );
+            let resampled_tiling_def = resampled_descriptor
+                .spatial_grid
+                .with_tile_size(tiling_spec.tile_size)
+                .tiling_grid_definition();
             let resampled_grid_bounds = resampled_tiling_def.tiling_grid_bounds();
             let resampled_tiling_strategy = resampled_tiling_def.generate_data_tiling_strategy();
             let resampled_tile_bounds = resampled_tiling_strategy
@@ -1486,12 +1472,10 @@ mod tests {
         let _ = provider.spatial_resolution(invalid_level as u8);
 
         // Error case 3: Out-of-bounds tile coordinates
-        let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition(),
-            tiling_spec,
-        );
+        let tiling_spatial_grid_definition = descriptor
+            .spatial_grid
+            .with_tile_size(tiling_spec.tile_size)
+            .tiling_grid_definition();
 
         // Try to access tile beyond grid bounds (row too high)
         let result_oob_row = provider.tile_grid_bbox(&tiling_spatial_grid_definition, 0, 1000, 0);
@@ -1609,20 +1593,18 @@ mod tests {
 
         // the grid that `render_tile` warps the layer onto
         let (_, origin) = tms_spec.grid_shape_and_origin(0);
-        let tiling_grid_definition = TilingSpatialGridDefinition::new(
-            geoengine_operators::processing::warped_spatial_grid(
-                initialized_operator.result_descriptor(),
-                &geoengine_operators::processing::WarpParams {
-                    target_spatial_reference: Some(SpatialReference::web_mercator()),
-                    output_resolution: Some(tms_spec.spatial_resolution(0)),
-                    output_origin_reference: Some(origin),
-                    ..geoengine_operators::processing::WarpParams::default()
-                },
-            )
-            .unwrap()
-            .spatial_grid_definition(),
-            tiling_spec,
-        );
+        let tiling_grid_definition = geoengine_operators::processing::warped_spatial_grid(
+            initialized_operator.result_descriptor(),
+            &geoengine_operators::processing::WarpParams {
+                target_spatial_reference: Some(SpatialReference::web_mercator()),
+                output_resolution: Some(tms_spec.spatial_resolution(0)),
+                output_origin_reference: Some(origin),
+                ..geoengine_operators::processing::WarpParams::default()
+            },
+        )
+        .unwrap()
+        .with_tile_size(tiling_spec.tile_size)
+        .tiling_grid_definition();
         let bbox_0_0_0 = tms_spec
             .tile_grid_bbox(&tiling_grid_definition, 0, 0, 0)
             .unwrap();
