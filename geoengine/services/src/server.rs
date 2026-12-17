@@ -11,6 +11,7 @@ use crate::{
         apidoc::{CollapseInlinedFieldDescriptions, DeriveDiscriminatorMapping},
         middleware::{finish_write_requests, output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
+        route_filter::{RouteFilter, RouteFilterError, reject_disabled_routes},
         server::{
             AppState, ServerInfo, log_server_info, not_found_handler, render_framework_errors,
             request_span, routes,
@@ -54,6 +55,11 @@ pub enum WebServerError {
     /// The handlers of SIGINT and SIGTERM could not be installed.
     #[snafu(display("Could not install the signal handlers"))]
     SignalHandlers { source: std::io::Error },
+    /// The configured `[web.routes]` do not fit the routes of the API.
+    #[snafu(display("Invalid configuration of the API routes"))]
+    Routes {
+        source: crate::util::route_filter::RouteFilterError,
+    },
     /// The task that serves the requests on the HTTP runtime panicked or was cancelled.
     #[snafu(display("The web server stopped unexpectedly"))]
     ServerTask { source: tokio::task::JoinError },
@@ -76,7 +82,9 @@ where
         "HTTP runtime"
     );
 
-    let Api { router, specs } = api::<C>(web_config.version_api);
+    let Api { router, specs } = api::<C>(web_config.version_api)
+        .with_routes(&web_config.routes)
+        .context(Routes)?;
     let mut api = router.merge(api_docs_routes(specs));
     if let Some(static_files_dir) = static_files_dir {
         api = api.nest_service(
@@ -296,7 +304,34 @@ pub struct Api<C> {
     pub specs: ApiSpecs,
 }
 
-/// Builds the [`Api`]. `version_api` only decides whether `/info` is routed; the spec always has it,
+impl<C> Api<C>
+where
+    C: Clone + Send + Sync + 'static,
+{
+    /// Switches off the routes `filter` does not let through: they answer `404` and are removed
+    /// from the specs.
+    pub fn with_routes(self, filter: &RouteFilter) -> Result<Self, RouteFilterError> {
+        let Self { router, mut specs } = self;
+
+        let disabled_routes = filter.disabled_routes(&[&specs.openapi, &specs.ebv])?;
+        if disabled_routes.is_empty() {
+            return Ok(Self { router, specs });
+        }
+
+        disabled_routes.remove_from(&mut specs.openapi);
+        disabled_routes.remove_from(&mut specs.ebv);
+
+        Ok(Self {
+            router: router.route_layer(axum::middleware::from_fn_with_state(
+                Arc::new(disabled_routes),
+                reject_disabled_routes,
+            )),
+            specs,
+        })
+    }
+}
+
+/// Builds the [`Api`] with all routes. `version_api` only decides whether `/info` is routed; the spec always has it,
 /// so it does not depend on the configuration.
 pub fn api<C>(version_api: bool) -> Api<C>
 where
@@ -497,6 +532,102 @@ mod tests {
     use axum::http::header;
     use std::time::{Duration, Instant};
     use tokio_postgres::NoTls;
+
+    /// Status and body of a request to `app` with the session of `session`.
+    async fn send(
+        app: &axum::Router,
+        method: axum::http::Method,
+        uri: &str,
+        session: &crate::users::UserSession,
+    ) -> (u16, String) {
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", session.id()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[ge_context::test]
+    async fn it_switches_off_the_denied_routes(app_ctx: PostgresContext<NoTls>) {
+        use crate::util::route_filter::RouteFilter;
+        use crate::util::server::AppState;
+        use crate::util::tests::TEST_SERVER_INFO;
+        use axum::http::Method;
+
+        const NOT_FOUND: &str = r#"{"error":"NotFound","message":"Not Found"}"#;
+        const OGC_LAYER: &str =
+            "/ogc/ce5e84db-cbf9-48a2-9a32-d4b7cc56ea74/cd1e7d80-dd84-488c-9440-cf7bac70a143";
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let filter: RouteFilter = serde_json::from_value(serde_json::json!({
+            "allow": ["*"],
+            "deny": ["ML", "/layerDb/*", "OGC API"],
+        }))
+        .unwrap();
+
+        // the router must find the disabled routes without and with the prefix the API is nested at
+        for prefix in ["", "/api"] {
+            let super::Api { router, specs } = super::api(true).with_routes(&filter).unwrap();
+            let app = super::app(
+                prefix,
+                router.merge(super::api_docs_routes(specs)),
+                AppState {
+                    app_ctx: app_ctx.clone(),
+                    server_info: TEST_SERVER_INFO,
+                },
+            );
+
+            for (method, path) in [
+                (Method::GET, "/ml/models".to_owned()),
+                (Method::GET, "/layerDb/providers".to_owned()),
+                (Method::GET, OGC_LAYER.to_owned()),
+                // the aliases of OGC routes, which are not in the spec
+                (Method::HEAD, OGC_LAYER.to_owned()),
+                (Method::GET, format!("{OGC_LAYER}/collections/")),
+            ] {
+                let (status, body) =
+                    send(&app, method.clone(), &format!("{prefix}{path}"), &session).await;
+                assert_eq!(status, 404, "{method} {prefix}{path}");
+                if method != Method::HEAD {
+                    assert_eq!(body, NOT_FOUND, "{method} {prefix}{path}");
+                }
+            }
+
+            for path in ["/available", "/layers/collections?offset=0&limit=10"] {
+                let (status, body) =
+                    send(&app, Method::GET, &format!("{prefix}{path}"), &session).await;
+                assert!(status < 300, "GET {prefix}{path}: {status} {body}");
+            }
+
+            let (status, spec) = send(
+                &app,
+                Method::GET,
+                &format!("{prefix}/api-docs/openapi.json"),
+                &session,
+            )
+            .await;
+            assert_eq!(status, 200);
+            let spec: serde_json::Value = serde_json::from_str(&spec).unwrap();
+            let paths = spec["paths"].as_object().unwrap();
+            assert!(paths.contains_key("/layers/collections"));
+            assert!(
+                !paths.keys().any(|path| path.starts_with("/ml/")
+                    || path.starts_with("/layerDb/")
+                    || path.starts_with("/ogc/")),
+                "{:?}",
+                paths.keys().collect::<Vec<_>>()
+            );
+        }
+    }
 
     /// An error case of [`it_keeps_the_error_responses_stable`]: a request and its response.
     struct ErrorCase {

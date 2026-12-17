@@ -14,6 +14,15 @@ workers = 0
 # max. threads of the Tokio blocking pool (spawn_blocking) of this runtime, e.g. for file uploads and GDAL calls of handlers
 max_blocking_threads = 512
 
+# The routes of the API this deployment serves. A pattern with a leading / matches the path of a route as
+# in the OpenAPI spec (e.g. "/ml/*"), any other pattern one of its tags (e.g. "ML" or "OGC *"); * matches any
+# characters. A route is served if a pattern of `allow` matches it and none of `deny` does. Switched-off routes
+# answer 404 and are missing from the served OpenAPI spec. The server does not start if a pattern matches no
+# route or if a "Session" route would be switched off.
+[web.routes]
+allow = ["*"]
+deny = []
+
 [project_service]
 list_limit = 20
 
