@@ -26,6 +26,24 @@ pub async fn reject_head_requests(
     next.run(request).await
 }
 
+/// Runs requests that may change state (all but `GET`, `HEAD`, `OPTIONS` and `TRACE`) in a task of
+/// their own, so they finish even if the client disconnects. hyper drops the handler of a closed
+/// connection, which would stop a handler between two writes, e.g. after removing a task from the
+/// registry but before updating its status. Queries use `GET`, so they are still canceled.
+pub async fn finish_write_requests(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use tracing::Instrument;
+
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    tokio::spawn(next.run(request).in_current_span())
+        .await
+        .unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 /// Attaches a [`RequestId`] to the request, which [`request_span`](crate::util::server::request_span)
 /// logs, and sends it in the `x-request-id` header of every unsuccessful response, independent of
 /// the log levels.

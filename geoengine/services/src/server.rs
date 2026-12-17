@@ -5,7 +5,7 @@ use crate::{
     error::{self, Result},
     users::UserSession,
     util::{
-        middleware::{output_request_id, reject_head_requests},
+        middleware::{finish_write_requests, output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
         server::{
             AppState, ServerInfo, log_server_info, not_found_handler, render_404_405, request_span,
@@ -357,6 +357,7 @@ where
 
     api.fallback(not_found_handler)
         .with_state(state)
+        .layer(axum::middleware::from_fn(finish_write_requests))
         // accepts request bodies with `gzip`, `br` or `zstd` encoding
         .layer(tower_http::decompression::RequestDecompressionLayer::new())
         .layer(axum::middleware::map_response(render_404_405))
@@ -675,6 +676,41 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "dropped after {elapsed:?}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_finishes_write_requests_of_closed_connections() {
+        use tokio::io::AsyncWriteExt;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = axum::Router::new()
+            .route(
+                "/write",
+                axum::routing::delete(move || {
+                    let tx = tx.clone();
+                    async move {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        tx.send(()).unwrap();
+                    }
+                }),
+            )
+            .layer(axum::middleware::from_fn(
+                crate::util::middleware::finish_write_requests,
+            ));
+        let address = spawn_test_server(app).await;
+
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"DELETE /write HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(client);
+
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the write request should run to the end")
+            .unwrap();
     }
 
     #[tokio::test]
