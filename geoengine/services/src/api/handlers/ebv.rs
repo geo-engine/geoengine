@@ -14,11 +14,13 @@ use crate::layers::external::DataProviderDefinition;
 use crate::layers::storage::LayerProviderDb;
 use crate::tasks::{Task, TaskContext, TaskId, TaskManager, TaskStatus, TaskStatusInfo};
 use crate::util::apidoc::OpenApiServerInfo;
+use crate::util::extractors::{Json, Path, Query};
+use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{contexts::SessionContext, datasets::external::netcdfcf::NetCdfCfDataProvider};
-use actix_web::{
-    FromRequest, Responder,
-    web::{self, ServiceConfig},
-};
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
+use axum::response::IntoResponse;
 use futures::channel::oneshot;
 use futures::lock::Mutex;
 use geoengine_datatypes::error::BoxedResultExt;
@@ -108,23 +110,17 @@ impl Modify for ApiDocInfo {
 /// # Panics
 /// This route initializer panics if `base_url` is `None` and the `ebv` config is not defined.
 ///
-pub(crate) fn init_ebv_routes<C>() -> Box<dyn FnOnce(&mut ServiceConfig)>
+pub(crate) fn init_ebv_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    Box::new(move |cfg: &mut web::ServiceConfig| {
-        cfg.service(
-            web::scope("/overviews")
-                .route("/all", web::put().to(create_overviews::<C>))
-                .service(
-                    web::scope("/{path}")
-                        .route("", web::put().to(create_overview::<C>))
-                        .route("", web::delete().to(remove_overview::<C>))
-                        .route("/refresh", web::put().to(refresh_overview::<C>)),
-                ),
-        );
-    })
+    routes!(Router::new(),
+        PUT "/ebv/overviews/all" -> create_overviews::<C>,
+        PUT "/ebv/overviews/{path}" -> create_overview::<C>,
+        DELETE "/ebv/overviews/{path}" -> remove_overview::<C>,
+        PUT "/ebv/overviews/{path}/refresh" -> refresh_overview::<C>,
+    )
 }
 
 async fn retrieve_netcdf_cf_provider<C: SessionContext>(
@@ -201,21 +197,21 @@ struct CreateOverviewsParams {
 )]
 async fn create_overviews<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    params: Option<web::Json<CreateOverviewsParams>>,
-) -> Result<impl Responder> {
-    let ctx = Arc::new(app_ctx.into_inner().session_context(session.clone()));
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    params: Option<Json<CreateOverviewsParams>>,
+) -> Result<impl IntoResponse> {
+    let ctx = Arc::new(app_ctx.session_context(session.clone()));
 
     let task = EbvMultiOverviewTask::new(
         ctx.clone(),
-        params.as_ref().and_then(|p| p.resampling_method),
+        params.as_ref().and_then(|Json(p)| p.resampling_method),
     )
     .await?
     .boxed();
 
     let task_id = ctx.tasks().schedule_task(task, None).await?;
 
-    Ok(web::Json(TaskResponse::new(task_id)))
+    Ok(axum::Json(TaskResponse::new(task_id)))
 }
 
 struct EbvMultiOverviewTask<C: SessionContext> {
@@ -404,22 +400,22 @@ struct EbvPath(#[param(value_type = String)] PathBuf);
 )]
 async fn create_overview<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<EbvPath>,
-    params: Option<web::Json<CreateOverviewParams>>,
-) -> Result<web::Json<TaskResponse>> {
-    let ctx = Arc::new(app_ctx.into_inner().session_context(session));
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<EbvPath>,
+    params: Option<Json<CreateOverviewParams>>,
+) -> Result<axum::Json<TaskResponse>> {
+    let ctx = Arc::new(app_ctx.session_context(session));
 
     let task = EbvOverviewTask::<C::SessionContext> {
         ctx: ctx.clone(),
-        file: path.into_inner().0,
-        params: params.map_or_default(web::Json::into_inner),
+        file: path.0,
+        params: params.map_or_default(|Json(params)| params),
     }
     .boxed();
 
     let task_id = ctx.tasks().schedule_task(task, None).await?;
 
-    Ok(web::Json(TaskResponse::new(task_id)))
+    Ok(axum::Json(TaskResponse::new(task_id)))
 }
 
 /// Refreshes an overview for a single `NetCDF` file.
@@ -445,20 +441,20 @@ async fn create_overview<C: ApplicationContext>(
 )]
 async fn refresh_overview<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<EbvPath>,
-) -> Result<web::Json<TaskResponse>> {
-    let ctx = Arc::new(app_ctx.into_inner().session_context(session));
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<EbvPath>,
+) -> Result<axum::Json<TaskResponse>> {
+    let ctx = Arc::new(app_ctx.session_context(session));
 
     let task = EbvOverviewRefreshTask::<C::SessionContext> {
         ctx: ctx.clone(),
-        file: path.into_inner().0,
+        file: path.0,
     }
     .boxed();
 
     let task_id = ctx.tasks().schedule_task(task, None).await?;
 
-    Ok(web::Json(TaskResponse::new(task_id)))
+    Ok(axum::Json(TaskResponse::new(task_id)))
 }
 
 struct EbvOverviewTask<C: SessionContext> {
@@ -612,22 +608,22 @@ struct RemoveOverviewParams {
 )]
 async fn remove_overview<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<EbvPath>,
-    params: web::Query<RemoveOverviewParams>,
-) -> Result<impl Responder> {
-    let ctx = Arc::new(app_ctx.into_inner().session_context(session));
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<EbvPath>,
+    Query(params): Query<RemoveOverviewParams>,
+) -> Result<impl IntoResponse> {
+    let ctx = Arc::new(app_ctx.session_context(session));
 
     let task = EbvRemoveOverviewTask::<C::SessionContext> {
         ctx: ctx.clone(),
-        file: path.into_inner().0,
-        params: params.into_inner(),
+        file: path.0,
+        params,
     }
     .boxed();
 
     let task_id = ctx.tasks().schedule_task(task, None).await?;
 
-    Ok(web::Json(TaskResponse::new(task_id)))
+    Ok(axum::Json(TaskResponse::new(task_id)))
 }
 
 struct EbvRemoveOverviewTask<C: SessionContext> {
@@ -685,39 +681,18 @@ mod tests {
     use crate::datasets::external::netcdfcf::database::NetCdfCfProviderDb;
     use crate::ge_context;
     use crate::util::tests::admin_login;
+    use crate::util::tests::send_test_request;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         datasets::external::netcdfcf::NetCdfCfDataProviderDefinition,
-        tasks::util::test::wait_for_task_to_finish,
-        util::middleware::ErrorBoundary,
-        util::server::{CustomRootSpanBuilder, configure_extractors},
-        util::tests::read_body_string,
+        tasks::util::test::wait_for_task_to_finish, util::tests::read_body_string,
     };
-    use actix_web::{App, dev::ServiceResponse, http::header, middleware, test, web};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::gdal::hide_gdal_errors;
     use serde_json::json;
     use std::path::Path;
     use tokio_postgres::NoTls;
-
-    async fn send_test_request(
-        req: test::TestRequest,
-        app_ctx: PostgresContext<NoTls>,
-    ) -> ServiceResponse {
-        let app = test::init_service({
-            App::new()
-                .app_data(web::Data::new(app_ctx))
-                .wrap(ErrorBoundary)
-                .wrap(middleware::NormalizePath::trim())
-                .wrap(tracing_actix_web::TracingLogger::<CustomRootSpanBuilder>::new())
-                .configure(configure_extractors)
-                .service(web::scope("/ebv").configure(init_ebv_routes::<PostgresContext<NoTls>>()))
-        })
-        .await;
-        test::call_service(&app, req.to_request())
-            .await
-            .map_into_boxed_body()
-    }
 
     #[ge_context::test]
     async fn test_remove_overviews(app_ctx: PostgresContext<NoTls>) {
@@ -750,13 +725,13 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri("/ebv/overviews/dataset_m.nc")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -781,13 +756,13 @@ mod tests {
 
         // Now, delete the overviews
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri("/ebv/overviews/dataset_m.nc")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -838,13 +813,13 @@ mod tests {
 
         // remove overviews that don't exist
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri("/ebv/overviews/path%2Fto%2Fdataset.nc?force=true")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -892,13 +867,13 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri("/ebv/overviews/foo%2Fbar.nc")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -956,14 +931,14 @@ mod tests {
             .await
             .unwrap();
 
-        let overview_request = actix_web::test::TestRequest::put()
+        let overview_request = TestRequest::put()
             .uri("/ebv/overviews/dataset_m.nc")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let overview_response_status = {
             let response = send_test_request(overview_request, app_ctx.clone()).await;
 
-            assert_eq!(response.status(), 200, "{:?}", response.response());
+            assert_eq!(response.status(), 200, "{response:?}");
 
             let task_response =
                 serde_json::from_str::<TaskResponse>(&read_body_string(response).await).unwrap();
@@ -977,14 +952,14 @@ mod tests {
 
         assert!(overview_response_status.is_completed());
 
-        let refresh_request = actix_web::test::TestRequest::put()
+        let refresh_request = TestRequest::put()
             .uri("/ebv/overviews/dataset_m.nc/refresh")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let refresh_response_status = {
             let response = send_test_request(refresh_request, app_ctx.clone()).await;
 
-            assert_eq!(response.status(), 200, "{:?}", response.response());
+            assert_eq!(response.status(), 200, "{response:?}");
 
             let task_response =
                 serde_json::from_str::<TaskResponse>(&read_body_string(response).await).unwrap();

@@ -4,10 +4,8 @@ use crate::contexts::SessionId;
 use crate::users::UserAuth;
 use crate::util::openapi_visitor::operations_from_path;
 use crate::util::problem::PROBLEM_TYPE_BASE_URI;
-use actix_web::dev::ServiceResponse;
-use actix_web::http::{Method, header};
-use actix_web::test::TestRequest;
-use actix_web_httpauth::headers::authorization::Bearer;
+use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body_json_as};
+use axum::http::{Method, header};
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use tokio_postgres::NoTls;
@@ -22,7 +20,7 @@ use uuid::Uuid;
 pub struct RunnableExample<'a, C, F, Fut>
 where
     F: Fn(TestRequest, C) -> Fut,
-    Fut: Future<Output = ServiceResponse>,
+    Fut: Future<Output = TestResponse>,
 {
     pub(crate) components: &'a Components,
     pub(crate) http_method: &'a HttpMethod,
@@ -38,9 +36,9 @@ where
 impl<'a, C, F, Fut> RunnableExample<'a, C, F, Fut>
 where
     F: Fn(TestRequest, C) -> Fut,
-    Fut: Future<Output = ServiceResponse>,
+    Fut: Future<Output = TestResponse>,
 {
-    fn get_actix_http_method(&self) -> Method {
+    fn get_http_method(&self) -> Method {
         match self.http_method {
             HttpMethod::Get => Method::GET,
             HttpMethod::Post => Method::POST,
@@ -143,7 +141,7 @@ where
     }
 
     fn build_request(&self) -> TestRequest {
-        let http_method = self.get_actix_http_method();
+        let http_method = self.get_http_method();
         let mut req;
 
         if let Some(parameters) = self.parameters {
@@ -163,7 +161,7 @@ where
             .set_json(&self.body)
     }
 
-    async fn run(self) -> ServiceResponse {
+    async fn run(self) -> TestResponse {
         let req = self.build_request();
         (self.send_test_request)(req, self.ctx).await
     }
@@ -172,12 +170,12 @@ where
     /// Will panic if an example cannot be run due to incomplete or
     /// outdated OpenAPI documentation.
     pub(crate) async fn check_for_bad_documentation(self) {
+        let method = self.get_http_method();
+        let path = self.uri.to_string();
         let res = self.run().await;
 
         if res.status() != 200 {
-            let method = res.request().head().method.to_string();
-            let path = res.request().path().to_string();
-            let body: ProblemDetails = actix_web::test::read_body_json(res).await;
+            let body: ProblemDetails = read_body_json_as(res).await;
 
             let problem_type = body
                 .r#type
@@ -240,7 +238,7 @@ pub async fn can_run_examples<F, Fut>(
         + std::panic::UnwindSafe
         + 'static
         + Clone,
-    Fut: Future<Output = ServiceResponse>,
+    Fut: Future<Output = TestResponse>,
 {
     let components = api.components.expect("api has at least one component");
 
@@ -319,12 +317,11 @@ mod tests {
     use super::*;
     use crate::api::model::services::Volume;
     use crate::ge_context;
-    use crate::util::middleware::ErrorBoundary;
-    use crate::util::server::{CustomRootSpanBuilder, configure_extractors};
-    use actix_web::{App, HttpResponse, Responder, post, web};
+    use crate::util::extractors::{Json, Path, Query};
+    use crate::util::middleware::error_boundary;
+    use axum::http::StatusCode;
     use serde::Deserialize;
     use serde_json::json;
-    use tracing_actix_web::TracingLogger;
     use utoipa::openapi::path::{OperationBuilder, ParameterBuilder, PathItemBuilder};
     use utoipa::openapi::request_body::RequestBodyBuilder;
     use utoipa::openapi::{
@@ -338,35 +335,30 @@ mod tests {
         _x: String,
     }
 
-    #[post("/test/{id}")]
     #[allow(
         clippy::unused_async, // the function signature of request handlers requires it
         clippy::no_effect_underscore_binding // adding path and query parameter to ensure parameter insertion works
     )]
     async fn dummy_handler(
-        _id: web::Path<u32>,
-        _params: web::Query<DummyQueryParams>,
-        _body: web::Json<Volume>,
-    ) -> impl Responder {
-        HttpResponse::Ok()
+        _id: Path<u32>,
+        _params: Query<DummyQueryParams>,
+        _body: Json<Volume>,
+    ) -> StatusCode {
+        StatusCode::OK
     }
 
     async fn dummy_send_test_request(
         req: TestRequest,
-        ctx: PostgresContext<NoTls>,
-    ) -> ServiceResponse {
-        let app = actix_web::test::init_service(
-            App::new()
-                .app_data(web::Data::new(ctx))
-                .wrap(ErrorBoundary)
-                .wrap(TracingLogger::<CustomRootSpanBuilder>::new())
-                .configure(configure_extractors)
-                .service(dummy_handler),
-        )
-        .await;
-        actix_web::test::call_service(&app, req.to_request())
+        _ctx: PostgresContext<NoTls>,
+    ) -> TestResponse {
+        use tower::ServiceExt;
+
+        let app = axum::Router::new()
+            .route("/test/{id}", axum::routing::post(dummy_handler))
+            .layer(axum::middleware::from_fn(error_boundary));
+        app.oneshot(req.into_request())
             .await
-            .map_into_boxed_body()
+            .expect("the router is infallible")
     }
 
     async fn run_dummy_example(app_ctx: PostgresContext<NoTls>, example: serde_json::Value) {

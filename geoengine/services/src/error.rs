@@ -286,11 +286,7 @@ pub enum Error {
         internal_message,
         "Failed loading multipart body: {reason}"
     )]
-    Multipart {
-        // TODO: this error is not send, so this does not work
-        // source: actix_multipart::MultipartError,
-        reason: String,
-    },
+    Multipart { reason: String },
     #[error(invalid_input)]
     InvalidUploadFileName,
     #[error(invalid_input)]
@@ -817,10 +813,10 @@ impl From<reqwest::Error> for Error {
     }
 }
 
-impl From<actix_multipart::MultipartError> for Error {
-    fn from(source: actix_multipart::MultipartError) -> Self {
+impl From<axum::extract::multipart::MultipartError> for Error {
+    fn from(source: axum::extract::multipart::MultipartError) -> Self {
         Self::Multipart {
-            reason: source.to_string(),
+            reason: source.body_text(),
         }
     }
 }

@@ -7,17 +7,17 @@
 //!   from the [`ErrorKind`] ([`status_of_kind`]), its type from the name of the level that
 //!   decides the classification, and its `detail` and `causes` from the public levels of the
 //!   cause chain ([`ErrorReport::public`]).
-//! - Every [`actix_web::ResponseError`] of an error type delegates to it, via
+//! - Every [`IntoResponse`](axum::response::IntoResponse) of an error type delegates to it, via
 //!   [`problem_response_error!`](crate::util::problem::problem_response_error):
 //!   [`Problem::into_response`] stores the problem in the extensions of the response.
-//! - The middleware [`ErrorBoundary`](crate::util::middleware::ErrorBoundary) renders the body
+//! - The middleware [`error_boundary`](crate::util::middleware::error_boundary) renders the body
 //!   with the request id, sets the `x-request-id` header and logs the error with its full cause
 //!   chain ([`log_request_error`]).
-//!   It also turns error responses that no classified error produced (unknown routes, errors of
-//!   `actix-web` itself) into problems ([`Problem::unclassified`]).
+//!   It also turns error responses that no classified error produced (unknown routes, disallowed
+//!   methods, errors of the middleware) into problems ([`Problem::unclassified`]).
 
 use crate::api::model::responses::ProblemDetails;
-use actix_web::{HttpMessage, HttpRequest, HttpResponse, http::StatusCode, http::header};
+use axum::http::{StatusCode, header};
 use convert_case::{Case, Casing, Converter, Pattern};
 use geoengine_error::{
     Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorReport, classified_error,
@@ -44,17 +44,6 @@ const INTERNAL_PROBLEM_NAME: &str = "Internal";
 /// The title of the problem type of an [`ErrorKind::Internal`] error.
 const INTERNAL_PROBLEM_TITLE: &str = "Internal server error";
 
-/// The id of `request`, which `TracingLogger` attaches to every request.
-///
-/// A fresh id keeps an error response valid if it is missing, but it cannot be found in the log
-/// then.
-pub fn request_id(request: &HttpRequest) -> Uuid {
-    request
-        .extensions()
-        .get::<tracing_actix_web::RequestId>()
-        .map_or_else(Uuid::new_v4, |request_id| Uuid::from(*request_id))
-}
-
 /// The HTTP status of an error of `kind`.
 ///
 /// This is the only mapping from error kinds to statuses.
@@ -75,7 +64,7 @@ pub fn status_of_kind(kind: ErrorKind) -> StatusCode {
 }
 
 /// The error kind of an error response that no classified error produced, e.g. a `404` of an
-/// unknown route or an error of `actix-web` itself, to log it like a classified error.
+/// unknown route or an error of a middleware, to log it like a classified error.
 fn kind_of_status(status: StatusCode) -> ErrorKind {
     match status.as_u16() {
         401 => ErrorKind::Unauthenticated,
@@ -217,19 +206,15 @@ impl Problem {
     }
 
     /// The problem of an error response that no classified error produced: an unknown route,
-    /// a method that a route does not allow, or an error of `actix-web` itself, e.g. of the
-    /// multipart extractor.
+    /// a method that a route does not allow, or an empty error response of a middleware, e.g.
+    /// of the decompression layer for an unsupported `Content-Encoding`.
     ///
     /// It keeps the `status` of the response, takes its type and title from the reason phrase
-    /// of the status and its detail from [`neutral_detail`], since the message of a foreign
-    /// error is never shown.
-    /// `error` is only logged.
-    pub fn unclassified(status: StatusCode, error: Option<&actix_web::Error>) -> Self {
-        match (status, error) {
-            (StatusCode::NOT_FOUND, None) => Self::from_error(&RequestError::RouteNotFound),
-            (StatusCode::METHOD_NOT_ALLOWED, None) => {
-                Self::from_error(&RequestError::MethodNotAllowed).with_status(status)
-            }
+    /// of the status and its detail from [`neutral_detail`].
+    pub fn unclassified(status: StatusCode) -> Self {
+        match status {
+            StatusCode::NOT_FOUND => Self::from_error(&RequestError::RouteNotFound),
+            StatusCode::METHOD_NOT_ALLOWED => RequestError::MethodNotAllowed.problem(),
             _ => {
                 let kind = kind_of_status(status);
                 let reason = status.canonical_reason().unwrap_or("Error");
@@ -242,10 +227,7 @@ impl Problem {
                     detail: neutral_detail(kind).to_string(),
                     causes: Vec::new(),
                     retryable: false,
-                    report: error.map_or_else(
-                        || ErrorReport::new(&UnclassifiedResponse { status }),
-                        |error| ErrorReport::new(error),
-                    ),
+                    report: ErrorReport::new(&UnclassifiedResponse { status }),
                     format: ProblemFormat::ProblemDetails,
                 }
             }
@@ -309,20 +291,21 @@ impl Problem {
     ///
     /// It has the status and the content type of the problem, and the problem itself in its
     /// extensions.
-    /// Its body is rendered by the [`ErrorBoundary`](crate::util::middleware::ErrorBoundary),
+    /// Its body is rendered by the [`error_boundary`](crate::util::middleware::error_boundary),
     /// which knows the request id.
-    pub fn into_response(self) -> HttpResponse {
-        let mut response = HttpResponse::build(self.status)
-            .insert_header((header::CONTENT_TYPE, PROBLEM_JSON))
-            .finish();
+    pub fn into_response(self) -> axum::response::Response {
+        let mut response = axum::response::IntoResponse::into_response((
+            self.status,
+            [(header::CONTENT_TYPE, PROBLEM_JSON)],
+        ));
         response.extensions_mut().insert(self);
         response
     }
 }
 
-/// Implements [`actix_web::ResponseError`] for error types that implement [`ClassifiedError`],
-/// so that their responses are problem details: the status from the kind, the body from
-/// [`Problem::from_error`].
+/// Implements [`IntoResponse`](axum::response::IntoResponse) for error types that implement
+/// [`ClassifiedError`], so that their responses are problem details: the status from the kind,
+/// the body from [`Problem::from_error`].
 ///
 /// `problem_response_error!(OgcApiError => OgcApiException)` renders the body in another
 /// [`ProblemFormat`].
@@ -331,15 +314,9 @@ macro_rules! problem_response_error {
         $crate::util::problem::problem_response_error!($error => ProblemDetails);
     };
     ($error:ty => $format:ident) => {
-        impl actix_web::ResponseError for $error {
-            fn status_code(&self) -> actix_web::http::StatusCode {
-                $crate::util::problem::status_of_kind(::geoengine_error::ClassifiedError::kind(
-                    self,
-                ))
-            }
-
-            fn error_response(&self) -> actix_web::HttpResponse {
-                $crate::util::problem::Problem::from_error(self)
+        impl axum::response::IntoResponse for $error {
+            fn into_response(self) -> axum::response::Response {
+                $crate::util::problem::Problem::from_error(&self)
                     .with_format($crate::util::problem::ProblemFormat::$format)
                     .into_response()
             }
@@ -375,8 +352,7 @@ pub enum RequestError {
     )]
     UnsupportedMediaType,
 
-    /// The body is larger than allowed: by the limit of the extractor, or of the payload stream,
-    /// which does not name its limit.
+    /// The body is larger than allowed: by its `Content-Length` or while it is read.
     #[error(
         invalid_input,
         "The request body is larger than allowed{}",
@@ -385,14 +361,7 @@ pub enum RequestError {
     PayloadTooLarge { limit: Option<usize> },
 
     #[error(invalid_input, "Could not read the request body")]
-    UnreadablePayload {
-        source: actix_web::error::PayloadError,
-    },
-
-    #[error(internal, "Could not process the request body")]
-    UnprocessablePayload {
-        source: actix_web::error::JsonPayloadError,
-    },
+    UnreadablePayload { source: axum::Error },
 
     #[error(not_found, "The requested route does not exist")]
     RouteNotFound,
@@ -401,7 +370,30 @@ pub enum RequestError {
     MethodNotAllowed,
 }
 
-problem_response_error!(RequestError);
+impl RequestError {
+    /// The problem of the error, with the status of HTTP for errors at the level of the protocol,
+    /// which is more specific than the one of their kind.
+    pub fn problem(&self) -> Problem {
+        let problem = Problem::from_error(self);
+        match self {
+            Self::UnsupportedMediaType => problem.with_status(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            Self::PayloadTooLarge { .. } => problem.with_status(StatusCode::PAYLOAD_TOO_LARGE),
+            Self::MethodNotAllowed => problem.with_status(StatusCode::METHOD_NOT_ALLOWED),
+            Self::InvalidBody { .. }
+            | Self::InvalidQuery { .. }
+            | Self::InvalidPath { .. }
+            | Self::ValidationFailed { .. }
+            | Self::UnreadablePayload { .. }
+            | Self::RouteNotFound => problem,
+        }
+    }
+}
+
+impl axum::response::IntoResponse for RequestError {
+    fn into_response(self) -> axum::response::Response {
+        self.problem().into_response()
+    }
+}
 
 /// Why a deserializer rejected the client's own input, e.g. ``missing field `layers` ``: the
 /// error of the deserializer, as a public cause of a [`RequestError`].
@@ -747,7 +739,7 @@ mod tests {
 
     #[test]
     fn it_answers_unclassified_responses_by_their_status() {
-        let not_found = Problem::unclassified(StatusCode::NOT_FOUND, None).details(Uuid::nil());
+        let not_found = Problem::unclassified(StatusCode::NOT_FOUND).details(Uuid::nil());
         assert_eq!(
             not_found.r#type,
             "https://geoengine.io/errors/#route-not-found"
@@ -755,23 +747,28 @@ mod tests {
         assert_eq!(not_found.status, 404);
 
         let not_allowed =
-            Problem::unclassified(StatusCode::METHOD_NOT_ALLOWED, None).details(Uuid::nil());
+            Problem::unclassified(StatusCode::METHOD_NOT_ALLOWED).details(Uuid::nil());
         assert_eq!(
             not_allowed.r#type,
             "https://geoengine.io/errors/#method-not-allowed"
         );
         assert_eq!(not_allowed.status, 405);
 
-        let foreign = actix_web::error::ErrorBadRequest("secret foreign text");
-        let problem = Problem::unclassified(StatusCode::BAD_REQUEST, Some(&foreign));
-        let details = problem.details(Uuid::nil());
-        assert_eq!(details.r#type, "https://geoengine.io/errors/#bad-request");
-        assert_eq!(details.title, "Bad request");
+        let unsupported_encoding = Problem::unclassified(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let details = unsupported_encoding.details(Uuid::nil());
+        assert_eq!(
+            details.r#type,
+            "https://geoengine.io/errors/#unsupported-media-type"
+        );
+        assert_eq!(details.title, "Unsupported media type");
         assert_eq!(details.detail, "The request is invalid.");
-        assert_eq!(problem.report().to_string(), "secret foreign text");
+        assert_eq!(
+            unsupported_encoding.report().to_string(),
+            "The response has the status 415 Unsupported Media Type"
+        );
 
         let not_implemented =
-            Problem::unclassified(StatusCode::NOT_IMPLEMENTED, None).details(Uuid::nil());
+            Problem::unclassified(StatusCode::NOT_IMPLEMENTED).details(Uuid::nil());
         assert_eq!(
             not_implemented.r#type,
             "https://geoengine.io/errors/#not-implemented"
