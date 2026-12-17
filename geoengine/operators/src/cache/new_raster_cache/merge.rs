@@ -295,64 +295,53 @@ where
         let width_limit = run.div_ceil(permits.len() + 1);
 
         let first = self
-            .start_box(query, tile, width_limit, None)
-            .await?
+            .plan
+            .plan_box(tile, self.boxes.len(), max_open, width_limit)
             .expect("the merge can always open a box where it needs one, see `plan`");
+        let first_id = first.id;
+        let mut planned = vec![(first, None)];
 
         // the stripes to the right of it, in the same row run
         for permit in permits {
-            let Some(next) = self.plan.next_needing_box(tile) else {
+            let Some(next) = self
+                .plan
+                .next_needing_box(tile)
+                .filter(|&next| next < tile + run)
+            else {
                 break;
             };
-            if next >= tile + run
-                || self
-                    .start_box(query, next, width_limit, Some(permit))
-                    .await?
-                    .is_none()
-            {
+            let open = self.boxes.len() + planned.len();
+            let Some(stripe) = self.plan.plan_box(next, open, max_open, width_limit) else {
                 break;
-            }
+            };
+            planned.push((stripe, Some(permit)));
         }
 
-        Ok(first)
-    }
+        // the first tile waits for the set-up of every stripe, so they set up at once
+        let streams = futures::future::try_join_all(planned.iter().map(|(planned, _)| {
+            query
+                .source
+                .query(self.box_query(query, planned), query.ctx)
+        }))
+        .await?;
 
-    /// Plans the box at `tile` if it fits in the open slots and starts its child query.
-    async fn start_box(
-        &mut self,
-        query: &CacheQuery<'a, T>,
-        tile: usize,
-        width_limit: usize,
-        permit: Option<ParallelismPermit>,
-    ) -> Result<Option<usize>> {
-        let Some(planned) = self.plan.plan_box(
-            tile,
-            self.boxes.len(),
-            query.planning.max_open_child_queries.get(),
-            width_limit,
-        ) else {
-            return Ok(None);
-        };
+        for ((planned, permit), stream) in planned.into_iter().zip(streams) {
+            query.cache.count_box_query();
+            let cells = planned.tile_count() * planned.bands.len();
+            self.boxes.insert(
+                planned.id,
+                OpenBox {
+                    stream,
+                    buffer: VecDeque::new(),
+                    unread: cells,
+                    remaining: cells,
+                    read_ahead_limit: planned.cols.len() * planned.bands.len(),
+                    permit,
+                },
+            );
+        }
 
-        let stream = query
-            .source
-            .query(self.box_query(query, &planned), query.ctx)
-            .await?;
-        query.cache.count_box_query();
-
-        let cells = planned.tile_count() * planned.bands.len();
-        self.boxes.insert(
-            planned.id,
-            OpenBox {
-                stream,
-                buffer: VecDeque::new(),
-                unread: cells,
-                remaining: cells,
-                read_ahead_limit: planned.cols.len() * planned.bands.len(),
-                permit,
-            },
-        );
-        Ok(Some(planned.id))
+        Ok(first_id)
     }
 
     /// Hands out the next tile of box `id`. First polls the boxes that read ahead, and box `id`
@@ -569,6 +558,9 @@ mod tests {
         /// tiles the child is computing at the same time, with `CountingSource::delay`
         computing: AtomicUsize,
         peak_computing: AtomicUsize,
+        /// queries that set up their stream at the same time, which takes one `delay` too
+        setting_up: AtomicUsize,
+        peak_setting_up: AtomicUsize,
     }
 
     struct OpenGuard(Arc<QueryLog>);
@@ -604,6 +596,14 @@ mod tests {
             self.log.peak_open.fetch_max(open, Ordering::SeqCst);
             let guard = OpenGuard(self.log.clone());
 
+            if !self.delay.is_zero() {
+                let setting_up = self.log.setting_up.fetch_add(1, Ordering::SeqCst) + 1;
+                self.log
+                    .peak_setting_up
+                    .fetch_max(setting_up, Ordering::SeqCst);
+                tokio::time::sleep(self.delay).await;
+                self.log.setting_up.fetch_sub(1, Ordering::SeqCst);
+            }
             let stream = self.inner.query(query, ctx).await?;
             let (log, delay) = (self.log.clone(), self.delay);
             Ok(stream
@@ -762,6 +762,7 @@ mod tests {
         queries: Vec<RasterQueryRectangle>,
         peak_open: usize,
         peak_computing: usize,
+        peak_setting_up: usize,
         cache: Arc<NewRasterCacheEnum>,
     }
 
@@ -840,6 +841,7 @@ mod tests {
             queries: log.queries.lock().unwrap().clone(),
             peak_open: log.peak_open.load(Ordering::SeqCst),
             peak_computing: log.peak_computing.load(Ordering::SeqCst),
+            peak_setting_up: log.peak_setting_up.load(Ordering::SeqCst),
             cache,
         }
     }
@@ -1061,6 +1063,10 @@ mod tests {
             parallel.peak_computing <= 3,
             "{} tiles at once",
             parallel.peak_computing
+        );
+        assert!(
+            parallel.peak_setting_up > 1,
+            "stripes set up at the same time"
         );
     }
 
