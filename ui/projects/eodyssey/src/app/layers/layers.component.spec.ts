@@ -9,9 +9,10 @@ import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from
 import {FootprintsService, MapService, MapState} from '@geoengine/core';
 import {APP_CONFIG_DEFAULTS, AppConfig} from '../app-config.service';
 import {MapStateService} from '../map-state.service';
+import {CLOUD_COVER_DECLARATION} from './cloud-cover';
 import {formatDate} from './format-date';
 import {LayersComponent} from './layers.component';
-import {EOdysseyLayerService} from './layers.service';
+import {CLOUD_COVER_DEBOUNCE_MS, EOdysseyLayerService, layerKey} from './layers.service';
 
 describe('formatDate', () => {
     it('names a date as precisely as the time step of the data', () => {
@@ -363,7 +364,7 @@ describe('LayersComponent', () => {
         expect(eodysseyLayerService.selectedDataSource()).toMatchObject({key: 'dataset', name: 'Sentinel-2 Global Mosaics'});
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:4326');
         expect(eodysseyLayerService.selectedPreset()?.key).toBe('Default');
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
         const panels = (fixture.nativeElement as HTMLElement).querySelectorAll('mat-expansion-panel');
         expect(panels[0].classList.contains('mat-expanded')).toBe(false);
         expect(panels[1].classList.contains('mat-expanded')).toBe(true);
@@ -1088,7 +1089,11 @@ describe('LayersComponent', () => {
             eodysseyLayerService.selectMapCenterVariant();
             await settle();
             expect(eodysseyLayerService.appliedVariant()?.key).toBe('EPSG:32755');
-            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'sentinel-32755-first'});
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({
+                dataConnectorId: 'provider',
+                layerId: 'sentinel-32755-first',
+                parameters: {},
+            });
             // another region of the same data source keeps the time step
             expect(setTimeStepDuration).not.toHaveBeenCalled();
         });
@@ -1216,7 +1221,7 @@ describe('LayersComponent', () => {
         eodysseyLayerService.applySelectedPreset();
         const appliedLayer = eodysseyLayerService.mapTileLayer();
         const timeCalls = setTime.mock.calls.length;
-        expect(appliedLayer).toEqual({dataConnectorId: 'provider', layerId: 'preset-1'});
+        expect(appliedLayer).toEqual({dataConnectorId: 'provider', layerId: 'preset-1', parameters: {}});
 
         mapView.setCenter([9, 50]);
         fixture.detectChanges();
@@ -1288,14 +1293,14 @@ describe('LayersComponent', () => {
         expect(eodysseyLayerService.selectedPresetKey()).toBe('Default');
         // the first preset is on the map at once, without a click
         expect(active()).toEqual([presets[0].displayName]);
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
         expect(setTime).not.toHaveBeenCalled();
 
         tiles()[0].click();
         fixture.detectChanges();
         await fixture.whenStable();
         expect(active()).toEqual([presets[0].displayName]);
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
         expect(setTime).not.toHaveBeenCalled();
 
         tiles()[1].click();
@@ -1377,7 +1382,7 @@ describe('LayersComponent', () => {
         // the first preset is shown at once, with its legend
         expect(getLayer).toHaveBeenCalledWith('provider', 'vv');
         expect(element.querySelector('.legend-error')?.textContent).toContain('Failed to load legend');
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
 
         eodysseyLayerService.setSelectedPreset(eodysseyLayerService.currentPresets()[1].key);
         fixture.detectChanges();
@@ -1607,7 +1612,7 @@ describe('LayersComponent', () => {
         expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
         eodysseyLayerService.setSelectedPreset('red_band');
         eodysseyLayerService.applySelectedPreset();
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data0', layerId: 'red33-0'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data0', layerId: 'red33-0', parameters: {}});
 
         deployment = 1;
         eodysseyLayerService.retryCatalogue();
@@ -1617,7 +1622,7 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32633');
         // the reloaded catalogue shows the kept preset with its new ids
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data1', layerId: 'red33-1'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data1', layerId: 'red33-1', parameters: {}});
         expect(eodysseyLayerService.selectedPresetKey()).toBe('red_band');
     });
 
@@ -1697,10 +1702,10 @@ describe('LayersComponent', () => {
         expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
         eodysseyLayerService.setSelectedPreset('red_band');
         eodysseyLayerService.applySelectedPreset();
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data', layerId: 'red33'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data', layerId: 'red33', parameters: {}});
         resolve32({items: [layer('red32')]});
         await Promise.resolve();
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data', layerId: 'red33'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data', layerId: 'red33', parameters: {}});
     });
 
     it('shows a variant loading error and retries the selected variant', async () => {
@@ -1779,7 +1784,7 @@ describe('LayersComponent', () => {
         expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
         eodysseyLayerService.setSelectedPreset('red_band');
         eodysseyLayerService.applySelectedPreset();
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data', layerId: 'red33'});
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'data', layerId: 'red33', parameters: {}});
         expect(eodysseyLayerService.variantError()).toBeUndefined();
     });
     it('reconciles the selected preset when switching to a cached variant', async () => {
@@ -1929,5 +1934,155 @@ describe('LayersComponent', () => {
         resolveA({items: [layer('red-a')]});
         await vi.waitFor(() => expect(eodysseyLayerService.currentPresets().length).toBe(1));
         expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('red-b');
+    });
+    describe('the maximum cloud cover', () => {
+        const declaring = (layerId: string): {name: string; symbology: undefined; metadata?: Record<string, string>} => ({
+            name: 'Layer',
+            symbology: undefined,
+            metadata: layerId === 'vv' ? {[CLOUD_COVER_DECLARATION]: '["_:provider:`dataset/s2`"]'} : undefined,
+        });
+        const control = (): HTMLElement | null => (fixture.nativeElement as HTMLElement).querySelector('.cloud-cover');
+
+        async function settle(): Promise<void> {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+        }
+
+        it('is offered for a layer that declares it, and filters its tiles, dates and legend', async () => {
+            getLayer.mockImplementation((_provider: string, layerId: string) => Promise.resolve(declaring(layerId)));
+            await settle();
+            await vi.waitFor(() => expect(control()).not.toBeNull());
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
+
+            const number = control()!.querySelector<HTMLInputElement>('input[type="number"]')!;
+            number.value = '20.5';
+            number.dispatchEvent(new Event('input'));
+            // typing, the arrow keys and the spinner change it step by step, so the layers wait like for the slider
+            expect(eodysseyLayerService.maxCloudCoverInput()).toBe(20.5);
+            expect(eodysseyLayerService.maxCloudCover()).toBe(100);
+            // Enter applies it at once
+            number.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+            await settle();
+            expect(eodysseyLayerService.maxCloudCover()).toBe(20.5);
+            const filtered = {dataConnectorId: 'provider', layerId: 'vv', parameters: {maxCloudCover: 20.5}};
+            expect(eodysseyLayerService.mapTileLayer()).toEqual(filtered);
+            expect(eodysseyLayerService.selectedLayer()).toEqual(filtered);
+            expect(layerKey(filtered)).not.toBe(layerKey({...filtered, parameters: {}}));
+            await vi.waitFor(() =>
+                expect(registerAndGetLayerProcessingGraphId).toHaveBeenLastCalledWith('provider', 'vv', {maxCloudCover: 20.5}),
+            );
+            expect(fixture.componentInstance.cloudCoverNote()).toBe(' with at most 20.5 % cloud cover');
+
+            // a value outside of 0 to 100 % is not taken
+            number.value = '150';
+            number.dispatchEvent(new Event('input'));
+            number.dispatchEvent(new Event('blur'));
+            await settle();
+            expect(eodysseyLayerService.maxCloudCover()).toBe(20.5);
+            expect(number.value).toBe('20.5');
+
+            // 100 % filters nothing and sends no parameter
+            eodysseyLayerService.setMaxCloudCover(100, {immediate: true});
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
+        });
+
+        it('waits until the slider rests before the layers follow it', async () => {
+            getLayer.mockImplementation((_provider: string, layerId: string) => Promise.resolve(declaring(layerId)));
+            await settle();
+            await vi.waitFor(() => expect(control()).not.toBeNull());
+            vi.useFakeTimers();
+            try {
+                const slider = control()!.querySelector<HTMLInputElement>('input[matSliderThumb]')!;
+                for (const value of ['80', '60', '40']) {
+                    slider.value = value;
+                    slider.dispatchEvent(new Event('input'));
+                    vi.advanceTimersByTime(CLOUD_COVER_DEBOUNCE_MS / 2);
+                }
+                // the control follows at once, the layers not yet
+                expect(eodysseyLayerService.maxCloudCoverInput()).toBe(40);
+                expect(eodysseyLayerService.maxCloudCover()).toBe(100);
+                expect(eodysseyLayerService.mapTileLayer()?.parameters).toEqual({});
+
+                vi.advanceTimersByTime(CLOUD_COVER_DEBOUNCE_MS);
+                expect(eodysseyLayerService.maxCloudCover()).toBe(40);
+                expect(eodysseyLayerService.mapTileLayer()?.parameters).toEqual({maxCloudCover: 40});
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('is hidden for a layer without the declaration, which is requested without it and resets it to 100 %', async () => {
+            getLayer.mockImplementation((_provider: string, layerId: string) => Promise.resolve(declaring(layerId)));
+            await settle();
+            await vi.waitFor(() => expect(control()).not.toBeNull());
+            eodysseyLayerService.setMaxCloudCover(30, {immediate: true});
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()?.parameters).toEqual({maxCloudCover: 30});
+
+            fixture.componentInstance.show('Alternate');
+            await settle();
+            await vi.waitFor(() => expect(eodysseyLayerService.maxCloudCover()).toBe(100));
+            await settle();
+            expect(control()).toBeNull();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'alternate', parameters: {}});
+        });
+
+        it('keeps the value after a failed metadata load, shows the layer unfiltered and tries again later', async () => {
+            let failing = true;
+            getLayer.mockImplementation((_provider: string, layerId: string) =>
+                failing && layerId === 'vv' ? Promise.reject(new Error('unavailable')) : Promise.resolve(declaring(layerId)),
+            );
+            // e.g. the value of the URL
+            eodysseyLayerService.setMaxCloudCover(20, {immediate: true});
+            await settle();
+            await vi.waitFor(() =>
+                expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}}),
+            );
+            expect(eodysseyLayerService.selectedLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', parameters: {}});
+            expect(control()).toBeNull();
+            expect(eodysseyLayerService.maxCloudCover()).toBe(20);
+
+            // loading the catalogue again also loads the metadata again
+            failing = false;
+            eodysseyLayerService.retryCatalogue();
+            await settle();
+            await vi.waitFor(() =>
+                expect(eodysseyLayerService.mapTileLayer()).toEqual({
+                    dataConnectorId: 'provider',
+                    layerId: 'vv',
+                    parameters: {maxCloudCover: 20},
+                }),
+            );
+            await settle();
+            expect(control()).not.toBeNull();
+        });
+
+        it('requests a layer of a start value below 100 % only once its declaration is known', async () => {
+            let declare!: (layer: unknown) => void;
+            getLayer.mockImplementation(
+                (_provider: string, layerId: string) =>
+                    new Promise((resolve) => {
+                        if (layerId === 'vv') declare = resolve;
+                        else resolve(declaring(layerId));
+                    }),
+            );
+            eodysseyLayerService.setMaxCloudCover(20, {immediate: true});
+            await settle();
+            await vi.waitFor(() => expect(eodysseyLayerService.appliedPresetKey()).toBe('Default'));
+            // the unfiltered data is not requested in between
+            expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+            expect(eodysseyLayerService.selectedLayer()).toBeUndefined();
+
+            declare(declaring('vv'));
+            await vi.waitFor(() =>
+                expect(eodysseyLayerService.mapTileLayer()).toEqual({
+                    dataConnectorId: 'provider',
+                    layerId: 'vv',
+                    parameters: {maxCloudCover: 20},
+                }),
+            );
+        });
     });
 });

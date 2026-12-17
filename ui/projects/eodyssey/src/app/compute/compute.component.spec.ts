@@ -58,6 +58,7 @@ describe('ComputeComponent', () => {
         selectedLayerSignal = signal<DataSourceLayer | undefined>({
             dataConnectorId: 'provider-id',
             layerId: 'layer-id',
+            parameters: {},
         });
         globalThis.ResizeObserver = class {
             observe(): void {
@@ -133,7 +134,7 @@ describe('ComputeComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
 
-        expect(component.selectedRasterLayer()).toEqual({dataConnectorId: 'provider-id', layerId: 'layer-id'});
+        expect(component.selectedRasterLayer()).toEqual({dataConnectorId: 'provider-id', layerId: 'layer-id', parameters: {}});
         expect(component.selectedBand()).toBe('red');
         expect(component.computationBbox()).toEqual({
             bbox: new BoundingBox2D([0, 0, 1, 1]),
@@ -178,11 +179,12 @@ describe('ComputeComponent', () => {
         };
         component.plotData.set(plotOutput);
 
-        selectedLayerSignal.set({dataConnectorId: 'other-provider', layerId: 'ndvi-layer'});
+        // the histogram is of the data with the maximum cloud cover, like the map
+        selectedLayerSignal.set({dataConnectorId: 'other-provider', layerId: 'ndvi-layer', parameters: {maxCloudCover: 20}});
         fixture.detectChanges();
         await fixture.whenStable();
 
-        expect(registerWorkflow).toHaveBeenLastCalledWith('other-provider', 'ndvi-layer');
+        expect(registerWorkflow).toHaveBeenLastCalledWith('other-provider', 'ndvi-layer', {maxCloudCover: 20});
         expect(getMetadata).toHaveBeenLastCalledWith('ndvi-workflow');
         expect(component.bands()).toEqual(['NDVI']);
         expect(component.selectedBand()).toBe('NDVI');

@@ -33,8 +33,8 @@ import {
     VegaViewerComponent,
 } from '@geoengine/common';
 import {MapService} from '@geoengine/core';
+import type {DataSourceLayer} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
-import {LayerIdPair} from '../main/main.component';
 import {MapStateService} from '../map-state.service';
 import {PlotDialogComponent} from './plot-dialog.component';
 
@@ -152,12 +152,16 @@ export class ComputeComponent {
     readonly hostElement = inject(ElementRef).nativeElement as HTMLElement;
 
     readonly selectedRasterLayer = this.eodysseyLayerService.mapTileLayer;
-    readonly selectedProcessingGraphId = resource<string | undefined, LayerIdPair | undefined>({
+    readonly selectedProcessingGraphId = resource<string | undefined, DataSourceLayer | undefined>({
         params: () => this.selectedRasterLayer(),
         loader: async ({params: rasterLayer}): Promise<string | undefined> => {
             if (!rasterLayer) return undefined;
 
-            return await this.layerService.registerAndGetLayerProcessingGraphId(rasterLayer.dataConnectorId, rasterLayer.layerId);
+            return await this.layerService.registerAndGetLayerProcessingGraphId(
+                rasterLayer.dataConnectorId,
+                rasterLayer.layerId,
+                rasterLayer.parameters,
+            );
         },
     });
     readonly selectedLayerMetadata = resource<RasterLayerMetadata | undefined, UUID | undefined>({

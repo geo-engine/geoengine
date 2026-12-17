@@ -5,6 +5,7 @@ import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, timeStepDictTotimeStepDuration} from '@geoengine/common';
 import {MapService} from '@geoengine/core';
 import {MapStateService} from '../map-state.service';
+import {cloudCoverParameters, declaresCloudCover, layerParametersQuery, NO_CLOUD_COVER_FILTER} from './cloud-cover';
 import {coverageContains, parseCoverage} from './coverage';
 import type {GeographicCenter} from './coverage';
 import {DataSourceCategory, DataSourceDefinition, DataSourceLayer, DataSourceVariant, MapExtent, VisualizationPreset} from './data-sources';
@@ -14,6 +15,9 @@ const INITIAL_DATA_SOURCE = {
     category: 'Sentinel-2',
     name: 'Sentinel-2 Global Mosaics',
 };
+
+/** How long the maximum cloud cover must rest, e.g. while the slider is dragged, before the layer is requested with it. */
+export const CLOUD_COVER_DEBOUNCE_MS = 400;
 
 /**
  * The data source and preset to select at the start, e.g. from the URL; keys that are not in the catalogue are ignored.
@@ -231,13 +235,34 @@ export class EOdysseyLayerService {
                 this.selectedDataSource()?.key !== applied?.source.key)
         );
     });
-    readonly mapTileLayer = computed<DataSourceLayer | undefined>(() => {
-        const preset = this.appliedVisualization()?.preset;
-        if (!preset) {
-            return undefined;
-        }
-        return {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+    /**
+     * The maximum cloud cover in percent that the control shows. The layers are requested with `maxCloudCover`, which
+     * follows it once it rests.
+     */
+    readonly maxCloudCoverInput = signal(NO_CLOUD_COVER_FILTER);
+    /** The maximum cloud cover in percent that the layers are requested with; 100 filters nothing. */
+    readonly maxCloudCover = signal(NO_CLOUD_COVER_FILTER);
+    private cloudCoverTimeout?: ReturnType<typeof setTimeout>;
+    /** Whether a layer declares the maximum cloud cover, by `layerKey`; a layer whose metadata loads is missing. */
+    private readonly cloudCoverDeclarations = signal(new Map<string, boolean>());
+    private readonly cloudCoverDeclarationLoads = new Set<string>();
+    /**
+     * Layers whose metadata could not be loaded, by `layerKey`. They are not remembered as declaring nothing: the next
+     * selection of the layer or `retryCatalogue` loads it again. Meanwhile, the layer is requested as it is stored.
+     */
+    private readonly cloudCoverDeclarationFailures = signal(new Set<string>());
+    /** Whether the selected preset takes a maximum cloud cover, so the control is shown. */
+    readonly selectedPresetDeclaresCloudCover = computed(() => {
+        const preset = this.selectedPreset();
+        return !!preset && this.cloudCoverDeclarations().get(presetLayerKey(preset)) === true;
     });
+
+    /** The layer on the map, with its parameters; none while it is not known whether it takes them. */
+    readonly mapTileLayer = computed<DataSourceLayer | undefined>(() => this.layerOf(this.appliedVisualization()?.preset), {
+        equal: sameLayer,
+    });
+    /** The layer of the selected preset, whose dates and availability are shown, with its parameters, like `mapTileLayer`. */
+    readonly selectedLayer = computed<DataSourceLayer | undefined>(() => this.layerOf(this.selectedPreset()), {equal: sameLayer});
 
     constructor() {
         effect((onCleanup) => {
@@ -255,6 +280,18 @@ export class EOdysseyLayerService {
             const variant = this.selectedVariant();
             if (source && variant) untracked(() => void this.ensureVariantPresets(source, variant));
         });
+        effect(() => {
+            for (const preset of [this.selectedPreset(), this.appliedVisualization()?.preset]) {
+                if (preset) untracked(() => void this.loadCloudCoverDeclaration(preset));
+            }
+        });
+        // a layer without the maximum cloud cover filters nothing, and so does the next one
+        effect(() => {
+            const preset = this.selectedPreset();
+            if (preset && this.cloudCoverDeclarations().get(presetLayerKey(preset)) === false) {
+                untracked(() => this.setMaxCloudCover(NO_CLOUD_COVER_FILTER, {immediate: true}));
+            }
+        });
         // Map notices can change the selected region while another panel is open.
         effect(() => {
             if (this.shown() !== 'preset') {
@@ -263,6 +300,22 @@ export class EOdysseyLayerService {
                 untracked(() => this.applySelectedPreset());
             }
         });
+    }
+
+    /**
+     * Sets the maximum cloud cover in percent, e.g. of the URL at the start or of the control. The control shows it at
+     * once, the layers are requested with it once it rests for `CLOUD_COVER_DEBOUNCE_MS`, unless it is `immediate`.
+     */
+    setMaxCloudCover(value: number, {immediate = false}: {immediate?: boolean} = {}): void {
+        const clamped = Math.min(NO_CLOUD_COVER_FILTER, Math.max(0, value));
+        if (!Number.isFinite(clamped)) return;
+        this.maxCloudCoverInput.set(clamped);
+        clearTimeout(this.cloudCoverTimeout);
+        if (immediate) {
+            this.maxCloudCover.set(clamped);
+        } else {
+            this.cloudCoverTimeout = setTimeout(() => this.maxCloudCover.set(clamped), CLOUD_COVER_DEBOUNCE_MS);
+        }
     }
 
     retryCatalogue(): void {
@@ -349,6 +402,48 @@ export class EOdysseyLayerService {
     /** Takes the visualization off the map, e.g. to see only the boxes where data exists. */
     removeVisualization(): void {
         this.appliedVisualization.set(undefined);
+    }
+
+    /**
+     * The layer of a preset with the parameters to request it with. Below 100 %, none until its metadata tells whether it
+     * takes the maximum cloud cover, so that the unfiltered data is not requested in between.
+     */
+    private layerOf(preset: VisualizationPreset | undefined): DataSourceLayer | undefined {
+        if (!preset) return undefined;
+        const layer = {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+        const maxCloudCover = this.maxCloudCover();
+        if (maxCloudCover >= NO_CLOUD_COVER_FILTER) return {...layer, parameters: {}};
+        const key = presetLayerKey(preset);
+        const declared = this.cloudCoverDeclarations().get(key);
+        if (declared !== undefined) return {...layer, parameters: cloudCoverParameters(maxCloudCover, declared)};
+        // without its metadata, the layer can only be requested as it is stored, which it always takes
+        return this.cloudCoverDeclarationFailures().has(key) ? {...layer, parameters: {}} : undefined;
+    }
+
+    /**
+     * Reads from the metadata of the layer of a preset whether it takes the maximum cloud cover, once per layer; again
+     * after a failure.
+     */
+    private async loadCloudCoverDeclaration(preset: VisualizationPreset): Promise<void> {
+        const key = presetLayerKey(preset);
+        if (this.cloudCoverDeclarations().has(key) || this.cloudCoverDeclarationLoads.has(key)) return;
+        this.cloudCoverDeclarationLoads.add(key);
+        let declared: boolean;
+        try {
+            declared = declaresCloudCover((await this.layerService.getLayer(preset.connectorId, preset.layerId)).metadata);
+        } catch {
+            // a failure is not remembered as an answer, so that the maximum cloud cover, e.g. of the URL, is kept
+            this.cloudCoverDeclarationFailures.update((failures) => new Set(failures).add(key));
+            return;
+        } finally {
+            this.cloudCoverDeclarationLoads.delete(key);
+        }
+        this.cloudCoverDeclarationFailures.update((failures) => {
+            const next = new Set(failures);
+            next.delete(key);
+            return next;
+        });
+        this.cloudCoverDeclarations.update((declarations) => new Map(declarations).set(key, declared));
     }
 
     /** Load EDV -> category -> data source -> region, leaving preset layers lazy. */
@@ -607,6 +702,15 @@ const requireUniqueKeys = (items: readonly {key: string}[], context: string): vo
         keys.add(item.key);
     }
 };
+
+const presetLayerKey = (preset: VisualizationPreset): string => preset.connectorId + '/' + preset.layerId;
+
+/** A key of a layer and its parameters, e.g. for the cache of the dates of a layer. */
+export const layerKey = (layer: DataSourceLayer): string =>
+    `${layer.dataConnectorId}/${layer.layerId}${layerParametersQuery(layer.parameters)}`;
+
+const sameLayer = (a: DataSourceLayer | undefined, b: DataSourceLayer | undefined): boolean =>
+    a === b || (!!a && !!b && layerKey(a) === layerKey(b));
 
 const variantCacheKey = (sourceKey: string, variantKey: string): string => sourceKey + '/' + variantKey;
 

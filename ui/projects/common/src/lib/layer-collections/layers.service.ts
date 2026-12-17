@@ -14,6 +14,7 @@ import {
     AddLayerCollection,
     AddLayer,
     LayerProviderListing,
+    LayerToProcessingGraphIdHandlerRequest,
     TypedDataProviderDefinition,
 } from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
@@ -24,6 +25,9 @@ import {RasterSymbology, VectorSymbology, VectorSymbologyDict} from '../symbolog
 import {UserService} from '../user/user.service';
 import {RandomColorService} from '../util/services/random-color.service';
 import {createVectorSymbology} from '../util/symbologies';
+
+/** The query parameters of a layer that the backend binds into its graph, e.g. `maxCloudCover`. */
+export type LayerParameters = Omit<LayerToProcessingGraphIdHandlerRequest, 'provider' | 'layer'>;
 
 @Injectable({
     providedIn: 'root',
@@ -51,10 +55,14 @@ export class LayersService {
         return layersApi.layerHandler({provider, layer});
     }
 
-    async registerAndGetLayerProcessingGraphId(providerId: UUID, layerId: string): Promise<UUID> {
+    /**
+     * Registers the graph of a layer and returns its id. Parameters, e.g. a maximum cloud cover, are bound into the graph
+     * of a layer that declares them; without parameters, the graph is the stored one.
+     */
+    async registerAndGetLayerProcessingGraphId(providerId: UUID, layerId: string, parameters: LayerParameters = {}): Promise<UUID> {
         const layersApi = await this.sessionService.api(LayersApi);
 
-        const processingGraph = await layersApi.layerToProcessingGraphIdHandler({provider: providerId, layer: layerId});
+        const processingGraph = await layersApi.layerToProcessingGraphIdHandler({...parameters, provider: providerId, layer: layerId});
 
         return processingGraph.id;
     }

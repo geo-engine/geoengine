@@ -43,10 +43,11 @@ import {
     whenDefined,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
+import {formatUrlCloudCover, parseCloudCover} from '../layers/cloud-cover';
 import {viewportOutsideCoverage} from '../layers/coverage';
 import type {MapViewport} from '../layers/coverage';
 import {formatDate} from '../layers/format-date';
-import {EOdysseyLayerService} from '../layers/layers.service';
+import {EOdysseyLayerService, layerKey} from '../layers/layers.service';
 import {MapStateService} from '../map-state.service';
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {addCitationToMapImage} from './map-image-export';
@@ -109,6 +110,8 @@ export class MainComponent {
     readonly source = input<string>();
     /** The visualization preset of the router's `preset` query parameter, selected at the start and kept in step like `date` */
     readonly preset = input<string>();
+    /** The maximum cloud cover in percent of the router's `cloudCover` query parameter, set at the start and kept in step like `date` */
+    readonly cloudCover = input<string>();
 
     // Temporary comparison controls, enabled by the router's `debug` query parameter.
     readonly debug = input(false, {transform: booleanAttribute});
@@ -129,11 +132,10 @@ export class MainComponent {
                 isVisible: true,
             };
         }
-        const preset = this.eodysseyLayerService.selectedPreset();
+        const selected = this.eodysseyLayerService.selectedLayer();
         return (
-            preset && {
-                dataConnectorId: preset.connectorId,
-                layerId: preset.layerId,
+            selected && {
+                ...selected,
                 maxMapExtent: this.eodysseyLayerService.selectedMaxMapExtent(),
                 isVisible: false,
             }
@@ -264,7 +266,7 @@ export class MainComponent {
     private readonly mapTileProcessingGraphId = resource({
         params: () => this.mapTileLayer(),
         loader: ({params}): Promise<string> =>
-            this.layersService.registerAndGetLayerProcessingGraphId(params.dataConnectorId, params.layerId),
+            this.layersService.registerAndGetLayerProcessingGraphId(params.dataConnectorId, params.layerId, params.parameters),
     });
 
     /** Whether the tiles of the shown layer wait for reads that their data source rate limits. */
@@ -292,14 +294,14 @@ export class MainComponent {
         // The selected preset, so availability is shown before the visualization is applied. None while the presets of a
         // newly selected source or variant load: the layer on the map is still the previous one, whose dates must not stand
         // for the new one.
+        // The key changes with the parameters, e.g. the maximum cloud cover, since the dates of the filtered graph differ.
         effect(() => {
-            const preset = this.eodysseyLayerService.selectedPreset();
-            const layer = preset && {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+            const layer = this.eodysseyLayerService.selectedLayer();
             this.footprintsService.layer.set(
                 layer && {
-                    key: `${layer.dataConnectorId}/${layer.layerId}`,
+                    key: layerKey(layer),
                     processingGraphId: (): Promise<UUID> =>
-                        this.layersService.registerAndGetLayerProcessingGraphId(layer.dataConnectorId, layer.layerId),
+                        this.layersService.registerAndGetLayerProcessingGraphId(layer.dataConnectorId, layer.layerId, layer.parameters),
                 },
             );
         });
@@ -424,7 +426,7 @@ export class MainComponent {
     }
 
     /**
-     * Selects the day, data source and preset of the URL at the start, and keeps the URL at what the map shows (without new
+     * Selects the day, data source, preset and maximum cloud cover of the URL at the start, and keeps the URL at what the map shows (without new
      * history entries), so that a reload or a shared link shows the same.
      *
      * The app reads the URL only at the start: afterwards the URL follows the selection, and a change of the URL from
@@ -434,8 +436,10 @@ export class MainComponent {
         const startSelection = effect(() => {
             const time = parseUrlDate(this.date());
             const selection = {source: this.source(), preset: this.preset()};
+            const cloudCover = parseCloudCover(this.cloudCover());
             untracked(() => {
                 if (time) this.mapState.setTime(time);
+                if (cloudCover !== undefined) this.eodysseyLayerService.setMaxCloudCover(cloudCover, {immediate: true});
                 this.eodysseyLayerService.requestStartSelection(selection);
             });
             startSelection.destroy();
@@ -444,7 +448,11 @@ export class MainComponent {
         effect(() => {
             // a navigation of the app, e.g. to sign in, must not be cancelled; this effect runs again once it ends
             if (this.router.currentNavigation()) return;
-            const queryParams = {date: formatUrlDate(this.mapState.time()), ...this.visualizationQueryParams()};
+            const queryParams = {
+                date: formatUrlDate(this.mapState.time()),
+                ...this.visualizationQueryParams(),
+                cloudCover: formatUrlCloudCover(this.eodysseyLayerService.maxCloudCover()),
+            };
             untracked(() => {
                 // the URL itself, since the inputs of the router only follow it
                 const current = this.router.parseUrl(this.router.url).queryParamMap;
@@ -487,11 +495,6 @@ interface MapNotice {
     action?: {label: string; run: () => void};
     /** Only for a notice of something that happened, not of a state, which goes by itself. */
     close?: () => void;
-}
-
-export interface LayerIdPair {
-    dataConnectorId: string;
-    layerId: string;
 }
 
 function replaceCitationPlaceholders(citation: string, currentTime: Time | Date): string {

@@ -10,11 +10,13 @@ import {MatProgressBarModule} from '@angular/material/progress-bar';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
+import {MatSliderModule} from '@angular/material/slider';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, RasterColorizer, RasterLayer, RasterLayerMetadata, RasterSymbology, Time} from '@geoengine/common';
 import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendComponent, stepContains} from '@geoengine/core';
 import {MapStateService} from '../map-state.service';
+import {cloudCoverOf, NO_CLOUD_COVER_FILTER, parseCloudCover} from './cloud-cover';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
 import {formatDate} from './format-date';
 import {EOdysseyLayerService} from './layers.service';
@@ -118,6 +120,35 @@ const STRIP_DATES = 15;
                     [calendarHeaderComponent]="footprintCalendarHeader"
                 />
             </div>
+            @if (eodysseyLayerService.selectedPresetDeclaresCloudCover()) {
+                <!-- filters the dates and the data alike; 100 % filters nothing -->
+                <div class="cloud-cover" role="group" aria-labelledby="cloud-cover-label">
+                    <span id="cloud-cover-label" class="cloud-cover-label">Max. cloud cover</span>
+                    <mat-slider class="cloud-cover-slider" min="0" [max]="noCloudCoverFilter" step="1">
+                        <input
+                            matSliderThumb
+                            aria-label="Maximum cloud cover in percent"
+                            [value]="eodysseyLayerService.maxCloudCoverInput()"
+                            (input)="slideCloudCover($event)"
+                        />
+                    </mat-slider>
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="cloud-cover-value">
+                        <input
+                            matInput
+                            type="number"
+                            min="0"
+                            [max]="noCloudCoverFilter"
+                            step="any"
+                            aria-label="Maximum cloud cover in percent"
+                            [value]="eodysseyLayerService.maxCloudCoverInput()"
+                            (input)="typeCloudCover($event)"
+                            (keydown.enter)="enterCloudCover($event)"
+                            (blur)="enterCloudCover($event)"
+                        />
+                        <span matTextSuffix>%</span>
+                    </mat-form-field>
+                </div>
+            }
             @if (strip(); as ticks) {
                 <!-- the strip keeps its place while dates load, so the panel below it does not move -->
                 @if (ticks.length || footprintsService.isLoading()) {
@@ -151,7 +182,9 @@ const STRIP_DATES = 15;
                     </div>
                     <!-- why the map shows nothing, and the way out, is told on the map, see MainComponent.mapNotice -->
                     @if (eodysseyLayerService.selectedPreset(); as preset) {
-                        <p class="catalogue-message dates-of">Dates with scenes in this view for {{ preset.displayName }}</p>
+                        <p class="catalogue-message dates-of">
+                            Dates with scenes in this view for {{ preset.displayName }}{{ cloudCoverNote() }}
+                        </p>
                     }
                 }
             }
@@ -525,6 +558,33 @@ const STRIP_DATES = 15;
                     display: flex;
                 }
 
+                .cloud-cover {
+                    display: flex;
+                    align-items: center;
+                    gap: 0.5rem;
+                    min-width: 0;
+                }
+
+                .cloud-cover-label {
+                    flex: none;
+                    font-size: $text2;
+                }
+
+                .cloud-cover-slider {
+                    flex: 1 1 auto;
+                    min-width: 4rem;
+                }
+
+                .cloud-cover-value {
+                    flex: none;
+                    width: 6.5rem;
+
+                    // the field is narrower than the default width of its input
+                    ::ng-deep .mat-mdc-form-field-infix {
+                        width: auto;
+                    }
+                }
+
                 .time-jumps {
                     display: flex;
                     gap: 0.5rem;
@@ -540,7 +600,7 @@ const STRIP_DATES = 15;
                 }
 
                 // the date picker opens below its input, so the hidden input sits under the time controls
-                input {
+                .time-controls > input {
                     position: absolute;
                     top: 100%;
                     left: 50%;
@@ -692,6 +752,7 @@ const STRIP_DATES = 15;
         MatInputModule,
         MatListModule,
         MatSelectModule,
+        MatSliderModule,
         MatProgressBarModule,
         MatProgressSpinnerModule,
         MatSlideToggleModule,
@@ -706,6 +767,14 @@ export class LayersComponent {
     readonly footprintsService = inject(FootprintsService);
     readonly footprintCalendarHeader = FootprintCalendarHeaderComponent;
     private readonly layerService = inject(LayersService);
+
+    readonly noCloudCoverFilter = NO_CLOUD_COVER_FILTER;
+    /** Tells below the dates that they are filtered by cloud cover. */
+    readonly cloudCoverNote = computed(() => {
+        const layer = this.eodysseyLayerService.selectedLayer();
+        const maxCloudCover = layer && cloudCoverOf(layer.parameters);
+        return maxCloudCover === undefined ? '' : ` with at most ${maxCloudCover} % cloud cover`;
+    });
 
     /** The time the date field shows: the one of the project, which the footprints are for. */
     readonly currentTime = this.footprintsService.time;
@@ -804,6 +873,7 @@ export class LayersComponent {
             const processingGraphId = await this.layerService.registerAndGetLayerProcessingGraphId(
                 layerId.dataConnectorId,
                 layerId.layerId,
+                layerId.parameters,
             );
 
             if (layer.symbology?.type !== 'raster') return undefined;
@@ -875,6 +945,32 @@ export class LayersComponent {
         const key = presetKey ?? this.eodysseyLayerService.currentPresets()[0]?.key;
         if (key) this.eodysseyLayerService.setSelectedPreset(key);
         this.shown.set(presetKey ? 'preset' : 'none');
+    }
+
+    /** The slider changes the cloud cover while it is dragged; the layers follow once it rests. */
+    slideCloudCover(event: Event): void {
+        const value = (event.target as HTMLInputElement).valueAsNumber;
+        if (Number.isFinite(value)) this.eodysseyLayerService.setMaxCloudCover(value);
+    }
+
+    /**
+     * A typed cloud cover, also of the arrow keys and the spinner, which change it step by step: the layers follow once it
+     * rests, like the slider. A value outside of 0 to 100 % is left until it is entered.
+     */
+    typeCloudCover(event: Event): void {
+        const value = parseCloudCover((event.target as HTMLInputElement).value);
+        if (value !== undefined) this.eodysseyLayerService.setMaxCloudCover(value);
+    }
+
+    /** Enter or leaving the field applies the cloud cover at once; one outside of 0 to 100 % is replaced by the current one. */
+    enterCloudCover(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const value = parseCloudCover(input.value);
+        if (value === undefined) {
+            input.value = String(this.eodysseyLayerService.maxCloudCoverInput());
+            return;
+        }
+        this.eodysseyLayerService.setMaxCloudCover(value, {immediate: true});
     }
 
     timeForward(): void {

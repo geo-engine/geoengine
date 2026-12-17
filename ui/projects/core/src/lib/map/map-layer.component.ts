@@ -466,6 +466,18 @@ export function tileVersion(processingGraphId: UUID | undefined, symbology: Rast
 }
 
 /**
+ * Query parameters of a layer as a string to append to a tile URL that has a query already, e.g. `&maxCloudCover=20`,
+ * sorted by name so that equal parameters give an equal string. Parameters without a value are left out.
+ */
+export function tileQueryParameters(parameters: Readonly<Record<string, string | number | undefined>>): string {
+    return Object.entries(parameters)
+        .filter((entry): entry is [string, string | number] => entry[1] !== undefined)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => `&${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+        .join('');
+}
+
+/**
  * All TMS ids that are supported by the backend. The TMS id is used to request the correct tile matrix set from the backend.
  */
 export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
@@ -502,6 +514,11 @@ export class OlOgcApiMapTileLayerComponent
     readonly holdRequests = input<Signal<boolean>>();
     /** Exclusive visibility cutoff in map projection units per pixel; no limit when omitted, none loads at 0. */
     readonly maxResolution = input<number>();
+    /**
+     * Query parameters of the layer that the tile requests carry, e.g. a maximum cloud cover that the backend binds into
+     * the graph of the layer. None by default; a parameter without a value is left out.
+     */
+    readonly queryParameters = input<Readonly<Record<string, string | number | undefined>>>({});
     readonly zoomRequired = output<boolean>();
     /** Whether tiles load at the current zoom; unlike `zoomRequired`, false while the cutoff is 0. */
     readonly tilesLoadable = output<boolean>();
@@ -527,6 +544,9 @@ export class OlOgcApiMapTileLayerComponent
         return processingGraph ? tileVersion(processingGraph, this.symbology()) : undefined;
     });
 
+    /** The query parameters as a query string to append, e.g. `&maxCloudCover=20`; equal parameters give an equal string. */
+    private readonly parametersQuery = computed(() => tileQueryParameters(this.queryParameters()));
+
     private readonly effectiveTmsId = computed<TMSId>(
         () => this.tmsId() ?? (this.spatialReference().srsString === 'EPSG:3857' ? 'CustomWebMercator' : 'Custom'),
     );
@@ -550,6 +570,7 @@ export class OlOgcApiMapTileLayerComponent
             time: this.time(), // no way to just update `context` field in OGCMapTile…
             tmsId: this.effectiveTmsId(),
             layerVersion: this.layerVersion(),
+            parametersQuery: this.parametersQuery(),
         }),
         loader: async ({abortSignal: loadSignal, params}): Promise<OGCMapTile> => {
             this.sourceController?.abort();
@@ -601,7 +622,7 @@ export class OlOgcApiMapTileLayerComponent
             });
             this.loader = loader;
 
-            const url = await this.tmsUrl(loader, abortSignal, params.tmsId);
+            const url = await this.tmsUrl(loader, abortSignal, params.tmsId, params.parametersQuery);
             abortSignal.throwIfAborted();
             source = new OGCMapTile({
                 url,
@@ -678,7 +699,7 @@ export class OlOgcApiMapTileLayerComponent
      * source can read on its own. OpenLayers reads it without authentication headers, so it has
      * to be served as an object URL. The same applies to the tiling scheme it links to.
      */
-    private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
+    private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId, parametersQuery: string): Promise<string> {
         const dataConnectorId = this.dataConnectorId();
         const layerId = this.layerId();
         const version = this.layerVersion();
@@ -690,8 +711,10 @@ export class OlOgcApiMapTileLayerComponent
             for (const link of links) {
                 if (link.rel === TILING_SCHEME_REL) {
                     link.href = await loader.jsonUrl(link.href, abortSignal, async (tileMatrixSet) => this.useRegisteredCrs(tileMatrixSet));
-                } else if (version && link.href.includes('{datetime}')) {
-                    link.href += `&v=${version}`;
+                } else if (link.href.includes('{datetime}')) {
+                    // the link of the tiles does not carry the parameters of the layer
+                    link.href += parametersQuery;
+                    if (version) link.href += `&v=${version}`;
                 }
             }
         });
