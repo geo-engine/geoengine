@@ -206,12 +206,12 @@ impl AdaptToGrid {
     /// The operator optimized to the overview level of `params`, initialized.
     /// If its inputs are not pixel-aligned at that level, or the level does not exist, the next
     /// finer level is tried.
-    /// `None` if there is no coarser overview level, the operator cannot be optimized, or no level
-    /// initializes: the unoptimized operator is valid and produces the same output grid, only at a
-    /// higher cost.
+    /// `None` if there is no coarser overview level or no level initializes: the unoptimized
+    /// operator is valid and produces the same output grid, only at a higher cost.
     ///
     /// # Errors
-    /// Any other error of initializing the optimized operator, e.g. missing data.
+    /// An error of optimizing, or any other error of initializing the optimized operator, e.g.
+    /// missing data.
     async fn initialized_at_overview_level(
         operator: &dyn InitializedRasterOperator,
         params: &WarpParams,
@@ -220,14 +220,7 @@ impl AdaptToGrid {
         let mut params = *params;
         let mut failed = false;
         loop {
-            let optimized = match source_at_overview_level(operator, &params) {
-                Ok(optimized) => optimized,
-                Err(error) => {
-                    tracing::debug!(%error, "optimizing to an overview level failed, reading the full resolution");
-                    return Ok(None);
-                }
-            };
-            let Some(optimized) = optimized else {
+            let Some(optimized) = source_at_overview_level(operator, &params)? else {
                 if failed {
                     tracing::debug!("no overview level initialized, reading the full resolution");
                 }
@@ -751,6 +744,41 @@ mod tests {
             .await;
 
         assert!(result.is_err(), "the error should be returned");
+    }
+
+    #[tokio::test]
+    async fn it_returns_an_error_of_optimizing() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        // no power-of-two level is coarser than level 3, so optimizing it fails
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new_with_overview_level(
+                add_ndvi_dataset(&mut exe_ctx),
+                std::num::NonZeroU32::new(3).unwrap(),
+            ),
+        }
+        .typed();
+        let initialized = ndvi
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+        let result = AdaptToGrid::new_create_result_descriptor(ndvi, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(SpatialResolution::new_unchecked(1.2, 1.2)),
+                    origin: None,
+                },
+                WarpMethods::CONTINUOUS,
+                &exe_ctx,
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(error::Error::Optimization { .. })),
+            "the error of optimizing should be returned"
+        );
     }
 
     fn warp(source: TypedRasterOperator, params: WarpParams) -> TypedRasterOperator {
