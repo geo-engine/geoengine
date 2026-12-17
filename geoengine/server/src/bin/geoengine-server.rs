@@ -95,9 +95,15 @@ impl ServerError {
     }
 }
 
-/// Sets up logging and starts the server, which serves requests on `http_runtime`.
-/// Errors that occur once logging is set up are logged.
-async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<(), ServerError> {
+/// Keeps the non-blocking log writers alive. Dropping them flushes the remaining log lines.
+struct LogGuards {
+    _console: WorkerGuard,
+    _file: Option<WorkerGuard>,
+}
+
+/// Sets up logging as the global tracing subscriber. Runs inside the processing runtime, since
+/// the OpenTelemetry exporter needs one.
+fn set_up_logging() -> Result<LogGuards, ServerError> {
     reroute_gdal_logging();
     let logging_config: config::Logging = get_config_element()
         .context(ReadConfig {
@@ -151,14 +157,19 @@ async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<(), Server
     // initialize the registry as the global tracing subscriber
     registry.init();
 
+    Ok(LogGuards {
+        _console: console_guard,
+        _file: writer_drop_guard,
+    })
+}
+
+/// Starts the server, which serves requests on `http_runtime`, and logs how it stopped.
+async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<(), ServerError> {
     let result = run_server(http_runtime).await.context(Start);
     match &result {
         Ok(()) => tracing::info!("Server stopped successfully"),
         Err(error) => tracing::error!("{}", ErrorReport::new(error)),
     }
-    drop(writer_drop_guard);
-    drop(console_guard);
-
     result
 }
 
@@ -440,7 +451,13 @@ fn main() -> ExitCode {
     let http_runtime = build_runtime(&RuntimeSpec::http(&web_config));
 
     // queries run on the processing runtime, requests are served on the HTTP runtime
-    let result = processing_runtime.block_on(start_server(http_runtime.handle().clone()));
+    let (result, log_guards) = match processing_runtime.block_on(async { set_up_logging() }) {
+        Ok(log_guards) => (
+            processing_runtime.block_on(start_server(http_runtime.handle().clone())),
+            Some(log_guards),
+        ),
+        Err(error) => (Err(error), None),
+    };
 
     // `start_server` returns once the server has stopped; a hanging blocking task must not keep the process alive
     // one deadline for both runtimes, so a stop does not take twice as long
@@ -448,6 +465,8 @@ fn main() -> ExitCode {
     http_runtime.shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
     processing_runtime
         .shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+    // after the runtimes, which may still log, e.g. queries of connections they drop
+    drop(log_guards);
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
