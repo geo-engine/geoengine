@@ -140,8 +140,6 @@ class VectorOperator(Operator):
             return TimeShift.from_operator_dict(operator_dict).as_vector()
         if operator_dict["type"] == "VectorExpression":
             return VectorExpression.from_operator_dict(operator_dict)
-        if operator_dict["type"] == "OnnxObjectDetection":
-            return OnnxObjectDetection.from_operator_dict(operator_dict)
         raise NotImplementedError(f"Unknown operator type {operator_dict['type']}")
 
 
@@ -1509,84 +1507,6 @@ class Onnx(RasterOperator):
         tile_size = operator_dict["params"].get("tileSize")
 
         return Onnx(source=source, model=model, tile_size=tuple(tile_size) if tile_size is not None else None)
-
-
-class OnnxObjectDetection(VectorOperator):
-    """Runs an object-detection ONNX model on a raster and outputs the boxes as polygons."""
-
-    source: RasterOperator
-    model: str
-    expected_resolution: float
-    num_classes: int
-    resolution_epsilon: float
-    objectness: bool
-    conf_threshold: float
-    iou_threshold: float
-    overlap: tuple[int, int]
-
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
-    def __init__(
-        self,
-        source: RasterOperator,
-        model: str,
-        expected_resolution: float,
-        num_classes: int,
-        resolution_epsilon: float = 0.01,
-        objectness: bool = False,
-        conf_threshold: float = 0.5,
-        iou_threshold: float = 0.5,
-        overlap: tuple[int, int] = (0, 0),
-    ):
-        """Creates a new OnnxObjectDetection operator.
-
-        The model outputs raw YOLO boxes `[4 (+1) + classes, candidates]`; `objectness` is `True` for
-        YOLOv5/v6/v7 and `False` for YOLOv8/v9/11. Exports with built-in NMS (e.g. the end-to-end
-        export of YOLOv10) are not supported. `overlap` `(rows, columns)` is how far each model window reaches beyond its
-        core on each side; neighbouring windows share twice as many pixels.
-        """
-        self.source = source
-        self.model = model
-        self.expected_resolution = expected_resolution
-        self.num_classes = num_classes
-        self.resolution_epsilon = resolution_epsilon
-        self.objectness = objectness
-        self.conf_threshold = conf_threshold
-        self.iou_threshold = iou_threshold
-        self.overlap = overlap
-
-    def name(self) -> str:
-        return "OnnxObjectDetection"
-
-    def to_dict(self) -> dict[str, Any]:
-        params: dict[str, Any] = {
-            "model": self.model,
-            "expectedResolution": self.expected_resolution,
-            "resolutionEpsilon": self.resolution_epsilon,
-            "objectness": self.objectness,
-            "numClasses": self.num_classes,
-            "confThreshold": self.conf_threshold,
-            "iouThreshold": self.iou_threshold,
-            "overlap": list(self.overlap),
-        }
-        return {"type": self.name(), "params": params, "sources": {"raster": self.source.to_dict()}}
-
-    @classmethod
-    def from_operator_dict(cls, operator_dict: dict[str, Any]) -> OnnxObjectDetection:
-        if operator_dict["type"] != "OnnxObjectDetection":
-            raise ValueError("Invalid operator type")
-
-        params = operator_dict["params"]
-        return OnnxObjectDetection(
-            source=RasterOperator.from_operator_dict(operator_dict["sources"]["raster"]),
-            model=params["model"],
-            expected_resolution=params["expectedResolution"],
-            num_classes=params["numClasses"],
-            resolution_epsilon=params["resolutionEpsilon"],
-            objectness=params["objectness"],
-            conf_threshold=params["confThreshold"],
-            iou_threshold=params["iouThreshold"],
-            overlap=tuple(params.get("overlap", (0, 0))),
-        )
 
 
 PolygonRasterizationAggregation = Literal["first", "last", "min", "max", "sum", "mean", "medianEstimate"]
