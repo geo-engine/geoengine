@@ -10,7 +10,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 ## wfsHandler
 
-> GeoJson wfsHandler(processingGraph, request, bbox, count, filter, namespaces, propertyName, resultType, service, sortBy, srsName, time, typeNames, version)
+> GeoJson wfsHandler(processingGraph, request, bbox, count, filter, namespaces, propertyName, resultType, service, sortBy, srsName, time, typeNames, version, bindings)
 
 OGC WFS endpoint
 
@@ -60,6 +60,8 @@ async function example() {
     typeNames: <Processing Graph Id>,
     // WfsVersion (optional)
     version: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies WfsHandlerRequest;
 
   try {
@@ -93,6 +95,7 @@ example().catch(console.error);
 | **time** | `string` |  | [Optional] [Defaults to `undefined`] |
 | **typeNames** | `string` |  | [Optional] [Defaults to `undefined`] |
 | **version** | `WfsVersion` |  | [Optional] [Defaults to `undefined`] [Enum: 2.0.0] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 

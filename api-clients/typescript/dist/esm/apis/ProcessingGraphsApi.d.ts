@@ -9,6 +9,7 @@
  * Do not edit the class manually.
  */
 import * as runtime from '../runtime';
+import { type BoundingBox2D } from '../models/BoundingBox2D';
 import { type IdResponse } from '../models/IdResponse';
 import { type ProcessingGraph } from '../models/ProcessingGraph';
 import { type ProvenanceEntry } from '../models/ProvenanceEntry';
@@ -33,6 +34,12 @@ export interface GetProcessingGraphAllMetadataZipHandlerRequest {
      * Processing graph id
      */
     id: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface GetProcessingGraphFootprintsHandlerRequest {
     /**
@@ -61,24 +68,48 @@ export interface GetProcessingGraphFootprintsHandlerRequest {
      * catalogs that can count items, and it does not reject large areas that they can count.
      */
     includeAreas?: boolean;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface GetProcessingGraphMetadataHandlerRequest {
     /**
      * Processing graph id
      */
     id: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface GetProcessingGraphProvenanceHandlerRequest {
     /**
      * Processing graph id
      */
     id: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface LoadProcessingGraphHandlerRequest {
     /**
      * Processing graph id
      */
     id: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface RasterStreamWebsocketRequest {
     /**
@@ -101,12 +132,42 @@ export interface RasterStreamWebsocketRequest {
      *
      */
     resultType: RasterStreamWebsocketResultType;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface RegisterProcessingGraphHandlerRequest {
     /**
      *
      */
     processingGraph: ProcessingGraph;
+}
+export interface VectorStreamWebsocketRequest {
+    /**
+     * Processing graph id
+     */
+    id: string;
+    /**
+     *
+     */
+    spatialBounds: BoundingBox2D;
+    /**
+     *
+     */
+    timeInterval: string;
+    /**
+     *
+     */
+    resultType: RasterStreamWebsocketResultType;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 /**
  *
@@ -117,10 +178,12 @@ export declare class ProcessingGraphsApi extends runtime.BaseAPI {
      */
     datasetFromProcessingGraphHandlerRequestOpts(requestParameters: DatasetFromProcessingGraphHandlerRequest): Promise<runtime.RequestOpts>;
     /**
+     * The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
      * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
      */
     datasetFromProcessingGraphHandlerRaw(requestParameters: DatasetFromProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TaskResponse>>;
     /**
+     * The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
      * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
      */
     datasetFromProcessingGraphHandler(requestParameters: DatasetFromProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TaskResponse>;
@@ -129,10 +192,12 @@ export declare class ProcessingGraphsApi extends runtime.BaseAPI {
      */
     getProcessingGraphAllMetadataZipHandlerRequestOpts(requestParameters: GetProcessingGraphAllMetadataZipHandlerRequest): Promise<runtime.RequestOpts>;
     /**
+     * With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
      * Gets a ZIP archive of the processing graph, its provenance and the output metadata.
      */
     getProcessingGraphAllMetadataZipHandlerRaw(requestParameters: GetProcessingGraphAllMetadataZipHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<runtime.HttpFile>>;
     /**
+     * With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
      * Gets a ZIP archive of the processing graph, its provenance and the output metadata.
      */
     getProcessingGraphAllMetadataZipHandler(requestParameters: GetProcessingGraphAllMetadataZipHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile>;
@@ -177,10 +242,12 @@ export declare class ProcessingGraphsApi extends runtime.BaseAPI {
      */
     loadProcessingGraphHandlerRequestOpts(requestParameters: LoadProcessingGraphHandlerRequest): Promise<runtime.RequestOpts>;
     /**
+     * Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
      * Retrieves an existing processing graph.
      */
     loadProcessingGraphHandlerRaw(requestParameters: LoadProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ProcessingGraph>>;
     /**
+     * Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
      * Retrieves an existing processing graph.
      */
     loadProcessingGraphHandler(requestParameters: LoadProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ProcessingGraph>;
@@ -210,4 +277,16 @@ export declare class ProcessingGraphsApi extends runtime.BaseAPI {
      * Registers a new processing graph.
      */
     registerProcessingGraphHandler(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse>;
+    /**
+     * Creates request options for vectorStreamWebsocket without sending the request
+     */
+    vectorStreamWebsocketRequestOpts(requestParameters: VectorStreamWebsocketRequest): Promise<runtime.RequestOpts>;
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocketRaw(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>>;
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocket(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void>;
 }

@@ -535,7 +535,7 @@ class LayersApi extends runtime.BaseAPI {
         });
     }
     /**
-     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently, and the task reports its quota under it.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDatasetRaw(requestParameters, initOverrides) {
@@ -546,7 +546,7 @@ class LayersApi extends runtime.BaseAPI {
         });
     }
     /**
-     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently, and the task reports its quota under it.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDataset(requestParameters, initOverrides) {

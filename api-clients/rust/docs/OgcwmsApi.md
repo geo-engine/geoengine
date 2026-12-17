@@ -10,7 +10,7 @@ Method | HTTP request | Description
 
 ## wms_handler
 
-> std::path::PathBuf wms_handler(processing_graph, request, bbox, bgcolor, crs, elevation, exceptions, format, height, info_format, layer, layers, query_layers, service, sld, sld_body, styles, time, transparent, version, width)
+> std::path::PathBuf wms_handler(processing_graph, request, bbox, bgcolor, crs, elevation, exceptions, format, height, info_format, layer, layers, query_layers, service, sld, sld_body, styles, time, transparent, version, width, bindings)
 OGC WMS endpoint
 
 ### Parameters
@@ -39,6 +39,7 @@ Name | Type | Description  | Required | Notes
 **transparent** | Option<**bool**> |  |  |
 **version** | Option<**String**> |  |  |
 **width** | Option<**i32**> |  |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 

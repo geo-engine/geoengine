@@ -16,9 +16,10 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictBool, StrictBytes, StrictStr
-from typing import List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 from uuid import UUID
+from geoengine_api_client.models.bounding_box2_d import BoundingBox2D
 from geoengine_api_client.models.id_response import IdResponse
 from geoengine_api_client.models.processing_graph import ProcessingGraph
 from geoengine_api_client.models.provenance_entry import ProvenanceEntry
@@ -67,6 +68,7 @@ class ProcessingGraphsApi:
     ) -> TaskResponse:
         """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
 
+        The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
@@ -137,6 +139,7 @@ class ProcessingGraphsApi:
     ) -> ApiResponse[TaskResponse]:
         """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
 
+        The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
@@ -207,6 +210,7 @@ class ProcessingGraphsApi:
     ) -> RESTResponseType:
         """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
 
+        The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
@@ -337,6 +341,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_all_metadata_zip_handler(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -352,9 +357,12 @@ class ProcessingGraphsApi:
     ) -> bytes:
         """Gets a ZIP archive of the processing graph, its provenance and the output metadata.
 
+        With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -379,6 +387,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_all_metadata_zip_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -403,6 +412,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_all_metadata_zip_handler_with_http_info(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -418,9 +428,12 @@ class ProcessingGraphsApi:
     ) -> ApiResponse[bytes]:
         """Gets a ZIP archive of the processing graph, its provenance and the output metadata.
 
+        With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -445,6 +458,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_all_metadata_zip_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -469,6 +483,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_all_metadata_zip_handler_without_preload_content(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -484,9 +499,12 @@ class ProcessingGraphsApi:
     ) -> RESTResponseType:
         """Gets a ZIP archive of the processing graph, its provenance and the output metadata.
 
+        With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -511,6 +529,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_all_metadata_zip_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -530,6 +549,7 @@ class ProcessingGraphsApi:
     def _get_processing_graph_all_metadata_zip_handler_serialize(
         self,
         id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -554,6 +574,10 @@ class ProcessingGraphsApi:
         if id is not None:
             _path_params['id'] = id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -600,6 +624,7 @@ class ProcessingGraphsApi:
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
         include_areas: Annotated[Optional[StrictBool], Field(description="Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -628,6 +653,8 @@ class ProcessingGraphsApi:
         :type limit: int
         :param include_areas: Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.
         :type include_areas: bool
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -657,6 +684,7 @@ class ProcessingGraphsApi:
             attributes=attributes,
             limit=limit,
             include_areas=include_areas,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -687,6 +715,7 @@ class ProcessingGraphsApi:
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
         include_areas: Annotated[Optional[StrictBool], Field(description="Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -715,6 +744,8 @@ class ProcessingGraphsApi:
         :type limit: int
         :param include_areas: Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.
         :type include_areas: bool
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -744,6 +775,7 @@ class ProcessingGraphsApi:
             attributes=attributes,
             limit=limit,
             include_areas=include_areas,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -774,6 +806,7 @@ class ProcessingGraphsApi:
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
         include_areas: Annotated[Optional[StrictBool], Field(description="Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -802,6 +835,8 @@ class ProcessingGraphsApi:
         :type limit: int
         :param include_areas: Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.
         :type include_areas: bool
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -831,6 +866,7 @@ class ProcessingGraphsApi:
             attributes=attributes,
             limit=limit,
             include_areas=include_areas,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -856,6 +892,7 @@ class ProcessingGraphsApi:
         attributes,
         limit,
         include_areas,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -900,6 +937,10 @@ class ProcessingGraphsApi:
             
             _query_params.append(('includeAreas', include_areas))
             
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -941,6 +982,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_metadata_handler(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -959,6 +1001,8 @@ class ProcessingGraphsApi:
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -983,6 +1027,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_metadata_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1007,6 +1052,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_metadata_handler_with_http_info(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1025,6 +1071,8 @@ class ProcessingGraphsApi:
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1049,6 +1097,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_metadata_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1073,6 +1122,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_metadata_handler_without_preload_content(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1091,6 +1141,8 @@ class ProcessingGraphsApi:
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1115,6 +1167,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_metadata_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1134,6 +1187,7 @@ class ProcessingGraphsApi:
     def _get_processing_graph_metadata_handler_serialize(
         self,
         id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1158,6 +1212,10 @@ class ProcessingGraphsApi:
         if id is not None:
             _path_params['id'] = id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -1199,6 +1257,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_provenance_handler(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1217,6 +1276,8 @@ class ProcessingGraphsApi:
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1241,6 +1302,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_provenance_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1265,6 +1327,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_provenance_handler_with_http_info(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1283,6 +1346,8 @@ class ProcessingGraphsApi:
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1307,6 +1372,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_provenance_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1331,6 +1397,7 @@ class ProcessingGraphsApi:
     def get_processing_graph_provenance_handler_without_preload_content(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1349,6 +1416,8 @@ class ProcessingGraphsApi:
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1373,6 +1442,7 @@ class ProcessingGraphsApi:
 
         _param = self._get_processing_graph_provenance_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1392,6 +1462,7 @@ class ProcessingGraphsApi:
     def _get_processing_graph_provenance_handler_serialize(
         self,
         id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1416,6 +1487,10 @@ class ProcessingGraphsApi:
         if id is not None:
             _path_params['id'] = id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -1457,6 +1532,7 @@ class ProcessingGraphsApi:
     def load_processing_graph_handler(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1472,9 +1548,12 @@ class ProcessingGraphsApi:
     ) -> ProcessingGraph:
         """Retrieves an existing processing graph.
 
+        Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1499,6 +1578,7 @@ class ProcessingGraphsApi:
 
         _param = self._load_processing_graph_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1523,6 +1603,7 @@ class ProcessingGraphsApi:
     def load_processing_graph_handler_with_http_info(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1538,9 +1619,12 @@ class ProcessingGraphsApi:
     ) -> ApiResponse[ProcessingGraph]:
         """Retrieves an existing processing graph.
 
+        Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1565,6 +1649,7 @@ class ProcessingGraphsApi:
 
         _param = self._load_processing_graph_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1589,6 +1674,7 @@ class ProcessingGraphsApi:
     def load_processing_graph_handler_without_preload_content(
         self,
         id: Annotated[UUID, Field(description="Processing graph id")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1604,9 +1690,12 @@ class ProcessingGraphsApi:
     ) -> RESTResponseType:
         """Retrieves an existing processing graph.
 
+        Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
 
         :param id: Processing graph id (required)
         :type id: UUID
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1631,6 +1720,7 @@ class ProcessingGraphsApi:
 
         _param = self._load_processing_graph_handler_serialize(
             id=id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1650,6 +1740,7 @@ class ProcessingGraphsApi:
     def _load_processing_graph_handler_serialize(
         self,
         id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1674,6 +1765,10 @@ class ProcessingGraphsApi:
         if id is not None:
             _path_params['id'] = id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -1719,6 +1814,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         result_type: RasterStreamWebsocketResultType,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1745,6 +1841,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param result_type: (required)
         :type result_type: RasterStreamWebsocketResultType
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1773,6 +1871,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             result_type=result_type,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1801,6 +1900,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         result_type: RasterStreamWebsocketResultType,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1827,6 +1927,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param result_type: (required)
         :type result_type: RasterStreamWebsocketResultType
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1855,6 +1957,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             result_type=result_type,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1883,6 +1986,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         result_type: RasterStreamWebsocketResultType,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1909,6 +2013,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param result_type: (required)
         :type result_type: RasterStreamWebsocketResultType
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1937,6 +2043,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             result_type=result_type,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1960,6 +2067,7 @@ class ProcessingGraphsApi:
         time_interval,
         attributes,
         result_type,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1999,6 +2107,10 @@ class ProcessingGraphsApi:
         if result_type is not None:
             
             _query_params.append(('resultType', result_type.value))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
             
         # process the header parameters
         # process the form parameters
@@ -2289,6 +2401,325 @@ class ProcessingGraphsApi:
         return self.api_client.param_serialize(
             method='POST',
             resource_path='/processingGraphs',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def vector_stream_websocket(
+        self,
+        id: Annotated[UUID, Field(description="Processing graph id")],
+        spatial_bounds: BoundingBox2D,
+        time_interval: StrictStr,
+        result_type: RasterStreamWebsocketResultType,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> None:
+        """Query a processing graph vector result as a stream of features via a websocket connection.
+
+
+        :param id: Processing graph id (required)
+        :type id: UUID
+        :param spatial_bounds: (required)
+        :type spatial_bounds: BoundingBox2D
+        :param time_interval: (required)
+        :type time_interval: str
+        :param result_type: (required)
+        :type result_type: RasterStreamWebsocketResultType
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._vector_stream_websocket_serialize(
+            id=id,
+            spatial_bounds=spatial_bounds,
+            time_interval=time_interval,
+            result_type=result_type,
+            bindings=bindings,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '101': None,
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def vector_stream_websocket_with_http_info(
+        self,
+        id: Annotated[UUID, Field(description="Processing graph id")],
+        spatial_bounds: BoundingBox2D,
+        time_interval: StrictStr,
+        result_type: RasterStreamWebsocketResultType,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[None]:
+        """Query a processing graph vector result as a stream of features via a websocket connection.
+
+
+        :param id: Processing graph id (required)
+        :type id: UUID
+        :param spatial_bounds: (required)
+        :type spatial_bounds: BoundingBox2D
+        :param time_interval: (required)
+        :type time_interval: str
+        :param result_type: (required)
+        :type result_type: RasterStreamWebsocketResultType
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._vector_stream_websocket_serialize(
+            id=id,
+            spatial_bounds=spatial_bounds,
+            time_interval=time_interval,
+            result_type=result_type,
+            bindings=bindings,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '101': None,
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def vector_stream_websocket_without_preload_content(
+        self,
+        id: Annotated[UUID, Field(description="Processing graph id")],
+        spatial_bounds: BoundingBox2D,
+        time_interval: StrictStr,
+        result_type: RasterStreamWebsocketResultType,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Query a processing graph vector result as a stream of features via a websocket connection.
+
+
+        :param id: Processing graph id (required)
+        :type id: UUID
+        :param spatial_bounds: (required)
+        :type spatial_bounds: BoundingBox2D
+        :param time_interval: (required)
+        :type time_interval: str
+        :param result_type: (required)
+        :type result_type: RasterStreamWebsocketResultType
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._vector_stream_websocket_serialize(
+            id=id,
+            spatial_bounds=spatial_bounds,
+            time_interval=time_interval,
+            result_type=result_type,
+            bindings=bindings,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '101': None,
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _vector_stream_websocket_serialize(
+        self,
+        id,
+        spatial_bounds,
+        time_interval,
+        result_type,
+        bindings,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if id is not None:
+            _path_params['id'] = id
+        # process the query parameters
+        if spatial_bounds is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('spatialBounds', spatial_bounds))
+            
+        if time_interval is not None:
+            
+            _query_params.append(('timeInterval', time_interval))
+            
+        if result_type is not None:
+            
+            _query_params.append(('resultType', result_type.value))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+
+
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'session_token'
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/processingGraphs/{id}/vectorStream',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,

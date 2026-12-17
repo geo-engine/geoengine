@@ -6,7 +6,9 @@ use crate::{
             responses::ErrorResponse,
         },
         ogc::{
-            util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
+            util::{
+                OgcProtocol, OgcQueryExtractor, capabilities_href, ogc_endpoint_url, xml_escape,
+            },
             wms::request::{
                 GetCapabilities, GetFeatureInfo, GetLegendGraphic, GetMap, GetMapExceptionFormat,
                 GetStyles,
@@ -17,15 +19,18 @@ use crate::{
     contexts::{ApplicationContext, SessionContext},
     error::{self, Error, Result},
     processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
         processing_graph::ProcessingGraphId as ServicesProcessingGraphId,
-        registry::ProcessingGraphRegistry,
     },
     queries::{
         raster_grid::{RasterEncoding, RasterGridQuery, raster_grid},
         run_query,
     },
     quota::ComputationId,
-    util::server::{CacheControlHeader, connection_closed, not_implemented_handler},
+    util::{
+        extractors::OgcServiceQueryBindings,
+        server::{CacheControlHeader, connection_closed, not_implemented_handler},
+    },
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use geoengine_datatypes::primitives::{
@@ -173,7 +178,8 @@ impl IntoParams for WmsQueryParams {
     ),
     params(
         ("processingGraph" = ProcessingGraphId, description = "Processing graph id"),
-        WmsQueryParams
+        WmsQueryParams,
+        OgcServiceQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -183,20 +189,31 @@ async fn wms_handler<C>(
     req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WmsQueryParams>,
+    // read from the raw query string, so the case of the name in `param.<name>` is kept,
+    // while the prefix is case-insensitive like the other keys
+    bindings: OgcServiceQueryBindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse>
 where
     C: ApplicationContext,
 {
+    let bindings = bindings.into_inner();
     match request.into_inner() {
         WmsQueryParams::GetCapabilities(_) => {
-            wms_get_capabilities(processing_graph.into_inner().into(), app_ctx, session).await
+            wms_get_capabilities(
+                processing_graph.into_inner().into(),
+                bindings,
+                app_ctx,
+                session,
+            )
+            .await
         }
         WmsQueryParams::GetMap(get_map) => {
             wms_get_map(
                 req,
                 processing_graph.into_inner().into(),
+                bindings,
                 get_map,
                 app_ctx,
                 session,
@@ -211,17 +228,26 @@ where
 
 async fn wms_get_capabilities<C>(
     processing_graph_id: ServicesProcessingGraphId,
+    bindings: Bindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse>
 where
     C: ApplicationContext,
 {
-    let wms_url = wms_url(processing_graph_id)?;
+    // the links keep the bindings, so that a client that follows them gets the bound graph
+    let wms_url = capabilities_href(&wms_url(processing_graph_id)?, &bindings);
 
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph = ctx.db().load_processing_graph(&processing_graph_id).await?;
+    let processing_graph = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Metadata,
+    )
+    .await?
+    .graph;
 
     let exe_ctx = ctx.execution_context()?;
     let processing_graph_operator_path_root = ProcessingGraphOperatorPath::initialize_root();
@@ -308,6 +334,7 @@ fn wms_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 async fn wms_get_map<C: ApplicationContext>(
     req: HttpRequest,
     processing_graph: ServicesProcessingGraphId,
+    bindings: Bindings,
     request: GetMap,
     app_ctx: web::Data<C>,
     session: C::Session,
@@ -315,6 +342,7 @@ async fn wms_get_map<C: ApplicationContext>(
     async fn compute_result<C: ApplicationContext>(
         req: HttpRequest,
         processing_graph: ServicesProcessingGraphId,
+        bindings: Bindings,
         request: &GetMap,
         app_ctx: web::Data<C>,
         session: C::Session,
@@ -369,6 +397,7 @@ async fn wms_get_map<C: ApplicationContext>(
 
         let query = RasterGridQuery {
             processing_graph: layer,
+            bindings,
             crs: crs.into(),
             bounds,
             resolution: Some(resolution),
@@ -397,7 +426,7 @@ async fn wms_get_map<C: ApplicationContext>(
         run_query(&ctx, conn_closed, raster_grid(ctx.clone(), query, encoding)).await
     }
 
-    match compute_result(req, processing_graph, &request, app_ctx, session).await {
+    match compute_result(req, processing_graph, bindings, &request, app_ctx, session).await {
         Ok((image_bytes, cache_hint, computation_id)) => Ok(HttpResponse::Ok()
             .content_type(mime::IMAGE_PNG)
             .append_header(cache_hint.cache_control_header())
@@ -413,8 +442,18 @@ fn handle_wms_error(
 ) -> HttpResponse {
     let exception_format = exception_format.unwrap_or(GetMapExceptionFormat::Xml);
 
+    // an exception has the status 200, except for bindings that do not fit the parameters of the
+    // graph (400) and invalid declarations (500), which have their status as on every endpoint
+    let status = match error {
+        Error::ProcessingGraphParameter { source } => source.status_code(),
+        _ => actix_web::http::StatusCode::OK,
+    };
+
     match exception_format {
         GetMapExceptionFormat::Xml => {
+            // the message can repeat names and values of the request, e.g. of bindings
+            let error = xml_escape(&error.to_string());
+            // the leading newline is kept: the Python library detects exceptions by it
             let body = format!(
                 r#"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -425,10 +464,12 @@ fn handle_wms_error(
 </ServiceExceptionReport>"#
             );
 
-            HttpResponse::Ok().content_type(mime::TEXT_XML).body(body)
+            HttpResponse::build(status)
+                .content_type(mime::TEXT_XML)
+                .body(body)
         }
         GetMapExceptionFormat::Json => {
-            HttpResponse::Ok().json(ErrorResponse::from_service_error(error))
+            HttpResponse::build(status).json(ErrorResponse::from_service_error(error))
         }
     }
 }
@@ -1231,7 +1272,7 @@ mod tests {
 <?xml version="1.0" encoding="UTF-8"?>
     <ServiceExceptionReport version="1.3.0" xmlns="http://www.opengis.net/ogc" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/ogc https://cdc.dwd.de/geoserver/schemas/wms/1.3.0/exceptions_1_3_0.xsd">
     <ServiceException>
-        Spatial reference system 'EPSG:432' is unknown
+        Spatial reference system &apos;EPSG:432&apos; is unknown
     </ServiceException>
 </ServiceExceptionReport>"#
         );

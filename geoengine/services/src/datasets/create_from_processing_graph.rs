@@ -5,8 +5,8 @@ use crate::datasets::listing::DatasetProvider;
 use crate::datasets::storage::{DatasetDefinition, DatasetStore, MetaDataDefinition};
 use crate::datasets::upload::{UploadId, UploadRootPath};
 use crate::datasets::{DatasetIdAndName, DatasetName};
+use crate::processing_graphs::bind::{Bindings, ResolveFor, resolve};
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
-use crate::processing_graphs::registry::ProcessingGraphRegistry;
 use crate::quota::ComputationId;
 use crate::tasks::TaskContext;
 use crate::{
@@ -114,11 +114,17 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
         &self,
         to_geo_tiff_task_context: ToGeoTiffTaskContext<C::TaskContext>,
     ) -> error::Result<RasterDatasetFromProcessingGraphResult> {
-        let processing_graph = self
-            .ctx
-            .db()
-            .load_processing_graph(&self.processing_graph_id)
-            .await?;
+        // A graph with declarations is bound for a query, so a `required` parameter fails here
+        // instead of being computed with its default. The handlers pass graphs that are already
+        // bound, which have no declarations and pass through unchanged.
+        let resolved = resolve(
+            &self.ctx.db(),
+            &self.processing_graph_id,
+            &Bindings::new(),
+            ResolveFor::Query,
+        )
+        .await?;
+        let processing_graph = resolved.graph;
         let exe_ctx = self.ctx.execution_context()?;
 
         let initialized_operator = processing_graph

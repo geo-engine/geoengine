@@ -8,7 +8,8 @@ use crate::{
     error::Result,
     layers::dispatch::load_layer,
     processing_graphs::{
-        bind::resolve_layer_graph, processing_graph::ProcessingGraphId,
+        bind::{ResolveFor, resolve_layer_graph},
+        processing_graph::ProcessingGraphId,
         registry::ProcessingGraphRegistry,
     },
     queries::{
@@ -111,7 +112,8 @@ pub(crate) struct GetPlot {
     ),
     params(
         GetPlot,
-        ("id", description = "Processing graph id")
+        ("id" = crate::api::model::processing_graphs::ProcessingGraphId, description = "Processing graph id"),
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -121,6 +123,7 @@ async fn get_plot_handler<C: ApplicationContext>(
     req: HttpRequest,
     id: web::Path<Uuid>,
     params: web::Query<GetPlot>,
+    bindings: QueryBindings,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
@@ -136,7 +139,12 @@ async fn get_plot_handler<C: ApplicationContext>(
     let (output, computation_id) = run_query(
         &ctx,
         conn_closed,
-        plot(ctx.clone(), processing_graph_id, params.into_inner()),
+        plot(
+            ctx.clone(),
+            processing_graph_id,
+            bindings.into_inner(),
+            params.into_inner(),
+        ),
     )
     .await?;
 
@@ -188,7 +196,7 @@ async fn get_layer_plot_handler<C: ApplicationContext>(
     let stored_processing_graph_id = db
         .register_processing_graph(layer.processing_graph.clone())
         .await?;
-    let bound = resolve_layer_graph(layer.processing_graph, &bindings).await?;
+    let bound = resolve_layer_graph(layer.processing_graph, &bindings, ResolveFor::Query).await?;
 
     let (output, computation_id) = run_query(
         &ctx,

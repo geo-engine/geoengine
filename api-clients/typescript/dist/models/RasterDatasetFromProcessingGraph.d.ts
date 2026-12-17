@@ -9,6 +9,7 @@
  * Do not edit the class manually.
  */
 import type { RasterToDatasetQueryRectangle } from './RasterToDatasetQueryRectangle';
+import type { ProcessingGraphParameterValue } from './ProcessingGraphParameterValue';
 /**
  * parameter for the dataset from processing graph handler (body)
  * @export
@@ -35,6 +36,14 @@ export interface RasterDatasetFromProcessingGraph {
      *
      */
     asCog?: boolean;
+    /**
+     * Values for the parameters of the processing graph.
+     * The dataset is computed from the graph with these values; unbound parameters keep their defaults.
+     * The bound graph is registered, because the dataset refers to it permanently.
+     */
+    bindings?: {
+        [key: string]: ProcessingGraphParameterValue;
+    };
 }
 /**
  * Check if a given object implements the RasterDatasetFromProcessingGraph interface.

@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr
-from typing import Any, Optional, Union
+from typing import Any, Dict, Optional, Union
 from typing_extensions import Annotated
 from uuid import UUID
 from geoengine_api_client.models.get_coverage_format import GetCoverageFormat
@@ -59,6 +59,7 @@ class OGCWCSApi:
         service: Optional[WcsService] = None,
         time: Optional[StrictStr] = None,
         version: Optional[Any] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -105,6 +106,8 @@ class OGCWCSApi:
         :type time: str
         :param version:
         :type version: WcsVersion
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -143,6 +146,7 @@ class OGCWCSApi:
             service=service,
             time=time,
             version=version,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -181,6 +185,7 @@ class OGCWCSApi:
         service: Optional[WcsService] = None,
         time: Optional[StrictStr] = None,
         version: Optional[Any] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -227,6 +232,8 @@ class OGCWCSApi:
         :type time: str
         :param version:
         :type version: WcsVersion
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -265,6 +272,7 @@ class OGCWCSApi:
             service=service,
             time=time,
             version=version,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -303,6 +311,7 @@ class OGCWCSApi:
         service: Optional[WcsService] = None,
         time: Optional[StrictStr] = None,
         version: Optional[Any] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -349,6 +358,8 @@ class OGCWCSApi:
         :type time: str
         :param version:
         :type version: WcsVersion
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -387,6 +398,7 @@ class OGCWCSApi:
             service=service,
             time=time,
             version=version,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -420,6 +432,7 @@ class OGCWCSApi:
         service,
         time,
         version,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -499,6 +512,10 @@ class OGCWCSApi:
         if version is not None:
             
             _query_params.append(('version', version.value))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
             
         # process the header parameters
         # process the form parameters

@@ -11,7 +11,7 @@ use crate::{
     contexts::{ApplicationContext, SessionContext},
     layers::layer::Layer,
     processing_graphs::{
-        bind::{Bindings, resolve_layer_graph},
+        bind::{Bindings, ResolveFor, resolve_layer_graph},
         processing_graph::{ProcessingGraph, ProcessingGraphId},
         registry::ProcessingGraphRegistry,
     },
@@ -203,7 +203,8 @@ impl BoundLayer {
     }
 }
 
-/// Loads a layer and binds its graph to `bindings`.
+/// Loads a layer and binds its graph to `bindings`, for a data query (tiles) or for metadata
+/// (collections, tilesets, tile matrix sets), see [`ResolveFor`].
 ///
 /// # Errors
 /// Fails if the layer does not exist (404) or the bindings do not fit the declarations of its
@@ -213,10 +214,11 @@ pub async fn load_bound_layer<C: ApplicationContext>(
     data_connector_id: DataProviderId,
     layer_id: LayerId,
     bindings: Bindings,
+    resolve_for: ResolveFor,
 ) -> OgcApiResult<BoundLayer> {
     let mut layer = load_layer::<C>(ctx, data_connector_id, layer_id).await?;
     let stored_graph = layer.processing_graph.clone();
-    let resolved = resolve_layer_graph(layer.processing_graph, &bindings).await?;
+    let resolved = resolve_layer_graph(layer.processing_graph, &bindings, resolve_for).await?;
     layer.processing_graph = resolved.graph;
     Ok(BoundLayer {
         layer,

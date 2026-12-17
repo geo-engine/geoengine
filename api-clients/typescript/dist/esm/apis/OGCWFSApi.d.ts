@@ -70,6 +70,12 @@ export interface WfsHandlerRequest {
      *
      */
     version?: WfsVersion | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 /**
  *

@@ -339,3 +339,69 @@ pub async fn add_datasets_from_directory<D: DatasetDb + PermissionDb>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        contexts::{ApplicationContext, PostgresContext, SessionContext},
+        ge_context,
+        layers::listing::LayerCollectionProvider,
+        users::UserAuth,
+    };
+    use geoengine_datatypes::dataset::LayerId;
+    use tokio_postgres::NoTls;
+
+    /// A layer definition file whose graph has an invalid declaration is skipped, and the other
+    /// files of the directory are still added.
+    #[ge_context::test]
+    async fn it_skips_layers_with_invalid_declarations(app_ctx: PostgresContext<NoTls>) {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = |id: &str, target: &str| {
+            serde_json::json!({
+                "id": id,
+                "name": "NDVI",
+                "description": "NDVI shifted in time",
+                "processingGraph": {
+                    "type": "Raster",
+                    "operator": {
+                        "type": "TimeShift",
+                        "params": { "type": "relative", "granularity": "months", "value": 0 },
+                        "sources": {
+                            "source": { "type": "GdalSource", "params": { "data": "ndvi" } }
+                        }
+                    },
+                    "parameters": [{
+                        "name": "shift",
+                        "type": "integer",
+                        "targets": [target]
+                    }]
+                },
+                "symbology": null
+            })
+        };
+        let valid = "1fdf6b5f-6c3b-4a53-8e33-7b9c0a5a3e01";
+        let invalid = "1fdf6b5f-6c3b-4a53-8e33-7b9c0a5a3e02";
+        for (id, target) in [
+            (valid, "/operator/params/value"),
+            (invalid, "/operator/params/nope"),
+        ] {
+            std::fs::write(
+                dir.path().join(format!("{id}.json")),
+                serde_json::to_string(&layer(id, target)).unwrap(),
+            )
+            .unwrap();
+        }
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let mut db = app_ctx
+            .session_context(crate::users::UserSession::admin_session())
+            .db();
+        add_layers_from_directory(&mut db, dir.path().to_path_buf()).await;
+
+        let db = app_ctx.session_context(session).db();
+        let layer = db.load_layer(&LayerId(valid.to_string())).await.unwrap();
+        assert_eq!(layer.processing_graph.parameters.len(), 1);
+        assert!(db.load_layer(&LayerId(invalid.to_string())).await.is_err());
+    }
+}

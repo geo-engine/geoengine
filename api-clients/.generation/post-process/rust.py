@@ -4,6 +4,7 @@
 Post-processing of generated code.
 """
 
+import sys
 from pathlib import Path
 from collections.abc import Generator
 from textwrap import dedent, indent
@@ -11,6 +12,11 @@ from util import FileModifier, modify_files
 
 INDENT = "    "
 HALF_INDENT = "  "
+
+RUST_DIR = Path("rust")
+APIS_DIR = Path("src/apis")
+# the free-form query object `bindings` as one query parameter, see `exploded_query_object_rs`
+BINDINGS_QUERY = '("bindings",'
 
 
 def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
@@ -20,20 +26,41 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     yield Path("src/models/default.rs"), default_rs
     yield Path("src/models/geospatial_data_data_type.rs"), data_type_rs
     yield Path("src/models/tile_set_data_type.rs"), data_type_rs
+    # also has `param.*` bindings, see `exploded_query_object_rs`
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
-    # APIs with `param.*` bindings of processing graph parameters
-    for api in ["ogcapi_api.rs", "plots_api.rs"]:
-        yield Path("src/apis") / api, exploded_query_object_rs
+    # the query parameter `spatialBounds` of the vector stream
+    yield Path("src/models/bounding_box2_d.rs"), bounding_box2_d_rs
+    # all other APIs with `param.*` bindings of processing graph parameters
+    for api in sorted((RUST_DIR / APIS_DIR).glob("*_api.rs")):
+        if api.name == "ogcwfs_api.rs":
+            continue
+        if BINDINGS_QUERY in api.read_text(encoding="utf-8"):
+            yield APIS_DIR / api.name, exploded_query_object_rs
 
 
 def main():
     """Main function to perform file modifications."""
     modify_files(
         file_modifications(),
-        Path("rust"),
-        Path("rust/diffs"),
+        RUST_DIR,
+        RUST_DIR / "diffs",
     )
+    check_no_unpatched_bindings()
+
+
+def check_no_unpatched_bindings():
+    """Fail if any API still serializes `bindings` as one JSON query parameter."""
+    unpatched = [
+        str(api)
+        for api in sorted((RUST_DIR / APIS_DIR).glob("*.rs"))
+        if BINDINGS_QUERY in api.read_text(encoding="utf-8")
+    ]
+    if unpatched:
+        sys.exit(
+            "The `bindings` query parameter is not exploded into `param.*` in: "
+            + ", ".join(unpatched)
+        )
 
 
 def spatial_resolution_rs(file_contents: list[str]) -> Generator[str, None, None]:
@@ -65,6 +92,27 @@ def spatial_partition2_d_rs(file_contents: list[str]) -> Generator[str, None, No
                     ymin = self.lower_right_coordinate.y,
                     xmax = self.lower_right_coordinate.x,
                     ymax = self.upper_left_coordinate.y
+                )
+            }
+        }
+        """)
+
+
+def bounding_box2_d_rs(file_contents: list[str]) -> Generator[str, None, None]:
+    """Modify the bounding_box2_d.rs file: format it as `minx,miny,maxx,maxy`."""
+    for line in file_contents:
+        yield line
+
+    yield dedent("""\
+        impl std::fmt::Display for BoundingBox2D {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(
+                    f,
+                    "{xmin},{ymin},{xmax},{ymax}",
+                    xmin = self.lower_left_coordinate.x,
+                    ymin = self.lower_left_coordinate.y,
+                    xmax = self.upper_right_coordinate.x,
+                    ymax = self.upper_right_coordinate.y
                 )
             }
         }
@@ -158,7 +206,7 @@ def ogcwms_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
 
 def ogcwfs_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
     """Modify the ogcwfs_api.rs file."""
-    for line in file_contents:
+    for line in exploded_query_object_rs(file_contents):
         dedented_line = dedent(line)
 
         if dedented_line.startswith("pub async fn wfs_handler"):

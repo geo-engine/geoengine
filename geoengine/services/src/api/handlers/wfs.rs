@@ -1,13 +1,14 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::{
     api::ogc::{
-        util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
+        util::{OgcProtocol, OgcQueryExtractor, capabilities_href, ogc_endpoint_url},
         wfs::request::{GetCapabilities, GetFeature},
     },
     config::{self},
     contexts::{ApplicationContext, SessionContext},
     error::{self, Result},
     processing_graphs::{
+        bind::{Bindings, ResolveFor, resolve},
         processing_graph::ProcessingGraphId as ServicesProcessingGraphId,
         registry::ProcessingGraphRegistry,
     },
@@ -15,7 +16,10 @@ use crate::{
         run_query,
         vector::{VectorQuery, features_geojson},
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::{
+        extractors::OgcServiceQueryBindings,
+        server::{CacheControlHeader, connection_closed},
+    },
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use geoengine_datatypes::{
@@ -283,7 +287,8 @@ impl IntoParams for WfsQueryParams {
     ),
     params(
         ("processingGraph" = ProcessingGraphId, description = "Processing graph id"),
-        WfsQueryParams
+        WfsQueryParams,
+        OgcServiceQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -294,6 +299,9 @@ async fn wfs_handler<C>(
     req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WfsQueryParams>, // case insensitive query params
+    // read from the raw query string, so the case of the name in `param.<name>` is kept,
+    // while the prefix is case-insensitive like the other keys
+    bindings: OgcServiceQueryBindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse>
@@ -301,15 +309,24 @@ where
     C: ApplicationContext,
 {
     let request = request.into_inner();
+    let bindings = bindings.into_inner();
 
     match request {
         WfsQueryParams::GetCapabilities(r) => {
-            wfs_get_capabilities(processing_graph.into_inner().into(), r, app_ctx, session).await
+            wfs_get_capabilities(
+                processing_graph.into_inner().into(),
+                bindings,
+                r,
+                app_ctx,
+                session,
+            )
+            .await
         }
         WfsQueryParams::GetFeature(r) => {
             wfs_get_feature(
                 req,
                 processing_graph.into_inner().into(),
+                bindings,
                 r,
                 app_ctx,
                 session,
@@ -322,6 +339,7 @@ where
 #[allow(clippy::too_many_lines)] // long xml body
 async fn wfs_get_capabilities<C>(
     processing_graph_id: ServicesProcessingGraphId,
+    bindings: Bindings,
     // TODO: react on capabilities
     _request: GetCapabilities,
     app_ctx: web::Data<C>,
@@ -330,11 +348,19 @@ async fn wfs_get_capabilities<C>(
 where
     C: ApplicationContext,
 {
-    let wfs_url = wfs_url(processing_graph_id)?;
+    // the links keep the bindings, so that a client that follows them gets the bound graph
+    let wfs_url = capabilities_href(&wfs_url(processing_graph_id)?, &bindings);
 
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph = ctx.db().load_processing_graph(&processing_graph_id).await?;
+    let processing_graph = resolve(
+        &ctx.db(),
+        &processing_graph_id,
+        &bindings,
+        ResolveFor::Metadata,
+    )
+    .await?
+    .graph;
 
     let exe_ctx = ctx.execution_context()?;
     let processing_graph_operator_path_root = ProcessingGraphOperatorPath::initialize_root();
@@ -458,6 +484,7 @@ fn wfs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 async fn wfs_get_feature<C: ApplicationContext>(
     req: HttpRequest,
     endpoint: ServicesProcessingGraphId,
+    bindings: Bindings,
     request: GetFeature,
     app_ctx: web::Data<C>,
     session: C::Session,
@@ -498,6 +525,7 @@ async fn wfs_get_feature<C: ApplicationContext>(
 
     let query = VectorQuery {
         processing_graph: type_names,
+        bindings,
         // TODO: use a default spatial reference if it is not set?
         crs: request
             .srs_name

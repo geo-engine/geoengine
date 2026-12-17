@@ -302,6 +302,7 @@ async fn run_harvest_benchmark(
         Some(true),
         Some("1.3.0"),
         Some(IMAGE_WIDTH),
+        None,
     )
     .await
     .map_err(map_api_error("harvest WMS request"))?;
@@ -389,6 +390,7 @@ async fn run_provider_benchmark(
         Some(true),
         Some("1.3.0"),
         Some(IMAGE_WIDTH),
+        None,
     )
     .await
     .map_err(map_api_error("provider WMS request"))?;
@@ -707,6 +709,7 @@ async fn run_ndvi_harvest_benchmark(
         Some(true),
         Some("1.3.0"),
         Some(IMAGE_WIDTH),
+        None,
     )
     .await
     .map_err(map_api_error("ndvi harvest WMS request"))?;
@@ -795,6 +798,7 @@ async fn run_ndvi_provider_benchmark(
         Some(true),
         Some("1.3.0"),
         Some(IMAGE_WIDTH),
+        None,
     )
     .await
     .map_err(map_api_error("ndvi provider WMS request"))?;

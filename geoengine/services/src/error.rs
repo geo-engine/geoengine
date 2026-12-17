@@ -443,7 +443,7 @@ pub enum Error {
 
     /// An error of binding values to the parameters of a stored graph or the graph of a layer.
     /// Its status is [`crate::processing_graphs::bind::ParameterError::status_code`].
-    #[snafu(context(false))]
+    #[snafu(context(false), display("{source}"))]
     ProcessingGraphParameter {
         source: crate::processing_graphs::bind::ParameterError,
     },

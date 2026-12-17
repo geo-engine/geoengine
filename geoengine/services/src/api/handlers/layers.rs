@@ -30,7 +30,10 @@ use crate::{
         },
         storage::{LayerDb, LayerProviderDb, LayerProviderListingOptions},
     },
-    processing_graphs::{bind::resolve_layer_graph, registry::ProcessingGraphRegistry},
+    processing_graphs::{
+        bind::{ResolveFor, resolve_layer_graph},
+        registry::ProcessingGraphRegistry,
+    },
     util::{
         extractors::{ValidatedJson, ValidatedQuery},
         processing_graphs::validate_processing_graph,
@@ -759,7 +762,8 @@ pub struct LayerToDataset {
 /// Persist a raster layer from a provider as a dataset.
 ///
 /// The optional body binds values to the parameters of the layer's processing graph.
-/// The bound graph is registered, because the dataset refers to it permanently.
+/// The bound graph is registered, because the dataset refers to it permanently,
+/// and the task reports its quota under it.
 #[utoipa::path(
     tag = "Layers",
     post,
@@ -804,7 +808,12 @@ async fn layer_to_dataset<C: ApplicationContext>(
 
     let layer = load_layer(&db, provider, &item).await?;
 
-    let bound = resolve_layer_graph(layer.processing_graph, &options.bindings.into()).await?;
+    let bound = resolve_layer_graph(
+        layer.processing_graph,
+        &options.bindings.into(),
+        ResolveFor::Query,
+    )
+    .await?;
     let processing_graph_id = db.register_processing_graph(bound.graph).await?;
 
     let from_processing_graph = RasterDatasetFromProcessingGraphParams {
@@ -2994,7 +3003,7 @@ mod tests {
         use crate::api::handlers::ogc::test_util::{
             number_of_processing_graphs, session_and_parametrized_ndvi_layer_id,
         };
-        use crate::processing_graphs::bind::{Bindings, resolve_layer_graph};
+        use crate::processing_graphs::bind::{Bindings, ResolveFor, resolve_layer_graph};
 
         let (session_id, provider_id, layer_id) =
             session_and_parametrized_ndvi_layer_id(&app_ctx).await;
@@ -3050,6 +3059,7 @@ mod tests {
         let bound = resolve_layer_graph(
             layer.processing_graph.clone(),
             &Bindings::from_query_string("param.shift=-1").unwrap(),
+            ResolveFor::Query,
         )
         .await
         .unwrap();
@@ -3084,8 +3094,9 @@ mod tests {
         let (session_id, provider_id, layer_id) =
             session_and_layer_with_invalid_declaration(&app_ctx).await;
 
-        // the declarations of a stored layer are a fault of the catalogue, with and without bindings
-        for bindings in ["", "&param.shift=1"] {
+        // the declarations of a stored layer are a fault of the catalogue, with and without
+        // bindings, also with bindings that do not fit
+        for bindings in ["", "&param.shift=1", "&param.nope=1", "&param.shift=abc"] {
             let plot = TestRequest::get()
                 .uri(&format!(
                     "/plot/{provider_id}/{layer_id}?bbox=-180,-90,180,90&time=2014-04-01T00:00:00.0Z{bindings}"
@@ -3108,6 +3119,7 @@ mod tests {
         for body in [
             None,
             Some(serde_json::json!({ "bindings": { "shift": 1 } })),
+            Some(serde_json::json!({ "bindings": { "nope": 1 } })),
         ] {
             let mut req = TestRequest::post()
                 .uri(&format!("/layers/{provider_id}/{layer_id}/dataset"))

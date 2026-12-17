@@ -29,3 +29,15 @@ impl BoundingBox2D {
     }
 }
 
+impl std::fmt::Display for BoundingBox2D {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{xmin},{ymin},{xmax},{ymax}",
+            xmin = self.lower_left_coordinate.x,
+            ymin = self.lower_left_coordinate.y,
+            xmax = self.upper_right_coordinate.x,
+            ymax = self.upper_right_coordinate.y
+        )
+    }
+}

@@ -17,7 +17,7 @@ use super::wcs::request::WcsBoundingbox;
 use crate::api::handlers::spatial_references::{AxisOrder, SpatialReferenceCache};
 use crate::api::model::datatypes::TimeInterval;
 use crate::error::{self, Result, UnableToParseQueryString, UnableToSerializeQueryString};
-use crate::processing_graphs::processing_graph::ProcessingGraphId;
+use crate::processing_graphs::{bind::Bindings, processing_graph::ProcessingGraphId};
 
 #[derive(PartialEq, Debug, Deserialize, Serialize, Clone, Copy)]
 pub struct OgcBoundingBox {
@@ -271,6 +271,52 @@ pub fn ogc_endpoint_url(
     base.join(protocol.url_path())?
         .join(&processing_graph.to_string())
         .map_err(Into::into)
+}
+
+/// The `xlink:href` of a link to `url` in a capabilities document, XML-escaped.
+///
+/// With bindings, the link repeats them as `param.*` query parameters, so that a client that
+/// follows it keeps them, and it ends with `&`, so that a client can append its request
+/// parameters. Without bindings, it is `url` as it is.
+pub fn capabilities_href(url: &Url, bindings: &Bindings) -> String {
+    if bindings.is_empty() {
+        return url.to_string();
+    }
+    xml_escape_query(&format!("{url}?{}&", bindings.to_query_string()))
+}
+
+/// Like [`capabilities_href`], but always ready for a client to append request parameters:
+/// it ends with `?`, or with `&` after the bindings.
+pub fn capabilities_href_prefix(url: &Url, bindings: &Bindings) -> String {
+    if bindings.is_empty() {
+        return format!("{url}?");
+    }
+    capabilities_href(url, bindings)
+}
+
+/// Escapes `text` for XML content or a (quoted) XML attribute value.
+///
+/// Use it for every value in an XML document that does not come from the server itself,
+/// e.g. error messages that repeat names or values of a request.
+pub fn xml_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// Escapes the separators of a URL-encoded query for an XML attribute.
+/// URL-encoded values contain no other characters that XML reserves.
+fn xml_escape_query(href: &str) -> String {
+    href.replace('&', "&amp;")
 }
 
 // TODO: remove when all OGC handlers are using only one handler

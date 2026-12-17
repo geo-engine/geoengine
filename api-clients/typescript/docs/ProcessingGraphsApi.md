@@ -12,6 +12,7 @@ All URIs are relative to *https://geoengine.io/api*
 | [**loadProcessingGraphHandler**](ProcessingGraphsApi.md#loadprocessinggraphhandler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph. |
 | [**rasterStreamWebsocket**](ProcessingGraphsApi.md#rasterstreamwebsocket) | **GET** /processingGraphs/{id}/rasterStream | Query a processing graph raster result as a stream of tiles via a websocket connection. |
 | [**registerProcessingGraphHandler**](ProcessingGraphsApi.md#registerprocessinggraphhandler) | **POST** /processingGraphs | Registers a new processing graph. |
+| [**vectorStreamWebsocket**](ProcessingGraphsApi.md#vectorstreamwebsocket) | **GET** /processingGraphs/{id}/vectorStream | Query a processing graph vector result as a stream of features via a websocket connection. |
 
 
 
@@ -20,6 +21,8 @@ All URIs are relative to *https://geoengine.io/api*
 > TaskResponse datasetFromProcessingGraphHandler(id, rasterDatasetFromProcessingGraph)
 
 Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
+
+The dataset is computed from the bound graph: &#x60;bindings&#x60; give the values, unbound parameters keep their defaults and every &#x60;required&#x60; parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph &#x60;id&#x60;, the task reports its quota under the bound graph.
 
 ### Example
 
@@ -89,9 +92,11 @@ example().catch(console.error);
 
 ## getProcessingGraphAllMetadataZipHandler
 
-> Blob getProcessingGraphAllMetadataZipHandler(id)
+> Blob getProcessingGraphAllMetadataZipHandler(id, bindings)
 
 Gets a ZIP archive of the processing graph, its provenance and the output metadata.
+
+With bindings, the archive holds the bound graph and its provenance and metadata, and every &#x60;required&#x60; parameter must be bound, as for a query of the graph.
 
 ### Example
 
@@ -113,6 +118,8 @@ async function example() {
   const body = {
     // string | Processing graph id
     id: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies GetProcessingGraphAllMetadataZipHandlerRequest;
 
   try {
@@ -133,6 +140,7 @@ example().catch(console.error);
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
 | **id** | `string` | Processing graph id | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -158,7 +166,7 @@ example().catch(console.error);
 
 ## getProcessingGraphFootprintsHandler
 
-> RasterFootprints getProcessingGraphFootprintsHandler(id, spatialBounds, timeInterval, attributes, limit, includeAreas)
+> RasterFootprints getProcessingGraphFootprintsHandler(id, spatialBounds, timeInterval, attributes, limit, includeAreas, bindings)
 
 Gets when and where the data of a raster processing graph may exist.
 
@@ -192,6 +200,8 @@ async function example() {
     limit: 56,
     // boolean | Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count. (optional)
     includeAreas: true,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies GetProcessingGraphFootprintsHandlerRequest;
 
   try {
@@ -217,6 +227,7 @@ example().catch(console.error);
 | **attributes** | `string` |  | [Defaults to `undefined`] |
 | **limit** | `number` | The number of time steps to answer. At most, and by default, 100. | [Optional] [Defaults to `undefined`] |
 | **includeAreas** | `boolean` | Whether the answer has the boxes in which each time step may have data (the default). &#x60;false&#x60;: only which time steps have data, without &#x60;bounds&#x60;. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count. | [Optional] [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -243,7 +254,7 @@ example().catch(console.error);
 
 ## getProcessingGraphMetadataHandler
 
-> TypedResultDescriptor getProcessingGraphMetadataHandler(id)
+> TypedResultDescriptor getProcessingGraphMetadataHandler(id, bindings)
 
 Gets the result metadata of a processing graph
 
@@ -267,6 +278,8 @@ async function example() {
   const body = {
     // string | Processing graph id
     id: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies GetProcessingGraphMetadataHandlerRequest;
 
   try {
@@ -287,6 +300,7 @@ example().catch(console.error);
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
 | **id** | `string` | Processing graph id | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -312,7 +326,7 @@ example().catch(console.error);
 
 ## getProcessingGraphProvenanceHandler
 
-> Array&lt;ProvenanceEntry&gt; getProcessingGraphProvenanceHandler(id)
+> Array&lt;ProvenanceEntry&gt; getProcessingGraphProvenanceHandler(id, bindings)
 
 Gets the provenance of all datasets used in a processing graph.
 
@@ -336,6 +350,8 @@ async function example() {
   const body = {
     // string | Processing graph id
     id: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies GetProcessingGraphProvenanceHandlerRequest;
 
   try {
@@ -356,6 +372,7 @@ example().catch(console.error);
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
 | **id** | `string` | Processing graph id | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -381,9 +398,11 @@ example().catch(console.error);
 
 ## loadProcessingGraphHandler
 
-> ProcessingGraph loadProcessingGraphHandler(id)
+> ProcessingGraph loadProcessingGraphHandler(id, bindings)
 
 Retrieves an existing processing graph.
+
+Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
 
 ### Example
 
@@ -405,6 +424,8 @@ async function example() {
   const body = {
     // string | Processing graph id
     id: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies LoadProcessingGraphHandlerRequest;
 
   try {
@@ -425,6 +446,7 @@ example().catch(console.error);
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
 | **id** | `string` | Processing graph id | [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -450,7 +472,7 @@ example().catch(console.error);
 
 ## rasterStreamWebsocket
 
-> rasterStreamWebsocket(id, spatialBounds, timeInterval, attributes, resultType)
+> rasterStreamWebsocket(id, spatialBounds, timeInterval, attributes, resultType, bindings)
 
 Query a processing graph raster result as a stream of tiles via a websocket connection.
 
@@ -482,6 +504,8 @@ async function example() {
     attributes: attributes_example,
     // RasterStreamWebsocketResultType
     resultType: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies RasterStreamWebsocketRequest;
 
   try {
@@ -506,6 +530,7 @@ example().catch(console.error);
 | **timeInterval** | `string` |  | [Defaults to `undefined`] |
 | **attributes** | `string` |  | [Defaults to `undefined`] |
 | **resultType** | `RasterStreamWebsocketResultType` |  | [Defaults to `undefined`] [Enum: arrow] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 
@@ -596,6 +621,87 @@ example().catch(console.error);
 | Status code | Description | Response headers |
 |-------------|-------------|------------------|
 | **200** | Id of generated resource |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
+
+
+## vectorStreamWebsocket
+
+> vectorStreamWebsocket(id, spatialBounds, timeInterval, resultType, bindings)
+
+Query a processing graph vector result as a stream of features via a websocket connection.
+
+### Example
+
+```ts
+import {
+  Configuration,
+  ProcessingGraphsApi,
+} from '@geoengine/api-client';
+import type { VectorStreamWebsocketRequest } from '@geoengine/api-client';
+
+async function example() {
+  console.log("🚀 Testing @geoengine/api-client SDK...");
+  const config = new Configuration({ 
+    // Configure HTTP bearer authorization: session_token
+    accessToken: "YOUR BEARER TOKEN",
+  });
+  const api = new ProcessingGraphsApi(config);
+
+  const body = {
+    // string | Processing graph id
+    id: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
+    // BoundingBox2D
+    spatialBounds: ...,
+    // string
+    timeInterval: timeInterval_example,
+    // RasterStreamWebsocketResultType
+    resultType: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
+  } satisfies VectorStreamWebsocketRequest;
+
+  try {
+    const data = await api.vectorStreamWebsocket(body);
+    console.log(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Run the test
+example().catch(console.error);
+```
+
+### Parameters
+
+
+| Name | Type | Description  | Notes |
+|------------- | ------------- | ------------- | -------------|
+| **id** | `string` | Processing graph id | [Defaults to `undefined`] |
+| **spatialBounds** | [](.md) |  | [Defaults to `undefined`] |
+| **timeInterval** | `string` |  | [Defaults to `undefined`] |
+| **resultType** | `RasterStreamWebsocketResultType` |  | [Defaults to `undefined`] [Enum: arrow] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
+
+### Return type
+
+`void` (Empty response body)
+
+### Authorization
+
+[session_token](../README.md#session_token)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: Not defined
+
+
+### HTTP response details
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+| **101** | Upgrade to websocket connection |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 

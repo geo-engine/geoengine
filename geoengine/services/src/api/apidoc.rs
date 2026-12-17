@@ -202,6 +202,7 @@ use utoipa::{
         handlers::processing_graphs::get_processing_graph_provenance_handler,
         handlers::processing_graphs::load_processing_graph_handler,
         handlers::processing_graphs::raster_stream_websocket,
+        handlers::processing_graphs::vector_stream_websocket,
         handlers::processing_graphs::register_processing_graph_handler,
     ),
     components(
