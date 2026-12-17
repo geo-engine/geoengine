@@ -13,8 +13,9 @@ use crate::engine::{
     BoxRasterQueryProcessor, CanonicOperatorName, ParallelismPermit, QueryContext,
 };
 use crate::util::Result;
-use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeInterval};
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D, TileInformation};
 use std::collections::{BTreeMap, VecDeque};
@@ -318,11 +319,11 @@ where
         }
 
         // the first tile waits for the set-up of every stripe, so they set up at once
-        let streams = futures::future::try_join_all(planned.iter().map(|(planned, _)| {
-            query
-                .source
-                .query(self.box_query(query, planned), query.ctx)
-        }))
+        let streams = futures::future::try_join_all(
+            planned
+                .iter()
+                .map(|(planned, _)| self.box_stream(query, planned)),
+        )
         .await?;
 
         for ((planned, permit), stream) in planned.into_iter().zip(streams) {
@@ -342,6 +343,77 @@ where
         }
 
         Ok(first_id)
+    }
+
+    /// The child stream of `planned`. A box one tile wide and one step long, whose child does not
+    /// read ahead, cannot be split into stripes. With permits, it is queried in pieces that follow
+    /// each other in stream order instead: its rows or, for one tile, chunks of its bands. Up to
+    /// one piece per permit computes beside the current one, each collected whole, so at most
+    /// that many pieces are held.
+    fn box_stream(
+        &self,
+        query: &CacheQuery<'a, T>,
+        planned: &PlannedBox,
+    ) -> BoxFuture<'a, Result<BoxStream<'a, Result<RasterTile2D<T>>>>> {
+        let (source, ctx) = (query.source, query.ctx);
+        // one child query over several steps saves more than pieces would gain
+        let pieces =
+            if query.source.reads_ahead() || planned.cols.len() > 1 || planned.times.len() > 1 {
+                1
+            } else if planned.rows.len() > 1 {
+                planned.rows.len()
+            } else {
+                planned.bands.len()
+            };
+        let permits: Vec<ParallelismPermit> =
+            std::iter::from_fn(|| query.ctx.raster_cache_parallelism().try_acquire())
+                .take(pieces - 1)
+                .collect();
+        if permits.is_empty() {
+            let box_query = self.box_query(query, planned);
+            return Box::pin(async move { source.query(box_query, ctx).await });
+        }
+
+        let parallel = permits.len() + 1;
+        let pieces: Vec<RasterQueryRectangle> = if planned.rows.len() > 1 {
+            planned
+                .rows
+                .clone()
+                .map(|row| PlannedBox {
+                    rows: row..row + 1,
+                    ..planned.clone()
+                })
+                .map(|piece| self.box_query(query, &piece))
+                .collect()
+        } else {
+            planned
+                .bands
+                .chunks(planned.bands.len().div_ceil(parallel))
+                .map(|bands| PlannedBox {
+                    bands: bands.to_vec(),
+                    ..planned.clone()
+                })
+                .map(|piece| self.box_query(query, &piece))
+                .collect()
+        };
+        let stream = futures::stream::iter(pieces)
+            .map(move |piece| async move {
+                source
+                    .query(piece, ctx)
+                    .await?
+                    .try_collect::<Vec<_>>()
+                    .await
+            })
+            .buffered(parallel)
+            .map_ok(|tiles| futures::stream::iter(tiles.into_iter().map(Ok)))
+            .try_flatten()
+            .map(move |tile| {
+                // the permits go back when the box is done or dropped
+                let _held_while_the_stream_lives = &permits;
+                tile
+            })
+            .boxed();
+        Box::pin(futures::future::ready(Ok(stream)))
     }
 
     /// Hands out the next tile of box `id`. First polls the boxes that read ahead, and box `id`
@@ -526,6 +598,7 @@ mod tests {
     use async_trait::async_trait;
     use futures::TryStreamExt;
     use geoengine_datatypes::primitives::{CacheHint, Coordinate2D, Measurement, TimeInstance};
+    use geoengine_datatypes::raster::TilesEqualIgnoringCacheHint;
     use geoengine_datatypes::raster::{
         GeoTransform, Grid2D, GridBounds, GridIdx2D, GridShape2D, RasterDataType,
         TilingSpecification,
@@ -1068,6 +1141,126 @@ mod tests {
             parallel.peak_setting_up > 1,
             "stripes set up at the same time"
         );
+    }
+
+    /// The cache over the fixture with `permits` and a delay per tile, so that pieces overlap,
+    /// and a window of `window_tiles`: one step of the query, so that its boxes span no steps.
+    async fn setup_pieces(
+        permits: usize,
+        window_tiles: usize,
+    ) -> (
+        BoxRasterQueryProcessor<u8>,
+        crate::engine::MockQueryContext,
+        Arc<QueryLog>,
+    ) {
+        let delay = std::time::Duration::from_millis(2);
+        let (processor, mut ctx, log) = setup(planning(16, window_tiles), delay, false).await;
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(permits);
+        (processor, ctx, log)
+    }
+
+    #[tokio::test]
+    async fn it_computes_a_column_in_pieces_of_rows_within_the_permits() {
+        let (processor, ctx, log) = setup_pieces(3, ROWS * 2).await;
+        let query = columns_query(0..1, &[0, 1]);
+
+        let tiles = collect(&processor, query.clone(), &ctx).await;
+
+        assert_fixture_tiles(&tiles, &query);
+        assert_eq!(
+            log.queries.lock().unwrap().len(),
+            TIMES * ROWS,
+            "a piece per row"
+        );
+        let peak = log.peak_computing.load(Ordering::SeqCst);
+        assert!(peak > 1 && peak <= 3, "{peak} tiles at once");
+    }
+
+    #[tokio::test]
+    async fn it_computes_the_bands_of_one_tile_in_pieces() {
+        let (processor, ctx, log) = setup_pieces(2, 2).await;
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([0, 0], [TILE as isize - 1, TILE as isize - 1]).unwrap(),
+            full_query(&[0, 1]).time_interval(),
+            BandSelection::new(vec![0, 1]).unwrap(),
+        );
+
+        let tiles = collect(&processor, query.clone(), &ctx).await;
+
+        let uncached = collect(&fixture().await.source, query, &ctx).await;
+        assert!(tiles.tiles_equal_ignoring_cache_hint(&uncached));
+        assert_eq!(
+            log.queries.lock().unwrap().len(),
+            TIMES * 2,
+            "a piece per band"
+        );
+        assert_eq!(log.peak_computing.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn it_gives_the_permits_of_pieces_back_when_dropped() {
+        let (processor, ctx, _) = setup_pieces(3, ROWS * 2).await;
+        let available = || {
+            std::iter::from_fn(|| ctx.raster_cache_parallelism().try_acquire())
+                .collect::<Vec<_>>()
+                .len()
+        };
+
+        let mut stream = processor
+            .query(columns_query(0..1, &[0, 1]), &ctx)
+            .await
+            .unwrap();
+        stream.next().await.unwrap().unwrap();
+        assert_eq!(available(), 0, "the pieces beside the current one hold all");
+        drop(stream);
+
+        assert_eq!(
+            available(),
+            2,
+            "all permits, as the current piece needs none"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_ends_at_an_error_in_a_later_piece() {
+        let Fixture { exe_ctx, source } = fixture().await;
+        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
+            Box::new(AlteringSource(source, |tiles| {
+                tiles
+                    .into_iter()
+                    .map(|tile| {
+                        tile.and_then(|tile| {
+                            if tile.tile_position.inner()[0] == 3 {
+                                Err(crate::error::Error::NotYetImplemented)
+                            } else {
+                                Ok(tile)
+                            }
+                        })
+                    })
+                    .collect()
+            })),
+            operator_name(),
+        );
+        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
+        ctx.new_raster_cache = Some(Arc::new(
+            NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, ROWS * 2)),
+        ));
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
+
+        let results: Vec<Result<RasterTile2D<u8>>> = processor
+            .query(columns_query(0..1, &[0, 1]), &ctx)
+            .await
+            .unwrap()
+            .collect()
+            .await;
+
+        // rows 0 to 2 of the first step with both bands, then the error of row 3
+        assert_eq!(results.len(), 7);
+        assert!(results[..6].iter().all(Result::is_ok));
+        assert!(matches!(
+            results[6],
+            Err(crate::error::Error::NotYetImplemented)
+        ));
     }
 
     #[tokio::test]
