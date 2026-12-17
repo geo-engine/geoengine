@@ -8,10 +8,11 @@ use crate::{
     error,
     machine_learning::{
         MlModelInputNoDataHandling, MlModelLoadingInfo, ModelTiling,
-        error::{
-            InputTypeMismatch, InvalidInputTensorShape, Ort, UnsupportedNumberOfOutputAttributes,
+        error::UnsupportedNumberOfOutputAttributes,
+        onnx_util::{
+            OrtEnvironment, check_model_input, grow, load_onnx_model, per_time_and_tile,
+            read_model_input, run_model_blocking,
         },
-        onnx_util::{OrtEnvironment, load_onnx_model, read_model_input},
     },
     optimization::OptimizationError,
     processing::{Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution},
@@ -20,20 +21,19 @@ use crate::{
 use async_trait::async_trait;
 use float_cmp::approx_eq;
 use futures::stream::BoxStream;
-use futures::{StreamExt, stream};
-use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
+use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
     BandSelection, CacheHint, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
     EmptyGrid2D, Grid2D, GridBoundingBox2D, GridIntersection, MaskedGrid, Pixel, RasterTile2D,
-    TileInformation, TileInformationIter, TileSize,
+    TileInformation, TileSize,
 };
-use ndarray::{Array4, ArrayView2, Axis, s};
+use ndarray::{ArrayView2, Axis, s};
 use ort::session::Session;
-use ort::value::{IntoTensorElementType, PrimitiveTensorElementType, TensorRef};
+use ort::value::{IntoTensorElementType, PrimitiveTensorElementType};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::ensure;
 
 /// The Onnx operator applies an onnx model to a stack of raster bands and produces a single output tile from each stack.
 /// *Each of the bands might be empty.*
@@ -93,31 +93,11 @@ impl RasterOperator for Onnx {
             in_descriptor.spatial_grid.tile_size(),
         )?;
 
-        // check that the number of input bands fits the model input
-        ensure!(
-            metadata.num_input_bands() == in_descriptor.bands.count(),
-            InvalidInputTensorShape {
-                model_shape: metadata.input_shape,
-                input_shape: MlTensorShape3D::new_y_x_bands(
-                    metadata.input_shape.y,
-                    metadata.input_shape.x,
-                    in_descriptor.bands.count()
-                ),
-            }
-        );
+        check_model_input(metadata, in_descriptor)?;
         ensure!(
             metadata.output_is_single_attribute(),
             UnsupportedNumberOfOutputAttributes {
                 output_attributes: metadata.num_output_bands()
-            }
-        );
-
-        // check that input type fits model input type
-        ensure!(
-            metadata.input_type == in_descriptor.data_type,
-            InputTypeMismatch {
-                model_input_type: metadata.input_type,
-                source_type: in_descriptor.data_type,
             }
         );
 
@@ -265,24 +245,16 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
     }
 }
 
-/// The state of the output stream: the next output tile is the next tile of `tiles` at `time`.
-struct QueryState<'a> {
-    session: Session,
-    times: BoxStream<'a, Result<TimeInterval>>,
-    tiles: TileInformationIter,
-    time: Option<TimeInterval>,
-}
-
 impl<TIn, TOut> OnnxProcessor<TIn, TOut>
 where
     TIn: Pixel + NoDataValueIn + IntoTensorElementType + PrimitiveTensorElementType,
     TOut: Pixel + NoDataValueOut + IntoTensorElementType + PrimitiveTensorElementType,
 {
-    /// Computes one output tile. Returns the session, which the blocking model run borrows.
+    /// Computes one output tile and returns the session for the next one.
     #[allow(clippy::too_many_lines)]
     async fn output_tile(
         &self,
-        mut session: Session,
+        session: Session,
         time: TimeInterval,
         tile: TileInformation,
         ctx: &dyn QueryContext,
@@ -292,17 +264,9 @@ where
         let shape = tile.tile_size.grid_shape();
         let [height, width] = tile.tile_size.into_inner();
         let [halo_y, halo_x] = self.tiling.halo;
-
-        let tile_bounds = tile.global_pixel_bounds();
-        let window = GridBoundingBox2D::new_unchecked(
-            [
-                tile_bounds.y_min() - halo_y as isize,
-                tile_bounds.x_min() - halo_x as isize,
-            ],
-            [
-                tile_bounds.y_max() + halo_y as isize,
-                tile_bounds.x_max() + halo_x as isize,
-            ],
+        let window = grow(
+            tile.global_pixel_bounds(),
+            self.tiling.halo.map(|halo| halo as isize),
         );
         let empty_tile = |cache_hint| {
             RasterTile2D::new_with_tile_info(
@@ -336,39 +300,47 @@ where
         )
         .await?;
 
-        // a band counts as empty if it has no valid pixel inside the tile, the halo does not count
+        // the output mask comes from the tile's pixels, the halo does not count
         let tile_valid = input
             .valid
             .slice(s![halo_y..halo_y + height, halo_x..halo_x + width, ..]);
-        let mut band_has_data = tile_valid
-            .axis_iter(Axis(2))
-            .map(|band| band.iter().any(|&valid| valid));
-        let (skip_tile, mut output_mask) = match metadata.input_no_data_handling {
-            // the model is not called if all bands are empty, it can handle missing data
-            MlModelInputNoDataHandling::EncodedNoData { .. } => (
-                !band_has_data.any(|has_data| has_data),
-                tile_valid.map_axis(Axis(2), |pixel| pixel.iter().any(|&valid| valid)),
-            ),
-            // the model is not called if any band is empty, it can't handle missing data
-            MlModelInputNoDataHandling::SkipIfNoData => (
-                !band_has_data.all(|has_data| has_data),
-                tile_valid.map_axis(Axis(2), |pixel| pixel.iter().all(|&valid| valid)),
-            ),
+        let mut output_mask = match metadata.input_no_data_handling {
+            // the model can handle missing data
+            MlModelInputNoDataHandling::EncodedNoData { .. } => {
+                tile_valid.map_axis(Axis(2), |pixel| pixel.iter().any(|&valid| valid))
+            }
+            // the model can't handle missing data
+            MlModelInputNoDataHandling::SkipIfNoData => {
+                tile_valid.map_axis(Axis(2), |pixel| pixel.iter().all(|&valid| valid))
+            }
         };
 
-        if skip_tile || !output_mask.iter().any(|&valid| valid) {
+        if !output_mask.iter().any(|&valid| valid) {
             tracing::trace!("Skipping Tile {:?}", tile.tile_position);
             return Ok((empty_tile(input.cache_hint), session));
         }
 
-        let input_name = session.inputs()[0].name().to_string();
         let per_pixel = metadata.input_is_single_pixel();
-        let (session, output) = crate::util::spawn_blocking(move || {
-            let output = run_model::<TIn, TOut>(&mut session, &input_name, input.data, per_pixel);
-            (session, output)
-        })
-        .await?;
-        let output = output?;
+        let input_data = if per_pixel {
+            // a per-pixel model gets one sample per pixel: [pixels, bands]
+            let (_, height, width, bands) = input.data.dim();
+            input
+                .data
+                .into_shape_with_order((height * width, bands))
+                .map_err(|_| error::Error::MustNotHappen {
+                    message: "the model input is contiguous".to_string(),
+                })?
+                .into_dyn()
+        } else {
+            input.data.into_dyn()
+        };
+        let (output, session) =
+            run_model_blocking(
+                session,
+                input_data,
+                |_, values: &[TOut]| Ok(values.to_vec()),
+            )
+            .await?;
 
         // cut the crop off the model output
         let out_shape = if per_pixel {
@@ -419,40 +391,6 @@ where
     }
 }
 
-/// Runs the model on one input and returns its first output, flattened.
-fn run_model<TIn, TOut>(
-    session: &mut Session,
-    input_name: &str,
-    data: Array4<TIn>,
-    per_pixel: bool,
-) -> Result<Vec<TOut>>
-where
-    TIn: Pixel + IntoTensorElementType + PrimitiveTensorElementType,
-    TOut: Pixel + IntoTensorElementType + PrimitiveTensorElementType,
-{
-    let outputs = if per_pixel {
-        // a per-pixel model gets one sample per pixel: [pixels, bands]
-        let (_, height, width, bands) = data.dim();
-        let samples = data
-            .into_shape_with_order((height * width, bands))
-            .map_err(|_| error::Error::MustNotHappen {
-                message: "the model input is contiguous".to_string(),
-            })?;
-        session
-            .run(ort::inputs![input_name => TensorRef::from_array_view(&samples).context(Ort)?])
-            .context(Ort)?
-    } else {
-        session
-            .run(ort::inputs![input_name => TensorRef::from_array_view(&data).context(Ort)?])
-            .context(Ort)?
-    };
-
-    // assume the first output is the prediction and ignore the other outputs (e.g. probabilities for classification)
-    // we don't access the output by name because it can vary, e.g. "output_label" vs "variable"
-    let (_shape, predictions) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
-    Ok(predictions.to_vec())
-}
-
 #[async_trait]
 impl<TIn, TOut> QueryProcessor for OnnxProcessor<TIn, TOut>
 where
@@ -473,40 +411,15 @@ where
         // TODO: use another method: https://github.com/pykeio/ort/issues/402#issuecomment-2949993914
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
 
-        let state = QueryState {
+        Ok(per_time_and_tile(
             session,
-            times: self.source.time_query(query.time_interval(), ctx).await?,
-            tiles: self
-                .result_descriptor
+            self.source.time_query(query.time_interval(), ctx).await?,
+            self.result_descriptor
                 .tiling_grid_definition()
                 .generate_data_tiling_strategy()
                 .tile_information_iterator_from_pixel_bounds(query.spatial_bounds()),
-            time: None,
-        };
-
-        // one output tile at a time, in the order time, then tile
-        let stream = stream::try_unfold(state, move |mut state| async move {
-            let (time, tile) = loop {
-                if let Some(time) = state.time
-                    && let Some(tile) = state.tiles.next()
-                {
-                    break (time, tile);
-                }
-                match state.times.next().await {
-                    Some(time) => {
-                        state.time = Some(time?);
-                        state.tiles.reset();
-                    }
-                    None => return Ok(None),
-                }
-            };
-
-            let (tile, session) = self.output_tile(state.session, time, tile, ctx).await?;
-            state.session = session;
-            Ok(Some((tile, state)))
-        });
-
-        Ok(stream.boxed())
+            move |session, time, tile| self.output_tile(session, time, tile, ctx),
+        ))
     }
 
     fn result_descriptor(&self) -> &Self::ResultDescription {
@@ -1372,11 +1285,11 @@ pub(crate) mod window_tests {
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::{Arc, Mutex};
 
-    fn t0() -> TimeInterval {
+    pub(crate) fn t0() -> TimeInterval {
         TimeInterval::new_unchecked(0, 5)
     }
 
-    fn model_name() -> MlModelName {
+    pub(crate) fn model_name() -> MlModelName {
         MlModelName {
             namespace: None,
             name: "model".into(),
@@ -2064,19 +1977,9 @@ pub(crate) mod window_tests {
 
     #[tokio::test]
     async fn it_rejects_models_larger_than_the_largest_tile_at_registration() {
-        // `test_huge.onnx` declares [1, 5000, 5000, 1]: one run would allocate 100 MB per window
-        let model = MlModelLoadingInfo {
-            storage_path: test_data!("ml/onnx/test_huge.onnx").to_owned(),
-            metadata: MlModelMetadata {
-                input_type: RasterDataType::F32,
-                output_type: RasterDataType::F32,
-                input_shape: MlTensorShape3D::new_y_x_bands(5000, 5000, 1),
-                output_shape: MlTensorShape3D::new_y_x_bands(5000, 5000, 1),
-                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
-                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
-                resolution_independent: false,
-            },
-        };
+        // one run would allocate 100 MB per window
+        let mut model = a_plus_b(MlModelInputNoDataHandling::SkipIfNoData);
+        model.metadata.input_shape = MlTensorShape3D::new_y_x_bands(5000, 5000, 2);
         let session = crate::machine_learning::onnx_util::load_onnx_model_from_loading_info(
             test_ort_environment().get().await.unwrap(),
             &model,
@@ -2086,7 +1989,13 @@ pub(crate) mod window_tests {
             &session,
             &model.metadata,
         );
-        assert!(result.is_err());
+        assert!(
+            matches!(
+                result,
+                Err(crate::machine_learning::MachineLearningError::ModelShapeTooLarge { .. })
+            ),
+            "{result:?}"
+        );
     }
 
     #[tokio::test]

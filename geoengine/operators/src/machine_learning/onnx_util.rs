@@ -1,23 +1,28 @@
-use crate::engine::{BoxRasterQueryProcessor, QueryContext};
+use crate::engine::{BoxRasterQueryProcessor, QueryContext, RasterResultDescriptor};
 use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata, ensure_at_most_max_tile_size,
     error::{
-        InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
+        InputTypeMismatch, InvalidInputTensorShape, InvalidOutputType,
+        MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
         MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort,
     },
 };
-use futures::StreamExt;
+use crate::util::Result;
+use futures::stream::BoxStream;
+use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{
         GridBoundingBox2D, GridBounds, GridIntersection, GridOrEmpty, GridSize, Pixel,
-        RasterDataType, TileInformation,
+        RasterDataType, TileInformation, TileInformationIter,
     },
 };
-use ndarray::{Array3, Array4, ArrayView2, Zip, s};
+use ndarray::{Array3, Array4, ArrayD, ArrayView2, Zip, s};
+use ort::value::{PrimitiveTensorElementType, TensorRef};
 use ort::{environment::Environment, session::Session};
 use snafu::{ResultExt, ensure};
+use std::future::Future;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
@@ -72,7 +77,7 @@ pub fn load_onnx_model_from_loading_info(
 pub async fn load_onnx_model(
     ort_environment: &OrtEnvironment,
     ml_model_loading_info: &MlModelLoadingInfo,
-) -> crate::util::Result<Session> {
+) -> Result<Session> {
     let environment = ort_environment.get().await?.clone();
     let ml_model_loading_info = ml_model_loading_info.clone();
     Ok(crate::util::spawn_blocking(move || {
@@ -280,7 +285,7 @@ pub(crate) struct ModelInput<T> {
     pub cache_hint: CacheHint,
 }
 
-// shortcut: each source tile is read (from the cache, if enabled; a `ReTile` in front pays off only then) by every model window that touches it: up to 9 with a halo, and once per model tile under it if the source tiles are larger; keep the last decoded source tiles if that shows in benchmarks
+// shortcut: each model window reads the whole source tiles under it again, from the cache if enabled; keep the last decoded tiles if benchmarks show the cost
 /// Reads `window` of all `bands` of `source` at `time` into one model input.
 ///
 /// One query reads the whole source tiles under the window, so that it hits the raster caches.
@@ -292,7 +297,7 @@ pub(crate) async fn read_model_input<T: Pixel>(
     bands: u32,
     no_data: T,
     ctx: &dyn QueryContext,
-) -> crate::util::Result<ModelInput<T>> {
+) -> Result<ModelInput<T>> {
     let [height, width] = window.axis_size();
     let mut input = ModelInput {
         data: Array4::from_elem((1, height, width, bands as usize), no_data),
@@ -370,4 +375,96 @@ pub(crate) async fn read_model_input<T: Pixel>(
     }
 
     Ok(input)
+}
+
+/// Checks that the source has the bands and the data type of the model input.
+pub(crate) fn check_model_input(
+    metadata: &MlModelMetadata,
+    source: &RasterResultDescriptor,
+) -> Result<()> {
+    ensure!(
+        metadata.num_input_bands() == source.bands.count(),
+        InvalidInputTensorShape {
+            model_shape: metadata.input_shape,
+            input_shape: MlTensorShape3D::new_y_x_bands(
+                metadata.input_shape.y,
+                metadata.input_shape.x,
+                source.bands.count()
+            ),
+        }
+    );
+    ensure!(
+        metadata.input_type == source.data_type,
+        InputTypeMismatch {
+            model_input_type: metadata.input_type,
+            source_type: source.data_type,
+        }
+    );
+    Ok(())
+}
+
+/// `bounds` grown by `[y, x]` pixels on each side.
+pub(crate) fn grow(bounds: GridBoundingBox2D, [y, x]: [isize; 2]) -> GridBoundingBox2D {
+    GridBoundingBox2D::new_unchecked(
+        [bounds.y_min() - y, bounds.x_min() - x],
+        [bounds.y_max() + y, bounds.x_max() + x],
+    )
+}
+
+/// Runs the model on `input` off the async runtime and passes the shape and the values of its
+/// first output to `decode`. Returns the session for the next run.
+pub(crate) async fn run_model_blocking<TIn, TOut, R>(
+    mut session: Session,
+    input: ArrayD<TIn>,
+    decode: impl FnOnce(&[i64], &[TOut]) -> Result<R> + Send + 'static,
+) -> Result<(R, Session)>
+where
+    TIn: PrimitiveTensorElementType + std::fmt::Debug + Clone + Send + 'static,
+    TOut: PrimitiveTensorElementType + Send + 'static,
+    R: Send + 'static,
+{
+    crate::util::spawn_blocking(move || {
+        // the first output is the prediction, its name varies, e.g. "output_label" vs "variable"
+        let input_name = session.inputs()[0].name().to_string();
+        let result = {
+            let outputs = session
+                .run(ort::inputs![input_name => TensorRef::from_array_view(&input).context(Ort)?])
+                .context(Ort)?;
+            let (shape, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
+            decode(shape, values)?
+        };
+        Ok((result, session))
+    })
+    .await?
+}
+
+/// Calls `f` for every tile of `tiles` at every time of `times`, in this order, and streams the
+/// results. `f` gets the session and returns it for the next call.
+pub(crate) fn per_time_and_tile<'a, T, Fut>(
+    session: Session,
+    times: BoxStream<'a, Result<TimeInterval>>,
+    tiles: TileInformationIter,
+    f: impl Fn(Session, TimeInterval, TileInformation) -> Fut + Send + 'a,
+) -> BoxStream<'a, Result<T>>
+where
+    T: Send + 'a,
+    Fut: Future<Output = Result<(T, Session)>> + Send + 'a,
+{
+    let times_and_tiles = times
+        .map_ok(move |time| {
+            stream::iter(tiles.clone()).map(move |tile| Ok::<_, crate::error::Error>((time, tile)))
+        })
+        .try_flatten()
+        .boxed();
+    stream::try_unfold(
+        (session, times_and_tiles, f),
+        |(session, mut times_and_tiles, f)| async move {
+            let Some((time, tile)) = times_and_tiles.try_next().await? else {
+                return Ok(None);
+            };
+            let (output, session) = f(session, time, tile).await?;
+            Ok(Some((output, (session, times_and_tiles, f))))
+        },
+    )
+    .boxed()
 }
