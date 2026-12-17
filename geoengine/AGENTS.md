@@ -76,7 +76,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Update it with `.scripts/update-expression-deps.rs`.
   `expression/build.rs` builds these dependencies once into `$OUT_DIR/expression-deps`, so at runtime the server only needs `rustc` of the toolchain in `rust-toolchain.toml`, not `cargo`.
   A deployment copies this directory with `just backend export-expression-deps <dir>` and sets `[expression] dependencies_path`; dev runs and tests use the one in the build directory.
-- **`services`**: the actix-web server.
+- **`services`**: the axum server.
   - `api/handlers/`: REST endpoints.
     `api/ogc/`: WMS/WFS/WCS and OGC API.
     `api/apidoc.rs`: utoipa OpenAPI registration.
@@ -196,6 +196,6 @@ These rules apply to new code; existing errors are migrated step by step.
   Startup errors that live only in a binary and never reach an API response or a retry decision (`ServerError` and `LoggingError` of `geoengine-server`) are exempt.
 
 - API error responses are RFC 9457 problem details (`ProblemDetails`), built in one place from the classification (`services/src/util/problem.rs`): the status from the kind, the type from the name of the variant that decides the classification, `detail` and `causes` from the public levels.
-  An error type of a handler implements `ResponseError` with `problem_response_error!(MyError);` and never builds a response or a status itself.
-  The middleware `ErrorBoundary` adds the request id and logs the error with its full chain.
+  An error type of a handler implements axum's `IntoResponse` with `problem_response_error!(MyError);` and never builds a response or a status itself.
+  The middleware `error_boundary` adds the request id, renders the problem details and logs the error with its full chain.
 - A resource on which the user has no permission at all is answered exactly like one that does not exist (`404`, same type and text: "does not exist or is not accessible"), so that a response never reveals whether it exists; `403` only tells someone who may read a resource that the operation needs more permission.

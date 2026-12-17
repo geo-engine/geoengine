@@ -1,9 +1,12 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
+use crate::util::extractors::Path;
+use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::{
         model::datatypes::{RasterColorizer, SpatialReference, SpatialReferenceOption},
         ogc::{
-            util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
+            util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url, typed_response},
             wms::request::{
                 GetCapabilities, GetFeatureInfo, GetLegendGraphic, GetMap, GetMapExceptionFormat,
                 GetStyles,
@@ -23,12 +26,16 @@ use crate::{
     },
     quota::ComputationId,
     util::{
-        middleware::REQUEST_ID_HEADER,
-        problem::{PROBLEM_JSON, Problem, ReportableId, log_request_error, request_id},
-        server::{CacheControlHeader, connection_closed, not_implemented_handler},
+        middleware::{REQUEST_ID_HEADER, RequestId},
+        problem::{PROBLEM_JSON, Problem, ReportableId, log_request_error},
+        server::{CacheControlHeader, request_timeout},
     },
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
+use axum::Extension;
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
 };
@@ -41,14 +48,15 @@ use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
-use uuid::Uuid;
 
-pub(crate) fn init_wms_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_wms_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/wms/{processingGraph}").route(web::get().to(wms_handler::<C>)));
+    routes!(Router::new(),
+        GET "/wms/{processingGraph}" -> wms_handler::<C>,
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -182,40 +190,36 @@ impl IntoParams for WmsQueryParams {
     )
 )]
 async fn wms_handler<C>(
-    req: HttpRequest,
-    processing_graph: web::Path<ProcessingGraphId>,
-    request: OgcQueryExtractor<WmsQueryParams>,
-    app_ctx: web::Data<C>,
+    State(state): State<AppState<C>>,
+    Extension(request_id): Extension<RequestId>,
+    Path(processing_graph): Path<ProcessingGraphId>,
+    OgcQueryExtractor(request): OgcQueryExtractor<WmsQueryParams>,
     session: C::Session,
-) -> Result<HttpResponse>
+) -> Result<Response>
 where
     C: ApplicationContext,
 {
-    match request.into_inner() {
+    let processing_graph: ServicesProcessingGraphId = processing_graph.into();
+    let app_ctx = state.app_ctx;
+
+    match request {
         WmsQueryParams::GetCapabilities(_) => {
-            wms_get_capabilities(processing_graph.into_inner().into(), app_ctx, session).await
+            wms_get_capabilities(processing_graph, app_ctx, session).await
         }
         WmsQueryParams::GetMap(get_map) => {
-            wms_get_map(
-                req,
-                processing_graph.into_inner().into(),
-                get_map,
-                app_ctx,
-                session,
-            )
-            .await
+            wms_get_map(processing_graph, get_map, app_ctx, session, request_id).await
         }
         WmsQueryParams::GetFeatureInfo(_)
         | WmsQueryParams::GetStyles(_)
-        | WmsQueryParams::GetLegendGraphic(_) => Ok(not_implemented_handler().await),
+        | WmsQueryParams::GetLegendGraphic(_) => Ok(StatusCode::NOT_IMPLEMENTED.into_response()),
     }
 }
 
 async fn wms_get_capabilities<C>(
     processing_graph_id: ServicesProcessingGraphId,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     session: C::Session,
-) -> Result<HttpResponse>
+) -> Result<Response>
 where
     C: ApplicationContext,
 {
@@ -294,9 +298,7 @@ where
         srs_code = spatial_reference.code()
     );
 
-    Ok(HttpResponse::Ok()
-        .content_type(mime::TEXT_XML)
-        .body(response))
+    Ok(typed_response(&mime::TEXT_XML, response))
 }
 
 fn wms_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
@@ -308,17 +310,16 @@ fn wms_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 
 #[allow(clippy::too_many_lines)]
 async fn wms_get_map<C: ApplicationContext>(
-    req: HttpRequest,
     processing_graph: ServicesProcessingGraphId,
     request: GetMap,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     session: C::Session,
-) -> Result<HttpResponse> {
+    request_id: RequestId,
+) -> Result<Response> {
     async fn compute_result<C: ApplicationContext>(
-        req: HttpRequest,
         processing_graph: ServicesProcessingGraphId,
         request: &GetMap,
-        app_ctx: web::Data<C>,
+        app_ctx: C,
         session: C::Session,
     ) -> Result<(Vec<u8>, CacheHint, ComputationId)> {
         let endpoint = processing_graph;
@@ -348,7 +349,7 @@ async fn wms_get_map<C: ApplicationContext>(
             }
         );
 
-        let conn_closed = connection_closed(&req, request_timeout_seconds.map(Duration::from_secs));
+        let timeout = request_timeout(request_timeout_seconds.map(Duration::from_secs));
 
         let crs = request.crs.ok_or(error::Error::MissingSpatialReference)?;
         let bounds: SpatialPartition2D = request
@@ -396,17 +397,14 @@ async fn wms_get_map<C: ApplicationContext>(
                 }
             };
 
-        run_query(&ctx, conn_closed, raster_grid(ctx.clone(), query, encoding)).await
+        run_query(&ctx, timeout, raster_grid(ctx.clone(), query, encoding)).await
     }
 
-    let request_id = request_id(&req);
-
-    match compute_result(req, processing_graph, &request, app_ctx, session).await {
-        Ok((image_bytes, cache_hint, computation_id)) => Ok(HttpResponse::Ok()
-            .content_type(mime::IMAGE_PNG)
-            .append_header(cache_hint.cache_control_header())
-            .append_header(computation_id)
-            .body(image_bytes)),
+    match compute_result(processing_graph, &request, app_ctx, session).await {
+        Ok((image_bytes, cache_hint, computation_id)) => Ok(typed_response(
+            &mime::IMAGE_PNG,
+            ([cache_hint.cache_control()], computation_id, image_bytes),
+        )),
         Err(error) => Ok(handle_wms_error(request.exceptions, &error, request_id)),
     }
 }
@@ -422,14 +420,12 @@ async fn wms_get_map<C: ApplicationContext>(
 fn handle_wms_error(
     exception_format: Option<GetMapExceptionFormat>,
     error: &Error,
-    request_id: Uuid,
-) -> HttpResponse {
+    request_id: RequestId,
+) -> Response {
     let problem = Problem::from_error(error);
-    log_request_error(&problem, request_id);
-    let details = problem.details(request_id);
-
-    let mut response = HttpResponse::Ok();
-    response.insert_header((REQUEST_ID_HEADER, request_id.to_string()));
+    log_request_error(&problem, request_id.uuid());
+    let details = problem.details(request_id.uuid());
+    let request_id_header = (REQUEST_ID_HEADER, request_id.to_string());
 
     match exception_format.unwrap_or(GetMapExceptionFormat::Xml) {
         GetMapExceptionFormat::Xml => {
@@ -450,11 +446,16 @@ fn handle_wms_error(
 </ServiceExceptionReport>"#
             );
 
-            response.content_type(mime::TEXT_XML).body(body)
+            ([request_id_header], typed_response(&mime::TEXT_XML, body)).into_response()
         }
-        GetMapExceptionFormat::Json => response
-            .insert_header((actix_web::http::header::CONTENT_TYPE, PROBLEM_JSON))
-            .json(details),
+        GetMapExceptionFormat::Json => (
+            [
+                request_id_header,
+                (header::CONTENT_TYPE.as_str(), PROBLEM_JSON.to_string()),
+            ],
+            axum::Json(details),
+        )
+            .into_response(),
     }
 }
 
@@ -500,16 +501,16 @@ mod tests {
     use crate::processing_graphs::processing_graph::ProcessingGraph;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::users::UserAuth;
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body};
     use crate::util::tests::{
         add_land_cover_to_datasets, admin_login, check_allowed_http_methods, read_body_string,
         register_ndvi_processing_graph_helper,
         register_ndvi_processing_graph_helper_with_cache_ttl,
         register_ne2_multiband_processing_graph, send_test_request,
     };
-    use actix_http::header::{self, CONTENT_TYPE};
-    use actix_web::dev::ServiceResponse;
-    use actix_web::http::Method;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::Method;
+    use axum::http::header;
+    use axum::http::header::CONTENT_TYPE;
     use geoengine_datatypes::operations::image::{Colorizer, RgbaColor};
     use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{GridBoundingBox2D, TileSize, TilingSpecification};
@@ -527,13 +528,13 @@ mod tests {
         app_ctx: PostgresContext<NoTls>,
         method: Method,
         path: Option<&str>,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let path = path.map(ToString::to_string);
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let session_id = session.id();
 
-        let req = actix_web::test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri(&path.unwrap_or("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?request=GetMap&service=WMS&version=1.3.0&layers=df756642-c5a3-4d72-8ad7-629d312ae993&bbox=1,2,3,4&width=100&height=100&crs=EPSG:4326&styles=ssss&format=image/png".to_string()))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -588,7 +589,7 @@ mod tests {
     async fn get_capabilities_test_helper(
         app_ctx: PostgresContext<NoTls>,
         method: Method,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -596,11 +597,9 @@ mod tests {
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::with_uri(&format!(
-            "/wms/{id}?request=GetCapabilities&service=WMS"
-        ))
-        .method(method)
-        .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let req = TestRequest::with_uri(&format!("/wms/{id}?request=GetCapabilities&service=WMS"))
+            .method(method)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let response = send_test_request(req, app_ctx).await;
 
         // remove NDVI to allow calling this method again
@@ -625,7 +624,7 @@ mod tests {
         assert_eq!(res.status(), 200);
 
         // TODO: validate against schema
-        let body = actix_web::test::read_body(res).await;
+        let body = read_body(res).await;
         let reader = ParserConfig::default().create_reader(body.as_ref());
 
         for event in reader {
@@ -695,7 +694,7 @@ mod tests {
         app_ctx: PostgresContext<NoTls>,
         method: Method,
         path: Option<&str>,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -703,7 +702,7 @@ mod tests {
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::with_uri(path.unwrap_or(&format!("/wms/{id}?request=GetMap&service=WMS&version=1.3.0&layers={id}&bbox=20,-10,80,50&width=600&height=600&crs=EPSG:4326&styles=ssss&format=image/png&time=2014-01-01T00:00:00.0Z", id = id.to_string())))
+        let req = TestRequest::with_uri(path.unwrap_or(&format!("/wms/{id}?request=GetMap&service=WMS&version=1.3.0&layers={id}&bbox=20,-10,80,50&width=600&height=600&crs=EPSG:4326&styles=ssss&format=image/png&time=2014-01-01T00:00:00.0Z", id = id.to_string())))
                 .method(method)
                 .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let response = send_test_request(req, app_ctx).await;
@@ -729,7 +728,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(&image_bytes, "get_map.png");
 
@@ -744,24 +743,19 @@ mod tests {
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get().uri(&format!("/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=335&height=168&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&exceptions=application/json&time=2014-04-01T12%3A00%3A00.000%2B00%3A00", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let req = TestRequest::get().uri(&format!("/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=335&height=168&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&exceptions=application/json&time=2014-04-01T12%3A00%3A00.000%2B00%3A00", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let response = send_test_request(req, app_ctx).await;
 
-        assert_eq!(
-            response.status(),
-            200,
-            "{:?}",
-            actix_web::test::read_body(response).await
-        );
+        assert_eq!(response.status(), 200, "{:?}", read_body(response).await);
 
-        let image_bytes = actix_web::test::read_body(response).await;
+        let image_bytes = read_body(response).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(&image_bytes, "get_map_ndvi_2.png");
 
         assert_image_equals(test_data!("wms/get_map_ndvi.png"), &image_bytes);
     }
 
-    ///Actix uses `serde_urlencoded` inside `web::Query` which does not support this
+    /// OGC clients may write the query parameter keys in upper case
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
     async fn get_map_uppercase(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -771,12 +765,12 @@ mod tests {
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get().uri(&format!("/wms/{id}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image%2Fpng&TRANSPARENT=true&LAYERS={id}&CRS=EPSG:4326&STYLES=&WIDTH=600&HEIGHT=600&BBOX=20,-10,80,50&time=2014-01-01T00:00:00.0Z", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let req = TestRequest::get().uri(&format!("/wms/{id}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image%2Fpng&TRANSPARENT=true&LAYERS={id}&CRS=EPSG:4326&STYLES=&WIDTH=600&HEIGHT=600&BBOX=20,-10,80,50&time=2014-01-01T00:00:00.0Z", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(&image_bytes, "get_map.png");
 
@@ -816,7 +810,7 @@ mod tests {
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get().uri(&format!("/wms/{id}?request=GetMap&service=WMS&version=1.3.0&layers={id}&bbox=20,-10,80,50&width=600&height=600&styles=ssss&format=image/png&time=2014-01-01T00:00:00.0Z", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let req = TestRequest::get().uri(&format!("/wms/{id}?request=GetMap&service=WMS&version=1.3.0&layers={id}&bbox=20,-10,80,50&width=600&height=600&styles=ssss&format=image/png&time=2014-01-01T00:00:00.0Z", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx).await;
 
         // WMS errors are XML with status 200
@@ -827,9 +821,9 @@ mod tests {
         assert!(!body.contains("request id"), "{body}");
     }
 
-    #[actix_web::test]
+    #[tokio::test]
     async fn it_names_the_request_id_in_xml_exceptions_of_internal_errors() {
-        let request_id = Uuid::new_v4();
+        let request_id = RequestId::new();
 
         let res = handle_wms_error(None, &error::Error::TokioChannelSend, request_id);
 
@@ -840,10 +834,7 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some(request_id.to_string().as_str())
         );
-        let body = actix_web::body::to_bytes(res.into_body())
-            .await
-            .expect("the body of the exception should be in memory");
-        let body = String::from_utf8(body.to_vec()).expect("the exception should be UTF-8");
+        let body = read_body_string(res).await;
         let expected = indoc::formatdoc! {"
             <ServiceException>
                     An internal error occurred. Please report the request id to the administrator. (request id: {request_id})
@@ -906,7 +897,7 @@ mod tests {
             ("time", "2014-01-01T00:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -917,7 +908,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(&image_bytes, "get_map_colorizer.png");
 
@@ -970,7 +961,7 @@ mod tests {
             ("time", "2022-01-01T00:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -981,7 +972,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(
         //     &image_bytes,
@@ -1025,7 +1016,7 @@ mod tests {
             ("styles", styles),
             ("format", "image/png"),
         ];
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -1037,7 +1028,7 @@ mod tests {
             ));
         let res = send_test_request(req, app_ctx).await;
         assert_eq!(res.status(), 200);
-        actix_web::test::read_body(res).await.to_vec()
+        read_body(res).await.to_vec()
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
@@ -1156,7 +1147,7 @@ mod tests {
             ("time", "2022-01-01T00:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -1167,7 +1158,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(
         //     &image_bytes,
@@ -1227,7 +1218,7 @@ mod tests {
             ("time", "2014-04-01T12:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -1288,7 +1279,7 @@ mod tests {
             ("time", "2014-04-01T12:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -1361,7 +1352,7 @@ mod tests {
             ("EXCEPTIONS", "application/json"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -1383,7 +1374,7 @@ mod tests {
             .get(crate::util::middleware::REQUEST_ID_HEADER)
             .and_then(|value| value.to_str().ok())
             .map(ToString::to_string);
-        let problem: ProblemDetails = actix_web::test::read_body_json(res).await;
+        let problem: ProblemDetails = crate::util::tests::read_body_json_as(res).await;
         assert_eq!(
             problem.r#type,
             "https://geoengine.io/errors/#unknown-srs-string"
@@ -1404,15 +1395,10 @@ mod tests {
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get().uri(&format!("/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=500&height=500&crs=EPSG:4326&bbox=-10.0,0.0,40.0,50.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&exceptions=application/json&time=2014-04-01T12%3A00%3A00.000%2B00%3A00", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let req = TestRequest::get().uri(&format!("/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=500&height=500&crs=EPSG:4326&bbox=-10.0,0.0,40.0,50.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&exceptions=application/json&time=2014-04-01T12%3A00%3A00.000%2B00%3A00", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let response = send_test_request(req, app_ctx).await;
 
-        assert_eq!(
-            response.status(),
-            200,
-            "{:?}",
-            actix_web::test::read_body(response).await
-        );
+        assert_eq!(response.status(), 200, "{:?}", read_body(response).await);
 
         assert_eq!(
             response.headers().get(header::CACHE_CONTROL).unwrap(),
@@ -1432,15 +1418,10 @@ mod tests {
         )
         .await;
 
-        let req = actix_web::test::TestRequest::get().uri(&format!("/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=360&height=180&crs=EPSG:4326&bbox=-9.0,-18.0,9.0,18.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&exceptions=application/json&time=2014-04-01T12%3A00%3A00.000%2B00%3A00", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let req = TestRequest::get().uri(&format!("/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=360&height=180&crs=EPSG:4326&bbox=-9.0,-18.0,9.0,18.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&exceptions=application/json&time=2014-04-01T12%3A00%3A00.000%2B00%3A00", id = id.to_string())).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let response = send_test_request(req, app_ctx).await;
 
-        assert_eq!(
-            response.status(),
-            200,
-            "{:?}",
-            actix_web::test::read_body(response).await
-        );
+        assert_eq!(response.status(), 200, "{:?}", read_body(response).await);
 
         let cache_header = response.headers().get(header::CACHE_CONTROL).unwrap();
 

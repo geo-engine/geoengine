@@ -171,8 +171,8 @@ mod tests {
     use super::*;
     use crate::api::model::responses::{FailedOperator, OperatorAncestor};
     use crate::util::problem::Problem;
-    use actix_web::ResponseError;
-    use actix_web::http::StatusCode;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
     use uuid::Uuid;
 
     #[test]
@@ -181,28 +181,32 @@ mod tests {
             OgcApiError::CollectionNotFound {
                 collection_id: LayerId("test_collection".into()),
             }
-            .status_code(),
+            .into_response()
+            .status(),
             StatusCode::NOT_FOUND
         );
         assert_eq!(
             OgcApiError::ExpectedRaster {
                 found: "vector".to_string(),
             }
-            .status_code(),
+            .into_response()
+            .status(),
             StatusCode::BAD_REQUEST
         );
         assert_eq!(
             OgcApiError::Service {
                 source: crate::error::Error::InvalidUuid,
             }
-            .status_code(),
+            .into_response()
+            .status(),
             StatusCode::BAD_REQUEST
         );
         assert_eq!(
             OgcApiError::UnsupportedSpatialReferenceAuthority {
                 from: SpatialReferenceAuthority::Epsg,
             }
-            .status_code(),
+            .into_response()
+            .status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
     }
@@ -270,7 +274,7 @@ mod tests {
             tile_matrix_set_id: "TestTMS".to_string(),
         };
 
-        let response = error.error_response();
+        let response = axum::response::IntoResponse::into_response(error);
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let problem = response.extensions().get::<Problem>().cloned();
