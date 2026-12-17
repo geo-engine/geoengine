@@ -1521,7 +1521,7 @@ mod tests {
                     );
                     let res = get_tile(&app_ctx, &session, &uri, None).await;
                     assert_eq!(res.status(), 200, "{uri}");
-                    tiles.push(actix_web::test::read_body(res).await);
+                    tiles.push(read_body(res).await);
                 }
                 for tile in &tiles[1..] {
                     if kind == "map" {

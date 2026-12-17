@@ -781,7 +781,7 @@ mod tests {
                     ("time", "2014-04-01T00:00:00.0Z"),
                     ("nodatavalue", "0.0"),
                 ];
-                let req = test::TestRequest::get()
+                let req = TestRequest::get()
                     .uri(&format!(
                         "/wcs/{id}?{}",
                         serde_urlencoded::to_string(params).unwrap()
@@ -789,7 +789,7 @@ mod tests {
                     .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
                 let res = send_test_request(req, app_ctx.clone()).await;
                 assert_eq!(res.status(), 200, "{offsets}");
-                coverages.push(test::read_body(res).await);
+                coverages.push(read_body(res).await);
             }
 
             assert!(
