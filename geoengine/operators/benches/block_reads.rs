@@ -1086,9 +1086,7 @@ fn block_reads(c: &mut Criterion) {
                                     native_reader.clear();
                                 }
                                 let start = Instant::now();
-                                std::hint::black_box(
-                                    run(env, case, mode, false, view_times).await,
-                                );
+                                std::hint::black_box(run(env, case, mode, false, view_times).await);
                                 elapsed += start.elapsed();
                             }
                             elapsed
