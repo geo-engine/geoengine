@@ -98,7 +98,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_hides_the_request_id_of_successful_requests(app_ctx: PostgresContext<NoTls>) {
-        let req = TestRequest::get().uri("/dummy");
+        let req = TestRequest::get().uri("/available");
 
         let res = send_test_request(req, app_ctx).await;
 

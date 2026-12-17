@@ -725,12 +725,8 @@ where
 }
 
 /// The app the tests send their requests to: all routes, all middleware, no prefix.
-pub fn create_test_app(
-    app_ctx: PostgresContext<NoTls>,
-) -> tower_http::normalize_path::NormalizePath<axum::Router> {
-    use tower::Layer;
-
-    let app = crate::server::app(
+pub fn create_test_app(app_ctx: PostgresContext<NoTls>) -> axum::Router {
+    crate::server::app(
         "",
         crate::server::api_routes(true),
         AppState {
@@ -738,9 +734,6 @@ pub fn create_test_app(
             server_info: TEST_SERVER_INFO,
         },
     )
-    .route("/dummy", axum::routing::get(|| async { "Hey there!" }));
-
-    tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash().layer(app)
 }
 
 /// The server info in tests.
