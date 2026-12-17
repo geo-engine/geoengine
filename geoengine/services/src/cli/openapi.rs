@@ -1,9 +1,8 @@
 #![allow(clippy::print_stderr, clippy::print_stdout)] // okay in CLI
 
-use crate::api::apidoc::ApiDoc;
+use crate::api::apidoc::api_specs;
 use clap::Parser;
 use geoengine_operators::util::spawn_blocking;
-use utoipa::OpenApi;
 
 /// Checks if the Geo Engine server is alive
 #[derive(Debug, Parser)]
@@ -15,7 +14,7 @@ pub async fn output_openapi_json(_params: OpenAPIGenerate) -> Result<(), anyhow:
 }
 
 fn write_openapi_json() -> Result<(), anyhow::Error> {
-    let mut spec = ApiDoc::openapi();
+    let mut spec = api_specs().openapi;
 
     // make server a wildcard
     spec.servers = Some(vec![

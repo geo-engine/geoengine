@@ -1,5 +1,4 @@
 use crate::util::server::routes;
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
@@ -8,6 +7,7 @@ use geoengine_operators::{
         check_model_shape, check_onnx_model_matches_metadata, load_onnx_model_from_loading_info,
     },
 };
+use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
     api::model::{
@@ -21,15 +21,16 @@ use crate::{
     util::server::{AppState, error_response},
 };
 
-pub(crate) fn init_ml_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_ml_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        POST "/ml/models" -> add_ml_model::<C>,
-        GET "/ml/models" -> list_ml_models::<C>,
-        GET "/ml/models/{model_name}" -> get_ml_model::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        add_ml_model,
+        list_ml_models,
+        get_ml_model,
     )
 }
 

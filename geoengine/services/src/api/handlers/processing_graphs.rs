@@ -43,7 +43,6 @@ use crate::{
         server::{AppState, request_timeout},
     },
 };
-use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{FromRequestParts, State};
@@ -66,23 +65,28 @@ use std::{
     sync::Arc,
 };
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-pub(crate) fn init_processing_graph_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_processing_graph_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        POST "/processingGraphs" -> register_processing_graph_handler::<C>,
-        GET "/processingGraphs/{id}" -> load_processing_graph_handler::<C>,
-        GET "/processingGraphs/{id}/metadata" -> get_processing_graph_metadata_handler::<C>,
-        GET "/processingGraphs/{id}/footprints" -> get_processing_graph_footprints_handler::<C>,
-        GET "/processingGraphs/{id}/provenance" -> get_processing_graph_provenance_handler::<C>,
-        GET "/processingGraphs/{id}/allMetadata/zip" -> get_processing_graph_all_metadata_zip_handler::<C>,
-        GET "/processingGraphs/{id}/rasterStream" -> raster_stream_websocket::<C>,
-        GET "/processingGraphs/{id}/vectorStream" -> vector_stream_websocket::<C>,
-        POST "/datasetFromProcessingGraph/{id}" -> dataset_from_processing_graph_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        register_processing_graph_handler,
+        load_processing_graph_handler,
+        get_processing_graph_metadata_handler,
+        get_processing_graph_footprints_handler,
+        get_processing_graph_provenance_handler,
+        get_processing_graph_all_metadata_zip_handler,
+        raster_stream_websocket,
+        dataset_from_processing_graph_handler,
+    )
+    .route(
+        "/processingGraphs/{id}/vectorStream",
+        axum::routing::get(vector_stream_websocket::<C>),
     )
 }
 

@@ -88,26 +88,22 @@ pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, reques
     }
 }
 
-/// Builds the routes of a router, one line per method and path, e.g.
+/// Registers handlers with their route and OpenAPI path, both taken from their `#[utoipa::path]`
+/// attribute, e.g.
 ///
 /// ```ignore
-/// routes!(Router::new(),
-///     GET "/datasets" -> list_datasets_handler::<C>,
-///     POST "/dataset" -> create_dataset_handler::<C>,
+/// routes!(OpenApiRouter::new(),
+///     list_datasets_handler,
+///     create_dataset_handler,
 /// )
 /// ```
 ///
-/// The methods of the same path are merged into one route, like `get(a).post(b)`.
-/// With `prefix = "/…"` after the router, every path starts with it.
+/// Each handler goes to [`utoipa_axum::routes!`] on its own, since that macro needs all handlers of
+/// one call to share a path. The router merges the methods of the same path into one route.
+/// Generic handlers are listed without `::<C>`; axum infers it from the state of the router.
 macro_rules! routes {
-    ($router:expr, prefix = $prefix:literal, $($method:ident $path:literal -> $handler:expr),* $(,)?) => {
-        $router$(.route(
-            concat!($prefix, $path),
-            paste::paste!(axum::routing::[<$method:lower>]($handler)),
-        ))*
-    };
-    ($router:expr, $($method:ident $path:literal -> $handler:expr),* $(,)?) => {
-        $crate::util::server::routes!($router, prefix = "", $($method $path -> $handler),*)
+    ($router:expr, $($handler:path),* $(,)?) => {
+        $router$(.routes(utoipa_axum::routes!($handler)))*
     };
 }
 pub(crate) use routes;
