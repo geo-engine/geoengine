@@ -532,15 +532,17 @@ fn model_input<TIn: Pixel>(
             let values = grid
                 .masked_element_deref_iterator()
                 .map(|value| value.unwrap_or(in_no_data_value));
+            let band_pixels = pixels.iter_mut();
             if bands_first {
-                let band_pixels = &mut pixels[band * width * height..(band + 1) * width * height];
-                for (pixel, value) in band_pixels.iter_mut().zip(values) {
-                    *pixel = value;
-                }
+                let band_pixels = band_pixels.skip(band * width * height).take(width * height);
+                band_pixels
+                    .zip(values)
+                    .for_each(|(pixel, value)| *pixel = value);
             } else {
-                for (pixel, value) in pixels.chunks_exact_mut(num_bands).zip(values) {
-                    pixel[band] = value;
-                }
+                let band_pixels = band_pixels.skip(band).step_by(num_bands);
+                band_pixels
+                    .zip(values)
+                    .for_each(|(pixel, value)| *pixel = value);
             }
         }
     }
