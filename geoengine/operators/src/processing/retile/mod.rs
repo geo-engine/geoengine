@@ -174,9 +174,7 @@ where
 
     /// How an output tile reads the source: output pixel `p` is input pixel `p`.
     fn sub_query() -> ReTileSubQuery<P> {
-        ReTileSubQuery {
-            _phantom_pixel_type: PhantomData,
-        }
+        ReTileSubQuery::new([0, 0])
     }
 }
 
@@ -279,7 +277,19 @@ where
 
 #[derive(Debug, Clone)]
 pub struct ReTileSubQuery<T> {
+    /// Pixels `[y, x]` around each output tile that it also reads. The tile's grid is larger than
+    /// its tile information says, so only its position, time, band and grid may be used.
+    halo: [usize; 2],
     _phantom_pixel_type: PhantomData<T>,
+}
+
+impl<T> ReTileSubQuery<T> {
+    pub fn new(halo: [usize; 2]) -> Self {
+        Self {
+            halo,
+            _phantom_pixel_type: PhantomData,
+        }
+    }
 }
 
 impl<'a, T> SubQueryTileAggregator<'a, T> for ReTileSubQuery<T>
@@ -297,7 +307,8 @@ where
         query_rect: RasterQueryRectangle,
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
-        let output_grid = GridOrEmpty::new_empty_shape(tile_info.global_pixel_bounds());
+        let output_grid =
+            GridOrEmpty::new_empty_shape(tile_info.global_pixel_bounds().grown_by(self.halo));
         let pool = pool.clone();
         Box::pin(async move {
             Ok(ReTileAccu {
@@ -311,7 +322,7 @@ where
         })
     }
 
-    /// Queries the input pixels of the output tile, i.e. its bounds.
+    /// Queries the input pixels of the output tile and its halo.
     fn tile_query_rectangle(
         &self,
         tile_info: TileInformation,
@@ -320,7 +331,7 @@ where
         band_idx: u32,
     ) -> Result<Option<RasterQueryRectangle>> {
         Ok(Some(RasterQueryRectangle::new(
-            tile_info.global_pixel_bounds(),
+            tile_info.global_pixel_bounds().grown_by(self.halo),
             time,
             BandSelection::new_single(band_idx),
         )))
@@ -346,14 +357,14 @@ impl<T: Pixel> FoldTileAccu for ReTileAccu<T> {
     type RasterType = T;
 
     async fn into_tile(self) -> Result<RasterTile2D<Self::RasterType>> {
-        let output_tile = RasterTile2D::new_with_tile_info(
+        Ok(RasterTile2D::new(
             self.time,
-            self.output_tile_info,
+            self.output_tile_info.tile_position,
             0,
+            self.output_tile_info.global_geo_transform,
             self.output_grid.unbounded(),
             self.cache_hint,
-        );
-        Ok(output_tile)
+        ))
     }
 
     fn thread_pool(&self) -> &Arc<ThreadPool> {
@@ -521,13 +532,15 @@ mod tests {
         assert_eq!(tile.grid_array.shape_ref().axis_size_x(), 4);
     }
 
-    /// 4x4 input tiles re-tiled to 3x3: the 8x8 grid does not divide by 3, so the last
-    /// row and column of output tiles are partial and must be no-data outside the input.
-    #[tokio::test]
-    async fn retile_to_a_tile_size_that_does_not_divide_the_grid() {
+    /// The value of pixel (y, x) of [`source_8x8`].
+    fn value(y: isize, x: isize) -> u8 {
+        u8::try_from(y * 8 + x + 1).unwrap()
+    }
+
+    /// 8x8 pixels from the origin in tiles of 4x4.
+    fn source_8x8() -> TypedRasterOperator {
         let geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0.0, 0.0), 1.0, -1.0);
         let in_tile_size = TileSize::new_unchecked(4, 4);
-        let value = |y: isize, x: isize| u8::try_from(y * 8 + x + 1).unwrap();
 
         let data = (0..2)
             .flat_map(|ty| (0..2).map(move |tx| (ty, tx)))
@@ -561,24 +574,28 @@ mod tests {
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(in_tile_size));
-        let qp = retiled(
-            MockRasterSource {
-                params: MockRasterSourceParams {
-                    data,
-                    result_descriptor,
-                },
-            }
-            .typed(),
-            TileSize::new_unchecked(3, 3),
-            &exe_ctx,
-        )
-        .await
-        .query_processor()
-        .unwrap()
-        .get_u8()
-        .unwrap();
+        MockRasterSource {
+            params: MockRasterSourceParams {
+                data,
+                result_descriptor,
+            },
+        }
+        .typed()
+    }
+
+    /// 4x4 input tiles re-tiled to 3x3: the 8x8 grid does not divide by 3, so the last
+    /// row and column of output tiles are partial and must be no-data outside the input.
+    #[tokio::test]
+    async fn retile_to_a_tile_size_that_does_not_divide_the_grid() {
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(4, 4),
+        ));
+        let qp = retiled(source_8x8(), TileSize::new_unchecked(3, 3), &exe_ctx)
+            .await
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
 
         let query_ctx = exe_ctx.mock_query_context(ChunkByteSize::test_default());
         let tiles = qp
@@ -614,6 +631,62 @@ mod tests {
                 } else {
                     assert!(!*valid, "pixel ({y}, {x}) lies outside the input");
                 }
+            }
+        }
+    }
+
+    /// A tile with a halo of 1 at the corner of the data: the halo outside the data is no-data.
+    #[tokio::test]
+    async fn it_reads_a_halo_around_a_tile_at_the_border_of_the_data() {
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(4, 4),
+        ));
+        let source = source_8x8()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
+        let query_ctx = exe_ctx.mock_query_context(ChunkByteSize::test_default());
+        let time = TimeInterval::new_unchecked(0, 5);
+        let tiles = RasterSubQueryAdapter::<'_, u8, _, _, _>::new(
+            &source,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
+                time,
+                [0].try_into().unwrap(),
+            ),
+            source
+                .result_descriptor()
+                .tiling_grid_definition()
+                .generate_data_tiling_strategy(),
+            &query_ctx,
+            ReTileSubQuery::new([1, 1]),
+            source.time_query(time, &query_ctx).await.unwrap(),
+        )
+        .collect::<Vec<_>>()
+        .await;
+
+        assert_eq!(tiles.len(), 1);
+        let tile = tiles.into_iter().next().unwrap().unwrap();
+        assert_eq!(tile.tile_position, TileIdx::new_y_x(0, 0));
+        let grid = tile.grid_array.into_materialized_masked_grid();
+        assert_eq!(grid.inner_grid.shape.shape_array, [6, 6]);
+        for (i, (pixel, valid)) in grid
+            .inner_grid
+            .data
+            .iter()
+            .zip(grid.validity_mask.data.iter())
+            .enumerate()
+        {
+            let (y, x) = (i as isize / 6 - 1, i as isize % 6 - 1);
+            if y < 0 || x < 0 {
+                assert!(!*valid, "pixel ({y}, {x}) lies outside the data");
+            } else {
+                assert!(*valid, "pixel ({y}, {x}) must be valid");
+                assert_eq!(*pixel, value(y, x), "pixel ({y}, {x})");
             }
         }
     }

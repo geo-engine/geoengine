@@ -1,4 +1,5 @@
 use crate::{
+    adapters::RasterSubQueryAdapter,
     engine::{
         BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
         InitializedSources, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
@@ -10,21 +11,24 @@ use crate::{
         MlModelInputNoDataHandling, MlModelLoadingInfo, ModelTiling,
         error::UnsupportedNumberOfOutputAttributes,
         error::{InputTypeMismatch, InvalidInputTensorShape},
-        onnx_util::{OrtEnvironment, load_onnx_model, read_model_input, run_model_blocking},
+        onnx_util::{
+            OrtEnvironment, load_onnx_model, model_input, run_model_blocking, window_bands,
+        },
     },
     optimization::{OptimizationError, OptimizationNotSupported},
+    processing::ReTileSubQuery,
     util::Result,
 };
 use async_trait::async_trait;
 use float_cmp::approx_eq;
 use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, stream};
 use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
 use geoengine_datatypes::primitives::{
     BandSelection, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    EmptyGrid2D, Grid2D, GridBoundingBox2D, MaskedGrid, Pixel, RasterTile2D, TileInformation,
+    EmptyGrid2D, Grid2D, GridBoundingBox2D, MaskedGrid, Pixel, RasterTile2D,
 };
 use ndarray::{Axis, s};
 use ort::session::Session;
@@ -235,27 +239,26 @@ where
     TIn: Pixel + NoDataValueIn + IntoTensorElementType + PrimitiveTensorElementType,
     TOut: Pixel + NoDataValueOut + IntoTensorElementType + PrimitiveTensorElementType,
 {
-    /// Computes one output tile and returns the session for the next one.
+    /// Computes the output tile of the model window of all `bands` and returns the session for the
+    /// next one.
     #[allow(clippy::too_many_lines)]
     async fn output_tile(
         &self,
         session: Session,
-        time: TimeInterval,
-        tile: TileInformation,
-        ctx: &dyn QueryContext,
+        bands: Vec<RasterTile2D<TIn>>,
     ) -> Result<(RasterTile2D<TOut>, Session)> {
         let metadata = &self.model_loading_info.metadata;
-        let source_descriptor = self.source.raster_result_descriptor();
-        let shape = tile.tile_size.grid_shape();
-        let [height, width] = tile.tile_size.into_inner();
+        let shape = self.tiling.tile.grid_shape();
+        let [height, width] = self.tiling.tile.into_inner();
         let [halo_y, halo_x] = self.tiling.halo();
-        let window = tile.global_pixel_bounds().grown_by([halo_y, halo_x]);
-        let empty_tile = |cache_hint| {
-            RasterTile2D::new_with_tile_info(
-                time,
-                tile,
+        let window = &bands[0];
+        let output_tile = |grid, cache_hint| {
+            RasterTile2D::new(
+                window.time,
+                window.tile_position,
                 0,
-                EmptyGrid2D::new(shape).into(),
+                window.global_geo_transform,
+                grid,
                 cache_hint,
             )
         };
@@ -264,15 +267,7 @@ where
             .input_no_data_handling
             .no_data_value_encoding()
             .map_or(TIn::NO_DATA_IN_FALLBACK, |v| TIn::from_(v));
-        let input = read_model_input(
-            &self.source,
-            window,
-            time,
-            source_descriptor.bands.count(),
-            in_no_data_value,
-            ctx,
-        )
-        .await?;
+        let input = model_input(&bands, self.tiling.window.into_inner(), in_no_data_value)?;
 
         // the output mask comes from the tile's pixels, the halo does not count
         let tile_valid = input
@@ -290,8 +285,11 @@ where
         };
 
         if !output_mask.iter().any(|&valid| valid) {
-            tracing::trace!("Skipping Tile {:?}", tile.tile_position);
-            return Ok((empty_tile(input.cache_hint), session));
+            tracing::trace!("Skipping Tile {:?}", window.tile_position);
+            return Ok((
+                output_tile(EmptyGrid2D::new(shape).into(), input.cache_hint),
+                session,
+            ));
         }
 
         let per_pixel = metadata.input_is_single_pixel();
@@ -323,7 +321,10 @@ where
         }
 
         if !output_mask.iter().any(|&valid| valid) {
-            return Ok((empty_tile(input.cache_hint), session));
+            return Ok((
+                output_tile(EmptyGrid2D::new(shape).into(), input.cache_hint),
+                session,
+            ));
         }
 
         let grid = MaskedGrid::new(
@@ -331,10 +332,7 @@ where
             Grid2D::new(shape, output_mask.iter().copied().collect())?,
         )?;
 
-        Ok((
-            RasterTile2D::new_with_tile_info(time, tile, 0, grid.into(), input.cache_hint),
-            session,
-        ))
+        Ok((output_tile(grid.into(), input.cache_hint), session))
     }
 }
 
@@ -358,29 +356,30 @@ where
         // TODO: use another method: https://github.com/pykeio/ort/issues/402#issuecomment-2949993914
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
 
-        let tiles = self
-            .result_descriptor
-            .tiling_grid_definition()
-            .generate_data_tiling_strategy()
-            .tile_information_iterator_from_pixel_bounds(query.spatial_bounds());
-        // one output tile at a time, in the order time, then tile
-        let times_and_tiles = self
-            .source
-            .time_query(query.time_interval(), ctx)
-            .await?
-            .map_ok(move |time| {
-                stream::iter(tiles.clone()).map(move |tile| Ok::<_, error::Error>((time, tile)))
-            })
-            .try_flatten()
-            .boxed();
+        // the model windows, all bands of each, in the order time, tile, band
+        let bands = self.source.raster_result_descriptor().bands.count();
+        let windows = RasterSubQueryAdapter::<'a, TIn, _, _, _>::new(
+            &self.source,
+            query.select_attributes(BandSelection::new((0..bands).collect())?),
+            self.result_descriptor
+                .tiling_grid_definition()
+                .generate_data_tiling_strategy(),
+            ctx,
+            ReTileSubQuery::new(self.tiling.halo()),
+            self.source.time_query(query.time_interval(), ctx).await?,
+        )
+        .chunks(bands as usize)
+        .boxed();
         let stream = stream::try_unfold(
-            (session, times_and_tiles),
-            move |(session, mut times_and_tiles)| async move {
-                let Some((time, tile)) = times_and_tiles.try_next().await? else {
+            (session, windows),
+            move |(session, mut windows)| async move {
+                let Some(chunk) = windows.next().await else {
                     return Ok(None);
                 };
-                let (tile, session) = self.output_tile(session, time, tile, ctx).await?;
-                Ok(Some((tile, (session, times_and_tiles))))
+                let (tile, session) = self
+                    .output_tile(session, window_bands(chunk, bands as usize)?)
+                    .await?;
+                Ok(Some((tile, (session, windows))))
             },
         );
 
@@ -1609,20 +1608,16 @@ mod window_tests {
 
     #[tokio::test]
     async fn it_merges_the_cache_hints_of_the_window() {
-        // two source tiles of 4×4 side by side, the second expires earlier
-        let source = source(
-            [4, 8],
+        // source tiles of 4×4 around the windows, those from column 1 expire earlier; the mock
+        // source would give tiles outside its data no cache hint
+        let source = source_at(
+            Coordinate2D::new(-4., 4.),
+            [12, 16],
             4,
             &[t0()],
             1,
             |_, _, y, x| Some(value(y, x)),
-            |tile| {
-                CacheHint::seconds(if tile == TileIdx::new_y_x(0, 0) {
-                    600
-                } else {
-                    60
-                })
-            },
+            |tile| CacheHint::seconds(if tile.grid_idx().x() < 1 { 600 } else { 60 }),
         );
         let tiles = query(
             onnx(source),
@@ -1632,7 +1627,7 @@ mod window_tests {
         )
         .await;
 
-        // the window of tile 0 lies in the first source tile, the one of tile 1 in both
+        // the window of tile 0 lies in source columns -1 and 0, the one of tile 1 in 0 and 1
         let ttl = |tile: &RasterTile2D<f32>| tile.cache_hint.total_ttl_seconds().seconds();
         assert!(ttl(&tiles[0]) > 60);
         assert!(ttl(&tiles[1]) <= 60);
@@ -1688,8 +1683,8 @@ mod window_tests {
     }
 
     #[tokio::test]
-    async fn it_queries_whole_source_tiles() {
-        // source tiles of 4, output tiles of 2: the reads snap to the source's tiles, not the output's
+    async fn it_queries_the_window_of_each_tile() {
+        // source tiles of 4, output tiles of 2 with a halo of 1
         let exe_ctx = exe_ctx(4, conv_model(4, 2));
         let initialize = |operator: TypedRasterOperator| {
             operator.initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
@@ -1735,12 +1730,12 @@ mod window_tests {
             .unwrap();
         assert_eq!(tiles.len(), 2);
 
-        // one query per window for the source tiles under it: 2×2 under each window
+        // one query per window and band
         assert_eq!(
             *queries.lock().unwrap(),
             vec![
-                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                GridBoundingBox2D::new_min_max(1, 4, 1, 4).unwrap(),
+                GridBoundingBox2D::new_min_max(1, 4, 3, 6).unwrap(),
             ]
         );
     }

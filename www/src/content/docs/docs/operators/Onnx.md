@@ -25,9 +25,10 @@ no-data value, or NaN for float and 0 for integer input if the model has none.
 | 1           | 1            | the input's tile size | 0    |
 
 A model with a single output pixel for a larger input is rejected, as it would run once per
-pixel. The input may have any tile size; the input tiles under each model window are read with
-one query, by every window that touches them. A `ReTile` in front of a source with much larger
-tiles than the model's therefore pays off only with the raster cache enabled.
+pixel. The input may have any tile size; each band of a model window is read with one query,
+so the input tiles under a window are read by every window that touches them. A `ReTile` in
+front of a source with much larger tiles than the model's therefore pays off only with the
+raster cache enabled.
 Where the services (WMS, WCS, OGC API) need a `Warp` to reach the requested grid, it has tiles of
 512, and each of them computes all model tiles it touches: up to 4 for a model output of 640,
 whose border pixels also see less context than its centre. Crop such a model to an output of
