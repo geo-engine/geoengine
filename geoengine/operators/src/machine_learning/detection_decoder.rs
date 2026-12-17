@@ -46,7 +46,7 @@ pub fn decode_yolo(output: &[f32], num_classes: usize, objectness: bool) -> Vec<
             let finite = [score, x_center, y_center, width, height]
                 .iter()
                 .all(|value| value.is_finite());
-            Some(Detection {
+            finite.then_some(Detection {
                 class_id: class_id as u32,
                 score,
                 x1: x_center - width / 2.,
@@ -63,12 +63,8 @@ pub fn decode_yolo(output: &[f32], num_classes: usize, objectness: bool) -> Vec<
 /// Returns the kept detections in their input order.
 pub fn nms(detections: &[Detection], iou_threshold: f32) -> Vec<Detection> {
     let mut order: Vec<usize> = (0..detections.len()).collect();
-    order.sort_by(|&a, &b| {
-        detections[b]
-            .score
-            .partial_cmp(&detections[a].score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    order.sort_by(|&a, &b| detections[b].score.total_cmp(&detections[a].score));
+    order.truncate(MAX_NMS_CANDIDATES);
 
     let mut keep: Vec<usize> = Vec::new();
     for i in order {
@@ -137,6 +133,22 @@ mod tests {
     }
 
     #[test]
+    fn decode_drops_boxes_and_scores_that_are_not_finite() {
+        // five candidates: a NaN centre, an infinite width, a NaN score, an infinite score, valid
+        let (nan, inf) = (f32::NAN, f32::INFINITY);
+        let out = [
+            nan, 1.0, 1.0, 1.0, 1.0, // x_center
+            1.0, 1.0, 1.0, 1.0, 1.0, // y_center
+            1.0, inf, 1.0, 1.0, 1.0, // width
+            1.0, 1.0, 1.0, 1.0, 1.0, // height
+            0.9, 0.9, nan, inf, 0.9, // class 0
+        ];
+        let dets = decode_yolo(&out, 1, false);
+        assert_eq!(dets.len(), 1);
+        assert!((dets[0].x1 - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
     fn nms_suppresses_overlapping_same_class() {
         let dets = [detection(0, 0.8, 85.0), detection(0, 0.9, 75.0)];
         assert_eq!(nms(&dets, 0.3), vec![dets[1]]);
@@ -146,6 +158,14 @@ mod tests {
     fn nms_keeps_different_classes() {
         let dets = [detection(0, 0.9, 75.0), detection(1, 0.8, 75.0)];
         assert_eq!(nms(&dets, 0.3), dets.to_vec());
+    }
+
+    #[test]
+    fn nms_considers_only_the_best_candidates() {
+        // the worst candidate overlaps no other, but is not among the best
+        let mut dets = vec![detection(0, 0.9, 0.0); MAX_NMS_CANDIDATES];
+        dets.push(detection(0, 0.1, 1000.0));
+        assert_eq!(nms(&dets, 0.5), vec![dets[0]]);
     }
 
     #[test]

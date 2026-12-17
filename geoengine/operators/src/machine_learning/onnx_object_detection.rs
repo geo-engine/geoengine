@@ -116,7 +116,7 @@ impl VectorOperator for OnnxObjectDetection {
 
         // class ids are stored as `u8`
         ensure!(
-            params.num_classes <= 256,
+            (1..=256).contains(&params.num_classes),
             error::InvalidOperatorSpec {
                 reason: format!(
                     "The number of classes must be 1 to 256, found {}.",
@@ -124,6 +124,17 @@ impl VectorOperator for OnnxObjectDetection {
                 ),
             }
         );
+        ensure!(
+            (0. ..=1.).contains(&params.conf_threshold)
+                && (0. ..=1.).contains(&params.iou_threshold),
+            error::InvalidOperatorSpec {
+                reason: format!(
+                    "The thresholds must be in [0, 1], found {} and {}.",
+                    params.conf_threshold, params.iou_threshold
+                ),
+            }
+        );
+
         // The model was trained at a specific spatial resolution; the source must
         // match it within the configured relative tolerance (no resampling).
         let actual = in_descriptor.spatial_grid.spatial_resolution();
@@ -738,20 +749,34 @@ mod window_tests {
     }
 
     #[tokio::test]
-    async fn it_rejects_more_than_256_classes() {
-        let result = OnnxObjectDetection {
-            params: OnnxObjectDetectionParams {
-                num_classes: 257,
-                ..params(0)
-            },
-            sources: SingleRasterSource {
-                raster: objects(&[t0()], &[]),
-            },
+    async fn it_rejects_invalid_classes_and_thresholds() {
+        for (num_classes, conf_threshold, iou_threshold) in [
+            (0, 0.5, 0.5),
+            (257, 0.5, 0.5),
+            (2, f32::NAN, 0.5),
+            (2, 1.5, 0.5),
+            (2, 0.5, -0.1),
+            (2, 0.5, f32::INFINITY),
+        ] {
+            let result = OnnxObjectDetection {
+                params: OnnxObjectDetectionParams {
+                    num_classes,
+                    conf_threshold,
+                    iou_threshold,
+                    ..params(0)
+                },
+                sources: SingleRasterSource {
+                    raster: objects(&[t0()], &[]),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
+            .await;
+            assert!(
+                result.is_err(),
+                "{num_classes}, {conf_threshold}, {iou_threshold}"
+            );
         }
-        .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
-        .await;
-        assert!(result.is_err());
     }
 
     /// The model emits 6 channels for 2 classes: another class count would decode garbage.
