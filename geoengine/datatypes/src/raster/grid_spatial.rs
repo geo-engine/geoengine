@@ -251,16 +251,22 @@ impl TilingSpatialGridDefinition {
     /// tiling. Resampling computes on it and shifts by whole pixels, so that float rounding does
     /// not depend on the tile origin.
     pub fn without_tile_origin(&self) -> (Self, GridIdx2D) {
+        let without = self.with_tile_origin(None);
         let geo_transform = self.element_grid_definition.geo_transform;
-        let shift = geo_transform.nearest_pixel_edge(self.tile_origin.unwrap_or_default())
-            - geo_transform.nearest_pixel_edge(Coordinate2D::default());
-        (self.with_tile_origin(None), shift)
+        let shift = geo_transform.nearest_pixel_edge(self.tiling_origin_reference())
+            - geo_transform.nearest_pixel_edge(without.tiling_origin_reference());
+        (without, shift)
     }
 
     pub fn tiling_spatial_grid_definition(&self) -> SpatialGridDefinition {
         // TODO: maybe do this in new and store it?
         self.element_grid_definition
-            .with_moved_origin_to_nearest_grid_edge(self.tile_origin.unwrap_or_default())
+            .with_moved_origin_to_nearest_grid_edge(self.tiling_origin_reference())
+    }
+
+    fn tiling_origin_reference(&self) -> Coordinate2D {
+        self.tile_origin
+            .unwrap_or_else(|| self.tiling_specification.tiling_origin_reference())
     }
 
     pub fn tiling_geo_transform(&self) -> GeoTransform {
