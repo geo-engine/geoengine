@@ -17,6 +17,7 @@ use ort::session::Session;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
 
+use crate::adapters::FeatureCollectionStreamExt;
 use crate::engine::{
     BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
     InitializedSources, InitializedVectorOperator, Operator, OperatorName,
@@ -446,7 +447,6 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
         let query_bounds = query.spatial_bounds();
 
-        // shortcut: one collection per model window, so chunks are small; batch them up to the chunk size if benchmarks show the cost
         Ok(per_time_and_tile(
             session,
             self.source.time_query(query.time_interval(), ctx).await?,
@@ -457,6 +457,7 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
             },
         )
         .try_filter_map(|collection| async move { Ok(collection) })
+        .merge_chunks(ctx.chunk_byte_size().into())
         .boxed())
     }
 
