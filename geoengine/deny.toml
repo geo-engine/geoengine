@@ -11,10 +11,8 @@ all-features = true
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa: `openidconnect` only verifies signatures with public keys, the timing attack needs operations with a private key; no fixed release yet" },
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, but has no known vulnerability" },
-    { id = "RUSTSEC-2026-0258", reason = "h2 0.3 of `actix-http`, which has no release with h2 0.4 yet; low severity" },
     { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys of `proj-sys` is built without `bundled` and links the system SQLite" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, but has no known vulnerability; `arrow` and others depend on it" },
-    { id = "RUSTSEC-2026-0594", reason = "cookie 0.16 of `actix-web`: Geo Engine does not fork after adding private cookies" },
 ]
 
 [licenses]

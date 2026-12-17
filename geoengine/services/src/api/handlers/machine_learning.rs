@@ -1,4 +1,6 @@
-use actix_web::{FromRequest, HttpResponse, ResponseError, web};
+use crate::util::server::routes;
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::engine::ExecutionContext;
 use geoengine_operators::machine_learning::onnx_util::{
@@ -13,38 +15,37 @@ use crate::{
     },
     contexts::{ApplicationContext, SessionContext},
     machine_learning::{MlModelDb, MlModelListOptions, error::MachineLearningError},
+    util::extractors::{Json, Path, Query},
+    util::server::{AppState, error_response},
 };
 
-pub(crate) fn init_ml_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_ml_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(
-        web::scope("/ml").service(
-            web::scope("/models")
-                .service(
-                    web::resource("")
-                        .route(web::post().to(add_ml_model::<C>))
-                        .route(web::get().to(list_ml_models::<C>)),
-                )
-                .service(web::resource("/{model_name}").route(web::get().to(get_ml_model::<C>))),
-        ),
-    );
+    routes!(Router::new(),
+        POST "/ml/models" -> add_ml_model::<C>,
+        GET "/ml/models" -> list_ml_models::<C>,
+        GET "/ml/models/{model_name}" -> get_ml_model::<C>,
+    )
 }
 
-impl ResponseError for MachineLearningError {
-    fn status_code(&self) -> actix_http::StatusCode {
+impl MachineLearningError {
+    /// The HTTP status code of the error response.
+    pub fn status_code(&self) -> axum::http::StatusCode {
         match self {
             MachineLearningError::Postgres { .. } | MachineLearningError::Bb8 { .. } => {
-                actix_http::StatusCode::INTERNAL_SERVER_ERROR
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR
             }
-            _ => actix_http::StatusCode::BAD_REQUEST,
+            _ => axum::http::StatusCode::BAD_REQUEST,
         }
     }
+}
 
-    fn error_response(&self) -> HttpResponse<actix_http::body::BoxBody> {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+impl axum::response::IntoResponse for MachineLearningError {
+    fn into_response(self) -> axum::response::Response {
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
     }
 }
 
@@ -63,17 +64,17 @@ impl ResponseError for MachineLearningError {
 )]
 
 pub(crate) async fn add_ml_model<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    model: web::Json<MlModel>,
-) -> Result<web::Json<MlModelNameResponse>, MachineLearningError> {
-    let session_context = app_ctx.session_context(session);
+    Json(model): Json<MlModel>,
+) -> Result<axum::Json<MlModelNameResponse>, MachineLearningError> {
+    let session_context = state.app_ctx.session_context(session);
     let exe_context = session_context
         .execution_context()
         .expect("Execution Context must exist");
 
     // convert the payload from json to apy and then to backend type
-    let model: crate::machine_learning::MlModel = model.into_inner().into();
+    let model: crate::machine_learning::MlModel = model.into();
 
     // This call also checks that the file is available!
     let ml_model_metadata = model.loading_info()?;
@@ -88,7 +89,7 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
 
     let id_and_name = session_context.db().add_model(model).await?;
     let api_name: crate::api::model::datatypes::MlModelName = id_and_name.name.into();
-    Ok(web::Json(api_name.into()))
+    Ok(axum::Json(api_name.into()))
 }
 
 /// List ml models.
@@ -105,18 +106,18 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
 )]
 
 pub(crate) async fn list_ml_models<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    options: web::Query<MlModelListOptions>,
-) -> Result<web::Json<Vec<MlModel>>, MachineLearningError> {
-    let options = options.into_inner();
-    let models = app_ctx
+    Query(options): Query<MlModelListOptions>,
+) -> Result<axum::Json<Vec<MlModel>>, MachineLearningError> {
+    let models = state
+        .app_ctx
         .session_context(session)
         .db()
         .list_models(&options)
         .await?;
     let models_api = models.into_iter().map(Into::into).collect::<Vec<_>>();
-    Ok(web::Json(models_api))
+    Ok(axum::Json(models_api))
 }
 
 /// Get ml model by name.
@@ -136,25 +137,26 @@ pub(crate) async fn list_ml_models<C: ApplicationContext>(
 )]
 
 pub(crate) async fn get_ml_model<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    model_name: web::Path<ApiMlModelName>,
-) -> Result<web::Json<MlModel>, MachineLearningError> {
-    let model_name: ApiMlModelName = model_name.into_inner();
+    Path(model_name): Path<ApiMlModelName>,
+) -> Result<axum::Json<MlModel>, MachineLearningError> {
     let model_name: MlModelName = model_name.into();
 
-    let models = app_ctx
+    let models = state
+        .app_ctx
         .session_context(session)
         .db()
         .load_model(&model_name)
         .await?;
     let models_api = models.into();
-    Ok(web::Json(models_api))
+    Ok(axum::Json(models_api))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest, read_body_json_as};
     use crate::{
         api::model::responses::IdResponse,
         contexts::{PostgresContext, Session},
@@ -163,9 +165,7 @@ mod tests {
         users::UserAuth,
         util::tests::{SetMultipartBody, TestDataUploads, send_test_request},
     };
-    use actix_http::header;
-    use actix_web::test;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use geoengine_datatypes::{machine_learning::MlTensorShape3D, raster::RasterDataType};
     use geoengine_operators::machine_learning::{
         MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
@@ -184,7 +184,7 @@ mod tests {
             include_bytes!("../../../../test_data/ml/onnx/test_classification.onnx"),
         )];
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .set_multipart(body);
@@ -193,7 +193,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let upload: IdResponse<UploadId> = test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         test_data.uploads.push(upload.id);
 
         let model = crate::machine_learning::MlModel {
@@ -215,7 +215,7 @@ mod tests {
         };
 
         let api_model: MlModel = model.clone().into();
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/ml/models")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .set_json(&api_model);
@@ -224,7 +224,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/ml/models?offset=0&limit=10")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -232,13 +232,13 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let models: Vec<MlModel> = test::read_body_json(res).await;
+        let models: Vec<MlModel> = read_body_json_as(res).await;
 
         assert_eq!(models.len(), 1);
 
         assert_eq!(model, models[0].clone().into());
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/ml/models/{}", api_model.name))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -246,7 +246,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let res_model: MlModel = test::read_body_json(res).await;
+        let res_model: MlModel = read_body_json_as(res).await;
 
         assert_eq!(model, res_model.into());
     }
