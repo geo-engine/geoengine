@@ -8,10 +8,11 @@ api_prefix = "/api"
 
 version_api = true
 
-# HTTP worker threads, each with its own single-threaded Tokio runtime; 0 = one per core (actix default)
+# worker threads of the Tokio runtime that serves HTTP requests; 0 = one per core
+# (queries run on the runtime of [processing_runtime])
 workers = 0
-# max. blocking threads of each HTTP worker; 0 = max(512 / workers, 32)
-max_blocking_threads_per_worker = 0
+# max. threads of the Tokio blocking pool (spawn_blocking) of this runtime, e.g. for file uploads and GDAL calls of handlers
+max_blocking_threads = 512
 
 [project_service]
 list_limit = 20
