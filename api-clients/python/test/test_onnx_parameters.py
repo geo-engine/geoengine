@@ -35,10 +35,7 @@ class TestOnnxParameters(unittest.TestCase):
         model = OnnxParameters()
         if include_optional:
             return OnnxParameters(
-                model = '',
-                tile_size = [
-                    64
-                    ]
+                model = ''
             )
         else:
             return OnnxParameters(

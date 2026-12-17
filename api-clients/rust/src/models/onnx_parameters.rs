@@ -14,16 +14,12 @@ use serde::{Deserialize, Serialize};
 pub struct OnnxParameters {
     #[serde(rename = "model")]
     pub model: String,
-    /// The size of the output tiles `[rows, columns]`: the central part of the model output that is kept. The whole model output if unset.
-    #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
-    pub tile_size: Option<Option<Vec<i32>>>,
 }
 
 impl OnnxParameters {
     pub fn new(model: String) -> OnnxParameters {
         OnnxParameters {
             model,
-            tile_size: None,
         }
     }
 }

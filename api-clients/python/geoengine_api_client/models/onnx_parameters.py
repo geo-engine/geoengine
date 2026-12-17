@@ -17,9 +17,8 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from typing import Any, ClassVar, Dict, List, Optional
-from typing_extensions import Annotated
+from pydantic import BaseModel, ConfigDict, StrictStr
+from typing import Any, ClassVar, Dict, List
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -29,8 +28,7 @@ class OnnxParameters(BaseModel):
     OnnxParameters
     """ # noqa: E501
     model: StrictStr
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The size of the output tiles `[rows, columns]`: the central part of the model output that is kept. The whole model output if unset.", alias="tileSize")
-    __properties: ClassVar[List[str]] = ["model", "tileSize"]
+    __properties: ClassVar[List[str]] = ["model"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -71,11 +69,6 @@ class OnnxParameters(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # set to None if tile_size (nullable) is None
-        # and model_fields_set contains the field
-        if self.tile_size is None and "tile_size" in self.model_fields_set:
-            _dict['tileSize'] = None
-
         return _dict
 
     @classmethod
@@ -88,8 +81,7 @@ class OnnxParameters(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "model": obj.get("model"),
-            "tileSize": obj.get("tileSize")
+            "model": obj.get("model")
         })
         return _obj
 

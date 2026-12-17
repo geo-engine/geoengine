@@ -26,9 +26,8 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     EmptyGrid2D, Grid2D, GridBoundingBox2D, MaskedGrid, Pixel, RasterTile2D, TileInformation,
-    TileSize,
 };
-use ndarray::{ArrayView2, Axis, s};
+use ndarray::{Axis, s};
 use ort::session::Session;
 use ort::value::{IntoTensorElementType, PrimitiveTensorElementType};
 use serde::{Deserialize, Serialize};
@@ -41,18 +40,11 @@ use snafu::ensure;
 pub struct OnnxParams {
     /// the name of the model
     pub model: MlModelName,
-    /// The size of the output tiles: the central part of the model output that is kept.
-    /// The whole model output if `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tile_size: Option<TileSize>,
 }
 
 impl OnnxParams {
     pub fn new(model: MlModelName) -> Self {
-        Self {
-            model,
-            tile_size: None,
-        }
+        Self { model }
     }
 }
 
@@ -73,10 +65,6 @@ impl RasterOperator for Onnx {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
-        self.params
-            .tile_size
-            .map(TileSize::check_limits)
-            .transpose()?;
         let name = CanonicOperatorName::from(&self);
         let source_operator = self.sources.raster.clone();
 
@@ -91,10 +79,7 @@ impl RasterOperator for Onnx {
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
         let metadata = &model_loading_info.metadata;
 
-        let tiling = metadata.tiling(
-            self.params.tile_size,
-            in_descriptor.spatial_grid.tile_size(),
-        )?;
+        let tiling = metadata.tiling(in_descriptor.spatial_grid.tile_size())?;
 
         // check that the number of input bands fits the model input
         ensure!(
@@ -357,27 +342,6 @@ where
             input.data.into_dyn()
         };
         let (output, session) = run_model_blocking::<TIn, TOut>(session, input_data).await?;
-
-        // cut the crop off the model output
-        let out_shape = if per_pixel {
-            (height, width)
-        } else {
-            (
-                metadata.output_shape.y as usize,
-                metadata.output_shape.x as usize,
-            )
-        };
-        let [crop_y, crop_x] = self.tiling.crop;
-        let output = ArrayView2::from_shape(out_shape, &output).map_err(|_| {
-            error::Error::MustNotHappen {
-                message: "the model output has the shape of its metadata".to_string(),
-            }
-        })?;
-        let output = output
-            .slice(s![crop_y..crop_y + height, crop_x..crop_x + width])
-            .iter()
-            .copied()
-            .collect::<Vec<TOut>>();
 
         // update the mask based on out no data value
         let out_no_data_value = metadata
@@ -1280,7 +1244,7 @@ mod tests {
     }
 }
 
-/// Tests of the model windows: halo, crop and tile sizes other than the input's.
+/// Tests of the model windows: halo and tile sizes other than the input's.
 #[cfg(test)]
 mod window_tests {
     use super::{Onnx, OnnxParams, OnnxProcessor};
@@ -1493,12 +1457,9 @@ mod window_tests {
         exe_ctx
     }
 
-    fn onnx(source: TypedRasterOperator, tile_size: Option<usize>) -> TypedRasterOperator {
+    fn onnx(source: TypedRasterOperator) -> TypedRasterOperator {
         Onnx {
-            params: OnnxParams {
-                model: model_name(),
-                tile_size: tile_size.map(|size| TileSize::new_unchecked(size, size)),
-            },
+            params: OnnxParams::new(model_name()),
             sources: SingleRasterSource { raster: source },
         }
         .typed()
@@ -1565,7 +1526,7 @@ mod window_tests {
     async fn it_reads_the_halo_of_each_tile() {
         // the query reaches beyond the data on every side: tiles -2..=4
         let tiles = query(
-            onnx(data_source(2), None),
+            onnx(data_source(2)),
             &exe_ctx(2, conv_model(4, 2)),
             [-4, 9, -4, 9],
             t0(),
@@ -1598,13 +1559,7 @@ mod window_tests {
     async fn it_feeds_nan_to_a_model_without_no_data_value_where_the_halo_leaves_the_data() {
         let mut model = conv_model(4, 2);
         model.metadata.input_no_data_handling = MlModelInputNoDataHandling::SkipIfNoData;
-        let tiles = query(
-            onnx(data_source(2), None),
-            &exe_ctx(2, model),
-            [0, 1, 2, 3],
-            t0(),
-        )
-        .await;
+        let tiles = query(onnx(data_source(2)), &exe_ctx(2, model), [0, 1, 2, 3], t0()).await;
 
         // the window of tile (0, 1) has the rows -1..=2: the sum of row -1 is NaN, so no data
         let expected = conv_output(0, 1);
@@ -1623,7 +1578,7 @@ mod window_tests {
     async fn it_reads_inputs_of_other_tile_sizes() {
         let bounds = [0, 5, 0, 5];
         let reference = query(
-            onnx(data_source(2), None),
+            onnx(data_source(2)),
             &exe_ctx(2, conv_model(4, 2)),
             bounds,
             t0(),
@@ -1633,7 +1588,7 @@ mod window_tests {
 
         for source_tile_size in [1, 3] {
             let tiles = query(
-                onnx(data_source(source_tile_size), None),
+                onnx(data_source(source_tile_size)),
                 &exe_ctx(source_tile_size, conv_model(4, 2)),
                 bounds,
                 t0(),
@@ -1661,7 +1616,7 @@ mod window_tests {
             |_| CacheHint::no_cache(),
         );
         let tiles = query(
-            onnx(source, None),
+            onnx(source),
             &exe_ctx(4, conv_model(4, 2)),
             [-90, -85, -180, -175],
             t0(),
@@ -1686,41 +1641,6 @@ mod window_tests {
     }
 
     #[tokio::test]
-    async fn it_keeps_the_centre_of_the_model_output() {
-        let source = || {
-            source(
-                [512, 512],
-                256,
-                &[t0()],
-                2,
-                |_, band, y, x| Some(if band == 0 { (y * 512 + x) as f32 } else { 1. }),
-                |_| CacheHint::no_cache(),
-            )
-        };
-        let exe_ctx = exe_ctx(256, a_plus_b(MlModelInputNoDataHandling::SkipIfNoData));
-        let bounds = [0, 511, 0, 511];
-
-        let uncropped = query(onnx(source(), None), &exe_ctx, bounds, t0()).await;
-        assert_eq!(uncropped.len(), 1);
-        let uncropped = data(&uncropped[0]).unwrap();
-
-        // a 512 window around each 256 tile: a halo and a crop of 128
-        let cropped = query(onnx(source(), Some(256)), &exe_ctx, bounds, t0()).await;
-        assert_eq!(cropped.len(), 4);
-        for tile in &cropped {
-            let [tile_y, tile_x] = *tile.tile_position.grid_idx().inner();
-            let expected = (0..256)
-                .flat_map(|y| (0..256).map(move |x| (y, x)))
-                .map(|(y, x)| {
-                    uncropped[(tile_y as usize * 256 + y) * 512 + tile_x as usize * 256 + x]
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(data(tile).unwrap(), expected, "tile {tile_y}, {tile_x}");
-        }
-        assert_eq!(uncropped[513], Some(514.));
-    }
-
-    #[tokio::test]
     async fn it_merges_the_cache_hints_of_the_window() {
         // two source tiles of 4×4 side by side, the second expires earlier
         let source = source(
@@ -1738,7 +1658,7 @@ mod window_tests {
             },
         );
         let tiles = query(
-            onnx(source, None),
+            onnx(source),
             &exe_ctx(4, conv_model(4, 2)),
             [0, 1, 0, 3],
             t0(),
@@ -1808,7 +1728,7 @@ mod window_tests {
             operator.initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         };
         let source = initialize(data_source(4)).await.unwrap();
-        let descriptor = initialize(onnx(data_source(4), None))
+        let descriptor = initialize(onnx(data_source(4)))
             .await
             .unwrap()
             .result_descriptor()
@@ -1816,7 +1736,7 @@ mod window_tests {
         let model = conv_model(4, 2);
         let tiling = model
             .metadata
-            .tiling(None, TileSize::new_unchecked(4, 4))
+            .tiling(TileSize::new_unchecked(4, 4))
             .unwrap();
         let queries = Arc::new(Mutex::new(Vec::new()));
         let processor = OnnxProcessor::<f32, f32>::new(
@@ -1870,7 +1790,7 @@ mod window_tests {
             |_| CacheHint::no_cache(),
         );
         let tiles = query(
-            onnx(source, None),
+            onnx(source),
             &exe_ctx(2, conv_model(4, 2)),
             [0, 1, 0, 3],
             TimeInterval::new_unchecked(0, 10),
@@ -1894,13 +1814,13 @@ mod window_tests {
 
     #[tokio::test]
     async fn it_rejects_unsupported_model_geometries() {
-        for (model, tile_size) in [
-            // an odd difference between the output and the tile
-            (conv_model(512, 512), Some(511)),
+        for model in [
+            // an odd difference between the input and the output
+            conv_model(5, 2),
             // an output larger than the input
-            (conv_model(2, 4), None),
+            conv_model(2, 4),
         ] {
-            let result = onnx(data_source(2), tile_size)
+            let result = onnx(data_source(2))
                 .initialize(
                     ProcessingGraphOperatorPath::initialize_root(),
                     &exe_ctx(2, model),
@@ -1910,33 +1830,6 @@ mod window_tests {
                 panic!("the model must be rejected")
             };
             assert!(error.to_string().contains("not supported"), "{error}");
-        }
-    }
-
-    #[tokio::test]
-    async fn it_checks_the_limits_of_its_tile_size() {
-        // a per-pixel model fits any tile size
-        for (size, valid) in [(32, false), (64, true), (4096, true), (8192, false)] {
-            let result = onnx(data_source(2), Some(size))
-                .initialize(
-                    ProcessingGraphOperatorPath::initialize_root(),
-                    &exe_ctx(2, conv_model(1, 1)),
-                )
-                .await;
-
-            match result {
-                Ok(_) => assert!(valid, "{size} is outside the limits"),
-                Err(error) => assert!(
-                    !valid
-                        && matches!(
-                            error,
-                            crate::error::Error::DataType {
-                                source: geoengine_datatypes::error::Error::TileSizeOutOfLimits { .. }
-                            }
-                        ),
-                    "{size}: {error}"
-                ),
-            }
         }
     }
 
@@ -1988,11 +1881,11 @@ mod window_tests {
             }
         };
 
-        let onnx_footprints = footprints(onnx(source(), None), vec![0]).await;
+        let onnx_footprints = footprints(onnx(source()), vec![0]).await;
         assert_eq!(onnx_footprints, footprints(source(), vec![0, 1]).await);
         assert!(!onnx_footprints[0].bounds.is_empty());
 
-        let tiles = query(onnx(source(), None), &exe_ctx, [0, 1023, 0, 1023], t0()).await;
+        let tiles = query(onnx(source()), &exe_ctx, [0, 1023, 0, 1023], t0()).await;
         assert_eq!(tiles.len(), 4);
         for tile in &tiles {
             let outside = !onnx_footprints[0]
@@ -2039,13 +1932,7 @@ mod window_tests {
             |_, band, y, x| Some(if band == 0 { (y * 128 + x) as f32 } else { 0. }),
             |_| CacheHint::no_cache(),
         );
-        let tiles = query(
-            onnx(source, None),
-            &exe_ctx(64, model),
-            [0, 63, 0, 127],
-            t0(),
-        )
-        .await;
+        let tiles = query(onnx(source), &exe_ctx(64, model), [0, 63, 0, 127], t0()).await;
         assert_eq!(tiles.len(), 1);
         assert_eq!(
             tiles[0].tile_information().tile_size.into_inner(),
@@ -2110,7 +1997,7 @@ mod window_tests {
             }
             .typed();
 
-            let optimized = onnx(gdal.clone(), None)
+            let optimized = onnx(gdal.clone())
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
                 .await
                 .unwrap()
@@ -2172,7 +2059,7 @@ mod window_tests {
                 rename_bands: RenameBands::Default,
             },
             sources: MultipleRasterSources {
-                rasters: vec![onnx(gdal.clone(), None), gdal],
+                rasters: vec![onnx(gdal.clone()), gdal],
             },
         }
         .typed()

@@ -766,15 +766,10 @@ Onnx ML operator.
 #### \_\_init\_\_
 
 ```python
-def __init__(source: RasterOperator,
-             model: str,
-             tile_size: tuple[int, int] | None = None)
+def __init__(source: RasterOperator, model: str)
 ```
 
 Creates a new Onnx operator.
-
-`tile_size` `(rows, columns)` is the central part of the model output that is kept,
-the whole model output if `None`.
 
 ## PolygonRasterizationValue Objects
 

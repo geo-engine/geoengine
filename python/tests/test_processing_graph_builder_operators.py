@@ -397,18 +397,6 @@ class OperatorsTests(unittest.TestCase):
             wb.operators.Onnx.from_operator_dict(processing_graph.to_dict()).to_dict(), processing_graph.to_dict()
         )
 
-    def test_raster_onnx_tile_size(self):
-        processing_graph = wb.operators.Onnx(
-            source=wb.operators.GdalSource("ndvi"),
-            model="cat_by_shadow.onnx",
-            tile_size=(256, 128),
-        )
-
-        self.assertEqual(processing_graph.to_dict()["params"], {"model": "cat_by_shadow.onnx", "tileSize": [256, 128]})
-        self.assertEqual(
-            wb.operators.Onnx.from_operator_dict(processing_graph.to_dict()).to_dict(), processing_graph.to_dict()
-        )
-
     def test_raster_stacker(self):
         source_operator1 = wb.operators.GdalSource("ndvi")
         source_operator2 = wb.operators.GdalSource("elevation")
