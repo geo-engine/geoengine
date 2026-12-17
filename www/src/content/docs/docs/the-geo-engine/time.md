@@ -1,7 +1,7 @@
 ---
 title: Time
 sidebar:
-    order: 4
+    order: 5
 ---
 
 Time is never optional in Geo Engine.

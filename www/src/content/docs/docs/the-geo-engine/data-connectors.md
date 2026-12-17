@@ -1,7 +1,7 @@
 ---
 title: Data Connectors
 sidebar:
-    order: 9
+    order: 10
 ---
 
 A data connector connects Geo Engine to an external data source.

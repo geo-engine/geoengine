@@ -1,7 +1,7 @@
 ---
 title: Layers
 sidebar:
-    order: 8
+    order: 9
 ---
 
 A layer is a browsable unit in Geo Engine.
@@ -31,6 +31,7 @@ In the API, this source id is called `provider`.
 `GET /layers/collections` lists the root collections of all sources.
 
 To use a layer in a computation, get its processing graph with `GET /layers/{provider}/{layer}` or register it directly with `POST /layers/{provider}/{layer}/processingGraphId`.
+If the processing graph declares [parameters](/docs/the-geo-engine/parameters), they are the parameters of the layer, e.g., for OGC API Tiles.
 
 ## Browsing
 

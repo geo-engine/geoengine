@@ -1,7 +1,7 @@
 ---
 title: Spatial References
 sidebar:
-    order: 6
+    order: 7
 ---
 
 Every raster and vector result in Geo Engine has a spatial reference system (SRS), e.g., `EPSG:4326` for WGS 84 latitude/longitude or `EPSG:32632` for UTM zone 32N.

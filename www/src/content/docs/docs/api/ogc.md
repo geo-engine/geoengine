@@ -36,6 +36,9 @@ The CORS headers of the OGC services are configured in `[ogc.cors]`.
 - **CRS.**
   The service reprojects the result to the requested CRS.
   Note that WMS 1.3.0 and WCS 1.1 use latitude/longitude axis order for `EPSG:4326`.
+- **Parameters.**
+  If the processing graph or layer declares [parameters](/docs/the-geo-engine/parameters), `param.<name>=<value>` binds a value, e.g., `param.threshold=5`.
+  This works for all services, including OGC API Tiles, and the capabilities documents and links repeat the bindings.
 - **Timeouts.**
   `request_timeout_seconds` in `[wms]`, `[wfs]` and `[wcs]` limits how long a request may run.
 

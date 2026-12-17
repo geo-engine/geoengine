@@ -1,7 +1,7 @@
 ---
 title: Raster and Vector Data
 sidebar:
-    order: 5
+    order: 6
 ---
 
 Geo Engine processes two kinds of data: rasters and vectors.

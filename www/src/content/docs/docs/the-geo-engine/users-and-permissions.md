@@ -1,7 +1,7 @@
 ---
 title: Users and Permissions
 sidebar:
-    order: 10
+    order: 11
 ---
 
 Every request to Geo Engine runs in a session, and every session belongs to a user.
