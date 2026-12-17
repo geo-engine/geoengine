@@ -139,16 +139,16 @@ Class | Method | HTTP request | Description
 *MLApi* | [**add_ml_model**](docs/MLApi.md#add_ml_model) | **POST** /ml/models | Create a new ml model.
 *MLApi* | [**get_ml_model**](docs/MLApi.md#get_ml_model) | **GET** /ml/models/{model_name} | Get ml model by name.
 *MLApi* | [**list_ml_models**](docs/MLApi.md#list_ml_models) | **GET** /ml/models | List ml models.
-*OGCAPIApi* | [**collection**](docs/OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId} | OGC API Collection Metadata
-*OGCAPIApi* | [**collection_coverage_tileset**](docs/OGCAPIApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
-*OGCAPIApi* | [**collection_coverage_tilesets**](docs/OGCAPIApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles | OGC API Collection Coverage Tilesets List
-*OGCAPIApi* | [**collection_tileset**](docs/OGCAPIApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
-*OGCAPIApi* | [**collection_tilesets**](docs/OGCAPIApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles | OGC API Collection Tilesets List
+*OGCAPIApi* | [**collection**](docs/OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId} | OGC API Collection Metadata
+*OGCAPIApi* | [**collection_coverage_tileset**](docs/OGCAPIApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
+*OGCAPIApi* | [**collection_coverage_tilesets**](docs/OGCAPIApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles | OGC API Collection Coverage Tilesets List
+*OGCAPIApi* | [**collection_tileset**](docs/OGCAPIApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
+*OGCAPIApi* | [**collection_tilesets**](docs/OGCAPIApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles | OGC API Collection Tilesets List
 *OGCAPIApi* | [**collections**](docs/OGCAPIApi.md#collections) | **GET** /ogc/{dataConnectorId}/{layerId}/collections | OGC API Collections List
 *OGCAPIApi* | [**conformance**](docs/OGCAPIApi.md#conformance) | **GET** /ogc/{dataConnectorId}/{layerId}/conformance | OGC API Conformance Classes
-*OGCAPIApi* | [**coverage_tile**](docs/OGCAPIApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
+*OGCAPIApi* | [**coverage_tile**](docs/OGCAPIApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
 *OGCAPIApi* | [**landing_page**](docs/OGCAPIApi.md#landing_page) | **GET** /ogc/{dataConnectorId}/{layerId}/ | OGC API Landing Page
-*OGCAPIApi* | [**tile**](docs/OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
+*OGCAPIApi* | [**tile**](docs/OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
 *OGCAPIApi* | [**tile_matrix_set**](docs/OGCAPIApi.md#tile_matrix_set) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId} | OGC API Tile Matrix Set Definition
 *OGCAPIApi* | [**tile_matrix_sets**](docs/OGCAPIApi.md#tile_matrix_sets) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets | OGC API Tile Matrix Set List
 *OGCWCSApi* | [**wcs_handler**](docs/OGCWCSApi.md#wcs_handler) | **GET** /wcs/{processingGraph} | OGC WCS endpoint

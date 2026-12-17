@@ -2675,7 +2675,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2701,6 +2701,15 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
           }
         ],
         "responses": {
@@ -2722,7 +2731,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles": {
       "get": {
         "tags": [
           "OGC API"
@@ -2744,6 +2753,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2772,7 +2790,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2794,6 +2812,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2831,7 +2858,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2853,6 +2880,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2955,7 +2991,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles": {
       "get": {
         "tags": [
           "OGC API"
@@ -2977,6 +3013,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -3005,7 +3050,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -3027,6 +3072,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -3064,7 +3118,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "tags": [
           "OGC API"
@@ -3086,6 +3140,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
