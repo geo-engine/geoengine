@@ -11,7 +11,7 @@
       "name": "Apache-2.0",
       "url": "https://github.com/geo-engine/geoengine/blob/main/LICENSE"
     },
-    "version": "0.10.0"
+    "version": "0.11.0"
   },
   "servers": [
     {
@@ -9181,18 +9181,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the\nfile size gives one tile per file only with the file's corner as `tileOrigin`."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tileOrigin": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Coordinate2D",
-                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9253,18 +9242,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the\nfile size gives one tile per file only with the file's corner as `tileOrigin`."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tileOrigin": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Coordinate2D",
-                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9317,18 +9295,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the\nfile size gives one tile per file only with the file's corner as `tileOrigin`."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tileOrigin": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Coordinate2D",
-                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9410,18 +9377,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the\nfile size gives one tile per file only with the file's corner as `tileOrigin`."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tileOrigin": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Coordinate2D",
-                "description": "Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left\ncorner of its file: then the tiles start at the file's blocks on every overview level, and\nmatch them where the tile size is that level's block size. Coarser levels snap it to their\nnearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel\nedge nearest to (0, 0)."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9461,7 +9417,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -14320,7 +14276,7 @@
       "ReTile": {
         "type": "object",
         "title": "ReTile",
-        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity). The tile size can be\noverridden via the parameters; by default the tiling specification's tile size is used.\nThe tiles start where those of the input start, or at the pixel edge nearest to `tileOrigin`.\nRe-tiling does not change pixel values, but it costs a copy of the pixels, and a downstream\noperator that needs another tiling, e.g. that of its other inputs, re-tiles again.\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
+        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity).\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
         "required": [
           "type",
           "params",
@@ -14368,18 +14324,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "Override the output tile size.\nIf `None`, the configured default tile size is used."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tileOrigin": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Coordinate2D",
-                "description": "Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference.\nSnapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need\nnot be a pixel edge. If `None`, the output keeps the tile origin of the input."
+                "description": "Override the output tile size.\nIf `None`, the configured default tile size is used.\nA size smaller than the input's reads each input tile once per output tile that overlaps it."
               },
               {
                 "type": "null"
@@ -16877,7 +16822,7 @@
           "maximum": 4096,
           "minimum": 64
         },
-        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.",
+        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
         "examples": [
           [
             512,

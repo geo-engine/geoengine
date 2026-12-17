@@ -218,7 +218,6 @@ where
 #[cfg(test)]
 mod tests {
     use geoengine_datatypes::raster::TileIdx;
-    use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::{
         primitives::{CacheHint, Coordinate2D, Measurement, TimeInterval},
         raster::{
@@ -238,6 +237,7 @@ mod tests {
     };
 
     use super::*;
+    use geoengine_datatypes::raster::TileSize;
 
     #[tokio::test]
     #[allow(clippy::float_cmp)]
@@ -250,7 +250,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                 tile_size.grid_shape().bounding_box(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };

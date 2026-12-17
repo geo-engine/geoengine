@@ -16,7 +16,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 authors = [
     "Christian Beilschmidt <beilschmidt@mathematik.uni-marburg.de>",
     "Johannes Drönner <droenner@mathematik.uni-marburg.de>",
@@ -24,7 +24,7 @@ authors = [
 ]
 edition = "2024"
 publish = false
-license-file = "LICENSE"
+license-file = "../LICENSE" # Apache-2.0, in the root of the repository
 documentation = "https://docs.geoengine.io"
 repository = "https://github.com/geo-engine/geoengine"
 
@@ -193,7 +193,7 @@ tokio-postgres = "0.7"
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = { version = "1.2", features = ["parse"] }
 tracing = { version = "0.1", features = ["release_max_level_debug"] }
-tracing-actix-web = "0.7"
+tracing-actix-web = { version = "0.7", default-features = false }
 tracing-appender = "0.2"
 tracing-opentelemetry = "0.34" # As of 0.26, tracing-opentelemetry is one version ahead of the opentelemetry crates
 tracing-subscriber = { version = "0.3", features = ["local-time", "ansi", "tracing-log"] }

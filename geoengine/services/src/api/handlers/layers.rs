@@ -2627,7 +2627,6 @@ mod tests {
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                     GeoTransform::test_default(),
                     GridBoundingBox2D::new_min_max(-2, 0, 0, 2).unwrap(),
-                    TileSize::default_512(),
                 ),
                 bands: RasterBandDescriptors::new_single_band(),
             };
@@ -2662,7 +2661,6 @@ mod tests {
 
             let tiling_specification = TilingSpecification {
                 tile_size: TileSize::new_unchecked(2, 2),
-                tile_origin: None,
             };
 
             let query_rectangle = RasterQueryRectangle::new(

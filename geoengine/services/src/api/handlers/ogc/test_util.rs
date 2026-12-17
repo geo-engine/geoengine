@@ -23,7 +23,7 @@ use crate::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_datatypes::{
-    raster::{GridShape2D, GridSize, TileSize, TilingSpatialGridDefinition},
+    raster::{GridShape2D, GridSize, TilingSpatialGridDefinition},
     test_data,
 };
 use tokio_postgres::NoTls;
@@ -173,11 +173,14 @@ pub async fn session_and_4326_rgb_layer_id(
     (session_id, data_connector_id.into(), layer_id.into())
 }
 
-/// Calculates the number of tiles in x and y direction for a given tiling grid.
-pub fn calculate_number_of_tiles(tiling_grid: &TilingSpatialGridDefinition) -> GridShape2D {
-    let tiling_strategy = tiling_grid.generate_data_tiling_strategy();
-    let tile_bounds = tiling_strategy
-        .global_pixel_grid_bounds_to_tile_grid_bounds(tiling_grid.tiling_grid_bounds());
+/// Calculates the number of tiles in x and y direction for a given tiling spatial grid definition.
+pub fn calculate_number_of_tiles(
+    tiling_spatial_grid_definition: &TilingSpatialGridDefinition,
+) -> GridShape2D {
+    let grid_bounds = tiling_spatial_grid_definition.tiling_grid_bounds();
+
+    let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
+    let tile_bounds = tiling_strategy.global_pixel_grid_bounds_to_tile_grid_bounds(grid_bounds);
 
     GridShape2D::new(tile_bounds.grid_bounds().axis_size())
 }
@@ -217,7 +220,6 @@ pub async fn session_and_ndvi_multi_band_layer_id(
                 ),
                 geoengine_datatypes::raster::GridBoundingBox2D::new([0, 0], [1799, 3599]).unwrap(),
             ),
-            TileSize::new_unchecked(512, 512),
         ),
         bands: vec![geoengine_operators::engine::RasterBandDescriptor::new(
             "ndvi".to_string(),

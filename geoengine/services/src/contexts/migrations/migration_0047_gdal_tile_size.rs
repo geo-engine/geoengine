@@ -1,6 +1,6 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
-    contexts::migrations::migration_0045_stac_time_bounds::Migration0045StacTimeBounds,
+    contexts::migrations::migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
     error::Result,
 };
 use async_trait::async_trait;
@@ -10,20 +10,20 @@ use tokio_postgres::Transaction;
 /// NetCDF-CF, list and multi-band) and to the datasets of STAC providers, and an optional tile
 /// origin to the first four. Existing datasets get `NULL`, so they keep using the configured default
 /// tile size and tiles starting at the pixel edge nearest to (0, 0).
-pub struct Migration0046GdalTileSize;
+pub struct Migration0047GdalTileSize;
 
 #[async_trait]
-impl Migration for Migration0046GdalTileSize {
+impl Migration for Migration0047GdalTileSize {
     fn prev_version(&self) -> Option<DatabaseVersion> {
-        Some(Migration0045StacTimeBounds.version())
+        Some(Migration0046WildliveCacheAuthScope.version())
     }
 
     fn version(&self) -> DatabaseVersion {
-        "0046_gdal_tile_size".into()
+        "0047_gdal_tile_size".into()
     }
 
     async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
-        tx.batch_execute(include_str!("migration_0046_gdal_tile_size.sql"))
+        tx.batch_execute(include_str!("migration_0047_gdal_tile_size.sql"))
             .await?;
         Ok(())
     }
@@ -61,7 +61,7 @@ mod tests {
             &mut conn,
             &migrations_by_range(
                 &Migration0016MergeProviders.version(),
-                &Migration0045StacTimeBounds.version(),
+                &Migration0046WildliveCacheAuthScope.version(),
             ),
         )
         .await
@@ -73,7 +73,7 @@ mod tests {
             .unwrap();
 
         let tx = conn.transaction().await.unwrap();
-        Migration0046GdalTileSize.migrate(&tx).await.unwrap();
+        Migration0047GdalTileSize.migrate(&tx).await.unwrap();
         tx.commit().await.unwrap();
 
         let tile_sizes = |name: &'static str| {
@@ -99,19 +99,6 @@ mod tests {
         };
         // existing datasets keep the configured default
         assert_eq!(tile_sizes("zero").await, vec![None; 5]);
-
-        conn.batch_execute(
-            r#"UPDATE datasets SET
-                meta_data.gdal_meta_data_regular.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_static.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_metadata_net_cdf_cf.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_meta_data_list.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_multi_band.tile_size = ROW(1024, 2048)::"TileSize"
-            WHERE display_name = 'zero'"#,
-        )
-        .await
-        .unwrap();
-        assert_eq!(tile_sizes("zero").await, vec![Some(2048); 5]);
 
         // the datasets of the STAC provider in the test data
         let stac_tile_sizes = || async {

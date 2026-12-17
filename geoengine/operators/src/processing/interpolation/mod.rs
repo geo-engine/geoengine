@@ -724,8 +724,7 @@ where
 mod tests {
     use super::*;
     use futures::StreamExt;
-    use geoengine_datatypes::raster::TileSize;
-    use geoengine_datatypes::raster::{GeoTransform, TileIdx};
+    use geoengine_datatypes::raster::{GeoTransform, TileIdx, TileSize};
     use geoengine_datatypes::{
         primitives::{
             Coordinate2D, RasterQueryRectangle, SpatialResolution, TimeInterval, TimeStep,
@@ -1144,7 +1143,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1.0, -1.0),
                 GridBoundingBox2D::new_min_max(-2, -1, 0, 3).unwrap(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };

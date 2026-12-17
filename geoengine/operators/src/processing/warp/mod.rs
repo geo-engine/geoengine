@@ -27,7 +27,7 @@ use crate::engine::{
 };
 use crate::error::Error;
 use crate::optimization::{OptimizableOperator, OptimizationError};
-use crate::processing::ReTileProcessor;
+use crate::processing::retile::ReTileProcessor;
 use crate::processing::downsample::DownsampleProcessor;
 use crate::processing::interpolation::InterploationProcessor;
 use crate::processing::reprojection::{RasterReprojectionProcessor, compute_output_spatial_grid};
@@ -1118,8 +1118,7 @@ mod tests {
         assert_raster_tiles_eq_ascii(&tiles, &input());
     }
 
-    /// Defensive: no `Warp` today has the grid of its input with another tile size (the service
-    /// `Warp` of `AdaptToGrid` only exists for another grid), but one would re-tile, not forward.
+    /// A `Warp` onto its input's grid with another tile size re-tiles instead of forwarding.
     #[tokio::test]
     async fn it_re_tiles_the_source_on_the_same_grid_with_another_tile_size() {
         let exe_ctx = mock_exe_ctx();

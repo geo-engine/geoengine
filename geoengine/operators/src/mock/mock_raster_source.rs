@@ -19,8 +19,8 @@ use geoengine_datatypes::primitives::{
     TryRegularTimeFillIterExt,
 };
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridIntersection, GridOrEmpty, GridShapeAccess, Pixel, RasterTile2D,
-    TileIdxBandCrossProductIter, TileSize, TilingSpecification,
+    GridBoundingBox2D, GridIntersection, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize,
+    Pixel, RasterTile2D, TileIdxBandCrossProductIter, TilingSpecification,
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -29,15 +29,15 @@ use snafu::Snafu;
 #[derive(Debug, Snafu)]
 pub enum MockRasterSourceError {
     #[snafu(display(
-        "A tile has a shape [y: {}, x: {}] which does not match the tiling specifications tile shape [y: {}, x: {}].",
-        tile_size.axis_size_y(),
-        tile_size.axis_size_x(),
-        tiling_specification.axis_size_y(),
-        tiling_specification.axis_size_x(),
+        "A tile has a shape [y: {}, x: {}] which does not match the tiling speciications tile shape (y,x) [y: {}, x: {}].",
+        tiling_specification_yx.axis_size()[0],
+        tiling_specification_yx.axis_size()[1],
+        tile_size_yx.axis_size()[0],
+        tile_size_yx.axis_size()[1],
     ))]
     TileSizeDiffersFromTilingSpecification {
-        tiling_specification: TileSize,
-        tile_size: TileSize,
+        tiling_specification_yx: GridShape2D,
+        tile_size_yx: GridShape2D,
     },
     #[snafu(display(
         "A tile has a time interval of {} with len {} which is not valid in the specified regular dimension {:?}",
@@ -85,8 +85,8 @@ where
         {
             return Err(
                 MockRasterSourceError::TileSizeDiffersFromTilingSpecification {
-                    tiling_specification: tiling_specification.tile_size,
-                    tile_size: tile_shape,
+                    tiling_specification_yx: tiling_specification.grid_shape(),
+                    tile_size_yx: tile_shape,
                 },
             );
         }
@@ -113,16 +113,13 @@ where
 fn first_tile_shape_not_matching_tiling_spec<T>(
     tiles: &[RasterTile2D<T>],
     tiling_spec: TilingSpecification,
-) -> Option<TileSize>
+) -> Option<GridShape2D>
 where
     T: Pixel,
 {
     for tile in tiles {
         if tile.grid_shape() != tiling_spec.grid_shape() {
-            return Some(TileSize::new_unchecked(
-                tiling_spec.tile_size.axis_size_y(),
-                tiling_spec.tile_size.axis_size_x(),
-            ));
+            return Some(tile.grid_shape());
         }
     }
 
@@ -353,8 +350,8 @@ where
         {
             return Err(
                 MockRasterSourceError::TileSizeDiffersFromTilingSpecification {
-                    tiling_specification: tiling_specification.tile_size,
-                    tile_size: tile_shape,
+                    tiling_specification_yx: tiling_specification.grid_shape(),
+                    tile_size_yx: tile_shape,
                 }
                 .into(),
             );
@@ -511,7 +508,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked((0., 0.).into(), 1., -1.),
                         GridShape2D::new_2d(3, 2).bounding_box(),
-                        TileSize::new_unchecked(256, 256),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -582,7 +578,7 @@ mod tests {
                             }
                         },
                         "state": "source",
-                        "tileSize": {"shapeArray": [256, 256]},
+                        "tileSize": {"shapeArray": [512, 512]},
                     },
                     "bands": [
                         {
@@ -600,7 +596,7 @@ mod tests {
         let deserialized: TypedRasterOperator = serde_json::from_value(serialized).unwrap();
 
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -680,7 +676,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked((0., -3.).into(), 1., -1.),
                         GridShape2D::new_2d(3, 4).bounding_box(),
-                        TileSize::new_unchecked(256, 256),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -813,7 +808,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked((0., -3.).into(), 1., -1.),
                         GridShape2D::new_2d(3, 4).bounding_box(),
-                        TileSize::new_unchecked(256, 256),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },

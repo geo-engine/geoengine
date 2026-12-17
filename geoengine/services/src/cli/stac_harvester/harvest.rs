@@ -1527,7 +1527,6 @@ mod tests {
             spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked((0.0, 0.0).into(), 10.0, -10.0),
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
-                TileSize::default_512(),
             ),
             bands: vec![],
             tile_size: None,
@@ -1721,8 +1720,8 @@ mod tests {
     /// code on the item properties (`proj:epsg`), so this exercises the version-aware
     /// parsing in `try_create_tile_for_band`. The item fixture is a recorded response
     /// from the element84 STAC API and contains no external dependencies.
-    #[test]
     #[allow(clippy::too_many_lines)]
+    #[test]
     fn test_process_harvest_item_recovers_v1_0_0_item() {
         use geoengine_datatypes::{dataset::DataProviderId, util::Identifier};
 
@@ -1752,7 +1751,6 @@ mod tests {
                 spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                     GeoTransform::new_unchecked((0.0, 0.0).into(), 10.0, -10.0),
                     GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
-                    TileSize::default_512(),
                 ),
                 bands: vec![StacProviderDatasetBand::new_unitless(StacAssetBand {
                     asset_title: "Blue - 10m".to_string(),
@@ -1906,7 +1904,6 @@ mod tests {
             spatial_grid: geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked((0.0, 0.0).into(), 10.0, -10.0),
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
-                TileSize::default_512(),
             ),
             bands: vec![],
             tile_size: Some(TileSize::new_unchecked(1024, 2048)),

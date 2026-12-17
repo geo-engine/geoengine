@@ -697,11 +697,7 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
 
 /// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
 ///
-/// Each output pixel is the input pixel at the same position (identity). The tile size can be
-/// overridden via the parameters; by default the tiling specification's tile size is used.
-/// The tiles start where those of the input start, or at the pixel edge nearest to `tileOrigin`.
-/// Re-tiling does not change pixel values, but it costs a copy of the pixels, and a downstream
-/// operator that needs another tiling, e.g. that of its other inputs, re-tiles again.
+/// Each output pixel is the input pixel at the same position (identity).
 ///
 /// ## Inputs
 ///
@@ -732,6 +728,7 @@ pub struct ReTile {
 pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
+    /// A size smaller than the input's reads each input tile once per output tile that overlaps it.
     #[schema(examples(json!([1024, 1024])))]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
     /// Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference.

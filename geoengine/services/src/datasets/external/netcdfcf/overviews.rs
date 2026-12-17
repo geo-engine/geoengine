@@ -770,7 +770,7 @@ mod tests {
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use geoengine_datatypes::{
         primitives::{DateTime, TimeInterval},
-        raster::{GeoTransform, GridBoundingBox2D, RasterDataType, TileSize},
+        raster::{GeoTransform, GridBoundingBox2D, RasterDataType},
         spatial_reference::SpatialReference,
         test_data,
         util::gdal::hide_gdal_errors,
@@ -833,7 +833,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked((50., 55.).into(), 1., -1.),
                         GridBoundingBox2D::new_min_max(0, 4, 0, 4).unwrap(),
-                        TileSize::default_512(),
                     )
                     .with_max_overview_level(Some(std::num::NonZeroU32::MIN)),
                     bands: RasterBandDescriptors::new_single_band(),
@@ -1012,7 +1011,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new_unchecked((50., 55.).into(), 1., -1.),
                         GridBoundingBox2D::new_min_max(0, 4, 0, 4).unwrap(),
-                        TileSize::default_512(),
                     )
                     .with_max_overview_level(Some(std::num::NonZeroU32::MIN)),
                     bands: RasterBandDescriptors::new_single_band(),

@@ -10,7 +10,6 @@ use crate::api::model::datatypes::{
 use crate::error::{
     RasterBandNameMustNotBeEmpty, RasterBandNameTooLong, RasterBandNamesMustBeUnique, Result,
 };
-use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::util::ByteSize;
 use geoengine_macros::type_tag;
 use geoengine_operators::util::input::float_option_with_nan;
@@ -58,7 +57,6 @@ impl From<SpatialGridDescriptor> for geoengine_operators::engine::SpatialGridDes
     fn from(value: SpatialGridDescriptor) -> Self {
         let sp = geoengine_operators::engine::SpatialGridDescriptor::new_source(
             value.spatial_grid.into(),
-            TileSize::default_512(),
         )
         .with_max_overview_level(value.max_overview_level);
         match value.descriptor {
@@ -670,8 +668,6 @@ pub struct GdalMetaDataStatic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
-    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
     /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
@@ -1194,8 +1190,6 @@ pub struct GdalMetaDataRegular {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
-    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
     /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
@@ -1435,8 +1429,6 @@ pub struct GdalMetadataNetCdfCf {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
-    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
     /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
@@ -1488,8 +1480,6 @@ pub struct GdalMetaDataList {
     pub result_descriptor: RasterResultDescriptor,
     pub params: Vec<GdalLoadingInfoTemporalSlice>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
-    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
     /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
@@ -1567,8 +1557,6 @@ pub struct GdalMultiBand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }

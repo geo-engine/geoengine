@@ -913,10 +913,8 @@ where
     /// The tiles of the output and how each of them is computed from the source.
     fn sub_query(&self) -> (TilingStrategy, WarpKernelSubQuery<P>) {
         let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
-        let out_tiling_grid = self
-            .out_result_descriptor
-            .spatial_grid_descriptor()
-            .tiling_grid_definition();
+        let out_spatial_grid = self.out_result_descriptor.spatial_grid_descriptor();
+        let out_tiling_grid = out_spatial_grid.tiling_grid_definition();
 
         // the weights are computed on the input tiled as without a tile origin, so that float
         // rounding does not depend on it; the input pixels are then shifted by whole pixels
@@ -937,7 +935,7 @@ where
             output_geo_transform: out_tiling_grid.tiling_geo_transform(),
             mode_memory_budget: (self.kernel == WarpKernel::Mode && self.projection.is_some())
                 .then_some(self.mode_memory_budget),
-            tile_shape: out_tiling_grid.tile_size(),
+            tile_shape: out_spatial_grid.tile_size(),
             _phantom_pixel_type: PhantomData,
         };
         (out_tiling_grid.generate_data_tiling_strategy(), sub_query)

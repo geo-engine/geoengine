@@ -958,7 +958,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 geo_transform,
                 GridBoundingBox2D::new([-2, 0], [1, 3]).unwrap(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -1184,11 +1183,7 @@ mod tests {
                 )),
                 TimeStep::months(1).unwrap(),
             ),
-            spatial_grid: SpatialGridDescriptor::source_from_parts(
-                data_geo_transform,
-                data_bounds,
-                TileSize::new_unchecked(256, 256),
-            ),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(data_geo_transform, data_bounds),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -1314,7 +1309,6 @@ mod tests {
                     -9_329_005.18,
                 ),
                 GridBoundingBox2D::new_min_max(0, 100, 0, 100).unwrap(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -1706,7 +1700,6 @@ mod tests {
                                 -1_000.,
                             ),
                             GridBoundingBox2D::new_min_max(0, 199, 0, 199).unwrap(),
-                            TileSize::default_512(),
                         ),
                         bands: RasterBandDescriptors::new_single_band(),
                     },

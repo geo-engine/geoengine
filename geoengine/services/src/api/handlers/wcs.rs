@@ -795,6 +795,75 @@ mod tests {
         }
     }
 
+    /// The limit counts the pixels inside the query over all time steps, not the tiles, so tiles
+    /// of 4096 do not get 64 times the pixels of tiles of 512.
+    #[ge_context::test]
+    async fn it_limits_the_pixels_of_a_coverage_over_time_steps(app_ctx: PostgresContext<NoTls>) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::processing_graphs::processing_graph::ProcessingGraph;
+        use crate::processing_graphs::registry::ProcessingGraphRegistry;
+        use crate::util::tests::{add_ndvi_to_datasets_with_tile_size, admin_login};
+        use geoengine_operators::engine::{RasterOperator, TypedOperator};
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+        let (_, data) =
+            add_ndvi_to_datasets_with_tile_size(&app_ctx, TileSize::new_unchecked(4096, 4096))
+                .await;
+        let id = ctx
+            .db()
+            .register_processing_graph(ProcessingGraph {
+                operator: TypedOperator::Raster(
+                    GdalSource {
+                        params: GdalSourceParameters::new(data),
+                    }
+                    .typed(),
+                ),
+            })
+            .await
+            .unwrap();
+
+        // 800 × 800 pixels are within the limit of four tiles of 512 × 512, two time steps are not
+        for (time, within_limit) in [
+            ("2014-04-01T00:00:00.0Z", true),
+            ("2014-04-01T00:00:00.0Z/2014-06-01T00:00:00.0Z", false),
+        ] {
+            let params = &[
+                ("service", "WCS"),
+                ("request", "GetCoverage"),
+                ("version", "1.1.1"),
+                ("identifier", &id.to_string()),
+                ("boundingbox", "10,-10,90,70,urn:ogc:def:crs:EPSG::4326"),
+                ("format", "image/tiff"),
+                ("gridbasecrs", "urn:ogc:def:crs:EPSG::4326"),
+                ("gridcs", "urn:ogc:def:cs:OGC:0.0:Grid2dSquareCS"),
+                ("gridtype", "urn:ogc:def:method:WCS:1.1:2dSimpleGrid"),
+                ("gridorigin", "90,-10"),
+                ("gridoffsets", "0.1,0.1"),
+                ("time", time),
+                ("nodatavalue", "0.0"),
+            ];
+            let req = test::TestRequest::get()
+                .uri(&format!(
+                    "/wcs/{id}?{}",
+                    serde_urlencoded::to_string(params).unwrap()
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+            let res = send_test_request(req, app_ctx.clone()).await;
+            assert_eq!(
+                res.status().is_success(),
+                within_limit,
+                "{time}: {:?}",
+                res.response()
+            );
+            if !within_limit {
+                let body = read_body_string(res).await;
+                assert!(body.contains("limit of"), "{time}: {body}");
+            }
+        }
+    }
+
     #[ge_context::test(tiling_spec = "tiling_spec")]
     async fn it_sets_cache_control_header(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();

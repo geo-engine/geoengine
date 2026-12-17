@@ -20,7 +20,6 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
-from geoengine_api_client.models.coordinate2_d import Coordinate2D
 from geoengine_api_client.models.gdal_loading_info_temporal_slice import GdalLoadingInfoTemporalSlice
 from geoengine_api_client.models.raster_result_descriptor import RasterResultDescriptor
 from typing import Optional, Set
@@ -34,9 +33,8 @@ class GdalMetaDataList(BaseModel):
     type: StrictStr
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     params: List[GdalLoadingInfoTemporalSlice]
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used. Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the file size gives one tile per file only with the file's corner as `tileOrigin`.", alias="tileSize")
-    tile_origin: Optional[Coordinate2D] = Field(default=None, description="Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left corner of its file: then the tiles start at the file's blocks on every overview level, and match them where the tile size is that level's block size. Coarser levels snap it to their nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel edge nearest to (0, 0).", alias="tileOrigin")
-    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "tileSize", "tileOrigin"]
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
+    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "tileSize"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -93,18 +91,10 @@ class GdalMetaDataList(BaseModel):
             for _item_params in self.params:
                 _items.append(_item_params.to_dict() if _item_params is not None else None)
             _dict['params'] = _items
-        # override the default output from pydantic by calling `to_dict()` of tile_origin
-        if self.tile_origin:
-            _dict['tileOrigin'] = self.tile_origin.to_dict()
         # set to None if tile_size (nullable) is None
         # and model_fields_set contains the field
         if self.tile_size is None and "tile_size" in self.model_fields_set:
             _dict['tileSize'] = None
-
-        # set to None if tile_origin (nullable) is None
-        # and model_fields_set contains the field
-        if self.tile_origin is None and "tile_origin" in self.model_fields_set:
-            _dict['tileOrigin'] = None
 
         return _dict
 
@@ -121,8 +111,7 @@ class GdalMetaDataList(BaseModel):
             "type": obj.get("type"),
             "resultDescriptor": RasterResultDescriptor.from_dict(obj["resultDescriptor"]) if obj.get("resultDescriptor") is not None else None,
             "params": [GdalLoadingInfoTemporalSlice.from_dict(_item) for _item in obj["params"]] if obj.get("params") is not None else None,
-            "tileSize": obj.get("tileSize"),
-            "tileOrigin": Coordinate2D.from_dict(obj["tileOrigin"]) if obj.get("tileOrigin") is not None else None
+            "tileSize": obj.get("tileSize")
         })
         return _obj
 

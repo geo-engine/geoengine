@@ -647,7 +647,6 @@ mod tests {
     fn get_map_test_helper_tiling_spec() -> TilingSpecification {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(600, 600),
-            tile_origin: None,
         }
     }
 

@@ -645,7 +645,6 @@ impl StatisticsOutput {
 mod tests {
     use geoengine_datatypes::collections::DataCollection;
     use geoengine_datatypes::primitives::{CacheHint, Coordinate2D, PlotSeriesSelection};
-    use geoengine_datatypes::raster::{GridShape2D, TileSize};
     use geoengine_datatypes::util::test::TestDefault;
     use serde_json::json;
 
@@ -660,8 +659,8 @@ mod tests {
         BoundingBox2D, FeatureData, Measurement, NoGeometry, TimeInterval,
     };
     use geoengine_datatypes::raster::{
-        BoundedGrid, GeoTransform, Grid2D, GridBoundingBox2D, RasterDataType, RasterTile2D,
-        TileIdx, TileInformation, TilingSpecification,
+        BoundedGrid, GeoTransform, Grid2D, GridBoundingBox2D, GridShape2D, RasterDataType,
+        RasterTile2D, TileIdx, TileInformation, TileSize, TilingSpecification,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
 
@@ -717,7 +716,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
                 GridShape2D::new_2d(3, 2).bounding_box(),
-                TileSize::new_unchecked(3, 2),
             ),
             bands: RasterBandDescriptors::new(
                 (0..num_bands)
@@ -1042,7 +1040,7 @@ mod tests {
     #[tokio::test]
     async fn vector_no_column() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(
@@ -1143,7 +1141,7 @@ mod tests {
     #[tokio::test]
     async fn vector_single_column() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(
@@ -1235,7 +1233,7 @@ mod tests {
     #[tokio::test]
     async fn vector_two_columns() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(
@@ -1336,7 +1334,7 @@ mod tests {
     #[tokio::test]
     async fn raster_percentile() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
@@ -1345,7 +1343,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 TestDefault::test_default(),
                 GridBoundingBox2D::new_min_max(-90, 89, -180, 179).unwrap(),
-                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -1428,7 +1425,7 @@ mod tests {
     #[tokio::test]
     async fn vector_percentiles() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(

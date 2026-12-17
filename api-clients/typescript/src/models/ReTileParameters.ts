@@ -29,6 +29,7 @@ export interface ReTileParameters {
     /**
      * Override the output tile size.
      * If `None`, the configured default tile size is used.
+     * A size smaller than the input's reads each input tile once per output tile that overlaps it.
      */
     tileSize?: Array<number> | null;
     /**

@@ -1048,7 +1048,6 @@ x;y
     fn raster_vector_join_tiling_spec() -> TilingSpecification {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(600, 600),
-            tile_origin: None,
         }
     }
 

@@ -119,7 +119,6 @@ fn source_of_tiles(
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                     GeoTransform::test_default(),
                     grid_box(-2, -1, 0, tiles_in_row * 2 - 1),
-                    TileSize::new_unchecked(2, 2),
                 ),
                 bands: RasterBandDescriptors::new(bands).unwrap(),
             },

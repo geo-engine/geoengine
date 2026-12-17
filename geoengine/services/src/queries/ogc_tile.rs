@@ -372,7 +372,8 @@ pub async fn tile_on_grid<T>(
     let grid_bounds = tms_spec.tile_grid_bbox(
         &wrapped
             .result_descriptor
-            .spatial_grid_descriptor()
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size)
             .tiling_grid_definition(),
         query.tile_matrix,
         query.tile_row,

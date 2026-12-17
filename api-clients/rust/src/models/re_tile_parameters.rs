@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// ReTileParameters : Parameters for the `ReTile` operator.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReTileParameters {
-    /// Override the output tile size. If `None`, the configured default tile size is used.
+    /// Override the output tile size. If `None`, the configured default tile size is used. A size smaller than the input's reads each input tile once per output tile that overlaps it.
     #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<Option<Vec<i32>>>,
     /// Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference. Snapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need not be a pixel edge. If `None`, the output keeps the tile origin of the input.

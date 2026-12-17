@@ -21,7 +21,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     BoundedGrid, GeoTransform, GridIdx2D, GridShape2D, GridSize, RasterDataType,
-    SpatialGridDefinition, TileSize,
+    SpatialGridDefinition,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_operators::engine::{
@@ -701,8 +701,7 @@ impl EdrCollectionMetaData {
                 ))
         };
 
-        let spatial_grid_def =
-            SpatialGridDescriptor::new_source(spatial_grid, TileSize::default_512());
+        let spatial_grid_def = SpatialGridDescriptor::new_source(spatial_grid);
 
         Ok(RasterResultDescriptor {
             data_type: RasterDataType::U8,
@@ -1886,7 +1885,6 @@ mod tests {
                             -0.498_614_958_448_753_5
                         ),
                         GridBoundingBox2D::new_min_max(0, 360, 0, 719).unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 }
