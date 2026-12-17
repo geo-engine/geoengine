@@ -86,9 +86,23 @@ pub enum MachineLearningError {
         source_type: RasterDataType,
     },
     #[snafu(display(
-        "Onnx model input {in_shape:?} and output {out_shape:?} are not supported: the model would change the resolution or needs an asymmetric halo. The input must be larger than the output by an even number of pixels per axis, and a model with a single output pixel must have a single input pixel."
+        "A model with a single output pixel for a larger input ({in_shape:?} to {out_shape:?}) is not supported yet."
     ))]
-    UnsupportedModelTiling {
+    SingleOutputPixelNotSupported {
+        in_shape: MlTensorShape3D,
+        out_shape: MlTensorShape3D,
+    },
+    #[snafu(display(
+        "The model output {out_shape:?} is larger than its input {in_shape:?}: the model would change the resolution."
+    ))]
+    ModelOutputLargerThanInput {
+        in_shape: MlTensorShape3D,
+        out_shape: MlTensorShape3D,
+    },
+    #[snafu(display(
+        "The model input {in_shape:?} and output {out_shape:?} differ by an odd number of pixels: the halo would be asymmetric."
+    ))]
+    AsymmetricModelHalo {
         in_shape: MlTensorShape3D,
         out_shape: MlTensorShape3D,
     },

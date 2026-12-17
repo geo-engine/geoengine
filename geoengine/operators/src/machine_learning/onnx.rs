@@ -271,7 +271,7 @@ where
         let source_descriptor = self.source.raster_result_descriptor();
         let shape = tile.tile_size.grid_shape();
         let [height, width] = tile.tile_size.into_inner();
-        let [halo_y, halo_x] = self.tiling.halo;
+        let [halo_y, halo_x] = self.tiling.halo();
         let tile_bounds = tile.global_pixel_bounds();
         let window = GridBoundingBox2D::new_unchecked(
             [
@@ -1814,11 +1814,9 @@ mod window_tests {
 
     #[tokio::test]
     async fn it_rejects_unsupported_model_geometries() {
-        for model in [
-            // an odd difference between the input and the output
-            conv_model(5, 2),
-            // an output larger than the input
-            conv_model(2, 4),
+        for (model, message) in [
+            (conv_model(5, 2), "asymmetric"),
+            (conv_model(2, 4), "change the resolution"),
         ] {
             let result = onnx(data_source(2))
                 .initialize(
@@ -1829,7 +1827,7 @@ mod window_tests {
             let Err(error) = result else {
                 panic!("the model must be rejected")
             };
-            assert!(error.to_string().contains("not supported"), "{error}");
+            assert!(error.to_string().contains(message), "{error}");
         }
     }
 

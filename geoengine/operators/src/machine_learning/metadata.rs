@@ -6,7 +6,12 @@ use geoengine_datatypes::{
 };
 use postgres_types::{FromSql, ToSql};
 
-use crate::machine_learning::MachineLearningError;
+use crate::machine_learning::{
+    MachineLearningError,
+    error::{AsymmetricModelHalo, ModelOutputLargerThanInput, SingleOutputPixelNotSupported},
+};
+use crate::util::Result;
+use snafu::ensure;
 
 /// Strategies to handle no-data in model inputs.
 /// - `EncodedNoData`: If inputs have empty (no-data) pixels, pixels are mapped to a `no_data_value`. This is usefull if the model can handle missing data.
@@ -90,49 +95,51 @@ impl MlModelMetadata {
         self.num_output_bands() == 1
     }
 
-    /// The output tiles of the model and the pixels around them that it reads.
+    /// The output tiles of the model and the windows around them that it reads.
     ///
-    /// The output tiles have the size of the model output and the model reads
-    /// `halo = (input - output) / 2` pixels around each of them, per axis, which must be
-    /// non-negative and even. A per-pixel model (1×1 in and out) is applied to every pixel of a
-    /// tile of `input_tile_size`.
-    pub fn tiling(&self, input_tile_size: TileSize) -> Result<ModelTiling, MachineLearningError> {
+    /// The output tiles have the size of the model output and the windows the size of its input,
+    /// so the model reads `(input - output) / 2` pixels around each tile, per axis. A per-pixel
+    /// model (1×1 in and out) is applied to every pixel of a tile of `input_tile_size`.
+    pub fn tiling(&self, input_tile_size: TileSize) -> Result<ModelTiling> {
         ensure_at_most_max_tile_size(self.input_shape)?;
         ensure_at_most_max_tile_size(self.output_shape)?;
 
         if self.input_is_single_pixel() && self.output_is_single_pixel() {
             return Ok(ModelTiling {
                 tile: input_tile_size,
-                halo: [0, 0],
+                window: input_tile_size,
             });
         }
 
-        let error = || MachineLearningError::UnsupportedModelTiling {
-            in_shape: self.input_shape,
-            out_shape: self.output_shape,
-        };
+        let (in_shape, out_shape) = (self.input_shape, self.output_shape);
+        // TODO: read one window with a halo, cut it into one input per output pixel and write
+        // each result to its pixel
+        ensure!(
+            !self.output_is_single_pixel(),
+            SingleOutputPixelNotSupported {
+                in_shape,
+                out_shape
+            }
+        );
+        ensure!(
+            in_shape.y >= out_shape.y && in_shape.x >= out_shape.x,
+            ModelOutputLargerThanInput {
+                in_shape,
+                out_shape
+            }
+        );
+        ensure!(
+            (in_shape.y - out_shape.y) % 2 == 0 && (in_shape.x - out_shape.x) % 2 == 0,
+            AsymmetricModelHalo {
+                in_shape,
+                out_shape
+            }
+        );
 
-        // a single output pixel for a larger input would mean one model run per pixel
-        if self.output_is_single_pixel() {
-            return Err(error());
-        }
-
-        let input = [self.input_shape.y as usize, self.input_shape.x as usize];
-        let output = [self.output_shape.y as usize, self.output_shape.x as usize];
-        let halo = |axis: usize| {
-            input[axis]
-                .checked_sub(output[axis])
-                .filter(|difference| difference % 2 == 0)
-                .map(|difference| difference / 2)
-        };
-
-        match (halo(0), halo(1)) {
-            (Some(halo_y), Some(halo_x)) => Ok(ModelTiling {
-                tile: TileSize::new(output[0], output[1]).map_err(|_| error())?,
-                halo: [halo_y, halo_x],
-            }),
-            _ => Err(error()),
-        }
+        Ok(ModelTiling {
+            tile: TileSize::new(out_shape.y as usize, out_shape.x as usize)?,
+            window: TileSize::new(in_shape.y as usize, in_shape.x as usize)?,
+        })
     }
 }
 
@@ -153,8 +160,17 @@ pub fn ensure_at_most_max_tile_size(shape: MlTensorShape3D) -> Result<(), Machin
 pub struct ModelTiling {
     /// the size of the output tiles
     pub tile: TileSize,
-    /// pixels `[y, x]` around an output tile that the model reads
-    pub halo: [usize; 2],
+    /// the size of the model input, centred on an output tile
+    pub window: TileSize,
+}
+
+impl ModelTiling {
+    /// The pixels `[y, x]` that the window reaches beyond the tile on each side.
+    pub fn halo(&self) -> [usize; 2] {
+        let [window_y, window_x] = self.window.into_inner();
+        let [tile_y, tile_x] = self.tile.into_inner();
+        [(window_y - tile_y) / 2, (window_x - tile_x) / 2]
+    }
 }
 
 #[cfg(test)]
@@ -173,11 +189,16 @@ mod tests {
         }
     }
 
-    fn tiling(input: u32, output: u32) -> Result<(usize, usize), MachineLearningError> {
+    fn tiling(input: u32, output: u32) -> Result<(usize, usize)> {
         let tiling = metadata(input, output).tiling(TileSize::new_unchecked(7, 7))?;
         assert_eq!(tiling.tile.axis_size_y(), tiling.tile.axis_size_x());
-        assert_eq!(tiling.halo[0], tiling.halo[1]);
-        Ok((tiling.tile.axis_size_y(), tiling.halo[0]))
+        let [halo_y, halo_x] = tiling.halo();
+        assert_eq!(halo_y, halo_x);
+        Ok((tiling.tile.axis_size_y(), halo_y))
+    }
+
+    fn error(input: u32, output: u32) -> String {
+        tiling(input, output).unwrap_err().to_string()
     }
 
     #[test]
@@ -200,12 +221,25 @@ mod tests {
     }
 
     #[test]
-    fn it_rejects_unsupported_geometries() {
-        // a patch classifier would run once per pixel
-        assert!(tiling(5, 1).is_err());
-        // resolution change
-        assert!(tiling(256, 1024).is_err());
-        // odd difference
-        assert!(tiling(512, 511).is_err());
+    fn it_rejects_a_single_output_pixel_for_a_larger_input() {
+        assert!(error(5, 1).contains("not supported yet"), "{}", error(5, 1));
+    }
+
+    #[test]
+    fn it_rejects_an_output_larger_than_the_input() {
+        assert!(
+            error(256, 1024).contains("change the resolution"),
+            "{}",
+            error(256, 1024)
+        );
+    }
+
+    #[test]
+    fn it_rejects_an_odd_difference() {
+        assert!(
+            error(512, 511).contains("asymmetric"),
+            "{}",
+            error(512, 511)
+        );
     }
 }
