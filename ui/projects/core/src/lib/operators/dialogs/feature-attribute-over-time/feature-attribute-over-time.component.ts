@@ -92,7 +92,7 @@ export class FeatureAttributeOvertimeComponent {
         if (!layer || !idAttribute || !valueAttribute) return;
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             if (inputWorkflow.type !== 'Vector') {
                 throw new Error('Expected a vector processing graph for feature attribute over time.');
             }

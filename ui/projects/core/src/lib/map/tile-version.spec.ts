@@ -37,4 +37,15 @@ describe('tileVersion', () => {
     it('changes with the processing graph', () => {
         expect(tileVersion(otherGraph, symbology(1))).not.toBe(tileVersion(graph, symbology(1)));
     });
+
+    it('changes with the bindings, independent of their order', () => {
+        expect(tileVersion(graph, symbology(1), {shift: 1})).not.toBe(tileVersion(graph, symbology(1), {shift: 2}));
+        expect(tileVersion(graph, symbology(1), {shift: 1})).not.toBe(tileVersion(graph, symbology(1)));
+        expect(tileVersion(graph, symbology(1), {a: 1, b: 2})).toBe(tileVersion(graph, symbology(1), {b: 2, a: 1}));
+    });
+
+    it('stays as before without bindings', () => {
+        expect(tileVersion(graph, symbology(1), {})).toBe(tileVersion(graph, symbology(1)));
+        expect(tileVersion(graph, symbology(1), undefined)).toBe(tileVersion(graph, symbology(1)));
+    });
 });

@@ -165,7 +165,7 @@ export class RasterStackerComponent {
         loader: async ({params}): Promise<StackerInputs> => {
             const [metadata, graphs] = await Promise.all([
                 Promise.all(params.map((layer) => this.projectService.layerMetadata(layer))),
-                Promise.all(params.map((layer) => this.projectService.getProcessingGraph(layer.workflowId))),
+                Promise.all(params.map((layer) => this.projectService.getProcessingGraph(layer.workflowId, layer.bindings))),
             ]);
             const operators = graphs.map((graph) => {
                 if (graph.type !== 'Raster') {

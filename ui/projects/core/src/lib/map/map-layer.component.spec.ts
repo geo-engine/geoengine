@@ -791,6 +791,32 @@ describe('OGC map tile projection switching', () => {
         expect(restoredSource).not.toBe(nativeSource);
         expect(restoredSource.getProjection()?.getCode()).toContain('3857');
     });
+
+    it('requests the tileset with the bindings and loads a new source when they change', async () => {
+        const unbound = await readySource();
+        expect(fetchMock.mock.calls[0][0]).toBe(`${baseUrl}/collections/layer/map/tiles/CustomWebMercator`);
+
+        fixture.componentRef.setInput('bindings', {shift: 2, name: 'a b'});
+        const bound = await readySource();
+        expect(bound).not.toBe(unbound);
+        const tilesetRequests = fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes('/map/tiles/'));
+        expect(tilesetRequests.at(-1)).toBe(`${baseUrl}/collections/layer/map/tiles/CustomWebMercator?param.name=a+b&param.shift=2`);
+
+        // the same values in another object keep the source
+        fixture.componentRef.setInput('bindings', {name: 'a b', shift: 2});
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(fixture.componentInstance.tileSource.value()).toBe(bound);
+
+        fixture.componentRef.setInput('bindings', {shift: 3, name: 'a b'});
+        const rebound = await readySource();
+        expect(rebound).not.toBe(bound);
+        const lastTilesetRequest = fetchMock.mock.calls
+            .map(([url]) => url as string)
+            .filter((url) => url.includes('/map/tiles/'))
+            .at(-1);
+        expect(lastTilesetRequest).toContain('param.shift=3');
+    });
 });
 
 describe('vector layer data', () => {
@@ -919,6 +945,21 @@ describe('WMS layer inputs', () => {
 
         expect(source()).toBe(initialSource);
         expect((source().getParams() as Record<string, unknown>)['time']).toBe('2026-05-01T00:00:00.000Z');
+    });
+
+    it('passes the bindings as query parameters and replaces the source only when their values change', async () => {
+        const initialSource = source();
+        expect(Object.keys(initialSource.getParams() as Record<string, unknown>).some((key) => key.startsWith('param.'))).toBe(false);
+
+        fixture.componentRef.setInput('bindings', {shift: 2});
+        await fixture.whenStable();
+        const boundSource = source();
+        expect(boundSource).not.toBe(initialSource);
+        expect((boundSource.getParams() as Record<string, unknown>)['param.shift']).toBe('2');
+
+        fixture.componentRef.setInput('bindings', {shift: 2});
+        await fixture.whenStable();
+        expect(source()).toBe(boundSource);
     });
 
     it('replaces the source for a new projection, but not for the same projection again', async () => {

@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, inject, input, resource} from '@angular/core';
+import {Component, ChangeDetectionStrategy, computed, inject, input, resource} from '@angular/core';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {
     MatTable,
@@ -13,7 +13,7 @@ import {
     MatRow,
 } from '@angular/material/table';
 import {Provenance} from '@geoengine/api-client';
-import {Layer, NotificationService, GeoEngineError} from '@geoengine/common';
+import {Layer, NotificationService, GeoEngineError, bindingsEqual} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
 
@@ -59,11 +59,20 @@ export class ProvenanceTableComponent {
 
     readonly isWebLink = isWebLink;
 
+    /** The provenance depends on the processing graph and its bindings, but not on other changes of the layer */
+    private readonly processingGraph = computed(
+        () => {
+            const layer = this.layer();
+            return layer && {workflowId: layer.workflowId, bindings: layer.bindings};
+        },
+        {equal: (a, b) => a?.workflowId === b?.workflowId && bindingsEqual(a?.bindings, b?.bindings)},
+    );
+
     private readonly provenance = resource({
-        params: () => this.layer()?.workflowId,
-        loader: async ({params: workflowId}): Promise<Array<Provenance>> => {
+        params: () => this.processingGraph(),
+        loader: async ({params: {workflowId, bindings}}): Promise<Array<Provenance>> => {
             try {
-                const entries = await this.projectService.getProcessingGraphProvenance(workflowId);
+                const entries = await this.projectService.getProcessingGraphProvenance(workflowId, bindings);
                 return entries.map(({provenance}) => provenance);
             } catch (error) {
                 this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the provenance'));

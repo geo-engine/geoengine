@@ -12,7 +12,16 @@ import {MatSelectModule} from '@angular/material/select';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
-import {LayersService, RasterColorizer, RasterLayer, RasterLayerMetadata, RasterSymbology, Time} from '@geoengine/common';
+import {
+    LayersService,
+    NO_BINDINGS,
+    ProcessingGraphParametersComponent,
+    RasterColorizer,
+    RasterLayer,
+    RasterLayerMetadata,
+    RasterSymbology,
+    Time,
+} from '@geoengine/common';
 import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendComponent, stepContains} from '@geoengine/core';
 import {MapStateService} from '../map-state.service';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
@@ -258,7 +267,26 @@ const STRIP_DATES = 15;
                     }
                 </mat-list-item>
             </mat-nav-list>
+            @if (eodysseyLayerService.layerFailed()) {
+                <div role="alert">
+                    <p class="catalogue-message catalogue-error">Could not load the layer.</p>
+                    <button mat-stroked-button type="button" class="retry-layer" (click)="eodysseyLayerService.retryLayers()">Retry</button>
+                </div>
+            }
         </section>
+
+        @if (selectedParameters(); as parameters) {
+            <mat-divider />
+            <section class="panel-section parameters" aria-labelledby="parameters-heading">
+                <h2 id="parameters-heading">Parameters</h2>
+                <geoengine-processing-graph-parameters
+                    [parameters]="parameters.parameters"
+                    [defaults]="parameters.defaults"
+                    [bindings]="eodysseyLayerService.selectedBindings() ?? NO_BINDINGS"
+                    (bindingsChange)="eodysseyLayerService.setSelectedBindings($event)"
+                />
+            </section>
+        }
 
         <!-- last, because a legend can be long -->
         @if (isLegendVisible()) {
@@ -698,6 +726,7 @@ const STRIP_DATES = 15;
         MatTooltipModule,
         RasterLegendComponent,
         DataSourceNavigationComponent,
+        ProcessingGraphParametersComponent,
     ],
 })
 export class LayersComponent {
@@ -706,6 +735,7 @@ export class LayersComponent {
     readonly footprintsService = inject(FootprintsService);
     readonly footprintCalendarHeader = FootprintCalendarHeaderComponent;
     private readonly layerService = inject(LayersService);
+    protected readonly NO_BINDINGS = NO_BINDINGS;
 
     /** The time the date field shows: the one of the project, which the footprints are for. */
     readonly currentTime = this.footprintsService.time;
@@ -723,6 +753,12 @@ export class LayersComponent {
     /** The imagery on the map, see `EOdysseyLayerService.shown`. */
     readonly shown = this.eodysseyLayerService.shown;
     readonly availabilityShown = this.eodysseyLayerService.availabilityShown;
+    /** The parameters of the selected preset's layer, if it declares any */
+    readonly selectedParameters = computed(() => {
+        const parameters = this.eodysseyLayerService.selectedParameters();
+        return parameters?.parameters.length ? parameters : undefined;
+    });
+
     /** The preset on the map. With "None", the default preset is selected, because the dates and the availability need a layer. */
     readonly shownPreset = computed(() => (this.shown() === 'preset' ? this.eodysseyLayerService.selectedPreset() : undefined));
 
@@ -799,16 +835,16 @@ export class LayersComponent {
         loader: async ({params: {layerId}}): Promise<{layer: RasterLayer; metadata: RasterLayerMetadata} | undefined> => {
             if (!layerId) return undefined;
 
-            const layer = await this.layerService.getLayer(layerId.dataConnectorId, layerId.layerId);
-
-            const processingGraphId = await this.layerService.registerAndGetLayerProcessingGraphId(
-                layerId.dataConnectorId,
-                layerId.layerId,
-            );
+            // both are loaded once for the layer, so that a change of its bindings loads only the metadata again
+            const [layer, processingGraphId] = await Promise.all([
+                this.eodysseyLayerService.layer(layerId.dataConnectorId, layerId.layerId),
+                this.eodysseyLayerService.processingGraphId(layerId.dataConnectorId, layerId.layerId),
+            ]);
 
             if (layer.symbology?.type !== 'raster') return undefined;
 
-            const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId);
+            // the metadata of the data with the values of its parameters, e.g. its bands
+            const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId, layerId.bindings);
 
             if (!(metadata instanceof RasterLayerMetadata)) return undefined;
 
@@ -817,6 +853,7 @@ export class LayersComponent {
             const rasterLayer = new RasterLayer({
                 name: layer.name,
                 processingGraphId,
+                bindings: layerId.bindings,
                 isVisible: true,
                 isLegendVisible: true,
                 symbology: new RasterSymbology(rasterSymbology.opacity, RasterColorizer.fromDict(rasterSymbology.rasterColorizer)),

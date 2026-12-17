@@ -354,7 +354,7 @@ export class PolygonRasterizationComponent {
         if (!model.layer || !values) return;
 
         try {
-            const polygons = await this.projectService.getProcessingGraph(model.layer.workflowId);
+            const polygons = await this.projectService.getProcessingGraph(model.layer.workflowId, model.layer.bindings);
             if (polygons.type !== 'Vector') {
                 throw new Error('Expected a vector processing graph for polygon rasterization.');
             }

@@ -306,7 +306,7 @@ export class RasterSymbologyEditorComponent {
         this.isLoading.set(true);
         let _resultDescriptor;
         try {
-            _resultDescriptor = await this.processingGraphsService.getMetadata(symbologyWorkflow.workflowId);
+            _resultDescriptor = await this.processingGraphsService.getMetadata(symbologyWorkflow.workflowId, symbologyWorkflow.bindings);
         } finally {
             if (symbologyWorkflow === this.symbologyWorkflow()) {
                 this.isLoading.set(false);

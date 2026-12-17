@@ -195,7 +195,7 @@ export class VectorExpressionComponent {
             outputColumnType === 'column' ? {type: 'column', value: outputColumnName} : {type: 'geometry', value: outputGeometryType};
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId, source.bindings);
             if (inputWorkflow.type !== 'Vector') {
                 throw new Error('Expected a vector processing graph for the vector expression.');
             }

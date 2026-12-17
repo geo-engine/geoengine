@@ -134,7 +134,7 @@ export class StatisticsPlotComponent {
             : {type: 'all'};
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             if (inputWorkflow.type !== 'Raster' && inputWorkflow.type !== 'Vector') {
                 throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
             }

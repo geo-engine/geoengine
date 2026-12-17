@@ -475,18 +475,20 @@ export class VectorSymbologyEditorComponent {
     }
 
     protected async initializeAttributes(): Promise<void> {
-        await this.processingGraphsService.getMetadata(this.symbologyWorkflow().workflowId).then((metadata) => {
-            if (!(metadata.type === 'vector')) {
-                return;
-            }
-            const allColumnNames: Array<string> = Object.keys(metadata.columns);
-            const numericColumnNames: Array<string> = allColumnNames.filter(
-                (column) =>
-                    metadata.columns[column].dataType === FeatureDataType.Int ||
-                    metadata.columns[column].dataType === FeatureDataType.Float,
-            );
-            this.numericAttributes.set(numericColumnNames);
-            this.allAttributes.set(allColumnNames);
-        });
+        await this.processingGraphsService
+            .getMetadata(this.symbologyWorkflow().workflowId, this.symbologyWorkflow().bindings)
+            .then((metadata) => {
+                if (!(metadata.type === 'vector')) {
+                    return;
+                }
+                const allColumnNames: Array<string> = Object.keys(metadata.columns);
+                const numericColumnNames: Array<string> = allColumnNames.filter(
+                    (column) =>
+                        metadata.columns[column].dataType === FeatureDataType.Int ||
+                        metadata.columns[column].dataType === FeatureDataType.Float,
+                );
+                this.numericAttributes.set(numericColumnNames);
+                this.allAttributes.set(allColumnNames);
+            });
     }
 }

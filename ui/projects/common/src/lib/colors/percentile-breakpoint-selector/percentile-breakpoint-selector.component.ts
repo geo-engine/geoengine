@@ -11,6 +11,7 @@ import {UUID} from '../../datasets/dataset.model';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {StatisticsRow, statisticsFromPlotData} from '../../plots/statistics';
+import {Bindings} from '../../processing-graphs/bindings';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {SymbologyQueryParams} from '../../symbology/symbology.model';
 import {RgbaArrayCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
@@ -56,6 +57,8 @@ export class PercentileBreakpointSelectorComponent {
     readonly band = input.required<string>();
 
     readonly workflowId = input.required<UUID>();
+    /** Values for the parameters of the processing graph, which the statistics are computed with */
+    readonly bindings = input<Bindings>();
 
     readonly queryParams = input.required<SymbologyQueryParams>();
 
@@ -242,7 +245,7 @@ export class PercentileBreakpointSelectorComponent {
     }
 
     protected createStatisticsWorkflow(percentiles: number[]): Promise<UUID> {
-        return this.processingGraphsService.getProcessingGraph(this.workflowId()).then((workflow) => {
+        return this.processingGraphsService.getProcessingGraph(this.workflowId(), this.bindings()).then((workflow) => {
             if (workflow.type !== 'Raster') {
                 throw new Error('Expected a raster processing graph for percentile statistics.');
             }

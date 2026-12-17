@@ -89,7 +89,7 @@ export class PieChartComponent {
         if (!(layer instanceof VectorLayer) || !columnName) return;
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             const workflowId = await this.projectService.registerProcessingGraph({
                 type: 'Plot',
                 operator: {

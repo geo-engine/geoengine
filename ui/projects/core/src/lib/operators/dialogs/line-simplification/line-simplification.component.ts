@@ -70,7 +70,7 @@ export class LineSimplificationComponent {
         if (!(layer instanceof VectorLayer) || epsilon === null) return;
 
         try {
-            const sourceWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const sourceWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             const workflowId = await this.projectService.registerProcessingGraph({
                 type: 'Vector',
                 operator: {

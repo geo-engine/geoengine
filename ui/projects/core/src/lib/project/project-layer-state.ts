@@ -14,6 +14,11 @@ import {
 } from '@angular/core';
 import {OGCWFSApi, ProcessingGraph} from '@geoengine/api-client';
 import {
+    Bindings,
+    bindingsEqual,
+    bindingsKey,
+    bindingsToQueryParameters,
+    bindingsWithoutDefaults,
     ClusteredPointSymbology,
     Layer,
     LayerData,
@@ -23,6 +28,7 @@ import {
     PROJECTS_PROVIDER_ID,
     PolygonSymbology,
     ProcessingGraphsService,
+    PromiseCache,
     RasterData,
     SpatialReference,
     SymbologyType,
@@ -32,6 +38,10 @@ import {
     bboxDictToExtent,
     errorMessage,
     extentToBboxDict,
+    bindingsOfDeclarations,
+    initialBindings,
+    ParameterDeclarations,
+    parameterDeclarations,
     unixTimestampToIsoString,
     UUID,
 } from '@geoengine/common';
@@ -43,6 +53,9 @@ import {
     createSimplifiedLinesOrPolygonsLayerQueryWorkflow,
 } from './layer-query-workflows';
 import {LoadingState} from './loading-state.model';
+
+/** How many graphs for clustered or simplified features a layer keeps, e.g. for zooming in and out again */
+const QUERY_PROCESSING_GRAPHS_CACHED = 16;
 
 /**
  * The state of a layer of the project: the layer with its latest changes, its metadata and the data for the map.
@@ -57,6 +70,18 @@ export interface LayerState {
     readonly dataStatus: Signal<LoadingState>;
     /** The status of the metadata and the data together */
     readonly status: Signal<LoadingState>;
+    /**
+     * The parameters that the processing graph of the layer declares, with their defaults, or `undefined` while they load
+     * or if the graph could not be loaded, which is an error of the layer until it is reloaded. Empty for a graph without
+     * parameters.
+     */
+    readonly parameters: Signal<ParameterDeclarations | undefined>;
+    /**
+     * The bindings that the requests for the data of the layer pass: its values for the parameters that its graph
+     * declares and the defaults of the required ones, without which a data request fails. `undefined` while the
+     * declarations load, so that no request for data goes out before.
+     */
+    readonly bindings: Signal<Bindings | undefined>;
 }
 
 /** What the state of a layer needs from the project and its services */
@@ -72,6 +97,11 @@ export interface LayerStateContext {
     readonly notificationService: NotificationService;
     /** The injector of the resources, which live until `destroy` */
     readonly injector: Injector;
+    /**
+     * Sets the bindings of the layer, e.g. the defaults of its required parameters, which a request for its data must
+     * bind. Without it, the state binds nothing by itself.
+     */
+    readonly setBindings?: (layer: Layer, bindings: Bindings) => void;
 }
 
 /** What the features of a vector layer are requested for */
@@ -80,6 +110,7 @@ interface VectorDataQuery {
     readonly spatialReference: SpatialReference;
     readonly viewport: ViewportSize;
     readonly metadata: VectorLayerMetadata;
+    readonly bindings: Bindings;
     /** Whether the map shows the features clustered or simplified, which needs a processing graph of its own */
     readonly isClusteredOrSimplified: boolean;
 }
@@ -105,9 +136,18 @@ export class ProjectLayerState implements LayerState {
 
     readonly status: Signal<LoadingState>;
 
-    /** The processing graphs for clustered or simplified features, by projection and resolution */
-    private readonly queryProcessingGraphIds = new Map<string, UUID>();
-    private originalProcessingGraph?: Promise<ProcessingGraph>;
+    private readonly parametersResource: ResourceRef<ParameterDeclarations | undefined>;
+    readonly parameters: Signal<ParameterDeclarations | undefined>;
+    readonly bindings: Signal<Bindings | undefined>;
+
+    /**
+     * The processing graphs for clustered or simplified features, by graph, projection, resolution and bindings. Each
+     * zoom level or value of a parameter registers a graph of its own, so only the latest ones are kept.
+     */
+    private readonly queryProcessingGraphIds = new PromiseCache<string, UUID>(QUERY_PROCESSING_GRAPHS_CACHED);
+
+    /** Binds the defaults of required parameters, see `LayerStateContext.setBindings` */
+    private readonly bindRequired?: EffectRef;
 
     /** Aborts on `destroy`, e.g., to end the waiting of `loadedMetadata` */
     private readonly destroyed = new AbortController();
@@ -119,11 +159,39 @@ export class ProjectLayerState implements LayerState {
         this._layer = signal(layer);
         this.layer = this._layer.asReadonly();
 
-        this.metadataResource = resource({
+        // the declarations are those of the stored graph, so they do not depend on the bindings
+        this.parametersResource = resource({
             params: () => this.layer().workflowId,
-            loader: async ({params: processingGraphId}) => {
+            // an error holds the data, since the bindings are not known, and shows as the status of the layer until it is
+            // reloaded; the metadata reports the errors of the graph already, e.g. if it does not exist
+            loader: async ({params: processingGraphId}): Promise<ParameterDeclarations> =>
+                parameterDeclarations(await context.processingGraphsService.getProcessingGraph(processingGraphId)),
+            injector: context.injector,
+        });
+        this.parameters = computed(() => (this.parametersResource.hasValue() ? this.parametersResource.value() : undefined));
+
+        this.bindings = computed(() => bindingsOfDeclarations(this.parameters(), this.layer().bindings), {
+            equal: (a, b) => a === b || (a !== undefined && b !== undefined && bindingsEqual(a, b)),
+        });
+
+        // The metadata does not wait for the declarations, since the backend answers it without bindings for required
+        // parameters. It depends on the bindings, but not on other changes of the layer, e.g. its name, nor on binding a
+        // default, e.g. that of a required parameter once the declarations are known, which gives the same metadata.
+        const processingGraph = computed(
+            () => {
+                const declarations = this.parameters();
+                const bindings = this.bindings() ?? this.layer().bindings;
+                const key = bindingsKey(declarations ? bindingsWithoutDefaults(bindings, declarations.defaults) : bindings);
+                return {processingGraphId: this.layer().workflowId, bindings, key};
+            },
+            {equal: (a, b) => a.processingGraphId === b.processingGraphId && a.key === b.key},
+        );
+
+        this.metadataResource = resource({
+            params: () => processingGraph(),
+            loader: async ({params: {processingGraphId, bindings}}) => {
                 try {
-                    return LayerMetadata.fromDict(await context.processingGraphsService.getMetadata(processingGraphId));
+                    return LayerMetadata.fromDict(await context.processingGraphsService.getMetadata(processingGraphId, bindings));
                 } catch (error) {
                     context.notificationService.error(`${untracked(this.layer).name}: ${errorMessage(error)}`);
                     throw error;
@@ -153,7 +221,27 @@ export class ProjectLayerState implements LayerState {
             this.dataStatus = computed(() => loadingStateOf(vectorDataResource.status()));
         }
 
-        this.status = computed(() => combinedLoadingState([this.metadataStatus(), this.dataStatus()]));
+        // the data waits for the declarations of the parameters, see `bindings`
+        this.status = computed(() =>
+            combinedLoadingState([this.metadataStatus(), this.dataStatus(), loadingStateOf(this.parametersResource.status())]),
+        );
+
+        // A required parameter must be bound in every request for the data, so its default is bound unless it has a value.
+        // The requests of this state use `bindings`, which has them already; this is for the others that use the layer's
+        // bindings, e.g. downloads and the dialogs of operators.
+        const setBindings = context.setBindings;
+        if (setBindings) {
+            this.bindRequired = effect(
+                () => {
+                    const parameters = this.parameters();
+                    const current = this.layer();
+                    if (!parameters?.parameters.some((parameter) => parameter.required)) return;
+                    const bindings = initialBindings(parameters.parameters, parameters.defaults, current.bindings);
+                    if (!bindingsEqual(bindings, current.bindings)) untracked(() => setBindings(current, bindings));
+                },
+                {injector: context.injector, manualCleanup: true},
+            );
+        }
     }
 
     /** Takes the latest version of the layer, e.g., after a change of its name or symbology */
@@ -169,8 +257,9 @@ export class ProjectLayerState implements LayerState {
         this.rasterDataStatus.set(status);
     }
 
-    /** Loads the metadata and the data again, e.g., after an error */
+    /** Loads the declarations of the parameters, the metadata and the data again, e.g., after an error */
     reload(): void {
+        this.parametersResource.reload();
         this.metadataResource.reload();
         this.vectorDataResource?.reload();
         this.rasterReloads.update((reloads) => reloads + 1);
@@ -213,7 +302,9 @@ export class ProjectLayerState implements LayerState {
 
     destroy(): void {
         this.destroyed.abort();
+        this.bindRequired?.destroy();
         this.metadataResource.destroy();
+        this.parametersResource.destroy();
         this.vectorDataResource?.destroy();
     }
 
@@ -234,7 +325,8 @@ export class ProjectLayerState implements LayerState {
                 const time = this.context.time();
                 const spatialReference = this.context.spatialReference();
                 const metadata = this.metadata();
-                if (!time || !spatialReference || !metadata) {
+                const bindings = this.bindings();
+                if (!time || !spatialReference || !metadata || !bindings) {
                     return undefined;
                 }
                 return {
@@ -242,6 +334,8 @@ export class ProjectLayerState implements LayerState {
                     spatialReference,
                     viewport: this.context.viewport(),
                     metadata: metadata as VectorLayerMetadata,
+                    // a change of the bindings loads the features again, even if the metadata stays the same
+                    bindings,
                     isClusteredOrSimplified: isClusteredOrSimplified(),
                 };
             },
@@ -273,6 +367,8 @@ export class ProjectLayerState implements LayerState {
                 request: 'GetFeature',
                 processingGraph: processingGraphId ?? layer.id,
                 typeNames: processingGraphId ?? `layer:${PROJECTS_PROVIDER_ID}:${layer.id}`,
+                // a graph for clustered or simplified features embeds the bound graph and declares no parameters
+                bindings: processingGraphId ? undefined : bindingsToQueryParameters(query.bindings),
                 bbox: bboxDictToExtent(extentToBboxDict(viewport.extent)).join(','),
                 time: `${unixTimestampToIsoString(time.toDict().start)}/${unixTimestampToIsoString(time.toDict().end)}`,
                 srsName: spatialReference.srsString,
@@ -287,42 +383,36 @@ export class ProjectLayerState implements LayerState {
 
     /** The processing graph that clusters or simplifies the features for the projection and the resolution of the query */
     private async queryProcessingGraphId(layer: Layer, query: VectorDataQuery): Promise<UUID> {
-        const key = `${query.spatialReference.srsString}@${query.viewport.resolution}`;
-        const cached = this.queryProcessingGraphIds.get(key);
-        if (cached) {
-            return cached;
-        }
+        const key = `${layer.workflowId}:${query.spatialReference.srsString}@${query.viewport.resolution}?${bindingsKey(query.bindings)}`;
+        return await this.queryProcessingGraphIds.get(key, async () => {
+            // the bound graph, which the service loads once for each bindings
+            const originalProcessingGraph = await this.context.processingGraphsService.getProcessingGraph(layer.workflowId, query.bindings);
 
-        // TODO: capture possible changes to the layers's processing graph?
-        this.originalProcessingGraph ??= this.context.processingGraphsService.getProcessingGraph(layer.workflowId);
-        const originalProcessingGraph = await this.originalProcessingGraph;
+            let processingGraph: ProcessingGraph;
+            switch (layer.symbology.getSymbologyType()) {
+                case SymbologyType.POINT:
+                    processingGraph = createClusteredPointLayerQueryWorkflow(
+                        originalProcessingGraph,
+                        query.metadata,
+                        query.spatialReference,
+                        query.viewport.resolution,
+                    );
+                    break;
+                case SymbologyType.LINE:
+                case SymbologyType.POLYGON:
+                    processingGraph = createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
+                        originalProcessingGraph,
+                        query.metadata,
+                        query.spatialReference,
+                        query.viewport.resolution,
+                    );
+                    break;
+                default:
+                    throw new Error(`Unsupported symbology type for simplification: ${layer.symbology.getSymbologyType()}`);
+            }
 
-        let processingGraph: ProcessingGraph;
-        switch (layer.symbology.getSymbologyType()) {
-            case SymbologyType.POINT:
-                processingGraph = createClusteredPointLayerQueryWorkflow(
-                    originalProcessingGraph,
-                    query.metadata,
-                    query.spatialReference,
-                    query.viewport.resolution,
-                );
-                break;
-            case SymbologyType.LINE:
-            case SymbologyType.POLYGON:
-                processingGraph = createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
-                    originalProcessingGraph,
-                    query.metadata,
-                    query.spatialReference,
-                    query.viewport.resolution,
-                );
-                break;
-            default:
-                throw new Error(`Unsupported symbology type for simplification: ${layer.symbology.getSymbologyType()}`);
-        }
-
-        const processingGraphId = await this.context.processingGraphsService.registerProcessingGraph(processingGraph);
-        this.queryProcessingGraphIds.set(key, processingGraphId);
-        return processingGraphId;
+            return await this.context.processingGraphsService.registerProcessingGraph(processingGraph);
+        });
     }
 }
 

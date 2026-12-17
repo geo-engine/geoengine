@@ -154,7 +154,7 @@ export class TemporalRasterAggregationComponent {
                 : {type: aggregation, ignoreNoData};
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             if (inputWorkflow.type !== 'Raster') {
                 throw new Error('Expected a raster processing graph for temporal raster aggregation.');
             }

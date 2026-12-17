@@ -1,5 +1,6 @@
 import {ProjectLayer as ProjectLayerDict, ProjectLayerUpdate as ProjectLayerUpdateDict, ProviderLayerId} from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
+import {Bindings, NO_BINDINGS, bindingsEqual} from '../processing-graphs/bindings';
 import {RasterSymbology, Symbology, VectorSymbology} from '../symbology/symbology.model';
 import {ToDict} from '../time/time.model';
 
@@ -29,6 +30,11 @@ export interface ProjectLayerConfig {
     metadata?: Record<string, string>;
     /** The catalog layer this layer was copied from, if any. */
     source?: ProviderLayerId;
+    /**
+     * Values for the parameters of the processing graph. Every request for the layer's data passes them.
+     * Projects do not store them, so they only live in the app until the project is loaded again.
+     */
+    bindings?: Bindings;
 }
 
 export abstract class Layer implements HasLayerId, HasLayerType, ToDict<ProjectLayerUpdateDict> {
@@ -40,6 +46,11 @@ export abstract class Layer implements HasLayerId, HasLayerType, ToDict<ProjectL
     readonly name: string;
     readonly description: string;
     readonly workflowId: UUID;
+    /**
+     * Values for the parameters of the processing graph, see {@link ProjectLayerConfig.bindings}.
+     * Together with `workflowId`, they identify the data of the layer.
+     */
+    readonly bindings: Bindings;
 
     readonly properties: Array<[string, string]>;
     readonly metadata: Record<string, string>;
@@ -62,6 +73,7 @@ export abstract class Layer implements HasLayerId, HasLayerType, ToDict<ProjectL
         this.name = config.name;
         this.description = config.description ?? '';
         this.workflowId = config.processingGraphId;
+        this.bindings = config.bindings ?? NO_BINDINGS;
         this.properties = config.properties ?? [];
         this.metadata = config.metadata ?? {};
         this.source = config.source;
@@ -98,6 +110,7 @@ export abstract class Layer implements HasLayerId, HasLayerType, ToDict<ProjectL
         id?: string;
         name?: string;
         workflowId?: string;
+        bindings?: Bindings;
         isVisible?: boolean;
         isLegendVisible?: boolean;
         symbology?: Symbology;
@@ -158,12 +171,15 @@ export abstract class Layer implements HasLayerId, HasLayerType, ToDict<ProjectL
     /**
      * The fields of this layer that all layers and plots share, for creating an updated copy.
      */
-    protected configWithChanges(changes: {id?: string; name?: string; workflowId?: string}): ProjectLayerConfig {
+    protected configWithChanges(changes: {id?: string; name?: string; workflowId?: string; bindings?: Bindings}): ProjectLayerConfig {
+        const workflowChanged = changes.workflowId !== undefined && changes.workflowId !== this.workflowId;
         return {
             id: changes.id ?? this.id,
             name: changes.name ?? this.name,
             description: this.description,
             processingGraphId: changes.workflowId ?? this.workflowId,
+            // the bindings belong to the parameters of the graph, so another graph starts without them
+            bindings: changes.bindings ?? (workflowChanged ? NO_BINDINGS : this.bindings),
             properties: this.properties,
             metadata: this.metadata,
             source: this.source,
@@ -176,6 +192,7 @@ export abstract class Layer implements HasLayerId, HasLayerType, ToDict<ProjectL
             this.name === other.name &&
             this.description === other.description &&
             this.workflowId === other.workflowId &&
+            bindingsEqual(this.bindings, other.bindings) &&
             this.isVisible === other.isVisible &&
             this.isLegendVisible === other.isLegendVisible &&
             this.symbology === other.symbology
@@ -215,6 +232,7 @@ export class VectorLayer extends Layer {
         id?: string;
         name?: string;
         workflowId?: string;
+        bindings?: Bindings;
         isVisible?: boolean;
         isLegendVisible?: boolean;
         symbology?: VectorSymbology;
@@ -264,6 +282,7 @@ export class RasterLayer extends Layer {
         id?: string;
         name?: string;
         workflowId?: string;
+        bindings?: Bindings;
         isVisible?: boolean;
         isLegendVisible?: boolean;
         symbology?: RasterSymbology;

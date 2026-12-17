@@ -186,7 +186,7 @@ export class ColumnRangeFilterComponent {
             params: {layer, time, spatialReference, attributes, viewport},
             abortSignal,
         }): Promise<Map<string, VegaChartData>> => {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             // a histogram only guides the range selection, so the filters of the others keep theirs if one fails
             const histograms = await Promise.allSettled(
                 attributes.map(async (attribute): Promise<VegaChartData> => {
@@ -272,7 +272,7 @@ export class ColumnRangeFilterComponent {
         if (!layer || !metadata) return;
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             const processingGraphId = await this.projectService.registerProcessingGraph(
                 filters.reduceRight((workflow, filter) => this.filterWorkflow(filter, workflow), inputWorkflow),
             );

@@ -31,6 +31,7 @@ import {NotificationService} from '../../notification.service';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {VegaViewerComponent} from '../../plots/vega-viewer/vega-viewer.component';
+import {Bindings} from '../../processing-graphs/bindings';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {GeoEngineError} from '../../util/errors';
 import {ColorizerCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
@@ -79,6 +80,8 @@ export class RasterGradientSymbologyEditorComponent {
     readonly band = input.required<string>();
 
     readonly workflowId = input.required<UUID>();
+    /** Values for the parameters of the processing graph, which the statistics are computed with */
+    readonly bindings = input<Bindings>();
 
     // eslint-disable-next-line @angular-eslint/no-input-rename
     readonly colorizerInput = input.required<LinearGradient | LogarithmicGradient>({alias: 'colorizer'});
@@ -287,7 +290,7 @@ export class RasterGradientSymbologyEditorComponent {
     }
 
     private createHistogramWorkflowId(): Promise<UUID> {
-        return this.processingGraphsService.getProcessingGraph(this.workflowId()).then((workflow) => {
+        return this.processingGraphsService.getProcessingGraph(this.workflowId(), this.bindings()).then((workflow) => {
             if (workflow.type !== 'Raster') {
                 throw new Error('Expected a raster processing graph for histogram plotting.');
             }

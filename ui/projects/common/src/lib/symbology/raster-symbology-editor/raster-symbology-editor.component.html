@@ -73,6 +73,7 @@
                 [colorizer]="gradientColorizer"
                 [queryParams]="queryParams()"
                 [workflowId]="symbologyWorkflow().workflowId"
+                [bindings]="symbologyWorkflow().bindings"
                 [band]="selectedBand()?.name ?? 'band'"
                 (colorizerChange)="updateColorizer($event)"
             />
@@ -88,6 +89,7 @@
                 (colorizerChange)="updateMultiBandColorizer($event)"
                 [queryParams]="queryParams()"
                 [workflowId]="symbologyWorkflow().workflowId"
+                [bindings]="symbologyWorkflow().bindings"
                 [band1]="{
                     name: getSelectedBand(0)()?.name ?? '',
                     index: getSelectedBandIndex(0),

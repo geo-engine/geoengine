@@ -140,6 +140,11 @@ describe('EOdyssey debug reprojection', () => {
                         shown: signal('preset'),
                         appliedPresetKey: signal(undefined),
                         requestStartSelection: vi.fn(),
+                        requestStartBindings: vi.fn(),
+                        selectedBindings: signal({}),
+                        selectedParameters: signal(undefined),
+                        parameterValues: signal({}),
+                        processingGraphId: vi.fn().mockResolvedValue('graph'),
                     },
                 },
             ],
@@ -431,6 +436,21 @@ describe('EOdyssey debug reprojection', () => {
         expect(TestBed.inject(FootprintsService).layer()).toBeUndefined();
     });
 
+    it('gives the dates the layer with its bindings only once the parameters of the layer are known', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {
+            selectedPreset: Mock;
+            selectedBindings: WritableSignal<Record<string, unknown> | undefined>;
+        };
+        layers.selectedPreset.mockReturnValue({connectorId: 'data', layerId: 'layer'});
+        layers.selectedBindings.set(undefined);
+        fixture.detectChanges();
+        expect(TestBed.inject(FootprintsService).layer()).toBeUndefined();
+
+        layers.selectedBindings.set({threshold: 50});
+        fixture.detectChanges();
+        expect(TestBed.inject(FootprintsService).layer()).toEqual(expect.objectContaining({key: 'data/layer', bindings: {threshold: 50}}));
+    });
+
     it('asks to zoom in on the map when the boxes of the coverage need too many catalog searches', () => {
         fixture.detectChanges();
         const element = fixture.nativeElement as HTMLElement;
@@ -622,6 +642,27 @@ describe('EOdyssey debug reprojection', () => {
             fixture.detectChanges();
 
             expect(spy).not.toHaveBeenCalled();
+        });
+
+        it('takes the values of parameters at the start and keeps all values for parameters in it', async () => {
+            await TestBed.inject(Router).navigateByUrl('/?date=2026-04-01&param.threshold=20&param.old=1&param.reset=3');
+            const service = TestBed.inject(EOdysseyLayerService) as unknown as {
+                parameterValues: WritableSignal<Record<string, unknown>>;
+                requestStartBindings: Mock;
+            };
+            // the selected layer declares only `threshold`, whose value the user changed, and `reset` was reset
+            service.parameterValues.set({threshold: 30, old: '1'});
+            const spy = navigate();
+            fixture.detectChanges();
+
+            expect(service.requestStartBindings).toHaveBeenCalledExactlyOnceWith({threshold: '20', old: '1', reset: '3'});
+            expect(spy).toHaveBeenCalledWith(
+                [],
+                expect.objectContaining({
+                    // eslint-disable-next-line @typescript-eslint/naming-convention -- the query parameters of bindings
+                    queryParams: expect.objectContaining({'param.threshold': '30', 'param.old': '1', 'param.reset': null}) as unknown,
+                }),
+            );
         });
 
         it('waits for a running navigation of the app, e.g. to sign in, instead of cancelling it', () => {

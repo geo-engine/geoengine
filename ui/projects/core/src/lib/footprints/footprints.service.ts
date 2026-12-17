@@ -8,6 +8,8 @@ import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
+    Bindings,
+    bindingsKey,
     LayersService,
     ProcessingGraphsService,
     RasterLayerMetadata,
@@ -16,6 +18,8 @@ import {
     TimeStepDuration,
     timeStepDurationToDurationInputArg2,
     UUID,
+    PromiseCache,
+    UserService,
 } from '@geoengine/common';
 import {MapState} from '../map/map-state';
 import {MapService, ViewportSize} from '../map/map.service';
@@ -41,6 +45,8 @@ import {
 
 /** One request covers at most this many time steps of the dataset; a window has fewer of long steps, see `windowSteps`. */
 const MAX_REQUEST_TIME_STEPS = 100;
+/** How many layers and bindings `graphOf` keeps, e.g. while a slider for a parameter moves */
+const GRAPHS_CACHED = 32;
 /**
  * The most requests for one window. A month of hourly data needs 8, a year of daily data 5.
  * shortcut: a month of data with steps below an hour is cut off after 800 steps, it would need a window per day
@@ -77,9 +83,16 @@ function bufferedExtent([minX, minY, maxX, maxY]: ViewportSize['extent'], margin
     return [minX - width * margin, minY - height * margin, maxX + width * margin, maxY + height * margin];
 }
 
+/** Identifies the data of a layer: the layer and the values for its parameters, since other values give other dates. */
+export function footprintLayerKey(layer: FootprintLayer | undefined): string | undefined {
+    if (!layer) return undefined;
+    const bindings = bindingsKey(layer.bindings);
+    return bindings ? `${layer.key}?${bindings}` : layer.key;
+}
+
 /** Which layer and time step dates belong to. */
 function datesKeyOf(layer: FootprintLayer | undefined, timeStep: TimeStepDuration | undefined): string {
-    return `${layer?.key}/${timeStep?.durationAmount} ${timeStep?.durationUnit}`;
+    return `${footprintLayerKey(layer)}/${timeStep?.durationAmount} ${timeStep?.durationUnit}`;
 }
 
 /**
@@ -104,6 +117,8 @@ export interface FootprintLayer {
     key: string;
     /** The id of the processing graph, registering the layer first if it is not one yet. */
     processingGraphId: () => Promise<UUID>;
+    /** Values for the parameters of the processing graph, which the metadata and the footprints are asked for with. */
+    bindings?: Bindings;
 }
 
 /**
@@ -117,6 +132,7 @@ export class FootprintsService {
     private readonly mapState = inject(MapState);
     private readonly mapService = inject(MapService);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
+    private readonly userService = inject(UserService);
 
     private readonly mapSpatialReference = this.mapState.spatialReference;
     /** The time the footprints are for. */
@@ -138,7 +154,7 @@ export class FootprintsService {
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
         // an app sets a new object for the layer it has set already, which must not ask again
-        equal: (a, b) => a?.key === b?.key,
+        equal: (a, b) => footprintLayerKey(a) === footprintLayerKey(b),
     });
     /** A step to use instead of the project's, e.g. the one of a layer that is not applied yet. Set by the app. */
     readonly timeStepOverride = signal<TimeStepDuration | undefined>(undefined);
@@ -161,7 +177,8 @@ export class FootprintsService {
         computation: (viewport, previous) => keptViewport(viewport, previous?.value, OVERLAY_MARGIN),
     });
 
-    private readonly graphs = new Map<string, Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}>>();
+    /** The graphs and metadata of the latest layers, by layer and bindings, see `graphOf` */
+    private readonly graphs = new PromiseCache<string, {processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}>(GRAPHS_CACHED);
 
     readonly calendarOpen = signal(false);
     /** The app shows the dates of the layer outside of the calendar, e.g. next to the date with arrows. Set by the app. */
@@ -246,6 +263,7 @@ export class FootprintsService {
                             limit: MAX_REQUEST_TIME_STEPS,
                             // the calendar only needs to know which days have data
                             includeAreas: false,
+                            bindings: layer.bindings,
                         },
                         abortSignal,
                     ),
@@ -308,6 +326,7 @@ export class FootprintsService {
                             attributes: '0',
                             limit: 1,
                             includeAreas: true,
+                            bindings: layer.bindings,
                         },
                         controller.signal,
                     ),
@@ -512,6 +531,14 @@ export class FootprintsService {
     private overlayShows?: string;
 
     constructor() {
+        // another user may not read the graphs of the one before
+        let sessionToken = untracked(this.userService.sessionToken);
+        effect(() => {
+            const token = this.userService.sessionToken();
+            if (token === sessionToken) return;
+            sessionToken = token;
+            untracked(() => this.graphs.clear());
+        });
         // the first time at once, each later one once the selection rests, see `requestTime`
         effect((onCleanup) => {
             const time = this.time();
@@ -610,21 +637,16 @@ export class FootprintsService {
         this.footprintsResource.reload();
     }
 
-    /** The graph and the metadata of a layer. They do not change while the page is open, so they are asked for once. */
+    /**
+     * The graph and the metadata of a layer with its bindings. They do not change while the page is open, so they are
+     * asked for once, for the latest layers and bindings.
+     */
     private graphOf(layer: FootprintLayer): Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}> {
-        const key = layer.key;
-        let graph = this.graphs.get(key);
-        if (!graph) {
-            graph = (async (): Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}> => {
-                const processingGraphId = await layer.processingGraphId();
-                const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId);
-                return {processingGraphId, metadata: metadata instanceof RasterLayerMetadata ? metadata : undefined};
-            })();
-            this.graphs.set(key, graph);
-            // a failure must not stay in the cache
-            graph.catch(() => this.graphs.delete(key));
-        }
-        return graph;
+        return this.graphs.get(footprintLayerKey(layer) ?? layer.key, async () => {
+            const processingGraphId = await layer.processingGraphId();
+            const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId, layer.bindings);
+            return {processingGraphId, metadata: metadata instanceof RasterLayerMetadata ? metadata : undefined};
+        });
     }
 
     /** The graph id and the view's bounds in the graph's spatial reference, for both requests. */
@@ -714,6 +736,6 @@ export class FootprintsService {
 
     /** What the boxes of the overlay belong to: the layer and the date. */
     private overlayKey(): string {
-        return `${this.layer()?.key}/${this.time()?.start.valueOf()}`;
+        return `${footprintLayerKey(this.layer())}/${this.time()?.start.valueOf()}`;
     }
 }

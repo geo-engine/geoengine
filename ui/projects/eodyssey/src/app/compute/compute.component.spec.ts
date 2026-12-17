@@ -99,7 +99,14 @@ describe('ComputeComponent', () => {
             providers: [
                 provideZonelessChangeDetection(),
                 {provide: LayersService, useValue: layersService},
-                {provide: EOdysseyLayerService, useValue: {mapTileLayer: selectedLayerSignal}},
+                {
+                    provide: EOdysseyLayerService,
+                    useValue: {
+                        mapTileLayer: selectedLayerSignal,
+                        processingGraphId: (dataConnectorId: string, layerId: string): Promise<string> =>
+                            layersService.registerAndGetLayerProcessingGraphId(dataConnectorId, layerId) as Promise<string>,
+                    },
+                },
                 {
                     provide: MapService,
                     useValue: {
@@ -183,11 +190,22 @@ describe('ComputeComponent', () => {
         await fixture.whenStable();
 
         expect(registerWorkflow).toHaveBeenLastCalledWith('other-provider', 'ndvi-layer');
-        expect(getMetadata).toHaveBeenLastCalledWith('ndvi-workflow');
+        expect(getMetadata).toHaveBeenLastCalledWith('ndvi-workflow', undefined);
         expect(component.bands()).toEqual(['NDVI']);
         expect(component.selectedBand()).toBe('NDVI');
         expect(component.plotData()).toBeUndefined();
         expect((fixture.nativeElement as HTMLElement).querySelector('mat-select')?.textContent).toContain('NDVI');
+    });
+
+    it('loads the metadata of the selected layer with its bindings', async () => {
+        const layersService = TestBed.inject(LayersService);
+        const getMetadata = vi.spyOn(layersService, 'getProcessingGraphIdMetadata');
+
+        selectedLayerSignal.set({dataConnectorId: 'provider-id', layerId: 'layer-id', bindings: {threshold: 20}});
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(getMetadata).toHaveBeenLastCalledWith('workflow-id', {threshold: 20});
     });
 
     it('clears the bands and disables computation when no layer is selected', async () => {

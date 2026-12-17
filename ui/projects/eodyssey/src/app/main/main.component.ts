@@ -27,7 +27,15 @@ import {MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {isActive, Router, RouterModule} from '@angular/router';
 import {unByKey} from 'ol/Observable';
-import {Layer, LayersService, Time, UserService, UUID} from '@geoengine/common';
+import {
+    BINDING_QUERY_PREFIX,
+    Layer,
+    Time,
+    UserService,
+    UUID,
+    bindingsFromQueryParameters,
+    bindingsToQueryParameters,
+} from '@geoengine/common';
 import {
     FootprintsService,
     MapService,
@@ -85,7 +93,6 @@ export class MainComponent {
     private readonly mapService = inject(MapService);
     private readonly router = inject(Router);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
-    private readonly layersService = inject(LayersService);
 
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
@@ -134,6 +141,7 @@ export class MainComponent {
             preset && {
                 dataConnectorId: preset.connectorId,
                 layerId: preset.layerId,
+                bindings: this.eodysseyLayerService.selectedBindings(),
                 maxMapExtent: this.eodysseyLayerService.selectedMaxMapExtent(),
                 isVisible: false,
             }
@@ -263,8 +271,7 @@ export class MainComponent {
     /** The processing graph of the shown layer, which the tile requests register as well. */
     private readonly mapTileProcessingGraphId = resource({
         params: () => this.mapTileLayer(),
-        loader: ({params}): Promise<string> =>
-            this.layersService.registerAndGetLayerProcessingGraphId(params.dataConnectorId, params.layerId),
+        loader: ({params}): Promise<string> => this.eodysseyLayerService.processingGraphId(params.dataConnectorId, params.layerId),
     });
 
     /** Whether the tiles of the shown layer wait for reads that their data source rate limits. */
@@ -295,12 +302,17 @@ export class MainComponent {
         effect(() => {
             const preset = this.eodysseyLayerService.selectedPreset();
             const layer = preset && {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+            // the dates and boxes of the data with the values of its parameters, once they are known: a request without
+            // the bindings of required parameters fails
+            const bindings = this.eodysseyLayerService.selectedBindings();
             this.footprintsService.layer.set(
-                layer && {
-                    key: `${layer.dataConnectorId}/${layer.layerId}`,
-                    processingGraphId: (): Promise<UUID> =>
-                        this.layersService.registerAndGetLayerProcessingGraphId(layer.dataConnectorId, layer.layerId),
-                },
+                layer &&
+                    bindings && {
+                        key: `${layer.dataConnectorId}/${layer.layerId}`,
+                        processingGraphId: (): Promise<UUID> =>
+                            this.eodysseyLayerService.processingGraphId(layer.dataConnectorId, layer.layerId),
+                        bindings,
+                    },
             );
         });
         // without a limit, the coverage of a date zoomed out would search the catalog over a large area
@@ -437,6 +449,9 @@ export class MainComponent {
             untracked(() => {
                 if (time) this.mapState.setTime(time);
                 this.eodysseyLayerService.requestStartSelection(selection);
+                // the values of parameters, as texts until the layer's declarations tell their types
+                const params = this.router.parseUrl(this.router.url).queryParams;
+                this.eodysseyLayerService.requestStartBindings(bindingsFromQueryParameters(params));
             });
             startSelection.destroy();
         });
@@ -444,10 +459,19 @@ export class MainComponent {
         effect(() => {
             // a navigation of the app, e.g. to sign in, must not be cancelled; this effect runs again once it ends
             if (this.router.currentNavigation()) return;
-            const queryParams = {date: formatUrlDate(this.mapState.time()), ...this.visualizationQueryParams()};
+            const queryParams: Record<string, string | null | undefined> = {
+                date: formatUrlDate(this.mapState.time()),
+                ...this.visualizationQueryParams(),
+            };
+            const bindings = this.bindingsQueryParams();
             untracked(() => {
                 // the URL itself, since the inputs of the router only follow it
                 const current = this.router.parseUrl(this.router.url).queryParamMap;
+                // the values for parameters, and no more those that were reset
+                for (const key of current.keys) {
+                    if (key.startsWith(BINDING_QUERY_PREFIX)) queryParams[key] = null;
+                }
+                Object.assign(queryParams, bindings);
                 const changed = Object.entries(queryParams).some(([key, value]) => value !== undefined && value !== current.get(key));
                 if (!changed) return;
                 void this.router.navigate([], {queryParams, queryParamsHandling: 'merge', replaceUrl: true});
@@ -468,6 +492,15 @@ export class MainComponent {
         const source = layers.appliedDataSource()?.key;
         const preset = layers.appliedPresetKey();
         return source && preset ? {source, preset} : {};
+    }
+
+    /**
+     * The `param.*` query parameters: all values for parameters, see `EOdysseyLayerService.parameterValues`, also those
+     * that the selected layer does not declare. So the URL holds what the app holds, and a value applies again to the
+     * layers that declare it, as after a selection of another layer in the app.
+     */
+    private bindingsQueryParams(): Record<string, string> {
+        return bindingsToQueryParameters(this.eodysseyLayerService.parameterValues()) ?? {};
     }
 
     /** Selects the date again that a newly selected data source moved, see `mapNotice`. */

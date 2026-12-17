@@ -1,4 +1,4 @@
-import type {TimeStepDuration} from '@geoengine/common';
+import type {Bindings, TimeStepDuration} from '@geoengine/common';
 import type {GeographicCoverage} from './coverage';
 
 export interface VisualizationPreset {
@@ -35,6 +35,8 @@ export interface DataSourceDefinition {
 export interface DataSourceLayer {
     dataConnectorId: string;
     layerId: string;
+    /** Values for the parameters of the layer's processing graph, which every request for its data passes. */
+    bindings?: Bindings;
 }
 
 export interface MapExtent {

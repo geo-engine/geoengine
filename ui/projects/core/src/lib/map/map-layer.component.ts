@@ -21,7 +21,15 @@ import {unByKey} from 'ol/Observable';
 import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {NotificationService, UUID} from '@geoengine/common';
+import {
+    Bindings,
+    NotificationService,
+    UUID,
+    bindingsEqual,
+    bindingsKey,
+    bindingsToQueryParameters,
+    urlWithBindings,
+} from '@geoengine/common';
 import {
     RasterColorizer,
     RasterSymbology,
@@ -63,6 +71,8 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
     readonly layerId = input.required<string>();
     readonly isVisible = input(true);
     readonly processingGraph = input<UUID>();
+    /** Values for the parameters of the processing graph, which every request for the layer's data passes */
+    readonly bindings = input<Bindings>();
     readonly symbology = input<S>();
 
     /**
@@ -280,6 +290,8 @@ export class OlWmsLayerComponent
 
     private readonly srsString = computed(() => this.spatialReference().srsString);
     private readonly sameTime = computed(() => this.time(), {equal: (a, b) => a.isSame(b)});
+    /** The bindings, which only replace the source when their values change */
+    private readonly sameBindings = computed(() => this.bindings(), {equal: bindingsEqual});
 
     constructor() {
         super(
@@ -323,6 +335,7 @@ export class OlWmsLayerComponent
         effect(() => {
             const processingGraph = this.processingGraph();
             const sessionToken = this.sessionToken();
+            this.sameBindings();
             untracked(() => this.updateOlLayer({processingGraph, sessionToken}));
         });
     }
@@ -389,6 +402,8 @@ export class OlWmsLayerComponent
                 time: this.time().asRequestString(),
                 STYLES: this.stylesFromColorizer(symbology.rasterColorizer),
                 EXCEPTIONS: 'application/json',
+                // WMS passes unknown parameters on, so the `param.*` bindings go next to the standard ones
+                ...bindingsToQueryParameters(this.sameBindings()),
             },
             projection: spatialReference.srsString,
             wrapX: false,
@@ -451,10 +466,14 @@ const TILING_SCHEME_REL = 'http://www.opengis.net/def/rel/ogc/1.0/tiling-scheme'
 
 /**
  * A short fingerprint of what determines the tiles of a project layer besides the data:
- * its processing graph and its symbology.
+ * its processing graph, the values for its parameters and its symbology.
+ * Without bindings, it is the same as before parameters existed, so cached tiles stay valid.
  */
-export function tileVersion(processingGraphId: UUID | undefined, symbology: RasterSymbology | undefined): string {
-    const json = JSON.stringify([processingGraphId ?? null, symbology?.toDict() ?? null]);
+export function tileVersion(processingGraphId: UUID | undefined, symbology: RasterSymbology | undefined, bindings?: Bindings): string {
+    const key = bindingsKey(bindings);
+    const json = JSON.stringify(
+        key ? [processingGraphId ?? null, symbology?.toDict() ?? null, key] : [processingGraphId ?? null, symbology?.toDict() ?? null],
+    );
 
     // polynomial rolling hash, modulo the largest prime below 2^32
     const modulus = 4_294_967_291;
@@ -518,13 +537,16 @@ export class OlOgcApiMapTileLayerComponent
     /** Emits the load state of the tiles, e.g. to report it for a project layer. */
     readonly loadState = output<TileLoadState>();
 
+    /** The bindings as they are passed in the query of a request, the empty string without bindings */
+    private readonly bindingsQuery = computed(() => bindingsKey(this.bindings()));
+
     /**
-     * A version of the processing graph and the symbology, if the processing graph is known.
+     * A version of the processing graph, its bindings and the symbology, if the processing graph is known.
      * It is part of the tile URLs, so that a changed layer does not use cached tiles.
      */
     private readonly layerVersion = computed(() => {
         const processingGraph = this.processingGraph();
-        return processingGraph ? tileVersion(processingGraph, this.symbology()) : undefined;
+        return processingGraph ? tileVersion(processingGraph, this.symbology(), this.bindings()) : undefined;
     });
 
     private readonly effectiveTmsId = computed<TMSId>(
@@ -550,6 +572,8 @@ export class OlOgcApiMapTileLayerComponent
             time: this.time(), // no way to just update `context` field in OGCMapTile…
             tmsId: this.effectiveTmsId(),
             layerVersion: this.layerVersion(),
+            // other values give other tiles, also for a layer whose processing graph is not known here
+            bindings: this.bindingsQuery(),
         }),
         loader: async ({abortSignal: loadSignal, params}): Promise<OGCMapTile> => {
             this.sourceController?.abort();
@@ -683,7 +707,11 @@ export class OlOgcApiMapTileLayerComponent
         const layerId = this.layerId();
         const version = this.layerVersion();
 
-        const tmsUrl = `${this.config.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`;
+        // the backend repeats the bindings in the links of the tileset, e.g. in the template of the tile URLs
+        const tmsUrl = urlWithBindings(
+            `${this.config.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`,
+            this.bindings(),
+        );
 
         return loader.jsonUrl(tmsUrl, abortSignal, async (metadata) => {
             const links = (metadata as {links?: Array<{rel: string; href: string}>}).links ?? [];

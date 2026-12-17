@@ -15,6 +15,7 @@ export * from './lib/plots/plots.service';
 export * from './lib/util/services/random-color.service';
 export * from './lib/user/user.service';
 export * from './lib/processing-graphs/processing-graphs.service';
+export * from './lib/processing-graphs/bindings';
 
 // Components
 export * from './lib/colors/color-attribute-input/color-attribute-input.component';
@@ -39,6 +40,7 @@ export * from './lib/login/login.component';
 export * from './lib/measurement/measurement.component';
 export * from './lib/plots/vega-viewer/vega-viewer.component';
 export * from './lib/plots/vega-viewer/vega-viewer.component';
+export * from './lib/processing-graphs/processing-graph-parameters/processing-graph-parameters.component';
 export * from './lib/register/register.component';
 export * from './lib/symbology/color-param-editor/color-param-editor.component';
 export * from './lib/symbology/number-param-editor/number-param-editor.component';
@@ -97,6 +99,7 @@ export * from './lib/util/assertions';
 export * from './lib/util/constants';
 export * from './lib/util/conversions';
 export * from './lib/util/paged-items';
+export * from './lib/util/promise-cache';
 export * from './lib/util/waiters';
 export * from './lib/util/directives/autocomplete-select.directive';
 export * from './lib/util/directives/flexbox-legacy.directive';

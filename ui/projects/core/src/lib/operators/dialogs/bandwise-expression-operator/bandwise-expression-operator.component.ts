@@ -120,7 +120,7 @@ export class BandwiseExpressionOperatorComponent {
         }
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(rasterLayer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(rasterLayer.workflowId, rasterLayer.bindings);
             if (inputWorkflow.type !== 'Raster') {
                 throw new Error('Expected a raster processing graph for bandwise expression operator.');
             }
