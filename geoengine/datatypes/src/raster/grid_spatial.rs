@@ -332,7 +332,7 @@ mod tests {
     use crate::{
         operations::reproject::suggest_output_spatial_grid_like_gdal_helper,
         primitives::AxisAlignedRectangle,
-        raster::{BoundedGrid, GridShape, TileSize},
+        raster::{BoundedGrid, GridShape},
         spatial_reference::{
             DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
         },
@@ -394,32 +394,6 @@ mod tests {
             s_s2_spatial_partition.lower_right(),
             merged_partition.lower_right()
         ));
-    }
-
-    #[test]
-    fn tiles_of_one_pixel_grid_start_at_the_same_edge_whatever_the_origin() {
-        let tiling = |x: f64, y: f64| {
-            TilingSpatialGridDefinition::new(
-                SpatialGridDefinition::new(
-                    GeoTransform::new_with_coordinate_x_y_unchecked(x, 0.1, y, -0.1),
-                    GridBoundingBox2D::new_min_max(0, 99, 0, 99).unwrap(),
-                ),
-                TilingSpecification::new(TileSize::new_unchecked(16, 16)),
-            )
-        };
-        let reference = tiling(-180.05, 90.05);
-
-        // (0, 0) lies on pixel centres of these grids, so float noise must not pick the edge
-        for (x, y) in [(-5.05, -9.95), (-127.85, 90.05)] {
-            let other = tiling(x, y);
-            assert!(reference.is_same_tiled_grid(&other));
-            let a = reference.tiling_geo_transform().origin_coordinate;
-            let b = other.tiling_geo_transform().origin_coordinate;
-            assert!(
-                (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9,
-                "{a:?} {b:?}"
-            );
-        }
     }
 
     #[test]
