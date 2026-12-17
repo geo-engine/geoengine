@@ -1226,7 +1226,7 @@ mod tests {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .set_multipart(vec![(
@@ -1235,7 +1235,7 @@ mod tests {
             )]);
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
-        let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         uploads.uploads.push(upload.id);
         // `test_conv_overlap.onnx`: a 4×4 window (a 2×2 tile and a halo of 1) to 2×2, the sums of
         // the window's rows, up to 1020
@@ -1341,7 +1341,7 @@ mod tests {
                     ("format", "image/png"),
                     ("time", "2014-04-01T12:00:00.0Z"),
                 ];
-                let req = actix_web::test::TestRequest::get()
+                let req = TestRequest::get()
                     .uri(&format!(
                         "/wms/{id}?{}",
                         serde_urlencoded::to_string(params).unwrap()
@@ -1350,7 +1350,7 @@ mod tests {
                 let res = send_test_request(req, app_ctx.clone()).await;
                 assert_eq!(res.status(), 200, "{source_size}");
                 assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
-                images.push(actix_web::test::read_body(res).await);
+                images.push(read_body(res).await);
             }
             assert!(
                 geoengine_datatypes::util::image_has_data(
