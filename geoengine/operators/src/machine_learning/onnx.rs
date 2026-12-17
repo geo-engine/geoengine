@@ -99,7 +99,8 @@ impl RasterOperator for Onnx {
             time: in_descriptor.time,
             spatial_grid: in_descriptor.spatial_grid,
             bands: vec![RasterBandDescriptor::new(
-                "prediction".to_string(), // TODO: parameter of the operator?
+                // without the namespace, which is a user id for private models
+                self.params.model.name.clone(),
                 model_loading_info.metadata.output_measurement.clone(),
             )]
             .try_into()?,
@@ -803,6 +804,7 @@ mod tests {
             .await
             .unwrap();
 
+        assert_eq!(op.result_descriptor().bands[0].name, "test_classification");
         assert_eq!(
             op.result_descriptor().bands[0].measurement,
             output_measurement
