@@ -382,6 +382,8 @@ fn serve_connection(
     limiter: Option<&Limiter>,
     failing: &Failing,
 ) -> std::io::Result<()> {
+    // the body follows the header at once, not after the client's delayed acknowledgement of it
+    stream.set_nodelay(true)?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
 
@@ -566,16 +568,27 @@ mod tests {
 
     /// Bytes `start..=end` of `file` from the server, with one raw HTTP/1.1 request.
     fn get_range(server: &RangeServer, file: &str, start: u64, end: u64) -> Vec<u8> {
-        let url = server.url(file);
-        let (authority, path) = url.trim_start_matches("http://").split_once('/').unwrap();
-        let mut stream = std::net::TcpStream::connect(authority).unwrap();
-        write!(
-            stream,
-            "GET /{path} HTTP/1.1\r\nHost: {authority}\r\nRange: bytes={start}-{end}\r\n\r\n"
-        )
-        .unwrap();
+        get_range_on(&mut connect(server), file, start, end)
+    }
+
+    fn connect(server: &RangeServer) -> std::io::BufReader<std::net::TcpStream> {
+        let authority = server.url("").replace("http://", "").replace('/', "");
+        std::io::BufReader::new(std::net::TcpStream::connect(authority).unwrap())
+    }
+
+    /// [`get_range`] on an open connection.
+    fn get_range_on(
+        reader: &mut std::io::BufReader<std::net::TcpStream>,
+        file: &str,
+        start: u64,
+        end: u64,
+    ) -> Vec<u8> {
+        // one write, as HTTP clients send a request
+        let request = format!(
+            "GET /{file} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes={start}-{end}\r\n\r\n"
+        );
+        reader.get_mut().write_all(request.as_bytes()).unwrap();
         // the server keeps the connection open, so the answer ends after its Content-Length
-        let mut reader = std::io::BufReader::new(stream);
         let mut length = 0;
         loop {
             let mut line = String::new();
@@ -626,6 +639,25 @@ mod tests {
         for outside in ["../a.bin", "c/../../a.bin", "c//d.bin", "./b.bin"] {
             assert!(get_range(&server, outside, 0, 9).is_empty(), "{outside}");
         }
+    }
+
+    /// The answers on a kept connection come at once: with Nagle's algorithm, the body would
+    /// wait for the client's delayed acknowledgement of the header, 40 ms on Linux.
+    #[test]
+    fn it_answers_at_once_on_a_kept_connection() {
+        let (dir, bytes) = served_file();
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut connection = connect(&server);
+
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            assert_eq!(get_range_on(&mut connection, "a.bin", 0, 99), bytes[..100]);
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
