@@ -1131,10 +1131,12 @@ where
 
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_qp = self.source.query_processor()?;
-        // the same operator can change its tile size, e.g. when its dataset is updated
+        // the same operator can change its tiling, e.g. when its dataset is updated
+        let spatial_grid = &self.result_descriptor().spatial_grid;
         let name = self
             .canonic_name()
-            .with_tile_size(self.result_descriptor().spatial_grid.tile_size());
+            .with_tile_size(spatial_grid.tile_size())
+            .with_tile_origin(spatial_grid);
 
         Ok(match source_qp {
             TypedRasterQueryProcessor::U8(s) => {
@@ -1205,9 +1207,6 @@ where
         source: BoxRasterQueryProcessor<T>,
         canonic_operator_name: CanonicOperatorName,
     ) -> BoxRasterQueryProcessor<T> {
-        // the same operator can change its tile origin, e.g. when its dataset is updated
-        let canonic_operator_name =
-            canonic_operator_name.with_tile_origin(&source.result_descriptor().spatial_grid);
         Box::new(Self {
             source,
             canonic_operator_name,
@@ -2032,56 +2031,45 @@ mod tests {
     /// cache serves no tiles of the old origin, whose pixel indices mean other pixels.
     #[tokio::test]
     async fn it_keeps_tiles_of_another_tile_origin_apart() {
-        use crate::mock::MockRasterSourceProcessor;
-        use geoengine_datatypes::primitives::Coordinate2D;
+        use crate::source::{GdalSource, GdalSourceParameters};
+        use crate::util::gdal::create_ndvi_meta_data_with_cache_ttl;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::{CacheTtlSeconds, Coordinate2D};
+        use geoengine_datatypes::util::Identifier;
 
-        let bounds = GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap();
-        let name = CanonicOperatorName::new(&"same_operator").unwrap();
-        let tile_size = TileSize::new_unchecked(2, 2);
-        let cached = |tile_origin: Option<Coordinate2D>| {
-            let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
-                RasterDataType::U8,
-                1,
-                bounds,
-                GeoTransform::test_default(),
-                TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+        let query_ctx = MockExecutionContext::test_default().mock_query_context_test_default();
+        for tile_origin in [None, Some(Coordinate2D::new(-179.9, 89.9))] {
+            // the same dataset name, so the same canonic name, but tiles starting elsewhere
+            let mut exe_ctx = MockExecutionContext::test_default();
+            let ndvi = NamedData::with_system_name("ndvi");
+            let mut meta_data = create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(60));
+            meta_data.tile_origin = tile_origin;
+            exe_ctx.add_meta_data(
+                DataId::from(DatasetId::new()),
+                ndvi.clone(),
+                Box::new(meta_data),
             );
-            result_descriptor.spatial_grid = result_descriptor
-                .spatial_grid
-                .with_tile_size(tile_size)
-                .with_tile_origin(tile_origin);
-            let geo_transform = result_descriptor
+            let operator = GdalSource {
+                params: GdalSourceParameters::new(ndvi),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+            let geo_transform = operator
+                .result_descriptor()
                 .tiling_grid_definition()
                 .tiling_geo_transform();
-            let tile = RasterTile2D::new(
-                TimeInterval::default(),
-                [0, 0].into(),
-                0,
-                geo_transform,
-                geoengine_datatypes::raster::GridOrEmpty::new_empty_shape(tile_size.grid_shape()),
-                CacheHint::max_duration(),
-            );
-            let processor = RasterCacheQueryProcessor::boxed_new(
-                MockRasterSourceProcessor::<u8> {
-                    result_descriptor,
-                    data: vec![tile],
-                    tiling_specification: TilingSpecification::new(tile_size),
-                }
-                .boxed(),
-                name.clone(),
-            );
-            (processor, geo_transform)
-        };
-        let exe_ctx = MockExecutionContext::test_default();
-        let query_ctx = exe_ctx.mock_query_context_test_default();
 
-        for tile_origin in [None, Some(Coordinate2D::new(1., -1.))] {
-            let (processor, geo_transform) = cached(tile_origin);
-            let tiles = processor
+            let tiles = RasterCacheOperator::wrap_operator(operator)
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap()
                 .query(
                     RasterQueryRectangle::new(
-                        bounds,
-                        TimeInterval::default(),
+                        GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                        TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
                         BandSelection::first(),
                     ),
                     &query_ctx,
