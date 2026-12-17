@@ -1,7 +1,6 @@
 pub mod datasets;
 pub mod ml_models;
 
-use actix_web::dev::ServiceResponse;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use utoipa::{ToResponse, ToSchema, openapi::schema::SchemaType};
@@ -163,7 +162,7 @@ impl ProblemDetails {
     /// # Panics
     /// Panics if the response does not match.
     pub async fn assert(
-        res: ServiceResponse,
+        res: crate::util::tests::TestResponse,
         status: u16,
         problem_type: &str,
         detail: &str,
@@ -180,7 +179,7 @@ impl ProblemDetails {
     /// # Panics
     /// Panics if the response does not match.
     pub async fn assert_with_causes(
-        res: ServiceResponse,
+        res: crate::util::tests::TestResponse,
         status: u16,
         problem_type: &str,
         detail: &str,
@@ -198,7 +197,7 @@ impl ProblemDetails {
     /// # Panics
     /// Panics if the response does not match.
     pub async fn assert_detail_starts_with(
-        res: ServiceResponse,
+        res: crate::util::tests::TestResponse,
         status: u16,
         problem_type: &str,
         detail: &str,
@@ -217,14 +216,18 @@ impl ProblemDetails {
     ///
     /// # Panics
     /// Panics if the response does not match.
-    pub async fn read(res: ServiceResponse, status: u16, problem_type: &str) -> Self {
+    pub async fn read(
+        res: crate::util::tests::TestResponse,
+        status: u16,
+        problem_type: &str,
+    ) -> Self {
         let response_status = res.status();
         let content_type = res
             .headers()
-            .get(actix_web::http::header::CONTENT_TYPE)
+            .get(axum::http::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(ToString::to_string);
-        let body = actix_web::test::read_body(res).await;
+        let body = crate::util::tests::read_body(res).await;
         let problem: Self = serde_json::from_slice(&body).unwrap_or_else(|error| {
             panic!(
                 "the body should be problem details ({error}): {}",

@@ -30,7 +30,7 @@ use std::{
 };
 use url::Url;
 
-pub type LinkCreator = dyn Fn(&str, &'static str, &'static str) -> OgcApiResult<Link>;
+pub type LinkCreator = dyn Fn(&str, &'static str, &'static str) -> OgcApiResult<Link> + Send + Sync;
 
 pub fn link_creator(
     data_connector_id: DataProviderId,
@@ -222,7 +222,7 @@ pub fn to_non_zero_u64(value: usize) -> NonZeroU64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use actix_web::ResponseError;
+    use axum::response::IntoResponse;
     use geoengine_datatypes::{primitives::Coordinate2D, spatial_reference::SpatialReference};
 
     #[test]
@@ -242,8 +242,8 @@ mod tests {
             "{not_found:?}"
         );
         assert_eq!(
-            not_found.status_code(),
-            actix_web::http::StatusCode::NOT_FOUND
+            not_found.into_response().status(),
+            axum::http::StatusCode::NOT_FOUND
         );
 
         let unavailable = load_layer_error(
@@ -259,8 +259,8 @@ mod tests {
         );
         assert_eq!(unavailable.kind(), ErrorKind::Internal);
         assert_eq!(
-            unavailable.status_code(),
-            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR
+            unavailable.into_response().status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
         );
     }
 

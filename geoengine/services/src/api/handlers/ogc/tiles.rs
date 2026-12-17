@@ -1,3 +1,5 @@
+use crate::util::extractors::{Path, Query};
+use crate::util::server::AppState;
 use crate::{
     api::{
         handlers::ogc::{
@@ -23,9 +25,11 @@ use crate::{
         },
         run_query,
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::server::{CacheControlHeader, request_timeout},
 };
-use actix_web::{HttpRequest, HttpResponse, http::header, web};
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, TimeInstance, TimeInterval};
 use geoengine_operators::engine::ExecutionContext;
 use ogcapi_types::{
@@ -104,9 +108,9 @@ impl TileDataType {
 )]
 pub async fn collection_tilesets<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId)>,
-) -> OgcApiResult<web::Json<TileSets>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<(DataProviderId, LayerId, LayerId)>,
+) -> OgcApiResult<axum::Json<TileSets>> {
     tilesets::<C>(session, app_ctx, path, TileDataType::Map).await
 }
 
@@ -132,19 +136,19 @@ pub async fn collection_tilesets<C: ApplicationContext>(
 )]
 pub async fn collection_coverage_tilesets<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId)>,
-) -> OgcApiResult<web::Json<TileSets>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<(DataProviderId, LayerId, LayerId)>,
+) -> OgcApiResult<axum::Json<TileSets>> {
     tilesets::<C>(session, app_ctx, path, TileDataType::Coverage).await
 }
 
 async fn tilesets<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId)>,
+    app_ctx: C,
+    path: (DataProviderId, LayerId, LayerId),
     tile_data_type: TileDataType,
-) -> OgcApiResult<web::Json<TileSets>> {
-    let (data_connector_id, layer_id, collection_id) = path.into_inner();
+) -> OgcApiResult<axum::Json<TileSets>> {
+    let (data_connector_id, layer_id, collection_id) = path;
 
     ensure_matching_collection(&layer_id, collection_id)?;
 
@@ -160,7 +164,7 @@ async fn tilesets<C: ApplicationContext>(
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
 
-    Ok(web::Json(TileSets {
+    Ok(axum::Json(TileSets {
         tilesets: vec![
             TileSetItem {
                 title: Some(CustomNativeTMS::TILE_MATRIX_SET_TITLE.to_string()),
@@ -246,9 +250,9 @@ async fn tilesets<C: ApplicationContext>(
 )]
 pub async fn collection_tileset<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileSet>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
+) -> OgcApiResult<axum::Json<TileSet>> {
     tileset::<C>(session, app_ctx, path, TileDataType::Map).await
 }
 
@@ -275,19 +279,19 @@ pub async fn collection_tileset<C: ApplicationContext>(
 )]
 pub async fn collection_coverage_tileset<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileSet>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
+) -> OgcApiResult<axum::Json<TileSet>> {
     tileset::<C>(session, app_ctx, path, TileDataType::Coverage).await
 }
 
 async fn tileset<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId, TileMatrixSetId)>,
+    app_ctx: C,
+    path: (DataProviderId, LayerId, LayerId, TileMatrixSetId),
     tile_data_type: TileDataType,
-) -> OgcApiResult<web::Json<TileSet>> {
-    let (data_connector_id, layer_id, collection_id, tile_matrix_set_id) = path.into_inner();
+) -> OgcApiResult<axum::Json<TileSet>> {
+    let (data_connector_id, layer_id, collection_id, tile_matrix_set_id) = path;
 
     ensure_matching_collection(&layer_id, collection_id)?;
     TypedTileMatrixSetProvider::ensure_exists(&tile_matrix_set_id)?;
@@ -318,7 +322,7 @@ async fn tileset<C: ApplicationContext>(
     );
     let media_type = tile_data_type.media_type();
 
-    Ok(web::Json(TileSet {
+    Ok(axum::Json(TileSet {
         title: Some("Tileset Metadata".to_string()),
         data_type: tile_data_type.data_type(),
         description: None,
@@ -390,7 +394,7 @@ pub struct CoverageTileQueryParams {
 }
 
 /// Path of a tile: data connector, layer, collection, tile matrix set, tile matrix, tile row and tile column
-type TilePath = web::Path<(
+type TilePath = (
     DataProviderId,
     LayerId,
     LayerId,
@@ -398,7 +402,7 @@ type TilePath = web::Path<(
     u8,
     u32,
     u32,
-)>;
+);
 
 impl TileQuery {
     fn from_params(path: TilePath, datetime: Option<OgcDatetime>) -> OgcApiResult<Self> {
@@ -410,7 +414,7 @@ impl TileQuery {
             tile_matrix,
             tile_row,
             tile_col,
-        ) = path.into_inner();
+        ) = path;
 
         ensure_matching_collection(&layer_id, collection_id)?;
         TypedTileMatrixSetProvider::ensure_exists(&tile_matrix_set_id)?;
@@ -481,17 +485,17 @@ impl TileQuery {
 	)
 )]
 pub async fn tile<C: ApplicationContext>(
-    req: HttpRequest,
+    headers: HeaderMap,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: TilePath,
-    query: web::Query<TileQueryParams>,
-) -> OgcApiResult<HttpResponse> {
-    let query = TileQuery::from_params(path, query.into_inner().datetime)?;
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<TilePath>,
+    Query(query): Query<TileQueryParams>,
+) -> OgcApiResult<Response> {
+    let query = TileQuery::from_params(path, query.datetime)?;
 
     let ctx = app_ctx.session_context(session);
 
-    let connection_closed_handler = tile_connection_closed_handler(&req);
+    let timeout = tile_request_timeout();
 
     let layer = load_tile_layer::<C>(&ctx, &query).await?;
 
@@ -499,27 +503,29 @@ pub async fn tile<C: ApplicationContext>(
     // same, so the tile is the same. Changes of the data are covered by the cache duration.
     // The client keeps the `Cache-Control` of its stored response, so the 304 does not repeat it.
     let etag = tile_etag(&layer, &query);
-    if if_none_match(&req, &etag) {
-        return Ok(HttpResponse::NotModified()
-            .append_header((header::ETAG, etag))
-            .finish());
+    let etag_header = HeaderValue::from_str(&etag).expect("an ETag is `W/` and a quoted hex hash");
+    if if_none_match(&headers, &etag) {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, etag_header)]).into_response());
     }
 
-    let (image_bytes, cache_hint, computation_id) = run_query(
-        &ctx,
-        connection_closed_handler,
-        render_tile::<C>(ctx.clone(), query, layer),
-    )
-    .await?;
+    let (image_bytes, cache_hint, computation_id) =
+        run_query(&ctx, timeout, render_tile::<C>(ctx.clone(), query, layer)).await?;
 
     // Within the cache duration, the client uses its cached tile. After that, it revalidates the
     // tile with its `ETag`.
-    Ok(HttpResponse::Ok()
-        .content_type(mime::IMAGE_PNG)
-        .append_header((header::ETAG, etag))
-        .append_header(cache_hint.cache_control_header())
-        .append_header(computation_id)
-        .body(image_bytes))
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(mime::IMAGE_PNG.as_ref()),
+            ),
+            (header::ETAG, etag_header),
+        ],
+        [cache_hint.cache_control()],
+        computation_id,
+        image_bytes,
+    )
+        .into_response())
 }
 
 /// OGC API Coverage Tile
@@ -552,42 +558,44 @@ pub async fn tile<C: ApplicationContext>(
 	)
 )]
 pub async fn coverage_tile<C: ApplicationContext>(
-    req: HttpRequest,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: TilePath,
-    query: web::Query<CoverageTileQueryParams>,
-) -> OgcApiResult<HttpResponse> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(path): Path<TilePath>,
+    Query(query): Query<CoverageTileQueryParams>,
+) -> OgcApiResult<Response> {
     let CoverageTileQueryParams {
         datetime,
         properties,
         exclude_properties,
-    } = query.into_inner();
+    } = query;
     let field_selection =
         FieldSelection::from_query_params(properties.as_deref(), exclude_properties.as_deref())?;
     let query = TileQuery::from_params(path, datetime)?;
 
     let ctx = app_ctx.session_context(session);
 
-    let connection_closed_handler = tile_connection_closed_handler(&req);
+    let timeout = tile_request_timeout();
 
     let (tiff_bytes, cache_hint, computation_id) = run_query(
         &ctx,
-        connection_closed_handler,
+        timeout,
         render_coverage_tile::<C>(ctx.clone(), query, field_selection),
     )
     .await?;
 
-    Ok(HttpResponse::Ok()
-        .content_type(GEOTIFF)
-        .append_header(cache_hint.cache_control_header())
-        .append_header(computation_id)
-        .body(tiff_bytes))
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(GEOTIFF)),
+            cache_hint.cache_control(),
+        ],
+        computation_id,
+        tiff_bytes,
+    )
+        .into_response())
 }
 
-fn tile_connection_closed_handler(req: &HttpRequest) -> futures::future::BoxFuture<'static, ()> {
-    connection_closed(
-        req,
+fn tile_request_timeout() -> futures::future::BoxFuture<'static, ()> {
+    request_timeout(
         config::get_config_element::<config::Ogc>()
             .ok()
             .and_then(|cfg| cfg.tiles)
@@ -599,7 +607,7 @@ fn tile_connection_closed_handler(req: &HttpRequest) -> futures::future::BoxFutu
 /// Whether the `If-None-Match` header of `req` contains `etag`.
 ///
 /// `If-None-Match` uses the weak comparison, so the `W/` prefix is ignored on both sides.
-fn if_none_match(req: &HttpRequest, etag: &str) -> bool {
+fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
     fn opaque_tag(tag: &str) -> &str {
         let tag = tag.trim();
         tag.strip_prefix("W/").unwrap_or(tag)
@@ -607,8 +615,9 @@ fn if_none_match(req: &HttpRequest, etag: &str) -> bool {
 
     let etag = opaque_tag(etag);
 
-    req.headers()
+    headers
         .get_all(header::IF_NONE_MATCH)
+        .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .any(|tag| tag.trim() == "*" || opaque_tag(tag) == etag)
@@ -663,6 +672,7 @@ fn interval_end_to_time_instance(endpoint: &IntervalDatetime) -> TimeInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body};
     use crate::{
         api::handlers::ogc::test_util::{
             session_and_3857_layer_id, session_and_4326_layer_id,
@@ -674,8 +684,7 @@ mod tests {
         ge_context,
         util::tests::{read_body_json, send_test_request},
     };
-    use actix_web::http::header;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use geoengine_datatypes::{
         test_data,
         util::{assert_image_equals, test::save_test_bytes_if_not_exists},
@@ -688,7 +697,7 @@ mod tests {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles"
             ))
@@ -767,7 +776,7 @@ mod tests {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -828,7 +837,7 @@ mod tests {
     async fn it_renders_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/2/1/4?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -842,7 +851,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(status, 200);
         assert_eq!(content_type.as_deref(), Some("image/png"));
@@ -863,7 +872,7 @@ mod tests {
             crate::layers::storage::PROJECTS_PROVIDER_ID.into()
         );
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/2/1/4?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -872,7 +881,7 @@ mod tests {
 
         let res = send_test_request(req, app_ctx).await;
         let status = res.status();
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(status, 200);
 
@@ -938,8 +947,8 @@ mod tests {
         session: &crate::users::UserSession,
         uri: &str,
         if_none_match: Option<&str>,
-    ) -> actix_web::dev::ServiceResponse {
-        let mut req = actix_web::test::TestRequest::get()
+    ) -> TestResponse {
+        let mut req = TestRequest::get()
             .uri(uri)
             .append_header((header::AUTHORIZATION, Bearer::new(session.id.to_string())));
         if let Some(etag) = if_none_match {
@@ -948,10 +957,7 @@ mod tests {
         send_test_request(req, app_ctx.clone()).await
     }
 
-    fn header_value(
-        res: &actix_web::dev::ServiceResponse,
-        name: header::HeaderName,
-    ) -> Option<String> {
+    fn header_value(res: &TestResponse, name: header::HeaderName) -> Option<String> {
         res.headers()
             .get(name)
             .and_then(|value| value.to_str().ok())
@@ -983,7 +989,7 @@ mod tests {
         assert_eq!(header_value(&res, header::ETAG), Some(etag.clone()));
         assert_eq!(res.status(), 304);
         assert_eq!(header_value(&res, header::CACHE_CONTROL), None);
-        assert!(actix_web::test::read_body(res).await.is_empty());
+        assert!(read_body(res).await.is_empty());
 
         // the strong form of the tag and a list of tags match too
         let res = get_tile(
@@ -1065,7 +1071,7 @@ mod tests {
     async fn it_renders_overview_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/0/0/0?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -1079,7 +1085,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(status, 200);
         assert_eq!(content_type.as_deref(), Some("image/png"));
@@ -1094,7 +1100,7 @@ mod tests {
     async fn it_renders_3857_overview_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
         let (session_id, data_connector_id, layer_id) = session_and_3857_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/0/0/0?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -1108,7 +1114,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(status, 200);
         assert_eq!(content_type.as_deref(), Some("image/png"));
@@ -1126,7 +1132,7 @@ mod tests {
         let (session_id, data_connector_id, layer_id) =
             session_and_native_3857_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/0/0/0?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -1140,7 +1146,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(status, 200);
         assert_eq!(content_type.as_deref(), Some("image/png"));
@@ -1156,7 +1162,7 @@ mod tests {
         let (session_id, data_connector_id, layer_id) =
             session_and_native_3857_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/0/0/0?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = WebMercatorQuadTMS::TILE_MATRIX_SET_ID
@@ -1170,7 +1176,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(
             status,
@@ -1193,7 +1199,7 @@ mod tests {
         let (session_id, data_connector_id, layer_id) =
             session_and_4326_rgb_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/1/0/1?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomWebMercatorTMS::TILE_MATRIX_SET_ID
@@ -1207,7 +1213,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(
             status,
@@ -1256,7 +1262,7 @@ mod tests {
         let (session_id, data_connector_id, layer_id) =
             session_and_ndvi_multi_band_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
 			.uri(&format!(
 				"/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/{TILE_MATRIX_SET_ID}/0/0/0?datetime=2014-04-01T00:00:00Z",
                 TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
@@ -1270,7 +1276,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_eq!(status, 200);
         assert_eq!(content_type.as_deref(), Some("image/png"));
@@ -1305,7 +1311,7 @@ mod tests {
             (14, 6000, 6000),
             (20, 300_000, 300_000),
         ] {
-            let req = actix_web::test::TestRequest::get()
+            let req = TestRequest::get()
                 .uri(&format!(
                     "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles/WebMercatorQuad/{zoom}/{row}/{col}?datetime=2014-04-01T00:00:00Z"
                 ))
@@ -1376,7 +1382,7 @@ mod tests {
         let mut found = std::collections::BTreeMap::<String, String>::new();
         for (source, session_id, data_connector_id, layer_id) in &sources {
             let get = |path: String| {
-                let req = actix_web::test::TestRequest::get()
+                let req = TestRequest::get()
                     .uri(&format!("/ogc/{data_connector_id}/{layer_id}/{path}"))
                     .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
                 send_test_request(req, app_ctx.clone())
@@ -1424,7 +1430,7 @@ mod tests {
                 ))
                 .await;
                 let status = res.status();
-                let body = actix_web::test::read_body(res).await;
+                let body = read_body(res).await;
                 let name = format!("{source}/{tile_matrix_set}/{tile_matrix}/{row}/{col}");
                 let value = if status == 200 {
                     if let Ok(dir) = std::env::var("GEOENGINE_TEST_TILES_DIR") {
@@ -1553,12 +1559,8 @@ mod tests {
         app_ctx: PostgresContext<NoTls>,
         session_id: crate::contexts::SessionId,
         uri: &str,
-    ) -> (
-        actix_http::StatusCode,
-        Option<String>,
-        actix_web::web::Bytes,
-    ) {
-        let req = actix_web::test::TestRequest::get()
+    ) -> (axum::http::StatusCode, Option<String>, axum::body::Bytes) {
+        let req = TestRequest::get()
             .uri(uri)
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -1569,7 +1571,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let body = actix_web::test::read_body(res).await;
+        let body = read_body(res).await;
 
         (status, content_type, body)
     }
@@ -1579,7 +1581,7 @@ mod tests {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/coverage/tiles"
             ))
@@ -1634,7 +1636,7 @@ mod tests {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let tile_matrix_set_id = WebMercatorQuadTMS::TILE_MATRIX_SET_ID;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/coverage/tiles/{tile_matrix_set_id}"
             ))
@@ -1789,7 +1791,7 @@ mod tests {
         let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
         let (tile_matrix, tile_row, tile_col) = (2, 1, 4);
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{tile_matrix_set_id}"
             ))

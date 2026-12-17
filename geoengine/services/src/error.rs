@@ -38,6 +38,11 @@ pub enum Error {
     WebServer {
         source: crate::server::WebServerError,
     },
+    /// The request itself is malformed, e.g. its query string.
+    #[error(transparent)]
+    Request {
+        source: crate::util::problem::RequestError,
+    },
     #[error(transparent)]
     SpawnedTask {
         source: geoengine_operators::util::SpawnedTaskError,

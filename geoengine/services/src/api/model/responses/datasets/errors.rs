@@ -153,21 +153,24 @@ impl fmt::Debug for AddDatasetTilesError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use actix_web::ResponseError;
-    use actix_web::http::StatusCode;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
 
     #[test]
     fn it_reports_an_upload_as_not_found_only_if_it_is() {
         let unknown = CreateDatasetError::CannotLoadUpload {
             source: error::Error::UnknownUploadId,
         };
-        assert_eq!(unknown.status_code(), StatusCode::NOT_FOUND);
+        assert_eq!(unknown.into_response().status(), StatusCode::NOT_FOUND);
 
         let unavailable = CreateDatasetError::CannotLoadUpload {
             source: error::Error::TokioSignal {
                 source: std::io::Error::other("connection timed out"),
             },
         };
-        assert_eq!(unavailable.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            unavailable.into_response().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 }

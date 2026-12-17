@@ -6,12 +6,8 @@ use crate::permissions::{Role, RoleId};
 use crate::projects::{ProjectId, STRectangle};
 use crate::users::UserId;
 use crate::util::Identifier;
-use actix_http::Payload;
-use actix_web::{FromRequest, HttpRequest, web};
+use crate::util::server::AppState;
 use bb8_postgres::tokio_postgres::NoTls;
-use futures::future::err;
-use futures_util::FutureExt;
-use futures_util::future::LocalBoxFuture;
 use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -82,21 +78,15 @@ impl Session for UserSession {
     }
 }
 
-impl FromRequest for UserSession {
-    type Error = error::Error;
-    type Future = LocalBoxFuture<'static, Result<Self, Self::Error>>;
+impl axum::extract::FromRequestParts<AppState<PostgresContext<NoTls>>> for UserSession {
+    type Rejection = error::Error;
 
-    fn from_request(req: &HttpRequest, _payload: &mut Payload) -> Self::Future {
-        let token = match get_token(req) {
-            Ok(token) => token,
-            Err(error) => return Box::pin(err(error)),
-        };
-
-        let pg_ctx = req.app_data::<web::Data<PostgresContext<NoTls>>>().expect(
-            "Application context should be present because it is set during server initialization.",
-        );
-        let pg_ctx = pg_ctx.get_ref().clone();
-        async move { pg_ctx.session_by_id(token).await }.boxed_local()
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState<PostgresContext<NoTls>>,
+    ) -> Result<Self, error::Error> {
+        let token = get_token(&parts.headers)?;
+        state.app_ctx.session_by_id(token).await
     }
 }
 

@@ -1,151 +1,136 @@
-use std::future::{Ready, ready};
-
-use crate::util::problem::{Problem, ProblemFormat, log_request_error, request_id};
-use actix_web::{
-    Error, HttpResponse,
-    body::{BodySize, BoxBody, EitherBody, MessageBody},
-    dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready},
-    error::InternalError,
-    http::header::{HeaderName, HeaderValue},
-};
-use futures_util::future::LocalBoxFuture;
+use crate::util::problem::{Problem, ProblemFormat, log_request_error};
+use axum::body::HttpBody;
+use axum::http::{HeaderValue, header};
+use axum::response::IntoResponse;
 use ogcapi_types::common::Exception;
-use uuid::Uuid;
 
 /// The header that carries the request id of a failed request.
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
 
-/// The boundary of the REST API for errors: every failed (non-success) response passes it.
+/// The id of a request, attached to every request by [`error_boundary`].
+#[derive(Clone, Copy, Debug)]
+pub struct RequestId(uuid::Uuid);
+
+impl Default for RequestId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RequestId {
+    /// A new, random request id.
+    pub fn new() -> Self {
+        Self(uuid::Uuid::new_v4())
+    }
+
+    /// The id as a UUID.
+    pub fn uuid(self) -> uuid::Uuid {
+        self.0
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Answers `HEAD` requests with `405`. axum would answer them with the `GET` handler, which
+/// computes the whole response, e.g. a map tile, only to drop its body. Routes with a cheap
+/// `HEAD` handler of their own are registered outside of this layer.
+pub async fn reject_head_requests(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if request.method() == axum::http::Method::HEAD {
+        return axum::http::StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    next.run(request).await
+}
+
+/// Runs requests that may change state (all but `GET`, `HEAD`, `OPTIONS` and `TRACE`) in a task of
+/// their own, so they finish even if the client disconnects. hyper drops the handler of a closed
+/// connection, which would stop a handler between two writes, e.g. after removing a task from the
+/// registry but before updating its status. Queries use `GET`, so they are still canceled.
+pub async fn finish_write_requests(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use tracing::Instrument;
+
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    tokio::spawn(next.run(request).in_current_span())
+        .await
+        .unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// The boundary of the REST API for errors: every request and every failed (non-success) response
+/// passes it.
 ///
-/// - It sends the request id in the `x-request-id` header.
+/// - It attaches a [`RequestId`] to the request, which
+///   [`request_span`](crate::util::server::request_span) logs.
+/// - It sends the request id in the `x-request-id` header of every failed response, independent of
+///   the log levels.
 /// - It renders the body of an error response as problem details with the request id, from
 ///   the [`Problem`] that [`Problem::into_response`] stored in the extensions of the response.
-///   An error response without a problem, e.g. a `404` of an unknown route, a `405` of a
-///   method that a route does not allow or an error of `actix-web` itself, gets one
-///   ([`Problem::unclassified`]), unless a handler gave it a body of its own.
+///   An empty error response without a problem, e.g. a `404` of an unknown route, a `405` of a
+///   method that a route does not allow or a `415` of the decompression layer, gets one
+///   ([`Problem::unclassified`]).
+///   An error response with a body of its own, e.g. a `ServiceExceptionReport` of WMS, keeps it.
 /// - It logs the error with its full cause chain ([`log_request_error`]).
-///
-/// It must be wrapped by `TracingLogger`, which creates the request id and the request span.
-pub struct ErrorBoundary;
+pub async fn error_boundary(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let request_id = RequestId::new();
+    request.extensions_mut().insert(request_id);
 
-impl<S, B> Transform<S, ServiceRequest> for ErrorBoundary
-where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error>,
-    S::Future: 'static,
-    B: MessageBody + 'static,
-{
-    type Response = ServiceResponse<EitherBody<B>>;
-    type Error = Error;
-    type InitError = ();
-    type Transform = ErrorBoundaryMiddleware<S>;
-    type Future = Ready<Result<Self::Transform, Self::InitError>>;
+    let mut response = next.run(request).await;
 
-    fn new_transform(&self, service: S) -> Self::Future {
-        ready(Ok(ErrorBoundaryMiddleware { service }))
+    let status = response.status();
+    if !(status.is_client_error() || status.is_server_error()) {
+        return response;
     }
-}
 
-pub struct ErrorBoundaryMiddleware<S> {
-    service: S,
-}
+    insert_request_id_header(&mut response, request_id);
 
-impl<S, B> Service<ServiceRequest> for ErrorBoundaryMiddleware<S>
-where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error>,
-    S::Future: 'static,
-    B: MessageBody + 'static,
-{
-    type Response = ServiceResponse<EitherBody<B>>;
-    type Error = Error;
-    type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
+    let problem = match response.extensions_mut().remove::<Problem>() {
+        Some(problem) => problem,
+        None if response.body().size_hint().exact() == Some(0) => Problem::unclassified(status),
+        // a handler answered with an error status and a body of its own
+        None => return response,
+    };
 
-    forward_ready!(service);
+    log_request_error(&problem, request_id.uuid());
 
-    fn call(&self, req: ServiceRequest) -> Self::Future {
-        let request_id = request_id(req.request());
-
-        let fut = self.service.call(req);
-
-        Box::pin(async move {
-            let response = match fut.await {
-                Ok(response) => response,
-                // an error that a middleware returned instead of a response, which carries no
-                // request any more: `actix-web` answers with the rendered response
-                Err(error) => {
-                    let message = error.to_string();
-                    let response =
-                        finish_error_response(HttpResponse::from_error(error), request_id);
-                    return Err(InternalError::from_response(message, response).into());
-                }
-            };
-
-            let status = response.status();
-            if !(status.is_client_error() || status.is_server_error()) {
-                return Ok(response.map_into_left_body());
-            }
-
-            let has_problem = response.response().extensions().contains::<Problem>();
-            let has_own_body = !matches!(
-                response.response().body().size(),
-                BodySize::None | BodySize::Sized(0)
-            );
-            if !has_problem && has_own_body && response.response().error().is_none() {
-                // a handler answered with an error status and a body of its own
-                return Ok(with_request_id_header(response, request_id).map_into_left_body());
-            }
-
-            let (request, response) = response.map_into_boxed_body().into_parts();
-            let response = finish_error_response(response, request_id);
-            Ok(ServiceResponse::new(request, response).map_into_right_body())
-        })
-    }
-}
-
-/// Renders the problem of an error response with the request id, and logs it.
-fn finish_error_response(mut response: HttpResponse, request_id: Uuid) -> HttpResponse {
-    let stored = response.extensions_mut().remove::<Problem>();
-    let problem =
-        stored.unwrap_or_else(|| Problem::unclassified(response.status(), response.error()));
-
-    log_request_error(&problem, request_id);
-
-    let body = render_problem(&problem, request_id);
-    let mut response = response.set_body(BoxBody::new(body));
-    *response.status_mut() = problem.status();
-    let headers = response.headers_mut();
-    headers.insert(
-        actix_web::http::header::CONTENT_TYPE,
+    let (mut parts, _body) = response.into_parts();
+    parts.status = problem.status();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.insert(
+        header::CONTENT_TYPE,
         HeaderValue::from_static(crate::util::problem::PROBLEM_JSON),
     );
+    axum::response::Response::from_parts(parts, render_problem(&problem, request_id).into())
+}
+
+fn insert_request_id_header(response: &mut axum::response::Response, request_id: RequestId) {
     // the text of a UUID is always a valid header value
     if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
-        headers.insert(HeaderName::from_static(REQUEST_ID_HEADER), value);
+        response.headers_mut().insert(REQUEST_ID_HEADER, value);
     }
-    response
 }
 
 /// The JSON body of `problem` in its format.
-fn render_problem(problem: &Problem, request_id: Uuid) -> String {
-    let details = problem.details(request_id);
+fn render_problem(problem: &Problem, request_id: RequestId) -> String {
+    let details = problem.details(request_id.uuid());
     let body = match problem.format() {
         ProblemFormat::ProblemDetails => serde_json::to_string(&details),
         ProblemFormat::OgcApiException => serde_json::to_string(&Exception::from(details)),
     };
     // serializing strings, numbers and booleans cannot fail
     body.unwrap_or_default()
-}
-
-fn with_request_id_header<B>(
-    mut response: ServiceResponse<B>,
-    request_id: Uuid,
-) -> ServiceResponse<B> {
-    // the text of a UUID is always a valid header value
-    if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
-        response
-            .headers_mut()
-            .insert(HeaderName::from_static(REQUEST_ID_HEADER), value);
-    }
-    response
 }
 
 #[cfg(test)]
@@ -156,13 +141,14 @@ mod tests {
         contexts::{PostgresContext, Session},
         ge_context,
         users::UserAuth,
-        util::{problem::PROBLEM_JSON, tests::send_test_request},
+        util::{
+            problem::PROBLEM_JSON,
+            tests::{Bearer, TestRequest, TestResponse, send_test_request},
+        },
     };
-    use actix_web::{http::header, test};
-    use actix_web_httpauth::headers::authorization::Bearer;
     use tokio_postgres::NoTls;
 
-    fn request_id_header(res: &ServiceResponse) -> Option<String> {
+    fn request_id_header(res: &TestResponse) -> Option<String> {
         res.headers()
             .get(REQUEST_ID_HEADER)
             .and_then(|value| value.to_str().ok())
@@ -170,20 +156,20 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_sends_request_id_on_error(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::get().uri("/asdf1234_notfound");
+    async fn it_sends_the_request_id_of_failed_requests(app_ctx: PostgresContext<NoTls>) {
+        let req = TestRequest::get().uri("/asdf1234_notfound");
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         assert!(!res.status().is_success());
         assert!(res.headers().get(REQUEST_ID_HEADER).is_some());
     }
 
     #[ge_context::test]
-    async fn it_hides_request_id_on_success(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::get().uri("/dummy");
+    async fn it_hides_the_request_id_of_successful_requests(app_ctx: PostgresContext<NoTls>) {
+        let req = TestRequest::get().uri("/available");
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         assert!(res.status().is_success());
         assert!(res.headers().get(REQUEST_ID_HEADER).is_none());
@@ -191,9 +177,9 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_unknown_routes_with_problem_details(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::get().uri("/asdf1234_notfound");
+        let req = TestRequest::get().uri("/asdf1234_notfound");
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         let header_request_id = request_id_header(&res);
         let problem = ProblemDetails::assert(
@@ -210,9 +196,9 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_disallowed_methods_with_problem_details(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::get().uri("/anonymous");
+        let req = TestRequest::get().uri("/anonymous");
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         ProblemDetails::assert(
             res,
@@ -225,12 +211,12 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_malformed_json_with_problem_details(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_TYPE, "application/json"))
             .set_payload("{\"email\": \"foo@example.com\",");
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         let header_request_id = request_id_header(&res);
         let problem = ProblemDetails::assert_with_causes(
@@ -246,12 +232,12 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_a_wrong_content_type_with_problem_details(app_ctx: PostgresContext<NoTls>) {
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_TYPE, "text/plain"))
             .set_payload("{}");
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         ProblemDetails::assert(
             res,
@@ -263,13 +249,34 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_answers_an_unsupported_content_encoding_with_problem_details(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let req = TestRequest::post()
+            .uri("/login")
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .append_header((header::CONTENT_ENCODING, "unknown"))
+            .set_payload("{}");
+
+        let res = send_test_request(req, app_ctx).await;
+
+        ProblemDetails::assert(
+            res,
+            415,
+            "unsupported-media-type",
+            "The request is invalid.",
+        )
+        .await;
+    }
+
+    #[ge_context::test]
     async fn it_answers_malformed_queries_with_problem_details(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/datasets?offset=abc&limit=10&order=NameAsc")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         ProblemDetails::assert_with_causes(
             res,
@@ -284,11 +291,11 @@ mod tests {
     #[ge_context::test]
     async fn it_answers_unknown_ids_with_not_found(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/processingGraphs/1bbc5d75-5bd0-49d4-8b3d-7fd2bbb4fca5")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
 
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = send_test_request(req, app_ctx).await;
 
         assert_eq!(
             res.headers()

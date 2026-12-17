@@ -24,7 +24,6 @@ use crate::{
     quota::ComputationId,
     util::{Secret, oidc::RefreshToken, parsing::deserialize_base_url},
 };
-use actix_http::header::{HeaderName, HeaderValue, InvalidHeaderValue, TryIntoHeaderPair};
 use geoengine_datatypes::{primitives::DateTime, util::test::TestDefault};
 use geoengine_macros::type_tag;
 use serde::{Deserialize, Serialize};
@@ -1614,14 +1613,20 @@ impl From<crate::machine_learning::MlModel> for MlModel {
     }
 }
 
-impl TryIntoHeaderPair for ComputationId {
-    type Error = InvalidHeaderValue;
+/// The `x-computation-id` header of a response.
+impl axum::response::IntoResponseParts for ComputationId {
+    type Error = std::convert::Infallible;
 
-    fn try_into_pair(self) -> std::prelude::v1::Result<(HeaderName, HeaderValue), Self::Error> {
-        Ok((
-            HeaderName::from_static("x-computation-id"), // NOTE: any uppercase letter leads to panics
-            HeaderValue::from_str(&self.to_string())?,
-        ))
+    fn into_response_parts(
+        self,
+        mut response: axum::response::ResponseParts,
+    ) -> std::result::Result<axum::response::ResponseParts, Self::Error> {
+        response.headers_mut().insert(
+            "x-computation-id",
+            axum::http::HeaderValue::from_str(&self.to_string())
+                .expect("an identifier is always a valid header value"),
+        );
+        Ok(response)
     }
 }
 

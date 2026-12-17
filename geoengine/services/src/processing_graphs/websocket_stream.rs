@@ -1,7 +1,7 @@
 use crate::{contexts::SessionContext, error::Result};
-use actix_http::ws::{CloseCode, CloseReason};
-use actix_ws::Item;
-use futures::{FutureExt, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
+use futures::stream::SplitSink;
+use futures::{FutureExt, SinkExt, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
     collections::FeatureCollectionIpc,
     primitives::{RasterQueryRectangle, VectorQueryRectangle},
@@ -19,8 +19,8 @@ use tokio::{
     sync::mpsc::{Receiver, Sender, error::TrySendError},
     task::JoinHandle,
 };
-use uuid::Uuid;
 
+use crate::util::middleware::RequestId;
 use crate::util::problem::{Problem, PublicMessage, ReportableId, log_request_error};
 
 type ByteStream = BoxStream<'static, StreamResult>;
@@ -158,65 +158,85 @@ const MAX_CLOSE_REASON_BYTES: usize = 123;
 /// The marker of a close reason that was cut to [`MAX_CLOSE_REASON_BYTES`].
 const CUT_CLOSE_REASON_MARKER: &str = "…";
 
-/// Sends the result of a stream to the websocket session.
+/// Streams the results of `stream_task` to `socket`: one result for each `NEXT` message, until the
+/// stream ends, the client closes the connection or it vanishes.
 ///
-/// Return `Some` if the tile was sent successfully, `None` if the stream ended,
-/// e.g. because of an error: the WebSocket is the boundary of the request that opened it, so the
-/// error is logged here, with the id of that request, and the close reason tells the client what
-/// went wrong with the same visibility as an error response ([`close_reason_of_error`]).
-pub async fn send_websocket_message(
-    tile: Option<StreamResult>,
-    mut ctx: actix_ws::Session,
-    request_id: Uuid,
-) -> Option<()> {
-    match tile {
-        Some(Ok(bytes)) => {
-            const MESSAGE_MAX_SIZE: usize = 16 * 1024 * 1024; // 16 MB
+/// `request_id` is the id of the request that opened the WebSocket.
+pub async fn stream_to_websocket(
+    socket: WebSocket,
+    mut stream_task: WebsocketStreamTask,
+    request_id: RequestId,
+) {
+    let (mut sender, mut receiver) = socket.split();
 
-            // we can send the whole message at once if it is small enough, i.e. <= `MESSAGE_MAX_SIZE`
-            if bytes.len() <= MESSAGE_MAX_SIZE {
-                ctx.binary(bytes).await.ok()?;
-                return Some(());
+    loop {
+        let next = tokio::select! {
+            msg = receiver.next() => match msg {
+                None | Some(Err(_)) => None,
+                Some(Ok(msg)) => handle_websocket_message(msg, &mut stream_task),
+            },
+            tile = stream_task.receive_tile() => {
+                send_websocket_message(tile, &mut sender, request_id).await
             }
+        };
 
-            // limit message chunks to `MESSAGE_MAX_SIZE`
-            let mut chunks = bytes.chunks(MESSAGE_MAX_SIZE).enumerate();
-
-            while let Some((i, chunk)) = chunks.next() {
-                let chunk_bytes = chunk.to_vec().into();
-                if i == 0 {
-                    // first chunk
-                    ctx.continuation(Item::FirstBinary(chunk_bytes))
-                        .await
-                        .ok()?;
-                } else if chunks.len() == 0 {
-                    // last chunk
-                    ctx.continuation(Item::Last(chunk_bytes)).await.ok()?;
-                } else {
-                    ctx.continuation(Item::Continue(chunk_bytes)).await.ok()?;
-                }
-            }
-        }
-        Some(Err(e)) => {
-            // on error, send the error and close the connection
-            ctx.close(Some(close_reason_of_error(&e, request_id)))
-                .await
-                .ok()?;
-            return None;
-        }
-        None => {
-            // stream ended
-            ctx.close(Some(CloseReason {
-                code: CloseCode::Normal,
-                description: None,
-            }))
-            .await
-            .ok()?;
-            return None;
+        if next.is_none() {
+            break;
         }
     }
 
+    stream_task.abort_processing();
+    let _ = sender.close().await;
+}
+
+/// Returns `None` if the client closed the connection. axum answers pings itself.
+fn handle_websocket_message(msg: Message, stream_task: &mut WebsocketStreamTask) -> Option<()> {
+    match msg {
+        Message::Text(text) if text.as_str() == "NEXT" => stream_task.compute_next_tile(),
+        Message::Close(_) => return None,
+        _ => { /* ignore other messages */ }
+    }
+
     Some(())
+}
+
+/// Sends the result of a stream to the websocket.
+///
+/// Returns `Some` if the result was sent, `None` if the stream ended or failed: the WebSocket is
+/// the boundary of the request that opened it, so an error is logged here, with the id of that
+/// request, and the close reason tells the client what went wrong with the same visibility as an
+/// error response ([`close_reason_of_error`]).
+///
+/// A result goes out as one frame. Clients that limit frames to 16 MiB fail on larger tiles, e.g.
+/// 2048×2048 `f64`.
+async fn send_websocket_message(
+    tile: Option<StreamResult>,
+    sender: &mut SplitSink<WebSocket, Message>,
+    request_id: RequestId,
+) -> Option<()> {
+    match tile {
+        Some(Ok(bytes)) => {
+            sender.send(Message::Binary(bytes.into())).await.ok()?;
+            Some(())
+        }
+        Some(Err(e)) => {
+            // on error, send the error and close the connection
+            let _ = sender
+                .send(Message::Close(Some(close_reason_of_error(&e, request_id))))
+                .await;
+            None
+        }
+        None => {
+            // stream ended
+            let _ = sender
+                .send(Message::Close(Some(CloseFrame {
+                    code: close_code::NORMAL,
+                    reason: "".into(),
+                })))
+                .await;
+            None
+        }
+    }
 }
 
 /// The close reason of a stream that failed with `error`, after logging the error.
@@ -225,15 +245,16 @@ pub async fn send_websocket_message(
 /// cut to the length that a close frame allows.
 /// A close frame has no other place for the request id, so the description starts with it if the
 /// user is asked to report it, and cutting never removes it ([`cut_close_reason`]).
-fn close_reason_of_error(error: &crate::error::Error, request_id: Uuid) -> CloseReason {
+fn close_reason_of_error(error: &crate::error::Error, request_id: RequestId) -> CloseFrame {
     let problem = Problem::from_error(error);
-    log_request_error(&problem, request_id);
+    log_request_error(&problem, request_id.uuid());
 
-    CloseReason {
-        code: CloseCode::Error,
-        description: Some(cut_close_reason(
-            &problem.public_message_parts(ReportableId::RequestIdInMessage(request_id)),
-        )),
+    CloseFrame {
+        code: close_code::ERROR,
+        reason: cut_close_reason(
+            &problem.public_message_parts(ReportableId::RequestIdInMessage(request_id.uuid())),
+        )
+        .into(),
     }
 }
 
@@ -289,27 +310,6 @@ fn cut_at_end(text: &str, max_bytes: usize) -> String {
     format!("{}{CUT_CLOSE_REASON_MARKER}", &text[..end])
 }
 
-pub async fn handle_websocket_message(
-    msg: actix_ws::Message,
-    stream_task: &mut WebsocketStreamTask,
-    session: &mut actix_ws::Session,
-) -> Option<()> {
-    match msg {
-        actix_ws::Message::Ping(bytes) => {
-            session.pong(&bytes).await.ok()?;
-        }
-        actix_ws::Message::Text(msg) if &msg == "NEXT" => {
-            stream_task.compute_next_tile();
-        }
-        actix_ws::Message::Close(_) => {
-            return None; // close the session
-        }
-        _ => { /* ignore other messages */ }
-    }
-
-    Some(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +317,7 @@ mod tests {
     use geoengine_operators::engine::{
         BreadcrumbLevel, OperatorContext, OperatorInput, OperatorPhase,
     };
+    use uuid::Uuid;
 
     /// The path of `GdalSource` at `[0]` below `Expression`, as `initialize` builds it.
     fn gdal_source_below_expression() -> ProcessingGraphOperatorPath {
@@ -350,12 +351,12 @@ mod tests {
             }),
         };
 
-        let reason = close_reason_of_error(&error, Uuid::nil());
+        let reason = close_reason_of_error(&error, RequestId::new());
 
-        assert_eq!(reason.code, CloseCode::Error);
+        assert_eq!(reason.code, close_code::ERROR);
         assert_eq!(
-            reason.description.as_deref(),
-            Some("Invalid band count. Expected 1, found 2 (operator Expression → GdalSource)")
+            reason.reason.as_str(),
+            "Invalid band count. Expected 1, found 2 (operator Expression → GdalSource)"
         );
     }
 
@@ -370,11 +371,11 @@ mod tests {
                 }
             }),
         };
-        let request_id = Uuid::new_v4();
+        let request_id = RequestId::new();
 
         let reason = close_reason_of_error(&error, request_id);
 
-        let description = reason.description.unwrap_or_default();
+        let description = reason.reason.to_string();
         assert_eq!(
             description,
             format!(
@@ -400,11 +401,9 @@ mod tests {
                 }
             }),
         };
-        let request_id = Uuid::new_v4();
+        let request_id = RequestId::new();
 
-        let description = close_reason_of_error(&error, request_id)
-            .description
-            .unwrap_or_default();
+        let description = close_reason_of_error(&error, request_id).reason.to_string();
 
         assert!(
             description.len() <= MAX_CLOSE_REASON_BYTES,
