@@ -690,7 +690,7 @@ pub(crate) async fn oidc_login<C: ApplicationContext + UserAuth>(
     uri: Uri,
     Json(response): Json<AuthCodeResponse>,
 ) -> Result<axum::Json<UserSession>> {
-    // parsed after the body, so a bad body is reported first, as it always was
+    // parsed after the body, so a bad body is reported first
     let params: RedirectUri = serde_urlencoded::from_str(uri.query().unwrap_or_default())?;
 
     ensure!(

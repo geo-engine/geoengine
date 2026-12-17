@@ -11,7 +11,7 @@ version_api = true
 # worker threads of the Tokio runtime that serves HTTP requests; 0 = one per core
 # (queries run on the runtime of [processing_runtime])
 workers = 0
-# max. threads of the Tokio blocking pool (spawn_blocking) of this runtime, e.g. for encoding websocket results
+# max. threads of the Tokio blocking pool (spawn_blocking) of this runtime, e.g. for file uploads and GDAL calls of handlers
 max_blocking_threads = 512
 
 [project_service]

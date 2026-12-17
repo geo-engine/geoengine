@@ -204,7 +204,7 @@ pub struct Web {
     pub version_api: bool,
     /// Worker threads of the runtime that serves HTTP requests, `0` for one per core
     pub workers: usize,
-    /// Max. threads of the blocking pool of that runtime, e.g. for encoding websocket results
+    /// Max. threads of the blocking pool of that runtime, e.g. for file uploads and GDAL calls of handlers
     pub max_blocking_threads: NonZeroUsize,
 }
 

@@ -186,11 +186,8 @@ fn handle_websocket_message(msg: Message, stream_task: &mut WebsocketStreamTask)
 ///
 /// Returns `Some` if the result was sent, `None` if the stream ended or failed.
 ///
-/// A result goes out as one frame, however large it is, since axum cannot send continuation
-/// frames. Results stay far below 16 MiB, since a raster tile has at most
-/// one band of the tiling specification (2 MiB for 512×512 `f64` pixels) and vector chunks
-/// follow `[query_context] chunk_byte_size`. Clients that limit frames to 16 MiB, like the default
-/// of tungstenite, would fail on larger ones.
+/// A result goes out as one frame. Clients that limit frames to 16 MiB fail on larger tiles, e.g.
+/// 2048×2048 `f64`.
 async fn send_websocket_message(
     tile: Option<StreamResult>,
     sender: &mut SplitSink<WebSocket, Message>,
