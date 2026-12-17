@@ -62,7 +62,7 @@ async fn check_lines(
             eprintln!("{line}");
         }
 
-        if line.contains("Tokio runtime found") {
+        if line.contains(crate::server::STARTUP_MESSAGE) {
             return Ok(true);
         }
 
