@@ -955,10 +955,32 @@ mod tests {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
+        assert_reads_as_gdal_with(params, level, what, &[]).await
+    }
+
+    /// [`assert_reads_as_gdal`] with `worker_options` as the GDAL config options of the workers.
+    async fn assert_reads_as_gdal_with<T>(
+        params: &GdalDatasetParameters,
+        level: usize,
+        what: &str,
+        worker_options: &[(String, String)],
+    ) -> Vec<RasterTile2D<T>>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
+        let pool = || {
+            let config = WorkerConfig {
+                gdal_config_options: Some(worker_options.to_vec()),
+                ..WorkerConfig::default()
+            };
+            GdalProcessPool::new(2, 2, 2, config)
+        };
         let with_gdal = tiles_through::<T>(params, level, pool().get_gdal_worker(), None).await;
         let natively_pool = pool();
         let worker = natively_pool.get_gdal_worker();
-        let natively = tiles_through::<T>(params, level, worker, Some(native())).await;
+        let native = NativeRasterReader::new(&NativeReaderConfig::test_default())
+            .with_worker_options(worker_options.iter().map(|(k, v)| (k, v)));
+        let natively = tiles_through::<T>(params, level, worker, Some(Arc::new(native))).await;
         let stats = natively_pool.request_stats();
         assert_eq!(
             (stats.headers, stats.reads),
@@ -1041,6 +1063,58 @@ mod tests {
 
     fn pool() -> Arc<GdalProcessPool> {
         GdalProcessPool::new(2, 2, 2, WorkerConfig::default())
+    }
+
+    /// `/vsis3/` paths of a dataset, from the range server as S3, which answers only requests
+    /// signed with the dataset's key: the key in the workers' options only, and the dataset's key
+    /// before another in the workers' options.
+    #[tokio::test]
+    async fn it_reads_s3_files_natively_as_the_gdal_workers_do() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bucket")).unwrap();
+        std::fs::copy(
+            test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff"),
+            dir.path().join("bucket/cog.tif"),
+        )
+        .unwrap();
+        let signer = Some(("dataset-key".to_string(), "eu-central-1".to_string()));
+        let server = RangeServer::start_s3(dir.path().into(), signer);
+        let options = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect()
+        };
+        let keys = |key_id| {
+            options(&[
+                ("AWS_ACCESS_KEY_ID", key_id),
+                ("AWS_SECRET_ACCESS_KEY", "made-up-secret"),
+            ])
+        };
+        let endpoint = server.url("").replace("http://", "").replace('/', "");
+        let mut params = at("/vsis3/bucket/cog.tif", (600, 600));
+        let s3 = [
+            params.gdal_config_options.take().unwrap(),
+            options(&[
+                ("AWS_S3_ENDPOINT", &endpoint),
+                ("AWS_HTTPS", "NO"),
+                ("AWS_VIRTUAL_HOSTING", "FALSE"),
+                ("AWS_REGION", "eu-central-1"),
+            ]),
+        ]
+        .concat();
+
+        for (what, of_dataset, of_workers) in [
+            ("the workers' key", vec![], keys("dataset-key")),
+            ("the dataset's key", keys("dataset-key"), keys("worker-key")),
+        ] {
+            params.gdal_config_options = Some([s3.clone(), of_dataset].concat());
+            let tiles = assert_reads_as_gdal_with::<u8>(&params, 1, what, &of_workers).await;
+            assert!(
+                tiles.iter().all(|tile| !tile.is_empty()),
+                "{what}: a refused request reads as no data"
+            );
+        }
     }
 
     #[tokio::test]
