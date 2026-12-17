@@ -9,8 +9,10 @@ use crate::{
     machine_learning::{
         MlModelInputNoDataHandling, MlModelLoadingInfo, ModelTiling,
         error::UnsupportedNumberOfOutputAttributes,
-        error::{InputTypeMismatch, InvalidInputTensorShape},
-        onnx_util::{OrtEnvironment, load_onnx_model, read_model_input, run_model_blocking},
+        onnx_util::{
+            OrtEnvironment, check_model_input, grow, load_onnx_model, per_time_and_tile,
+            read_model_input, run_model_blocking,
+        },
     },
     optimization::OptimizationError,
     processing::{Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution},
@@ -19,8 +21,7 @@ use crate::{
 use async_trait::async_trait;
 use float_cmp::approx_eq;
 use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt, stream};
-use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
+use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
     BandSelection, CacheHint, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
@@ -92,31 +93,11 @@ impl RasterOperator for Onnx {
             in_descriptor.spatial_grid.tile_size(),
         )?;
 
-        // check that the number of input bands fits the model input
-        ensure!(
-            metadata.num_input_bands() == in_descriptor.bands.count(),
-            InvalidInputTensorShape {
-                model_shape: metadata.input_shape,
-                input_shape: MlTensorShape3D::new_y_x_bands(
-                    metadata.input_shape.y,
-                    metadata.input_shape.x,
-                    in_descriptor.bands.count()
-                ),
-            }
-        );
+        check_model_input(metadata, in_descriptor)?;
         ensure!(
             metadata.output_is_single_attribute(),
             UnsupportedNumberOfOutputAttributes {
                 output_attributes: metadata.num_output_bands()
-            }
-        );
-
-        // check that input type fits model input type
-        ensure!(
-            metadata.input_type == in_descriptor.data_type,
-            InputTypeMismatch {
-                model_input_type: metadata.input_type,
-                source_type: in_descriptor.data_type,
             }
         );
 
@@ -283,16 +264,9 @@ where
         let shape = tile.tile_size.grid_shape();
         let [height, width] = tile.tile_size.into_inner();
         let [halo_y, halo_x] = self.tiling.halo;
-        let tile_bounds = tile.global_pixel_bounds();
-        let window = GridBoundingBox2D::new_unchecked(
-            [
-                tile_bounds.y_min() - halo_y as isize,
-                tile_bounds.x_min() - halo_x as isize,
-            ],
-            [
-                tile_bounds.y_max() + halo_y as isize,
-                tile_bounds.x_max() + halo_x as isize,
-            ],
+        let window = grow(
+            tile.global_pixel_bounds(),
+            self.tiling.halo.map(|halo| halo as isize),
         );
         let empty_tile = |cache_hint| {
             RasterTile2D::new_with_tile_info(
@@ -360,7 +334,13 @@ where
         } else {
             input.data.into_dyn()
         };
-        let (output, session) = run_model_blocking::<TIn, TOut>(session, input_data).await?;
+        let (output, session) =
+            run_model_blocking(
+                session,
+                input_data,
+                |_, values: &[TOut]| Ok(values.to_vec()),
+            )
+            .await?;
 
         // cut the crop off the model output
         let out_shape = if per_pixel {
@@ -431,33 +411,15 @@ where
         // TODO: use another method: https://github.com/pykeio/ort/issues/402#issuecomment-2949993914
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
 
-        let tiles = self
-            .result_descriptor
-            .tiling_grid_definition()
-            .generate_data_tiling_strategy()
-            .tile_information_iterator_from_pixel_bounds(query.spatial_bounds());
-        // one output tile at a time, in the order time, then tile
-        let times_and_tiles = self
-            .source
-            .time_query(query.time_interval(), ctx)
-            .await?
-            .map_ok(move |time| {
-                stream::iter(tiles.clone()).map(move |tile| Ok::<_, error::Error>((time, tile)))
-            })
-            .try_flatten()
-            .boxed();
-        let stream = stream::try_unfold(
-            (session, times_and_tiles),
-            move |(session, mut times_and_tiles)| async move {
-                let Some((time, tile)) = times_and_tiles.try_next().await? else {
-                    return Ok(None);
-                };
-                let (tile, session) = self.output_tile(session, time, tile, ctx).await?;
-                Ok(Some((tile, (session, times_and_tiles))))
-            },
-        );
-
-        Ok(stream.boxed())
+        Ok(per_time_and_tile(
+            session,
+            self.source.time_query(query.time_interval(), ctx).await?,
+            self.result_descriptor
+                .tiling_grid_definition()
+                .generate_data_tiling_strategy()
+                .tile_information_iterator_from_pixel_bounds(query.spatial_bounds()),
+            move |session, time, tile| self.output_tile(session, time, tile, ctx),
+        ))
     }
 
     fn result_descriptor(&self) -> &Self::ResultDescription {
@@ -1286,7 +1248,7 @@ mod tests {
 
 /// Tests of the model windows: halo, crop and tile sizes other than the input's.
 #[cfg(test)]
-mod window_tests {
+pub(crate) mod window_tests {
     use super::{Onnx, OnnxParams, OnnxProcessor};
     use crate::engine::{
         BoxRasterQueryProcessor, Footprint, FootprintDetail, MockExecutionContext,
@@ -1317,11 +1279,11 @@ mod window_tests {
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::{Arc, Mutex};
 
-    fn t0() -> TimeInterval {
+    pub(crate) fn t0() -> TimeInterval {
         TimeInterval::new_unchecked(0, 5)
     }
 
-    fn model_name() -> MlModelName {
+    pub(crate) fn model_name() -> MlModelName {
         MlModelName {
             namespace: None,
             name: "model".into(),
@@ -1371,7 +1333,7 @@ mod window_tests {
     /// A source of `height`×`width` pixels from the origin in tiles of `tile_size`, with one
     /// tile per band and time step. `pixel` gives the value of (time, band, y, x), `None` is
     /// no-data.
-    fn source(
+    pub(crate) fn source(
         size: [usize; 2],
         tile_size: usize,
         times: &[TimeInterval],
@@ -1393,7 +1355,7 @@ mod window_tests {
     /// [`source`] with its upper left pixel corner at `origin` and pixels of 1×1. `pixel` gets
     /// the pixel (y, x) from the upper left of the data; the tiles start at the pixel edge
     /// nearest to (0, 0).
-    fn source_at(
+    pub(crate) fn source_at(
         origin: Coordinate2D,
         [height, width]: [usize; 2],
         tile_size: usize,
@@ -1756,9 +1718,9 @@ mod window_tests {
     }
 
     /// Records the queries of its source.
-    struct RecordingProcessor {
-        source: BoxRasterQueryProcessor<f32>,
-        queries: Arc<Mutex<Vec<GridBoundingBox2D>>>,
+    pub(crate) struct RecordingProcessor {
+        pub(crate) source: BoxRasterQueryProcessor<f32>,
+        pub(crate) queries: Arc<Mutex<Vec<GridBoundingBox2D>>>,
     }
 
     #[async_trait]
