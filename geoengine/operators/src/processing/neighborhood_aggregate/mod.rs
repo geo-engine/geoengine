@@ -935,7 +935,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::test_default(),
                         GridBoundingBox2D::new([-6, 0], [-1, 11]).unwrap(),
-                        TileSize::new_unchecked(6, 6),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },

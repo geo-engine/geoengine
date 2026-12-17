@@ -23,7 +23,7 @@ use geoengine_datatypes::primitives::{
     BoundingBox2D, CacheTtlSeconds, DateTime, Duration, RasterQueryRectangle, TimeInstance,
     TimeInterval, VectorQueryRectangle,
 };
-use geoengine_datatypes::raster::{GeoTransform, SpatialGridDefinition, TileSize};
+use geoengine_datatypes::raster::{GeoTransform, SpatialGridDefinition};
 use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, OperatorName, RasterBandDescriptors, RasterOperator,
@@ -801,7 +801,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
             )
             .into(),
             time: geoengine_operators::engine::TimeDescriptor::new_irregular(None), // TODO: can we get the time bounds?
-            spatial_grid: SpatialGridDescriptor::new_source(spatial_grid, TileSize::default_512()),
+            spatial_grid: SpatialGridDescriptor::new_source(spatial_grid),
             bands: RasterBandDescriptors::new_single_band(),
         })
     }

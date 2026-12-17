@@ -206,12 +206,12 @@ impl AdaptToGrid {
     /// The operator optimized to the overview level of `params`, initialized.
     /// If its inputs are not pixel-aligned at that level, or the level does not exist, the next
     /// finer level is tried.
-    /// `None` if there is no coarser overview level, the operator cannot be optimized, or no level
-    /// initializes: the unoptimized operator is valid and produces the same output grid, only at a
-    /// higher cost.
+    /// `None` if there is no coarser overview level or no level initializes: the unoptimized
+    /// operator is valid and produces the same output grid, only at a higher cost.
     ///
     /// # Errors
-    /// Any other error of initializing the optimized operator, e.g. missing data.
+    /// An error of optimizing, or any other error of initializing the optimized operator, e.g.
+    /// missing data.
     async fn initialized_at_overview_level(
         operator: &dyn InitializedRasterOperator,
         params: &WarpParams,
@@ -220,16 +220,9 @@ impl AdaptToGrid {
         let mut params = *params;
         let mut failed = false;
         loop {
-            let optimized = match source_at_overview_level(operator, &params) {
-                Ok(optimized) => optimized,
-                Err(error) => {
-                    tracing::warn!(%error, "optimizing to an overview level failed, reading the full resolution");
-                    return Ok(None);
-                }
-            };
-            let Some(optimized) = optimized else {
+            let Some(optimized) = source_at_overview_level(operator, &params)? else {
                 if failed {
-                    tracing::warn!("no overview level initialized, reading the full resolution");
+                    tracing::debug!("no overview level initialized, reading the full resolution");
                 }
                 return Ok(None);
             };
@@ -240,7 +233,7 @@ impl AdaptToGrid {
             {
                 Ok(initialized) => {
                     if failed {
-                        tracing::warn!(
+                        tracing::debug!(
                             resolution = ?initialized.result_descriptor().spatial_grid.spatial_resolution(),
                             "reading a finer overview level"
                         );
@@ -251,7 +244,7 @@ impl AdaptToGrid {
                     error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
                     | error::Error::OverviewLevelNotAvailable { .. }),
                 ) => {
-                    tracing::warn!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
+                    tracing::debug!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
                     failed = true;
                     // half the level; at full resolution `source_at_overview_level` gives `None`
                     params.output_resolution = params
@@ -292,7 +285,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -329,8 +321,9 @@ mod tests {
         wrapped.operator
     }
 
-    /// Adapts a raster with tiles of twice the service tile size to `resolution`.
-    async fn adapt_large_tiles(resolution: Option<SpatialResolution>) -> AdaptToGrid {
+    /// A raster with tiles of twice the service tile size, warped to the service tile size
+    #[tokio::test]
+    async fn it_warps_large_tiles_to_the_service_tile_size_without_a_retile() {
         let exe_ctx = MockExecutionContext::test_default();
         let service_tile_size = exe_ctx.tiling_specification().tile_size;
         let source = MockRasterSource::<u8> {
@@ -343,7 +336,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        service_tile_size,
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -371,7 +363,7 @@ mod tests {
             .adapt_to_grid(
                 TargetGrid {
                     spatial_reference: SpatialReference::epsg_4326(),
-                    resolution,
+                    resolution: Some(SpatialResolution::new_unchecked(0.5, 0.5)),
                     origin: None,
                 },
                 WarpMethods::NEAREST,
@@ -395,21 +387,6 @@ mod tests {
                 .tile_size(),
             service_tile_size
         );
-        wrapped
-    }
-
-    /// The source of the `ReTile` that `operator` should be
-    fn retiled(operator: &TypedRasterOperator) -> &TypedRasterOperator {
-        let TypedRasterOperator::ReTile(retile) = operator else {
-            panic!("the operator should be re-tiled, was {operator:?}");
-        };
-        &retile.sources.raster
-    }
-
-    #[tokio::test]
-    async fn it_warps_large_tiles_to_the_service_tile_size_without_a_retile() {
-        let wrapped = adapt_large_tiles(Some(SpatialResolution::new_unchecked(0.5, 0.5))).await;
-
         let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
             panic!("the operator should be warped, was {:?}", wrapped.operator);
         };
@@ -418,8 +395,14 @@ mod tests {
             wrapped.initialized_operator.canonic_name(),
             CanonicOperatorName::from(warp.as_ref())
         );
+        let TypedRasterOperator::ReTile(retile) = &warp.sources.raster else {
+            panic!(
+                "the warp should read the ReTile, was {:?}",
+                warp.sources.raster
+            );
+        };
         assert!(matches!(
-            retiled(&warp.sources.raster),
+            retile.sources.raster,
             TypedRasterOperator::MockRasterSourceu8(_)
         ));
     }
@@ -529,7 +512,6 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -582,8 +564,8 @@ mod tests {
         *spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new(origin, 0.1, -0.1).unwrap(),
             spatial_grid.spatial_grid_definition().grid_bounds(),
-            spatial_grid.tile_size(),
-        );
+        )
+        .with_tile_size(spatial_grid.tile_size());
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name(format!("ndvi_{pixels}_pixels_west"));
         exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
@@ -751,6 +733,41 @@ mod tests {
             .await;
 
         assert!(result.is_err(), "the error should be returned");
+    }
+
+    #[tokio::test]
+    async fn it_returns_an_error_of_optimizing() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        // no power-of-two level is coarser than level 3, so optimizing it fails
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new_with_overview_level(
+                add_ndvi_dataset(&mut exe_ctx),
+                std::num::NonZeroU32::new(3).unwrap(),
+            ),
+        }
+        .typed();
+        let initialized = ndvi
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+        let result = AdaptToGrid::new_create_result_descriptor(ndvi, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(SpatialResolution::new_unchecked(1.2, 1.2)),
+                    origin: None,
+                },
+                WarpMethods::CONTINUOUS,
+                &exe_ctx,
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(error::Error::Optimization { .. })),
+            "the error of optimizing should be returned"
+        );
     }
 
     fn warp(source: TypedRasterOperator, params: WarpParams) -> TypedRasterOperator {

@@ -428,7 +428,6 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                  GeoTransform::new_unchecked(Coordinate2D::new(-180.,  90.), 0.1, -0.1),
                  GridBoundingBox2D::new_min_max(0,1799, 0, 1599).unwrap(),
-                 TileSize::default_512(),
                 ),
                 bands: RasterBandDescriptors::new(vec![RasterBandDescriptor::new("band".into(), geoengine_datatypes::primitives::Measurement::classification("Land Cover".to_string(), 
                 [

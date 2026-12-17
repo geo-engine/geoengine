@@ -74,6 +74,11 @@ pub trait ResultDescriptor: Clone + Serialize {
     fn map_time<F>(&self, f: F) -> Self
     where
         F: Fn(&Option<TimeInterval>) -> Option<TimeInterval>;
+
+    /// The quota units that one element of the result costs
+    fn quota_units(&self, _service_tile_size: TileSize) -> u64 {
+        1
+    }
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq)]
@@ -111,12 +116,12 @@ pub struct SpatialGridDescriptor {
 }
 
 impl SpatialGridDescriptor {
-    pub fn new_source(spatial_grid_def: SpatialGridDefinition, tile_size: TileSize) -> Self {
+    pub fn new_source(spatial_grid_def: SpatialGridDefinition) -> Self {
         Self {
             spatial_grid: spatial_grid_def,
             state: SpatialGridDescriptorState::Source,
             max_overview_level: None,
-            tile_size,
+            tile_size: TileSize::default_512(),
         }
     }
 
@@ -150,15 +155,8 @@ impl SpatialGridDescriptor {
         Self { tile_size, ..self }
     }
 
-    pub fn source_from_parts(
-        geo_transform: GeoTransform,
-        grid_bounds: GridBoundingBox2D,
-        tile_size: TileSize,
-    ) -> Self {
-        Self::new_source(
-            SpatialGridDefinition::new(geo_transform, grid_bounds),
-            tile_size,
-        )
+    pub fn source_from_parts(geo_transform: GeoTransform, grid_bounds: GridBoundingBox2D) -> Self {
+        Self::new_source(SpatialGridDefinition::new(geo_transform, grid_bounds))
     }
 
     #[must_use]
@@ -429,6 +427,12 @@ impl ResultDescriptor for RasterResultDescriptor {
     type QueryRectangleSpatialBounds = GridBoundingBox2D;
     type QueryRectangleAttributeSelection = BandSelection;
 
+    /// One unit per service tile of pixels, so that larger tiles cost no less
+    fn quota_units(&self, service_tile_size: TileSize) -> u64 {
+        let pixels = |size: TileSize| size.axis_size_y() * size.axis_size_x();
+        pixels(self.spatial_grid.tile_size()).div_ceil(pixels(service_tile_size)) as u64
+    }
+
     fn data_type(&self) -> Self::DataType {
         self.data_type
     }
@@ -529,12 +533,10 @@ impl RasterResultDescriptor {
             data_type,
             spatial_reference: SpatialReferenceOption::Unreferenced,
             time,
-            spatial_grid: SpatialGridDescriptor {
-                spatial_grid: SpatialGridDefinition::new(geo_transform, pixel_bounds),
-                state: SpatialGridDescriptorState::Source,
-                max_overview_level: None,
-                tile_size: TileSize::default_512(),
-            },
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                geo_transform,
+                pixel_bounds,
+            )),
             bands: RasterBandDescriptors::new_multiple_bands(num_bands),
         }
     }
@@ -1162,8 +1164,8 @@ mod tests {
         let descriptor = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new_unchecked((-180.05, 90.05).into(), 0.1, -0.1),
             GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
-            TileSize::new_unchecked(4, 4),
-        );
+        )
+        .with_tile_size(TileSize::new_unchecked(4, 4));
 
         let tiling = descriptor
             .tiling_grid_definition()
@@ -1183,8 +1185,8 @@ mod tests {
             SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(origin.into(), 0.05, -0.05),
                 GridBoundingBox2D::new([0, 0], [max, max]).unwrap(),
-                tile_size,
             )
+            .with_tile_size(tile_size)
         };
         let tile_size = TileSize::new_unchecked(4, 4);
 

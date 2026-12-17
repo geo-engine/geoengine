@@ -1270,7 +1270,6 @@ mod tests {
                             GeoTransform::test_default(),
                             geoengine_datatypes::raster::GridBoundingBox2D::new([0, 0], [199, 199])
                                 .unwrap(),
-                            TileSize::default_512(),
                         ),
                         bands: RasterBandDescriptors::new(vec![RasterBandDescriptor::new(
                             "band".into(),
@@ -1370,7 +1369,6 @@ mod tests {
                         spatial_grid: SpatialGridDescriptor::source_from_parts(
                             GeoTransform::test_default(),
                             GridBoundingBox2D::new([0, 0], [199, 199]).unwrap(),
-                            TileSize::new_unchecked(2, 2),
                         ),
                         bands: RasterBandDescriptors::new(vec![RasterBandDescriptor::new(
                             "band".into(),

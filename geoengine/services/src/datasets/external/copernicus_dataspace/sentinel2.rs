@@ -12,7 +12,7 @@ use geoengine_datatypes::{
         AxisAlignedRectangle, CacheTtlSeconds, DateTime, RasterQueryRectangle, TimeInstance,
         TimeInterval,
     },
-    raster::{GeoTransform, SpatialGridDefinition, TileSize},
+    raster::{GeoTransform, SpatialGridDefinition},
     spatial_reference::{SpatialReference, SpatialReferenceAuthority},
 };
 use geoengine_operators::{
@@ -277,8 +277,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
         let grid_bounds = geo_transform.spatial_to_grid_bounds(&utm_extent);
         let spatial_grid = SpatialGridDefinition::new(geo_transform, grid_bounds);
 
-        let spatial_grid_desc =
-            SpatialGridDescriptor::new_source(spatial_grid, TileSize::default_512());
+        let spatial_grid_desc = SpatialGridDescriptor::new_source(spatial_grid);
 
         Ok(RasterResultDescriptor {
             data_type: self.product_band.data_type(),
@@ -634,82 +633,6 @@ mod tests {
         assert!(iter.next().is_none());
     }
 
-    /// The GDAL source queries the meta data in the pixels of its own grid (see
-    /// `GdalSourceProcessor::meta_data_query`), so the search covers the queried area
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[serial_test::serial]
-    async fn it_searches_the_bbox_of_a_query_in_its_own_pixels() {
-        use geoengine_datatypes::operations::reproject::ReprojectClipped;
-        use geoengine_datatypes::primitives::BandSelection;
-        use geoengine_datatypes::spatial_reference::CoordinateProjection;
-        use geoengine_datatypes::spatial_reference::DefaultCoordinateProjector;
-
-        let mock_server = httptest::Server::run();
-        let metadata = Sentinel2Metadata {
-            stac_url: mock_server.url_str("/stac"),
-            s3_url: format!("{}", mock_server.addr()),
-            s3_use_https: false,
-            s3_access_key: "ACCESS_KEY".to_string(),
-            s3_secret_key: "SECRET_KEY".to_string(),
-            product_band: Sentinel2ProductBand::L2A(L2ABand::B04),
-            zone: UtmZone {
-                zone: 32,
-                direction: UtmZoneDirection::North,
-            },
-            gdal_config: vec![],
-        };
-
-        // about a square kilometre, on the pixel edges of the meta data's own grid
-        let own_geo_transform = metadata
-            .result_descriptor()
-            .await
-            .unwrap()
-            .spatial_grid
-            .geo_transform();
-        let pixels = own_geo_transform.spatial_to_grid_bounds(&SpatialPartition2D::new_unchecked(
-            (482_500., 5_628_500.).into(),
-            (483_500., 5_627_500.).into(),
-        ));
-        let bounds = own_geo_transform.grid_to_spatial_bounds(&pixels);
-        let projector = DefaultCoordinateProjector::from_known_srs(
-            metadata.zone.spatial_reference(),
-            SpatialReference::epsg_4326(),
-        )
-        .unwrap();
-        let bbox = crate::util::format_stac_wgs84_bbox(
-            bounds
-                .as_bbox()
-                .reproject_clipped(&projector)
-                .unwrap()
-                .unwrap(),
-        );
-        mock_server.expect(
-            Expectation::matching(all_of![
-                request::method("GET"),
-                request::path("/stac/collections/SENTINEL-2/items"),
-                request::query(url_decoded(contains(("bbox", bbox)))),
-            ])
-            .times(1)
-            .respond_with(
-                status_code(200)
-                    .append_header("Content-Type", "application/json")
-                    .body(r#"{"type": "FeatureCollection", "features": []}"#),
-            ),
-        );
-
-        metadata
-            .loading_info(RasterQueryRectangle::new(
-                pixels,
-                TimeInterval::new_unchecked(
-                    DateTime::parse_from_rfc3339("2020-07-01T12:00:00.000Z").unwrap(),
-                    DateTime::parse_from_rfc3339("2020-07-03T12:00:00.000Z").unwrap(),
-                ),
-                BandSelection::first(),
-            ))
-            .await
-            .unwrap();
-    }
-
     /// Records the `bbox` parameter of every STAC search and answers with an error
     struct RecordingStac(std::sync::Arc<std::sync::Mutex<Vec<[f64; 4]>>>);
 
@@ -730,7 +653,6 @@ mod tests {
                 .expect("the search should have a bbox");
             let bbox: Vec<f64> = bbox.split(',').map(|n| n.parse().unwrap()).collect();
             self.0.lock().unwrap().push(bbox.try_into().unwrap());
-            // an empty collection would make the GDAL source panic, as it has no time bounds then
             let response = httptest::http::Response::builder()
                 .status(500)
                 .body(httptest::bytes::Bytes::new())

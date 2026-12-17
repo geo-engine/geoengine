@@ -33,7 +33,7 @@ use geoengine_datatypes::{
     },
     raster::{
         GridBoundingBox2D, GridIntersection, Pixel, RasterDataType, RasterTile2D,
-        SpatialGridDefinition, TileSize, TilingSpatialGridDefinition,
+        SpatialGridDefinition, TilingSpatialGridDefinition,
     },
 };
 
@@ -430,7 +430,7 @@ impl RasterOperator for MultiBandGdalSource {
         );
         debug!("GdalSource path: {:?}", path);
 
-        let meta_data_result_descriptor = meta_data.result_descriptor().await?;
+        let mut meta_data_result_descriptor = meta_data.result_descriptor().await?;
 
         if let Some(overview_level) = self.params.overview_level {
             ensure_overview_level_exists(
@@ -442,9 +442,12 @@ impl RasterOperator for MultiBandGdalSource {
             )?;
         }
 
-        let tile_size = meta_data
-            .tile_size()
-            .unwrap_or_else(|| context.tiling_specification().tile_size);
+        meta_data_result_descriptor.spatial_grid =
+            meta_data_result_descriptor.spatial_grid.with_tile_size(
+                meta_data
+                    .tile_size()
+                    .unwrap_or_else(|| context.tiling_specification().tile_size),
+            );
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
             InitializedGdalSourceOperator::initialize_original_resolution(
@@ -453,7 +456,6 @@ impl RasterOperator for MultiBandGdalSource {
                 self.params.data,
                 meta_data,
                 meta_data_result_descriptor,
-                tile_size,
                 context.default_cache_ttl(),
             )
         } else {
@@ -464,7 +466,6 @@ impl RasterOperator for MultiBandGdalSource {
                 self.params.data,
                 meta_data,
                 meta_data_result_descriptor,
-                tile_size,
                 self.params.overview_level.unwrap_or(NonZeroU32::MIN),
                 context.default_cache_ttl(),
             )
@@ -497,13 +498,8 @@ impl InitializedGdalSourceOperator {
         data_name: NamedData,
         meta_data: Box<dyn MultiBandGdalMetaData>,
         result_descriptor: RasterResultDescriptor,
-        tile_size: TileSize,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
-        let result_descriptor = RasterResultDescriptor {
-            spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
-            ..result_descriptor
-        };
         InitializedGdalSourceOperator {
             name,
             path,
@@ -524,7 +520,6 @@ impl InitializedGdalSourceOperator {
         data_name: NamedData,
         meta_data: Box<dyn MultiBandGdalMetaData>,
         result_descriptor: RasterResultDescriptor,
-        tile_size: TileSize,
         overview_level: NonZeroU32,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
@@ -540,18 +535,13 @@ impl InitializedGdalSourceOperator {
                 overview_level,
             ) {
             let ovr_res = RasterResultDescriptor {
-                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid, tile_size),
+                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid)
+                    .with_tile_size(result_descriptor.spatial_grid.tile_size()),
                 ..result_descriptor
             };
             (ovr_res, Some(source_resolution_spatial_grid))
         } else {
-            (
-                RasterResultDescriptor {
-                    spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
-                    ..result_descriptor
-                },
-                None,
-            )
+            (result_descriptor, None)
         };
 
         InitializedGdalSourceOperator {
@@ -1047,7 +1037,6 @@ mod tests {
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                     GeoTransform::new_unchecked((-180.0, 90.0).into(), 0.2, -0.2),
                     GridBoundingBox2D::new([0, 0], [899, 1799]).unwrap(),
-                    TileSize::new_unchecked(256, 256),
                 ),
                 bands: vec![
                     RasterBandDescriptor::new("band 0".to_string(), Measurement::Unitless),
@@ -1231,7 +1220,6 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked((-180.0, 90.0).into(), 0.2, -0.2),
                 GridBoundingBox2D::new([0, 0], [899, 1799]).unwrap(),
-                TileSize::default_512(),
             ),
             bands: vec![RasterBandDescriptor::new(
                 "band 0".to_string(),
@@ -2966,5 +2954,36 @@ mod tests {
             panic!("the optimized operator should be a multi-band GDAL source, was {optimized:?}");
         };
         assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_has_the_tile_size_of_the_tiling_specification() {
+        let tile_size = TileSize::new_unchecked(256, 1024);
+        let mut exe_ctx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
+        let time_steps = vec![TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+        )];
+        let files = tiles_by_file_name(&["2025-01-01_tile_x0_y0_b0.tif"]);
+        let data = add_multi_tile_dataset(&mut exe_ctx, files, time_steps);
+
+        for overview_level in [None, NonZeroU32::new(2)] {
+            let initialized = MultiBandGdalSource {
+                params: GdalSourceParameters {
+                    data: data.clone(),
+                    overview_level,
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+            assert_eq!(
+                initialized.result_descriptor().spatial_grid.tile_size(),
+                tile_size,
+                "{overview_level:?}"
+            );
+        }
     }
 }

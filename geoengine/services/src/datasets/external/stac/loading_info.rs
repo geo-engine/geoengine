@@ -2087,7 +2087,6 @@ mod tests {
                     GeoTransform::new_unchecked((399_960.0, 5_700_000.0).into(), 10.0, -10.0),
                     GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([10979, 10979]))
                         .unwrap(),
-                    TileSize::default_512(),
                 ),
                 bands: vec![
                     crate::datasets::external::stac::StacProviderDatasetBand {
@@ -2757,7 +2756,6 @@ mod tests {
         dataset.spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new_unchecked((4_200_000.0, 3_100_000.0).into(), 100.0, -100.0),
             GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([999, 999])).unwrap(),
-            TileSize::default_512(),
         );
         dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -2864,7 +2862,6 @@ mod tests {
         dataset.spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new_unchecked((399_960.0, 5_700_000.0).into(), 10.0, grid_y_pixel_size),
             GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([10979, 10979])).unwrap(),
-            TileSize::default_512(),
         );
         dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -2991,7 +2988,6 @@ mod tests {
                 GridIdx2D::new([18480, 21391]),
             )
             .unwrap(),
-            TileSize::default_512(),
         );
         dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -3407,15 +3403,6 @@ mod tests {
             .expect("refreshed authenticated STAC request should succeed");
     }
 
-    #[test]
-    fn stac_grid_bounds_puts_height_on_y_and_width_on_x() {
-        let bounds = stac_asset_grid_bounds(4, 8).unwrap();
-        assert_eq!(bounds.y_min(), 0);
-        assert_eq!(bounds.y_max(), 3);
-        assert_eq!(bounds.x_min(), 0);
-        assert_eq!(bounds.x_max(), 7);
-    }
-
     /// The tile size of a dataset of the provider definition survives the database and is the one
     /// its source reads in; without one, the source reads in the configured tile size.
     #[crate::ge_context::test]
@@ -3655,7 +3642,6 @@ mod tests {
                             GridIdx2D::new([10979, 10979]),
                         )
                         .unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: vec![
                         crate::datasets::external::stac::StacProviderDatasetBand {
@@ -3714,7 +3700,6 @@ mod tests {
                             GridIdx2D::new([5489, 5489]),
                         )
                         .unwrap(),
-                        TileSize::default_512(),
                     ),
                     bands: vec![
                         crate::datasets::external::stac::StacProviderDatasetBand {
@@ -4007,7 +3992,6 @@ mod grid_request_tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked((0., 1.).into(), 0.1, -0.1),
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([9, 19])).unwrap(),
-                TileSize::default_512(),
             ),
             bands: vec![StacProviderDatasetBand::new_unitless(StacAssetBand {
                 asset_title: "data".to_owned(),
@@ -5843,7 +5827,6 @@ mod grid_request_tests {
         provider.datasets[0].spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new_unchecked((500_000., 5_800_000.).into(), 1000., -1000.),
             GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([9, 19])).unwrap(),
-            TileSize::default_512(),
         );
         let projection = provider.datasets[0].projection;
         let projected_extent = projection

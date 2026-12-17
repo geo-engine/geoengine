@@ -179,7 +179,7 @@ mod tests {
     use actix_web::{http::header, test::TestRequest};
     use actix_web_httpauth::headers::authorization::Bearer;
     use float_cmp::assert_approx_eq;
-    use geoengine_datatypes::raster::{GridShape2D, TilingSpatialGridDefinition};
+    use geoengine_datatypes::raster::GridShape2D;
     use geoengine_operators::engine::RasterResultDescriptor;
     use ogcapi_types::{
         common::Crs,
@@ -259,17 +259,15 @@ mod tests {
         execution_context: &ExecutionContextImpl<PostgresDb<NoTls>>,
         descriptor: &RasterResultDescriptor,
     ) -> GridShape2D {
-        let tiling_grid = TilingSpatialGridDefinition::new(
-            descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition(),
-            execution_context.tiling_specification(),
-        );
+        let tiling_grid_definition = descriptor
+            .spatial_grid
+            .with_tile_size(execution_context.tiling_specification().tile_size)
+            .tiling_grid_definition();
 
-        let tiling_strategy = tiling_grid.generate_data_tiling_strategy();
+        let tiling_strategy = tiling_grid_definition.generate_data_tiling_strategy();
 
         let (x_indices, y_indices) = tiling_strategy
-            .tile_idx_iterator_from_grid_bounds(tiling_grid.tiling_grid_bounds())
+            .tile_idx_iterator_from_grid_bounds(tiling_grid_definition.tiling_grid_bounds())
             .fold(
                 (HashSet::<isize>::new(), HashSet::<isize>::new()),
                 |acc, tile_idx| {
@@ -428,6 +426,7 @@ mod tests {
                 },
             ],
         };
+
         assert_tile_matrix_set_approx_eq(&tile_matrix_set, &expected);
 
         let execution_context = ctx.execution_context().unwrap();
@@ -568,6 +567,7 @@ mod tests {
                 },
             ],
         };
+
         assert_tile_matrix_set_approx_eq(&tile_matrix_set, &expected);
 
         let execution_context = ctx.execution_context().unwrap();

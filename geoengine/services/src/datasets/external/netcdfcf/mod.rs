@@ -38,7 +38,7 @@ use geoengine_datatypes::{
         CacheTtlSeconds, DateTime, Measurement, RasterQueryRectangle, TimeInstance,
         VectorQueryRectangle,
     },
-    raster::{BoundedGrid, GdalGeoTransform, GeoTransform, GridShape2D, RasterDataType, TileSize},
+    raster::{BoundedGrid, GdalGeoTransform, GeoTransform, GridShape2D, RasterDataType},
     spatial_reference::SpatialReference,
     util::{canonicalize_subpath, gdal::ResamplingMethod},
 };
@@ -554,7 +554,6 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 geo_transform,
                 pixel_shape.bounding_box(),
-                TileSize::default_512(),
             ),
             bands: RasterBandDescriptors::new(vec![RasterBandDescriptor::new(
                 "band".into(),
@@ -1984,7 +1983,6 @@ mod tests {
                         [9, 9]  // 10
                     )
                     .unwrap(),
-                    TileSize::default_512(),
                 ),
                 bands: RasterBandDescriptors::new_single_band(),
             }
@@ -2120,7 +2118,6 @@ mod tests {
                         [9, 9]  // 10
                     )
                     .unwrap(),
-                    TileSize::default_512(),
                 )
                 // the overview files have no overviews of their own
                 .with_max_overview_level(Some(std::num::NonZeroU32::MIN)),

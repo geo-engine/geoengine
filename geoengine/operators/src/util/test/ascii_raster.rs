@@ -54,6 +54,8 @@ impl AsciiRasterTilesExt for AsciiRasterTiles<'_> {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 info.geo_transform,
                 info.pixel_bounds,
+            )
+            .with_tile_size(
                 TileSize::try_from(info.tile_size).expect("parsed tiles are non-empty"),
             ),
             bands,
@@ -109,9 +111,9 @@ mod tests {
                 ),
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                     GeoTransform::test_default(),
-                    GridBoundingBox2D::new([-2, 0], [-1, 5]).unwrap(),
-                    TileSize::new_unchecked(2, 3),
-                ),
+                    GridBoundingBox2D::new([-2, 0], [-1, 5]).unwrap()
+                )
+                .with_tile_size(TileSize::new_unchecked(2, 3)),
                 bands: RasterBandDescriptors::new_single_band(),
             }
         );

@@ -173,7 +173,8 @@ where
             .tile_information_iterator_from_pixel_bounds(query_rect_to_answer.spatial_bounds());
         let band_iter = BandSelectionIter::new(query_rect_to_answer.attributes().clone());
         let band_tile_iter = TileInformationBandCrossProductIter::new(tile_iter, band_iter);
-        let source_data_bounds = source_data_bounds(source_processor);
+        let source_data_bounds =
+            descriptor_data_bounds(source_processor.raster_result_descriptor());
 
         Self {
             current_time: TimeInterval::default(), // This is overwritten in the first poll_next call!
@@ -238,11 +239,6 @@ fn hull(boxes: impl IntoIterator<Item = GridBoundingBox2D>) -> Option<GridBoundi
     })
 }
 
-/// The pixel bounds of the data of `source`, on its tiling grid.
-fn source_data_bounds<P: RasterQueryProcessor>(source: &P) -> GridBoundingBox2D {
-    descriptor_data_bounds(source.raster_result_descriptor())
-}
-
 /// The pixel bounds of the data a raster of `descriptor` describes, on its tiling grid.
 fn descriptor_data_bounds(descriptor: &RasterResultDescriptor) -> GridBoundingBox2D {
     descriptor
@@ -279,7 +275,7 @@ where
     SubQuery: SubQueryTileAggregator<'a, PixelType> + 'static,
 {
     let query_bounds = query.spatial_bounds();
-    let data_bounds = source_data_bounds(source);
+    let data_bounds = descriptor_data_bounds(source.raster_result_descriptor());
     // a tile outside the data of the output reads nothing, so only those within are visited
     let visited = query_bounds.intersection(&descriptor_data_bounds(output));
     if visited.is_some_and(|visited| {

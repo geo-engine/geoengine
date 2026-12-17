@@ -707,6 +707,7 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
 /// Each output pixel is the input pixel at the same position (identity). The tile size can be
 /// overridden via the parameters; by default the tiling specification's tile size is used.
 /// The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
+/// A tile size smaller than the input's reads each input tile once per output tile that overlaps it.
 ///
 /// ## Inputs
 ///
@@ -737,6 +738,7 @@ pub struct ReTile {
 pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
+    /// A size smaller than the input's reads each input tile once per output tile.
     #[schema(examples(json!([1024, 1024])))]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }

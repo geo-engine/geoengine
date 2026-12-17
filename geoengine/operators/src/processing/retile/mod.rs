@@ -44,11 +44,7 @@ impl OperatorName for ReTile {
 
 #[async_trait]
 impl RasterOperator for ReTile {
-    /// Initializes the `ReTile` operator.
-    ///
-    /// The output has the input's spatial grid and the tile size of `ReTileParams::tile_size`,
-    /// or the configured default tile size. Its tiles start at the pixel edge nearest to (0, 0),
-    /// as those of the input.
+    /// The output has the input's spatial grid with the tile size of the parameters.
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -69,10 +65,6 @@ impl RasterOperator for ReTile {
     span_fn!(ReTile);
 }
 
-/// The initialized (ready-to-execute) form of the `ReTile` operator.
-///
-/// Stores the output result descriptor, whose spatial grid defines the output
-/// tiling, and the source operator.
 pub struct InitializedReTile<O: InitializedRasterOperator> {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
@@ -96,14 +88,9 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
             .tile_size
             .unwrap_or_else(|| context.tiling_specification().tile_size);
 
-        let output_spatial_grid = in_descriptor.spatial_grid.with_tile_size(output_tile_size);
-
         let output_result_descriptor = RasterResultDescriptor {
-            spatial_reference: in_descriptor.spatial_reference,
-            data_type: in_descriptor.data_type,
-            time: in_descriptor.time,
-            spatial_grid: output_spatial_grid,
-            bands: in_descriptor.bands.clone(),
+            spatial_grid: in_descriptor.spatial_grid.with_tile_size(output_tile_size),
+            ..in_descriptor.clone()
         };
 
         Self {
@@ -160,9 +147,6 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTi
     }
 }
 
-/// The query-time processor for `ReTile`. Produces tiles on the tiling of its output
-/// result descriptor and delegates to `RasterSubQueryAdapter` for the actual
-/// tile-level re-mapping.
 pub struct ReTileProcessor<Q, P>
 where
     Q: RasterQueryProcessor<RasterType = P>,
@@ -289,11 +273,6 @@ where
     }
 }
 
-/// Sub-query implementation that bridges the output tile grid to input queries.
-///
-/// Input and output have the same pixel grid and tiles starting at the same pixel, so output
-/// pixel `p` is input pixel `p`: each output tile queries its bounds and `re_tile_fold` copies
-/// the input pixels, without interpolation.
 #[derive(Debug, Clone)]
 pub struct ReTileSubQuery<T> {
     _phantom_pixel_type: PhantomData<T>,
@@ -308,10 +287,6 @@ where
     type TileAccu = ReTileAccu<T>;
     type TileAccuFuture = BoxFuture<'a, Result<Self::TileAccu>>;
 
-    /// Creates a fresh accumulator for one output tile.
-    ///
-    /// The output grid starts empty (all no-data). As input tiles are folded in,
-    /// their values are mapped to the correct output pixel positions.
     fn new_fold_accu(
         &self,
         tile_info: TileInformation,
@@ -324,11 +299,8 @@ where
             Ok(ReTileAccu {
                 output_tile_info: tile_info,
                 output_grid,
-                // An output tile can fall outside every input's extent (e.g. the
-                // union grid of a `RasterStacker`), in which case the fold sees no
-                // input tiles. Fall back to the query interval rather than failing
-                // the query.
-                time: Some(query_rect.time_interval()),
+                // an output tile outside every input, e.g. in a `RasterStacker`'s union grid, gets the query's time
+                time: query_rect.time_interval(),
                 cache_hint: CacheHint::max_duration(),
                 pool,
             })
@@ -355,15 +327,12 @@ where
     }
 }
 
-/// Accumulator for the fold-based re-tiling.
-///
-/// Created for each output tile. Starts as an empty (no-data) grid of the output tile's
-/// size. Input tiles are blitted into it.
+/// An output tile, starting as no-data, into which the input tiles are copied.
 #[derive(Clone, Debug)]
 pub struct ReTileAccu<T: Pixel> {
     pub output_tile_info: TileInformation,
     pub output_grid: GridOrEmpty<GridBoundingBox2D, T>,
-    pub time: Option<TimeInterval>,
+    pub time: TimeInterval,
     pub cache_hint: CacheHint,
     pub pool: Arc<ThreadPool>,
 }
@@ -373,9 +342,8 @@ impl<T: Pixel> FoldTileAccu for ReTileAccu<T> {
     type RasterType = T;
 
     async fn into_tile(self) -> Result<RasterTile2D<Self::RasterType>> {
-        let time = self.time.unwrap_or_default();
         let output_tile = RasterTile2D::new_with_tile_info(
-            time,
+            self.time,
             self.output_tile_info,
             0,
             self.output_grid.unbounded(),
@@ -391,7 +359,7 @@ impl<T: Pixel> FoldTileAccu for ReTileAccu<T> {
 
 impl<T: Pixel> FoldTileAccuMut for ReTileAccu<T> {
     fn set_time(&mut self, time: TimeInterval) {
-        self.time = Some(time);
+        self.time = time;
     }
 
     fn set_cache_hint(&mut self, cache_hint: CacheHint) {
@@ -399,10 +367,7 @@ impl<T: Pixel> FoldTileAccuMut for ReTileAccu<T> {
     }
 }
 
-/// Fold function that copies an input tile into the output tile.
-///
-/// Input and output have the same pixel grid, so this is a blit of the overlapping pixels;
-/// no interpolation.
+/// Copies the pixels of an input tile that overlap the output tile.
 pub fn re_tile_fold<T: Pixel>(
     mut accu: ReTileAccu<T>,
     tile: RasterTile2D<T>,
@@ -474,8 +439,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 in_geo_transform,
                 GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
-                TileSize::new_unchecked(4, 4),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(4, 4)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -540,7 +505,7 @@ mod tests {
             output_grid: GridOrEmpty::new_empty_shape(
                 GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
             ),
-            time: None,
+            time: TimeInterval::default(),
             cache_hint: CacheHint::max_duration(),
             pool: std::sync::Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap()),
         };
@@ -587,8 +552,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 geo_transform,
                 GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                in_tile_size,
-            ),
+            )
+            .with_tile_size(in_tile_size),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -709,8 +674,8 @@ mod tests {
         let source = SpatialGridDescriptor::source_from_parts(
             GeoTransform::test_default(),
             GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            TileSize::new_unchecked(2, 2),
         )
+        .with_tile_size(TileSize::new_unchecked(2, 2))
         .with_max_overview_level(std::num::NonZeroU32::new(4));
         let exe_ctx = MockExecutionContext::test_default();
         let tile_size = TileSize::new_unchecked(4, 4);

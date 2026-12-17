@@ -10,7 +10,6 @@ use crate::api::model::datatypes::{
 use crate::error::{
     RasterBandNameMustNotBeEmpty, RasterBandNameTooLong, RasterBandNamesMustBeUnique, Result,
 };
-use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::util::ByteSize;
 use geoengine_macros::type_tag;
 use geoengine_operators::util::input::float_option_with_nan;
@@ -58,7 +57,6 @@ impl From<SpatialGridDescriptor> for geoengine_operators::engine::SpatialGridDes
     fn from(value: SpatialGridDescriptor) -> Self {
         let sp = geoengine_operators::engine::SpatialGridDescriptor::new_source(
             value.spatial_grid.into(),
-            TileSize::default_512(),
         )
         .with_max_overview_level(value.max_overview_level);
         match value.descriptor {

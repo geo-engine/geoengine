@@ -23,7 +23,6 @@ use futures::{
     stream::{self, BoxStream, StreamExt},
 };
 use gdal::raster::GdalType;
-use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::{
     dataset::NamedData,
     primitives::{
@@ -198,12 +197,26 @@ where
         // this is the result descriptor of the operator. It already incorporates the overview level
         let result_descriptor = self.result_descriptor();
 
-        let grid_produced_by_source = result_descriptor
-            .spatial_grid
+        let grid_produced_by_source_desc = result_descriptor.spatial_grid;
+        let grid_produced_by_source = grid_produced_by_source_desc
             .source_spatial_grid_definition()
             .expect("the source grid definition should be present in a source...");
+        // A `GeoTransform` maps pixel space to world space.
+        // Usually a SRS has axis directions pointing "up" (y-axis) and "up" (y-axis).
+        // We are not aware of spatial reference systems where the x-axis points to the right.
+        // However, there are spatial reference systems where the y-axis points downwards.
+        // The standard "pixel-space" starts at the top-left corner of a `GeoTransform` and points down-right.
+        // Therefore, the pixel size on the x-axis is always increasing
+        let pixel_size_x = grid_produced_by_source.geo_transform().x_pixel_size().get();
+        debug_assert!(pixel_size_x.is_sign_positive());
+        // and the y-axis should only be positive if the y-axis of the spatial reference system also "points down".
+        // NOTE: at the moment we do not allow "down pointing" y-axis.
+        let pixel_size_y = grid_produced_by_source.geo_transform().y_pixel_size().get();
+        debug_assert!(pixel_size_y.is_sign_negative());
 
-        let produced_tiling_grid = result_descriptor.tiling_grid_definition();
+        // The data origin is not neccessarily the origin of the tileing we want to use.
+        // TODO: maybe derive tilling origin reference from the data projection
+        let produced_tiling_grid = grid_produced_by_source_desc.tiling_grid_definition();
         let tiling_strategy = produced_tiling_grid.generate_data_tiling_strategy();
 
         // only levels from 2 up have an overview grid, see `overview_level_spatial_grid`
@@ -428,7 +441,7 @@ impl RasterOperator for GdalSource {
             path
         );
 
-        let meta_data_result_descriptor = meta_data.result_descriptor().await?;
+        let mut meta_data_result_descriptor = meta_data.result_descriptor().await?;
 
         if let Some(overview_level) = self.params.overview_level {
             ensure_overview_level_exists(
@@ -440,9 +453,12 @@ impl RasterOperator for GdalSource {
             )?;
         }
 
-        let tile_size = meta_data
-            .tile_size()
-            .unwrap_or_else(|| context.tiling_specification().tile_size);
+        meta_data_result_descriptor.spatial_grid =
+            meta_data_result_descriptor.spatial_grid.with_tile_size(
+                meta_data
+                    .tile_size()
+                    .unwrap_or_else(|| context.tiling_specification().tile_size),
+            );
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
             InitializedGdalSourceOperator::initialize_original_resolution(
@@ -451,7 +467,6 @@ impl RasterOperator for GdalSource {
                 self.params.data,
                 meta_data,
                 meta_data_result_descriptor,
-                tile_size,
                 context.default_cache_ttl(),
             )
         } else {
@@ -462,7 +477,6 @@ impl RasterOperator for GdalSource {
                 self.params.data,
                 meta_data,
                 meta_data_result_descriptor,
-                tile_size,
                 self.params.overview_level.unwrap_or(NonZeroU32::MIN),
                 context.default_cache_ttl(),
             )
@@ -496,13 +510,8 @@ impl InitializedGdalSourceOperator {
         data_name: NamedData,
         meta_data: GdalMetaData,
         result_descriptor: RasterResultDescriptor,
-        tile_size: TileSize,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
-        let result_descriptor = RasterResultDescriptor {
-            spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
-            ..result_descriptor
-        };
         InitializedGdalSourceOperator {
             name,
             path,
@@ -529,7 +538,6 @@ impl InitializedGdalSourceOperator {
         data_name: NamedData,
         meta_data: GdalMetaData,
         result_descriptor: RasterResultDescriptor,
-        tile_size: TileSize,
         overview_level: NonZeroU32,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
@@ -545,18 +553,13 @@ impl InitializedGdalSourceOperator {
                 overview_level,
             ) {
             let ovr_res = RasterResultDescriptor {
-                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid, tile_size),
+                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid)
+                    .with_tile_size(result_descriptor.spatial_grid.tile_size()),
                 ..result_descriptor
             };
             (ovr_res, Some(source_resolution_spatial_grid))
         } else {
-            (
-                RasterResultDescriptor {
-                    spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
-                    ..result_descriptor
-                },
-                None,
-            )
+            (result_descriptor, None)
         };
 
         InitializedGdalSourceOperator {
@@ -1473,10 +1476,7 @@ mod tests {
                 data_type: RasterDataType::U8,
                 spatial_reference: SpatialReference::epsg_4326().into(),
                 time: crate::engine::TimeDescriptor::new_irregular(None),
-                spatial_grid: SpatialGridDescriptor::new_source(
-                    params.spatial_grid_definition(),
-                    TileSize::default_512(),
-                ),
+                spatial_grid: SpatialGridDescriptor::new_source(params.spatial_grid_definition()),
                 bands: crate::engine::RasterBandDescriptors::new_single_band(),
             },
             params,
@@ -1585,6 +1585,13 @@ mod tests {
         for tile_size in [512, 1024, 4096] {
             exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(tile_size, tile_size);
             let initialized = initialize_gdal_source(&exe_ctx, ndvi.clone(), None).await;
+            let at_level_2 = initialize_gdal_source(&exe_ctx, ndvi.clone(), Some(2)).await;
+            for source in [&initialized, &at_level_2] {
+                assert_eq!(
+                    source.result_descriptor().spatial_grid.tile_size(),
+                    exe_ctx.tiling_specification.tile_size
+                );
+            }
             tilings.push(
                 initialized
                     .result_descriptor()

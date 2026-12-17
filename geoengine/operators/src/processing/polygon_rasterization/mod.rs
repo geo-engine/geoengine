@@ -242,11 +242,8 @@ impl PolygonRasterization {
             data_type,
             spatial_reference: in_desc.spatial_reference,
             time,
-            spatial_grid: SpatialGridDescriptor::source_from_parts(
-                geo_transform,
-                pixel_bounds,
-                context.tiling_specification().tile_size,
-            ),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(geo_transform, pixel_bounds)
+                .with_tile_size(context.tiling_specification().tile_size),
             bands: RasterBandDescriptors::new(vec![band])?,
         };
 
