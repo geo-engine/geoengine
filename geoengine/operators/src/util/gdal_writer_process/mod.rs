@@ -201,11 +201,10 @@ where
                 tile_size.axis_size_x() as isize - 1,
             ],
     );
-    let geo_transform = GdalDatasetGeoTransform {
-        origin_coordinate: tiling_strategy.tile_idx_to_spatial(tile_bounds.min_index()),
-        x_pixel_size: tiling_strategy.geo_transform.x_pixel_size().into(),
-        y_pixel_size: tiling_strategy.geo_transform.y_pixel_size().into(),
-    };
+    let geo_transform: GdalDatasetGeoTransform = tiling_strategy
+        .geo_transform
+        .shift_by_pixel_offset(file_bounds.min_index())
+        .into();
 
     let bands = query_rect.attributes().as_vec();
     let band_resampling = bands
@@ -518,6 +517,92 @@ mod tests {
             4,
             "masks are internal, no .msk files"
         );
+    }
+
+    #[tokio::test]
+    async fn it_grows_unaligned_query_bounds_to_whole_tiles() {
+        let geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.);
+        let shape = GridShape2D::new_2d(SIZE, SIZE);
+        let time = TimeInterval::new(0, 10).unwrap();
+        let tile_at = |y: isize, value: u8| {
+            RasterTile2D::new_with_tile_info(
+                time,
+                TileInformation {
+                    global_geo_transform: geo_transform,
+                    tile_position: TileIdx::new_y_x(y, 0),
+                    tile_size: TileSize::new_unchecked(SIZE, SIZE),
+                },
+                0,
+                MaskedGrid2D::from(Grid2D::new(shape, vec![value; SIZE * SIZE]).unwrap()).into(),
+                CacheHint::no_cache(),
+            )
+        };
+
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(SIZE, SIZE),
+        ));
+        let processor = MockRasterSource {
+            params: MockRasterSourceParams {
+                data: vec![tile_at(-1, 3), tile_at(0, 4)],
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(time)),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        geo_transform,
+                        GridBoundingBox2D::new([-16, 0], [15, 15]).unwrap(),
+                    ),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let written = raster_stream_to_files(
+            dir.path(),
+            processor,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-3, 5], [12, 12]).unwrap(),
+                time,
+                BandSelection::first(),
+            ),
+            exe_ctx.mock_query_context_test_default(),
+            SpatialReference::epsg_4326(),
+            GdalWriterOptions {
+                as_cog: false,
+                compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
+            },
+            &WorkerConfig::default(),
+            Box::pin(futures::future::pending()),
+            (),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(written.shape, GridShape2D::new_2d(2 * SIZE, SIZE));
+        assert_eq!(
+            written.geo_transform.origin_coordinate,
+            Coordinate2D::new(0., SIZE as f64)
+        );
+        let dataset = Dataset::open(dir.path().join(&written.files[0].1[0])).unwrap();
+        let values = dataset
+            .rasterband(1)
+            .unwrap()
+            .read_as::<u8>((0, 0), (SIZE, 2 * SIZE), (SIZE, 2 * SIZE), None)
+            .unwrap()
+            .data()
+            .to_vec();
+        let (north, south) = values.split_at(SIZE * SIZE);
+        assert!(north.iter().all(|v| *v == 3), "tile y = -1 is on top");
+        assert!(south.iter().all(|v| *v == 4));
     }
 
     #[tokio::test]
