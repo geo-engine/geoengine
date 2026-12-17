@@ -12,7 +12,8 @@ pub struct StoreOptions {
     pub endpoint: Option<String>,
     /// the region requests are signed for
     pub region: Option<String>,
-    /// the credentials; without them the store looks for the server's
+    /// the credentials; S3 without them needs `skip_signature`, as the store never looks for the
+    /// server's (environment, files, machine role)
     pub access_key_id: Option<String>,
     pub secret_access_key: Option<String>,
     pub session_token: Option<String>,
