@@ -122,7 +122,7 @@ fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
 
 /// The file at `path` as GDAL opens it, with the driver and options of block reads, and alone:
 /// without the files next to it, as the workers read remote files.
-fn gdal_open(path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
+pub(crate) fn gdal_open(path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
     let (drivers, open_options): (&[&str], Option<&[&str]>) = match format {
         Format::Cog => (&["GTiff"], None),
         Format::Jp2 => (&["JP2OpenJPEG"], Some(&["USE_TILE_AS_BLOCK=YES"])),

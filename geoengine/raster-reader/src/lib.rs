@@ -21,6 +21,8 @@ mod error;
 mod gdal_corpus;
 mod jpeg2000;
 mod raster;
+#[cfg(test)]
+mod sentinel2;
 mod store;
 #[cfg(test)]
 mod test_data;
