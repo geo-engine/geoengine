@@ -215,7 +215,7 @@ class MlModelTests(unittest.TestCase):
     def test_object_detection_graph(self) -> None:
         """An `OnnxObjectDetection` graph of the builder registers and comes back unchanged"""
 
-        model = onnx.load(Path(__file__).parents[2] / "geoengine/test_data/ml/onnx/test_detection.onnx")
+        model = onnx.load(Path(__file__).parents[2] / "geoengine/test_data/ml/onnx/test_detection_pixels.onnx")
 
         with GeoEngineTestInstance() as ge_instance:
             ge_instance.wait_for_ready()
@@ -231,9 +231,9 @@ class MlModelTests(unittest.TestCase):
                     metadata=MlModelMetadata(
                         input_type=RasterDataType.F32,
                         output_type=RasterDataType.F32,
-                        # one 4 × 4 window to 6 values of each of 4 boxes
-                        input_shape=MlTensorShape3D(y=4, x=4, bands=1),
-                        output_shape=MlTensorShape3D(y=6, x=4, bands=1),
+                        # one 8 × 8 window to 6 values of each of 64 boxes
+                        input_shape=MlTensorShape3D(y=8, x=8, bands=1),
+                        output_shape=MlTensorShape3D(y=6, x=64, bands=1),
                         input_no_data_handling=MlModelInputNoDataHandling(
                             variant=MlModelInputNoDataHandlingVariant.SKIPIFNODATA
                         ),
@@ -242,7 +242,7 @@ class MlModelTests(unittest.TestCase):
                         ),
                     ),
                     display_name="Test Detection",
-                    description="A 4 × 4 window to 4 boxes of 2 classes",
+                    description="An 8 × 8 window to 64 boxes of 2 classes",
                 ),
             )
 

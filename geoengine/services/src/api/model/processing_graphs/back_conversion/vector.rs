@@ -11,7 +11,7 @@ use crate::api::model::{
         VectorOperator, VisualPointClustering, VisualPointClusteringParameters,
         parameters::OutputColumn as ApiOutputColumn,
         processing::{
-            AttributeAggregateDef, AttributeAggregateType, DetectionLayout, VectorJoinType,
+            AttributeAggregateDef, AttributeAggregateType, VectorJoinType,
             VectorJoinTypeEquiGeoToData,
         },
     },
@@ -22,10 +22,7 @@ use geoengine_operators::{
         TypedRasterOperator as OperatorsTypedRasterOperator,
         TypedVectorOperator as OperatorsTypedVectorOperator,
     },
-    machine_learning::onnx_object_detection::{
-        DetectionLayout as OperatorsDetectionLayout,
-        OnnxObjectDetection as OperatorsOnnxObjectDetection,
-    },
+    machine_learning::onnx_object_detection::OnnxObjectDetection as OperatorsOnnxObjectDetection,
     mock::MockPointSource as OperatorsMockPointSource,
     processing::{
         AttributeAggregateType as OperatorsAttributeAggregateType,
@@ -69,11 +66,7 @@ impl TryFrom<&OperatorsOnnxObjectDetection> for OnnxObjectDetection {
                 model: params.model.clone().into(),
                 expected_resolution: params.expected_resolution,
                 resolution_epsilon: params.resolution_epsilon,
-                layout: match params.layout {
-                    OperatorsDetectionLayout::YoloBoxes { objectness } => {
-                        DetectionLayout::YoloBoxes { objectness }
-                    }
-                },
+                objectness: params.objectness,
                 num_classes: params.num_classes,
                 conf_threshold: params.conf_threshold,
                 iou_threshold: params.iou_threshold,

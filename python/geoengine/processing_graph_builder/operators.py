@@ -1561,13 +1561,12 @@ class OnnxObjectDetection(VectorOperator):
             "model": self.model,
             "expectedResolution": self.expected_resolution,
             "resolutionEpsilon": self.resolution_epsilon,
-            "layout": {"yoloBoxes": {"objectness": self.objectness}},
+            "objectness": self.objectness,
             "numClasses": self.num_classes,
             "confThreshold": self.conf_threshold,
             "iouThreshold": self.iou_threshold,
+            "overlap": list(self.overlap),
         }
-        if tuple(self.overlap) != (0, 0):
-            params["overlap"] = list(self.overlap)
         return {"type": self.name(), "params": params, "sources": {"raster": self.source.to_dict()}}
 
     @classmethod
@@ -1582,7 +1581,7 @@ class OnnxObjectDetection(VectorOperator):
             expected_resolution=params["expectedResolution"],
             num_classes=params["numClasses"],
             resolution_epsilon=params["resolutionEpsilon"],
-            objectness=params["layout"]["yoloBoxes"]["objectness"],
+            objectness=params["objectness"],
             conf_threshold=params["confThreshold"],
             iou_threshold=params["iouThreshold"],
             overlap=tuple(params.get("overlap", (0, 0))),

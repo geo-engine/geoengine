@@ -99,7 +99,7 @@ pub enum MachineLearningError {
         tile_size: Option<TileSize>,
     },
     #[snafu(display(
-        "Input raster resolution ({actual}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsample` or `Reprojection`) upstream."
+        "Input raster resolution ({actual}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsampling` or `Reprojection`) upstream."
     ))]
     InputResolutionMismatch {
         expected: f64,
@@ -107,25 +107,14 @@ pub enum MachineLearningError {
         epsilon: f64,
     },
     #[snafu(display(
-        "The detection overlap {overlap:?} must be less than half the model input {input_shape:?} per axis."
-    ))]
-    InvalidDetectionOverlap {
-        overlap: [u32; 2],
-        input_shape: MlTensorShape3D,
-    },
-    #[snafu(display(
         "The model shape {shape:?} has more than {max} rows or columns, the largest tile size."
     ))]
     ModelShapeTooLarge { shape: MlTensorShape3D, max: usize },
-    #[snafu(display("A detection model may have at most 256 classes, found {num_classes}."))]
-    TooManyDetectionClasses { num_classes: u32 },
     #[snafu(display(
-        "Model output shape {:?} is not a single batch of {} channels x N candidates. The decoder derives N by integer division, so a mismatch would silently yield wrong detections. Set `num_classes` to the model's class count.",
-        shape,
-        expected_channels,
+        "Model output shape {shape:?} is not `[channels, N]` or `[1, channels, N]` with {expected_channels} channels. Set `numClasses` and `objectness` to match the model."
     ))]
     UnsupportedDetectionOutputShape {
-        shape: Vec<usize>,
+        shape: Vec<i64>,
         expected_channels: usize,
     },
 }

@@ -2,22 +2,20 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use futures::{StreamExt, stream};
+use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::collections::{MultiPolygonCollection, VectorDataType};
-use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
+use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
-    BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureData, FeatureDataType,
-    Measurement, MultiPolygon, SpatialResolution, TimeInterval, VectorQueryRectangle,
+    BoundingBox2D, ColumnSelection, Coordinate2D, FeatureData, FeatureDataType, Measurement,
+    MultiPolygon, SpatialResolution, TimeInterval, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridBounds, GridIntersection, GridSize, RasterDataType, TileInformationIter,
-    TileSize, TilingStrategy,
+    GridBoundingBox2D, GridBounds, GridIntersection, GridSize, RasterDataType, TileSize,
+    TilingStrategy,
 };
-use ndarray::Array4;
 use ort::session::Session;
-use ort::value::TensorRef;
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::ensure;
 
 use crate::engine::{
     BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
@@ -29,26 +27,16 @@ use crate::engine::{
 use crate::error;
 use crate::machine_learning::{
     MlModelLoadingInfo,
-    detection_decoder::{BoxFormat, Detection, DetectionDecoder, YoloBoxesDecoder, nms},
+    detection_decoder::{Detection, decode_yolo, nms, num_channels},
     ensure_at_most_max_tile_size,
-    error::{
-        InputResolutionMismatch, InputTypeMismatch, InvalidDetectionOverlap,
-        InvalidInputTensorShape, Ort, TooManyDetectionClasses, UnsupportedDetectionOutputShape,
+    error::{InputResolutionMismatch, UnsupportedDetectionOutputShape},
+    onnx_util::{
+        OrtEnvironment, check_model_input, grow, load_onnx_model, per_time_and_tile,
+        read_model_input, run_model_blocking,
     },
-    onnx_util::{OrtEnvironment, load_onnx_model, read_model_input},
 };
 use crate::optimization::OptimizationError;
 use crate::util::Result;
-
-/// How a detection model's raw output tensor should be decoded into boxes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DetectionLayout {
-    /// YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`.
-    /// `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)
-    /// vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
-    YoloBoxes { objectness: bool },
-}
 
 /// Parameters of the [`OnnxObjectDetection`] operator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,48 +49,30 @@ pub struct OnnxObjectDetectionParams {
     /// Relative tolerance for the resolution check, not negative. A source is accepted when
     /// `|actual - expected| / expected <= resolution_epsilon`.
     pub resolution_epsilon: f64,
-    /// How to interpret the model's raw output tensor.
-    pub layout: DetectionLayout,
-    /// Number of object classes the model can predict, at most 256.
+    /// Whether the model outputs an objectness score at channel 4 (YOLOv5/v6/v7) or starts with
+    /// the class scores there (YOLOv8/v9/v10).
+    pub objectness: bool,
+    /// Number of object classes the model can predict, 1 to 256.
     pub num_classes: u32,
-    /// Confidence threshold applied to decoded detections.
+    /// Confidence threshold applied to decoded detections, in [0, 1].
     pub conf_threshold: f32,
-    /// `IoU` threshold for non-maximum suppression.
+    /// `IoU` threshold for non-maximum suppression, in [0, 1].
     pub iou_threshold: f32,
     /// How far each model window reaches beyond its core on each side, in pixels `[y, x]`;
     /// neighbouring windows share twice as many.
     /// Less than half the model input per axis.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default)]
     pub overlap: [u32; 2],
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
-fn is_zero(overlap: &[u32; 2]) -> bool {
-    *overlap == [0, 0]
-}
-
-impl OnnxObjectDetectionParams {
-    pub fn new(model: MlModelName, expected_resolution: f64) -> Self {
-        Self {
-            model,
-            expected_resolution,
-            resolution_epsilon: 0.01,
-            layout: DetectionLayout::YoloBoxes { objectness: false },
-            num_classes: 1,
-            conf_threshold: 0.5,
-            iou_threshold: 0.5,
-            overlap: [0, 0],
-        }
-    }
 }
 
 /// Applies an object-detection ONNX model to a raster and emits the detected
 /// bounding boxes as `MultiPolygon` rectangle features.
 ///
 /// The model runs on windows of its input size. Each window reaches `overlap` beyond its core on
-/// each side, so neighbours share 2 × `overlap`; the cores tile the source grid. A detection is kept only by the window whose
-/// core contains the centre of its box, so an object is usually reported once: there is no
-/// non-maximum suppression across windows, which see different surroundings.
+/// each side, so neighbours share 2 × `overlap`; the cores tile the source grid. A detection is
+/// kept only by the window whose core contains the centre of its box, so an object is usually
+/// reported once: there is no non-maximum suppression across windows, which see different
+/// surroundings.
 pub type OnnxObjectDetection = Operator<OnnxObjectDetectionParams, SingleRasterSource>;
 
 impl OperatorName for OnnxObjectDetection {
@@ -136,24 +106,24 @@ impl VectorOperator for OnnxObjectDetection {
         let core = TileSize::new(
             (metadata.input_shape.y as usize).saturating_sub(2 * params.overlap[0] as usize),
             (metadata.input_shape.x as usize).saturating_sub(2 * params.overlap[1] as usize),
-        );
-        let Ok(core) = core else {
-            return Err(InvalidDetectionOverlap {
-                overlap: params.overlap,
-                input_shape: metadata.input_shape,
-            }
-            .build()
-            .into());
-        };
+        )
+        .map_err(|_| error::Error::InvalidOperatorSpec {
+            reason: format!(
+                "The overlap {:?} must be less than half the model input {:?} per axis.",
+                params.overlap, metadata.input_shape
+            ),
+        })?;
 
         // class ids are stored as `u8`
         ensure!(
             params.num_classes <= 256,
-            TooManyDetectionClasses {
-                num_classes: params.num_classes
+            error::InvalidOperatorSpec {
+                reason: format!(
+                    "The number of classes must be 1 to 256, found {}.",
+                    params.num_classes
+                ),
             }
         );
-
         // The model was trained at a specific spatial resolution; the source must
         // match it within the configured relative tolerance (no resampling).
         let actual = in_descriptor.spatial_grid.spatial_resolution();
@@ -178,14 +148,6 @@ impl VectorOperator for OnnxObjectDetection {
             }
         );
 
-        // Detection models consume float tensors.
-        ensure!(
-            in_descriptor.data_type == RasterDataType::F32,
-            InputTypeMismatch {
-                model_input_type: RasterDataType::F32,
-                source_type: in_descriptor.data_type,
-            }
-        );
         ensure!(
             metadata.input_type == RasterDataType::F32
                 && metadata.output_type == RasterDataType::F32,
@@ -196,33 +158,24 @@ impl VectorOperator for OnnxObjectDetection {
                 ),
             }
         );
-        ensure!(
-            metadata.num_input_bands() == in_descriptor.bands.count(),
-            InvalidInputTensorShape {
-                model_shape: metadata.input_shape,
-                input_shape: MlTensorShape3D::new_y_x_bands(
-                    metadata.input_shape.y,
-                    metadata.input_shape.x,
-                    in_descriptor.bands.count()
-                ),
-            }
-        );
+        check_model_input(metadata, in_descriptor)?;
 
-        let mut columns = HashMap::new();
-        columns.insert(
-            "class".to_string(),
-            VectorColumnInfo {
-                data_type: FeatureDataType::Category,
-                measurement: Measurement::Unitless,
-            },
-        );
-        columns.insert(
-            "score".to_string(),
-            VectorColumnInfo {
-                data_type: FeatureDataType::Float,
-                measurement: Measurement::Unitless,
-            },
-        );
+        let columns = HashMap::from([
+            (
+                "class".to_string(),
+                VectorColumnInfo {
+                    data_type: FeatureDataType::Category,
+                    measurement: Measurement::Unitless,
+                },
+            ),
+            (
+                "score".to_string(),
+                VectorColumnInfo {
+                    data_type: FeatureDataType::Float,
+                    measurement: Measurement::Unitless,
+                },
+            ),
+        ]);
 
         let result_descriptor = VectorResultDescriptor {
             data_type: VectorDataType::MultiPolygon,
@@ -273,14 +226,14 @@ impl InitializedVectorOperator for InitializedOnnxObjectDetection {
             .expect("source raster type was checked as f32 during initialization");
 
         Ok(TypedVectorQueryProcessor::MultiPolygon(
-            OnnxObjectDetectionProcessor::new(
+            OnnxObjectDetectionProcessor {
                 source,
-                self.result_descriptor.clone(),
-                self.model_loading_info.clone(),
-                self.params.clone(),
-                self.core,
-                self.ort_environment.clone(),
-            )
+                result_descriptor: self.result_descriptor.clone(),
+                model_loading_info: self.model_loading_info.clone(),
+                params: self.params.clone(),
+                core: self.core,
+                ort_environment: self.ort_environment.clone(),
+            }
             .boxed(),
         ))
     }
@@ -321,37 +274,15 @@ pub struct OnnxObjectDetectionProcessor {
 }
 
 impl OnnxObjectDetectionProcessor {
-    fn new(
-        source: BoxRasterQueryProcessor<f32>,
-        result_descriptor: VectorResultDescriptor,
-        model_loading_info: MlModelLoadingInfo,
-        params: OnnxObjectDetectionParams,
-        core: TileSize,
-        ort_environment: OrtEnvironment,
-    ) -> Self {
-        Self {
-            source,
-            result_descriptor,
-            model_loading_info,
-            params,
-            core,
-            ort_environment,
-        }
-    }
-
     /// The window of the model around `core`.
     fn window(&self, core: GridBoundingBox2D) -> GridBoundingBox2D {
-        let [overlap_y, overlap_x] = self.params.overlap.map(|overlap| overlap as isize);
-        GridBoundingBox2D::new_unchecked(
-            [core.y_min() - overlap_y, core.x_min() - overlap_x],
-            [core.y_max() + overlap_y, core.x_max() + overlap_x],
-        )
+        grow(core, self.params.overlap.map(|overlap| overlap as isize))
     }
 
     /// Runs the model on the window around `core` and returns the detections it keeps, if any.
     async fn detect(
         &self,
-        mut session: Session,
+        session: Session,
         time: TimeInterval,
         core: GridBoundingBox2D,
         query_bounds: BoundingBox2D,
@@ -375,15 +306,12 @@ impl OnnxObjectDetectionProcessor {
             return Ok((None, session));
         }
 
-        let input_name = session.inputs()[0].name().to_string();
         let params = self.params.clone();
-        let (session, detections) = crate::util::spawn_blocking(move || {
-            let detections = run_model(&mut session, &input_name, &input.data)
-                .and_then(|output| decode(&params, output));
-            (session, detections)
-        })
-        .await?;
-        let detections = detections?;
+        let (detections, session) =
+            run_model_blocking(session, input.data.into_dyn(), move |shape, raw| {
+                decode(&params, shape, raw)
+            })
+            .await?;
 
         // pixels of the window: the core starts at the overlap
         let [overlap_y, overlap_x] = self.params.overlap.map(|overlap| overlap as f32);
@@ -402,7 +330,7 @@ impl OnnxObjectDetectionProcessor {
             )
         };
 
-        let mut records = Vec::new();
+        let (mut geometries, mut classes, mut scores) = (Vec::new(), Vec::new(), Vec::new());
         for detection in detections {
             // an unclipped box can be larger than the window, its centre would depend on the query
             let (x1, y1) = (detection.x1.max(0.), detection.y1.max(0.));
@@ -433,79 +361,49 @@ impl OnnxObjectDetectionProcessor {
                 (upper_left.x, lower_right.y).into(),
                 upper_left,
             ];
-            records.push((
-                MultiPolygon::new(vec![vec![ring]])?,
-                detection.class_id as u8,
-                f64::from(detection.score),
-                time,
-            ));
+            geometries.push(MultiPolygon::new(vec![vec![ring]])?);
+            classes.push(detection.class_id as u8);
+            scores.push(f64::from(detection.score));
         }
 
-        if records.is_empty() {
+        if geometries.is_empty() {
             return Ok((None, session));
         }
-        Ok((Some(build_collection(&records, input.cache_hint)?), session))
+        let collection = MultiPolygonCollection::from_data(
+            geometries,
+            vec![time; classes.len()],
+            HashMap::from([
+                ("class".to_string(), FeatureData::Category(classes)),
+                ("score".to_string(), FeatureData::Float(scores)),
+            ]),
+            input.cache_hint,
+        )?;
+        Ok((Some(collection), session))
     }
 }
 
 /// Decodes the model output, applies the confidence threshold and the non-maximum suppression.
 fn decode(
     params: &OnnxObjectDetectionParams,
-    (shape, raw): (Vec<i64>, Vec<f32>),
+    shape: &[i64],
+    raw: &[f32],
 ) -> Result<Vec<Detection>> {
-    let DetectionLayout::YoloBoxes { objectness } = params.layout;
-    let decoder = YoloBoxesDecoder::new(params.num_classes as usize, objectness, BoxFormat::Center);
-
-    // The decoder flattens the tensor and recovers the candidate count by
-    // integer division, so a channel count that disagrees with the shape
-    // yields plausible but wrong detections. Reject instead.
-    // Detectors export either `[channels, N]` or `[1, channels, N]`;
-    // both are seen in practice, so accept either and derive the pair.
-    let expected_channels = decoder.num_channels();
-    let actual_channels = match shape.as_slice() {
-        [channels, _] | [1, channels, _] => *channels,
-        _ => -1,
-    };
+    let num_classes = params.num_classes as usize;
+    // detectors export `[channels, N]` or `[1, channels, N]`; other channels would decode garbage
+    let expected_channels = num_channels(num_classes, params.objectness);
     ensure!(
-        actual_channels == expected_channels as i64
-            && expected_channels > 0
-            && raw.len() % expected_channels == 0,
+        matches!(shape, [channels, _] | [1, channels, _] if *channels == expected_channels as i64),
         UnsupportedDetectionOutputShape {
-            shape: shape.iter().map(|d| *d as usize).collect::<Vec<_>>(),
+            shape: shape.to_vec(),
             expected_channels,
         }
     );
 
-    let detections = decoder
-        .decode(&raw)
+    let detections = decode_yolo(raw, num_classes, params.objectness)
         .into_iter()
         .filter(|detection| detection.score >= params.conf_threshold)
         .collect::<Vec<_>>();
-    Ok(nms(&detections, params.iou_threshold)
-        .into_iter()
-        .map(|i| detections[i])
-        .collect())
-}
-
-/// Runs the model on one input and returns the shape and values of its first output.
-fn run_model(
-    session: &mut Session,
-    input_name: &str,
-    data: &Array4<f32>,
-) -> Result<(Vec<i64>, Vec<f32>)> {
-    let outputs = session
-        .run(ort::inputs![input_name => TensorRef::from_array_view(data).context(Ort)?])
-        .context(Ort)?;
-    let (shape, raw) = outputs[0].try_extract_tensor::<f32>().context(Ort)?;
-    Ok((shape.to_vec(), raw.to_vec()))
-}
-
-/// The state of the output stream: the next window is the one of the next core of `cores` at `time`.
-struct QueryState<'a> {
-    session: Session,
-    times: BoxStream<'a, Result<TimeInterval>>,
-    cores: TileInformationIter,
-    time: Option<TimeInterval>,
+    Ok(nms(&detections, params.iou_threshold))
 }
 
 #[async_trait]
@@ -526,12 +424,9 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
         let input_shape = self.model_loading_info.metadata.input_shape;
 
         // a clipped box that intersects the query has its centre at most half a window away
-        let query_pixels =
-            geo_transform.bounding_box_2d_to_intersecting_grid_bounds(&query.spatial_bounds());
-        let [half_y, half_x] = [input_shape.y, input_shape.x].map(|size| (size / 2) as isize);
-        let query_pixels = GridBoundingBox2D::new_unchecked(
-            [query_pixels.y_min() - half_y, query_pixels.x_min() - half_x],
-            [query_pixels.y_max() + half_y, query_pixels.x_max() + half_x],
+        let query_pixels = grow(
+            geo_transform.bounding_box_2d_to_intersecting_grid_bounds(&query.spatial_bounds()),
+            [input_shape.y, input_shape.x].map(|size| (size / 2) as isize),
         );
         // a window reads data if its core is at most the overlap away from it
         let data_pixels = self.window(tiling_grid.tiling_grid_bounds());
@@ -540,307 +435,24 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
         };
 
         let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
-
-        let state = QueryState {
-            session,
-            times: self.source.time_query(query.time_interval(), ctx).await?,
-            cores: TilingStrategy::new(self.core, geo_transform)
-                .tile_information_iterator_from_pixel_bounds(visited),
-            time: None,
-        };
         let query_bounds = query.spatial_bounds();
 
-        // shortcut: one collection per model window, so chunks are small; batch them up to the chunk size if that shows in benchmarks
-        let stream = stream::try_unfold(state, move |mut state| async move {
-            loop {
-                let core = match state.time {
-                    Some(time) => state.cores.next().map(|core| (time, core)),
-                    None => None,
-                };
-                let Some((time, core)) = core else {
-                    match state.times.next().await {
-                        Some(time) => {
-                            state.time = Some(time?);
-                            state.cores.reset();
-                            continue;
-                        }
-                        None => return Ok(None),
-                    }
-                };
-
-                let (collection, session) = self
-                    .detect(
-                        state.session,
-                        time,
-                        core.global_pixel_bounds(),
-                        query_bounds,
-                        ctx,
-                    )
-                    .await?;
-                state.session = session;
-                if let Some(collection) = collection {
-                    return Ok(Some((collection, state)));
-                }
-            }
-        });
-
-        Ok(stream.boxed())
+        // shortcut: one collection per model window, so chunks are small; batch them up to the chunk size if benchmarks show the cost
+        Ok(per_time_and_tile(
+            session,
+            self.source.time_query(query.time_interval(), ctx).await?,
+            TilingStrategy::new(self.core, geo_transform)
+                .tile_information_iterator_from_pixel_bounds(visited),
+            move |session, time, core| {
+                self.detect(session, time, core.global_pixel_bounds(), query_bounds, ctx)
+            },
+        )
+        .try_filter_map(|collection| async move { Ok(collection) })
+        .boxed())
     }
 
     fn result_descriptor(&self) -> &Self::ResultDescription {
         &self.result_descriptor
-    }
-}
-
-fn build_collection(
-    records: &[(MultiPolygon, u8, f64, TimeInterval)],
-    cache_hint: CacheHint,
-) -> Result<MultiPolygonCollection> {
-    let geometries = records
-        .iter()
-        .map(|(geometry, ..)| geometry.clone())
-        .collect();
-    let time_intervals = records
-        .iter()
-        .map(|(_, _, _, time)| *time)
-        .collect::<Vec<_>>();
-    let classes = records
-        .iter()
-        .map(|(_, class_id, ..)| *class_id)
-        .collect::<Vec<_>>();
-    let scores = records
-        .iter()
-        .map(|(_, _, score, _)| *score)
-        .collect::<Vec<_>>();
-
-    let mut data = HashMap::new();
-    data.insert("class".to_string(), FeatureData::Category(classes));
-    data.insert("score".to_string(), FeatureData::Float(scores));
-
-    MultiPolygonCollection::from_data(geometries, time_intervals, data, cache_hint)
-        .map_err(error::Error::from)
-}
-
-#[cfg(test)]
-mod tests {
-    use approx::assert_abs_diff_eq;
-    use futures::StreamExt;
-
-    use crate::engine::{
-        MockExecutionContext, ProcessingGraphOperatorPath, RasterBandDescriptors, RasterOperator,
-        RasterResultDescriptor, SingleRasterSource, SpatialGridDescriptor, TimeDescriptor,
-        VectorOperator,
-    };
-    use crate::machine_learning::{
-        MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
-        MlModelOutputNoDataHandling,
-    };
-    use crate::mock::{MockRasterSource, MockRasterSourceParams};
-    use crate::util::Result;
-
-    use geoengine_datatypes::collections::{
-        FeatureCollectionInfos, IntoGeometryIterator, MultiPolygonCollection,
-    };
-    use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
-    use geoengine_datatypes::primitives::TimeInterval;
-    use geoengine_datatypes::primitives::{
-        BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureDataRef, GeometryRef,
-        MultiPolygonAccess, TimeStep, VectorQueryRectangle,
-    };
-    use geoengine_datatypes::raster::{
-        Grid, GridBoundingBox2D, RasterDataType, RasterTile2D, TileIdx, TileSize,
-    };
-    use geoengine_datatypes::spatial_reference::SpatialReference;
-    use geoengine_datatypes::test_data;
-    use geoengine_datatypes::util::test::TestDefault;
-
-    use super::{DetectionLayout, OnnxObjectDetection, OnnxObjectDetectionParams};
-
-    fn assert_ring(got: &[Coordinate2D], expected: &[(f64, f64)]) {
-        assert_eq!(got.len(), expected.len());
-        for (a, (ex, ey)) in got.iter().zip(expected) {
-            assert_abs_diff_eq!(a.x, *ex, epsilon = 1e-9);
-            assert_abs_diff_eq!(a.y, *ey, epsilon = 1e-9);
-        }
-    }
-
-    #[allow(clippy::too_many_lines)]
-    #[tokio::test]
-    async fn it_detects_objects() {
-        detect_objects().await;
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn detect_objects() {
-        detect_objects_with_classes(2).await.unwrap();
-    }
-
-    /// The test model emits 6 channels for 2 classes. Declaring a different
-    /// class count must be rejected instead of silently decoding garbage.
-    #[tokio::test]
-    async fn it_rejects_a_num_classes_that_disagrees_with_the_model() {
-        let err = detect_objects_with_classes(5)
-            .await
-            .expect_err("num_classes must match the model's channel count");
-        assert!(
-            err.to_string().contains("not a single batch of"),
-            "expected an output-shape rejection, got: {err}"
-        );
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn detect_objects_with_classes(num_classes: u32) -> Result<usize> {
-        // A single 4x4-core single-band f32 source tile at global position [0,0].
-        // Pixel values are irrelevant: the test model emits a constant output,
-        // so the assertions pin the *window* and its georeference, not the data.
-        let stored = 4;
-        let data: Vec<RasterTile2D<f32>> = vec![RasterTile2D {
-            time: TimeInterval::new_unchecked(0, 5),
-            tile_position: TileIdx::new_y_x(0, 0),
-            band: 0,
-            global_geo_transform: TestDefault::test_default(),
-            grid_array: Grid::new([stored, stored].into(), vec![1.0f32; stored * stored])
-                .unwrap()
-                .into(),
-            properties: Default::default(),
-            cache_hint: CacheHint::no_cache(),
-        }];
-
-        let source = MockRasterSource {
-            params: MockRasterSourceParams {
-                data,
-                result_descriptor: RasterResultDescriptor {
-                    data_type: RasterDataType::F32,
-                    spatial_reference: SpatialReference::epsg_4326().into(),
-                    time: TimeDescriptor::new_regular_with_epoch(
-                        None,
-                        TimeStep::millis(5).unwrap(),
-                    ),
-                    spatial_grid: SpatialGridDescriptor::source_from_parts(
-                        TestDefault::test_default(),
-                        GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
-                        TileSize::new_unchecked(4, 4),
-                    ),
-                    bands: RasterBandDescriptors::new_single_band(),
-                },
-            },
-        }
-        .typed();
-
-        let model_name = MlModelName {
-            namespace: None,
-            name: "test_detection".into(),
-        };
-
-        let op = OnnxObjectDetection {
-            params: OnnxObjectDetectionParams {
-                model: model_name.clone(),
-                expected_resolution: 1.0,
-                resolution_epsilon: 0.01,
-                layout: DetectionLayout::YoloBoxes { objectness: false },
-                num_classes,
-                conf_threshold: 0.5,
-                iou_threshold: 0.5,
-                overlap: [0, 0],
-            },
-            sources: SingleRasterSource { raster: source },
-        }
-        .typed();
-
-        let mut exe_ctx = MockExecutionContext::test_default();
-        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(4, 4);
-        exe_ctx.ml_models.insert(
-            model_name,
-            MlModelLoadingInfo {
-                storage_path: test_data!("ml/onnx/test_detection.onnx").to_owned(),
-                metadata: MlModelMetadata {
-                    input_type: RasterDataType::F32,
-                    output_type: RasterDataType::F32,
-                    input_shape: MlTensorShape3D::new_y_x_bands(4, 4, 1),
-                    output_shape: MlTensorShape3D::new_y_x_bands(6, 4, 1),
-                    input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
-                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
-                    resolution_independent: false,
-                },
-            },
-        );
-
-        let query_ctx = exe_ctx.mock_query_context_test_default();
-
-        let initialized = op
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-            .await?;
-        let qp = initialized
-            .query_processor()
-            .unwrap()
-            .multi_polygon()
-            .unwrap();
-
-        // Full source extent: world (0,-4) to (4,0) for the TestDefault transform.
-        let query_rect = VectorQueryRectangle::new(
-            BoundingBox2D::new(Coordinate2D::new(0.0, -4.0), Coordinate2D::new(4.0, 0.0)).unwrap(),
-            TimeInterval::new_unchecked(0, 5),
-            ColumnSelection::all(),
-        );
-
-        let collections = qp
-            .vector_query(query_rect, &query_ctx)
-            .await?
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<Result<Vec<MultiPolygonCollection>>>()?;
-
-        assert_eq!(collections.len(), 1);
-        let collection = &collections[0];
-        assert_eq!(collection.len(), 2);
-
-        let rings: Vec<Vec<Coordinate2D>> = collection
-            .geometries()
-            .map(|g| {
-                let mp = g.as_geometry();
-                mp.polygons()[0][0].clone()
-            })
-            .collect();
-
-        // Feature 0: class 0, score 0.90 (highest confidence).
-        assert_ring(
-            &rings[0],
-            &[
-                (0.5, -0.5),
-                (1.5, -0.5),
-                (1.5, -1.5),
-                (0.5, -1.5),
-                (0.5, -0.5),
-            ],
-        );
-        // Feature 1: class 1, score 0.85.
-        assert_ring(
-            &rings[1],
-            &[
-                (2.0, -2.0),
-                (3.0, -2.0),
-                (3.0, -3.0),
-                (2.0, -3.0),
-                (2.0, -2.0),
-            ],
-        );
-
-        let classes = match collection.data("class").unwrap() {
-            FeatureDataRef::Category(c) => c.as_ref().to_vec(),
-            _ => panic!("expected a category column"),
-        };
-        assert_eq!(classes, vec![0u8, 1]);
-
-        let scores = match collection.data("score").unwrap() {
-            FeatureDataRef::Float(f) => f.as_ref().to_vec(),
-            _ => panic!("expected a float column"),
-        };
-        // Scores round-trip through f32 in the model, so compare with a relaxed epsilon.
-        assert_abs_diff_eq!(scores[0], 0.9, epsilon = 1e-6);
-        assert_abs_diff_eq!(scores[1], 0.85, epsilon = 1e-6);
-
-        Ok(collection.len())
     }
 }
 
@@ -852,36 +464,28 @@ mod window_tests {
         MockExecutionContext, ProcessingGraphOperatorPath, RasterQueryProcessor,
         SingleRasterSource, TypedRasterOperator, VectorOperator, VectorQueryProcessor,
     };
-    use crate::machine_learning::onnx::window_tests::{RecordingProcessor, source, source_at};
+    use crate::machine_learning::onnx::window_tests::{
+        RecordingProcessor, model_name, source, source_at, t0,
+    };
     use crate::machine_learning::{
         MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         MlModelOutputNoDataHandling,
     };
+    use crate::util::Result;
     use crate::util::test::test_ort_environment;
     use futures::TryStreamExt;
     use geoengine_datatypes::collections::{
         FeatureCollectionInfos, IntoGeometryIterator, MultiPolygonCollection,
     };
-    use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
+    use geoengine_datatypes::machine_learning::MlTensorShape3D;
     use geoengine_datatypes::primitives::{
-        BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, MultiPolygonAccess, TimeInterval,
-        VectorQueryRectangle,
+        BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureDataRef,
+        MultiPolygonAccess, TimeInterval, VectorQueryRectangle,
     };
     use geoengine_datatypes::raster::{RasterDataType, TileIdx, TileSize};
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::{Arc, Mutex};
-
-    fn t0() -> TimeInterval {
-        TimeInterval::new_unchecked(0, 5)
-    }
-
-    fn model_name() -> MlModelName {
-        MlModelName {
-            namespace: None,
-            name: "pixels".into(),
-        }
-    }
 
     /// `test_detection_pixels.onnx`: an 8×8 window, every pixel of value 1 is an object of
     /// class 0 with a 3×3 box centred on it.
@@ -909,9 +513,14 @@ mod window_tests {
 
     fn params(overlap: u32) -> OnnxObjectDetectionParams {
         OnnxObjectDetectionParams {
+            model: model_name(),
+            expected_resolution: 1.,
+            resolution_epsilon: 0.01,
+            objectness: false,
             num_classes: 2,
+            conf_threshold: 0.5,
+            iou_threshold: 0.5,
             overlap: [overlap, overlap],
-            ..OnnxObjectDetectionParams::new(model_name(), 1.)
         }
     }
 
@@ -951,28 +560,56 @@ mod window_tests {
         bounds: BoundingBox2D,
         time: TimeInterval,
     ) -> Vec<MultiPolygonCollection> {
-        let exe_ctx = exe_ctx(4);
+        detect_with(source, params(overlap), &exe_ctx(4), bounds, time)
+            .await
+            .unwrap()
+    }
+
+    async fn detect_with(
+        source: TypedRasterOperator,
+        params: OnnxObjectDetectionParams,
+        exe_ctx: &MockExecutionContext,
+        bounds: BoundingBox2D,
+        time: TimeInterval,
+    ) -> Result<Vec<MultiPolygonCollection>> {
         OnnxObjectDetection {
-            params: params(overlap),
+            params,
             sources: SingleRasterSource { raster: source },
         }
         .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap()
-        .query_processor()
-        .unwrap()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+        .await?
+        .query_processor()?
         .multi_polygon()
-        .unwrap()
+        .expect("detections are polygons")
         .vector_query(
             VectorQueryRectangle::new(bounds, time, ColumnSelection::all()),
             &exe_ctx.mock_query_context_test_default(),
         )
-        .await
-        .unwrap()
+        .await?
         .try_collect()
         .await
-        .unwrap()
+    }
+
+    /// The `class` and `score` columns of all features.
+    fn classes_and_scores(collections: &[MultiPolygonCollection]) -> Vec<(u8, f64)> {
+        collections
+            .iter()
+            .flat_map(|collection| {
+                let (FeatureDataRef::Category(classes), FeatureDataRef::Float(scores)) = (
+                    collection.data("class").unwrap(),
+                    collection.data("score").unwrap(),
+                ) else {
+                    panic!("class is a category and score a float column");
+                };
+                classes
+                    .as_ref()
+                    .iter()
+                    .copied()
+                    .zip(scores.as_ref().iter().copied())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// The boxes `[y_min, y_max, x_min, x_max]` in pixels and the times of all features.
@@ -1007,6 +644,8 @@ mod window_tests {
         // cores, and all of their windows see it
         let found = detect(objects(&[t0()], &[(t0(), 3, 4)]), 2, everything(), t0()).await;
         assert_eq!(boxes(&found), vec![([2., 5., 3., 6.], t0())]);
+        // the pixel value is the score of class 0
+        assert_eq!(classes_and_scores(&found), vec![(0, 1.)]);
 
         // without an overlap, the windows are the 8×8 cores: an object at the border of a window
         // is reported once, but its box is cut at the window
@@ -1115,6 +754,26 @@ mod window_tests {
         assert!(result.is_err());
     }
 
+    /// The model emits 6 channels for 2 classes: another class count would decode garbage.
+    #[tokio::test]
+    async fn it_rejects_a_num_classes_that_disagrees_with_the_model() {
+        let result = detect_with(
+            objects(&[t0()], &[(t0(), 6, 6)]),
+            OnnxObjectDetectionParams {
+                num_classes: 5,
+                ..params(0)
+            },
+            &exe_ctx(4),
+            everything(),
+            t0(),
+        )
+        .await;
+        let Err(error) = result else {
+            panic!("the class count must be rejected")
+        };
+        assert!(error.to_string().contains("numClasses"), "{error}");
+    }
+
     #[tokio::test]
     async fn it_rejects_models_larger_than_the_largest_tile() {
         let mut exe_ctx = exe_ctx(4);
@@ -1208,27 +867,9 @@ mod window_tests {
             .metadata
             .input_no_data_handling =
             MlModelInputNoDataHandling::EncodedNoData { no_data_value: 1. };
-        let found: Vec<MultiPolygonCollection> = OnnxObjectDetection {
-            params: params(0),
-            sources: SingleRasterSource { raster: source },
-        }
-        .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap()
-        .query_processor()
-        .unwrap()
-        .multi_polygon()
-        .unwrap()
-        .vector_query(
-            VectorQueryRectangle::new(everything(), t0(), ColumnSelection::all()),
-            &exe_ctx.mock_query_context_test_default(),
-        )
-        .await
-        .unwrap()
-        .try_collect()
-        .await
-        .unwrap();
+        let found = detect_with(source, params(0), &exe_ctx, everything(), t0())
+            .await
+            .unwrap();
         assert_eq!(boxes(&found), vec![([4., 7., 4., 7.], t0())]);
     }
 
@@ -1273,18 +914,18 @@ mod window_tests {
         .await
         .unwrap();
         let queries = Arc::new(Mutex::new(Vec::new()));
-        let processor = OnnxObjectDetectionProcessor::new(
-            RecordingProcessor {
+        let processor = OnnxObjectDetectionProcessor {
+            source: RecordingProcessor {
                 source: source.query_processor().unwrap().get_f32().unwrap(),
                 queries: queries.clone(),
             }
             .boxed(),
-            operator.result_descriptor().clone(),
-            exe_ctx.ml_models[&model_name()].clone(),
-            params(2),
-            TileSize::new_unchecked(4, 4),
-            test_ort_environment(),
-        );
+            result_descriptor: operator.result_descriptor().clone(),
+            model_loading_info: exe_ctx.ml_models[&model_name()].clone(),
+            params: params(2),
+            core: TileSize::new_unchecked(4, 4),
+            ort_environment: test_ort_environment(),
+        };
 
         let found: Vec<MultiPolygonCollection> = processor
             .vector_query(

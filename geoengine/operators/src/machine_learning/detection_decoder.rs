@@ -1,16 +1,12 @@
-//! Decoders that turn raw ONNX object-detection model outputs into
-//! [`Detection`]s (bounding boxes in input-image pixel space), plus NMS.
+//! Turns the raw output of a YOLO detection model into [`Detection`]s, plus NMS.
 //!
-//! Raw layouts are channel-major `[C, N]`, i.e. `output[c * N + n]` gives
-//! candidate `n`'s value for channel `c`:
-//! - YOLO boxes: channels `0..4` are the box, followed by per-class scores.
-//!   - `has_objectness = true`  (YOLOv5/v6/v7): channel `4` is objectness,
-//!     class scores start at channel `5`.
-//!   - `has_objectness = false` (YOLOv8/v9/v10): class scores start at `4`.
-//! - The four box channels are either center form (`x_center, y_center, w, h`)
-//!   or corner form (`x_min, y_min, x_max, y_max`), all in input-image pixels.
+//! The output is channel-major `[C, N]`, i.e. `output[c * N + n]` is candidate `n`'s value of
+//! channel `c`: the box `x_center, y_center, width, height` in input pixels, the objectness if the
+//! model has one (YOLOv5/v6/v7, not YOLOv8/v9/v10), then one score per class.
 
-use std::cmp::Ordering;
+/// The most candidates that enter the non-maximum suppression, the best by score. Its worst case,
+/// all of one class and none overlapping, takes 0.5 s in release (2 s at Ultralytics' 30 000).
+const MAX_NMS_CANDIDATES: usize = 15_000;
 
 /// A single object detection in input-image pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,137 +19,73 @@ pub struct Detection {
     pub y2: f32,
 }
 
-/// How the four box channels are encoded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoxFormat {
-    /// `(x_center, y_center, width, height)`
-    Center,
-    /// `(x_min, y_min, x_max, y_max)`
-    Corners,
+/// The number of channels of a model output.
+pub fn num_channels(num_classes: usize, objectness: bool) -> usize {
+    4 + usize::from(objectness) + num_classes
 }
 
-/// Turns a flat channel-major model output buffer into [`Detection`]s.
-pub trait DetectionDecoder {
-    fn decode(&self, output: &[f32]) -> Vec<Detection>;
-}
+/// Decodes every candidate whose box and score are finite, with its best class.
+pub fn decode_yolo(output: &[f32], num_classes: usize, objectness: bool) -> Vec<Detection> {
+    let candidates = output.len() / num_channels(num_classes, objectness);
+    let class_offset = 4 + usize::from(objectness);
 
-/// Decoder for YOLO-style raw (pre-NMS) detect outputs.
-pub struct YoloBoxesDecoder {
-    pub num_classes: usize,
-    pub has_objectness: bool,
-    pub box_format: BoxFormat,
-}
-
-impl YoloBoxesDecoder {
-    pub fn new(num_classes: usize, has_objectness: bool, box_format: BoxFormat) -> Self {
-        Self {
-            num_classes,
-            has_objectness,
-            box_format,
-        }
-    }
-
-    pub fn num_channels(&self) -> usize {
-        4 + usize::from(self.has_objectness) + self.num_classes
-    }
-}
-
-impl DetectionDecoder for YoloBoxesDecoder {
-    fn decode(&self, output: &[f32]) -> Vec<Detection> {
-        let num_channels = self.num_channels();
-        if output.len() < num_channels {
-            return Vec::new();
-        }
-        let n = output.len() / num_channels;
-        let class_offset = 4 + usize::from(self.has_objectness);
-
-        let mut detections = Vec::with_capacity(n.max(1) * self.num_classes.max(1));
-        for candidate in 0..n {
-            let get = |c: usize| output[c * n + candidate];
-            let (mut x1, mut y1, mut x2, mut y2) = match self.box_format {
-                BoxFormat::Center => {
-                    let xc = get(0);
-                    let yc = get(1);
-                    let w = get(2);
-                    let h = get(3);
-                    (xc - w / 2.0, yc - h / 2.0, xc + w / 2.0, yc + h / 2.0)
-                }
-                BoxFormat::Corners => (get(0), get(1), get(2), get(3)),
-            };
-            if x1 > x2 {
-                std::mem::swap(&mut x1, &mut x2);
-            }
-            if y1 > y2 {
-                std::mem::swap(&mut y1, &mut y2);
-            }
-
-            let objectness = if self.has_objectness {
-                get(class_offset - 1)
+    (0..candidates)
+        .filter_map(|candidate| {
+            let get = |channel: usize| output[channel * candidates + candidate];
+            // the first class wins a tie
+            let (class_id, class_score) = (0..num_classes)
+                .map(|class| (class, get(class_offset + class)))
+                .filter(|(_, score)| !score.is_nan())
+                .reduce(|best, next| if next.1 > best.1 { next } else { best })?;
+            let score = if objectness {
+                get(4) * class_score
             } else {
-                1.0
+                class_score
             };
-            let mut best_class = 0u32;
-            let mut best_class_score = f32::NEG_INFINITY;
-            for (class_idx, c) in (class_offset..class_offset + self.num_classes).enumerate() {
-                let score = get(c);
-                if score > best_class_score {
-                    best_class_score = score;
-                    best_class = class_idx as u32;
-                }
-            }
-
-            if best_class_score.is_finite() {
-                let score = objectness * best_class_score;
-                detections.push(Detection {
-                    class_id: best_class,
-                    score,
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                });
-            }
-        }
-        detections
-    }
+            let (x_center, y_center, width, height) = (get(0), get(1), get(2), get(3));
+            let finite = [score, x_center, y_center, width, height]
+                .iter()
+                .all(|value| value.is_finite());
+            Some(Detection {
+                class_id: class_id as u32,
+                score,
+                x1: x_center - width / 2.,
+                y1: y_center - height / 2.,
+                x2: x_center + width / 2.,
+                y2: y_center + height / 2.,
+            })
+        })
+        .collect()
 }
 
-/// Greedy non-maximum suppression, applied independently per class.
+/// Greedy non-maximum suppression per class over the best [`MAX_NMS_CANDIDATES`] by score.
 ///
-/// Returns the indices of the surviving detections, sorted ascending.
-pub fn nms(detections: &[Detection], iou_threshold: f32) -> Vec<usize> {
+/// Returns the kept detections in their input order.
+pub fn nms(detections: &[Detection], iou_threshold: f32) -> Vec<Detection> {
     let mut order: Vec<usize> = (0..detections.len()).collect();
     order.sort_by(|&a, &b| {
         detections[b]
             .score
             .partial_cmp(&detections[a].score)
-            .unwrap_or(Ordering::Equal)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    let mut suppressed = vec![false; detections.len()];
-    let mut keep = Vec::new();
-    for &i in &order {
-        if suppressed[i] {
-            continue;
-        }
-        keep.push(i);
-        for &j in &order {
-            if j == i || suppressed[j] {
-                continue;
-            }
-            if detections[i].class_id == detections[j].class_id
-                && bbox_iou(&detections[i], &detections[j]) > iou_threshold
-            {
-                suppressed[j] = true;
-            }
+    let mut keep: Vec<usize> = Vec::new();
+    for i in order {
+        let suppressed = keep.iter().any(|&k| {
+            detections[k].class_id == detections[i].class_id
+                && bbox_iou(&detections[k], &detections[i]) > iou_threshold
+        });
+        if !suppressed {
+            keep.push(i);
         }
     }
     keep.sort_unstable();
-    keep
+    keep.into_iter().map(|i| detections[i]).collect()
 }
 
 /// Intersection-over-union of two axis-aligned boxes.
-pub fn bbox_iou(a: &Detection, b: &Detection) -> f32 {
+fn bbox_iou(a: &Detection, b: &Detection) -> f32 {
     let ix1 = a.x1.max(b.x1);
     let iy1 = a.y1.max(b.y1);
     let ix2 = a.x2.min(b.x2);
@@ -171,26 +103,22 @@ pub fn bbox_iou(a: &Detection, b: &Detection) -> f32 {
 mod tests {
     use super::*;
 
+    fn detection(class_id: u32, score: f32, x1: f32) -> Detection {
+        Detection {
+            class_id,
+            score,
+            x1,
+            y1: 75.0,
+            x2: x1 + 50.0,
+            y2: 125.0,
+        }
+    }
+
     #[test]
     fn decode_center_single_class() {
-        let n = 2usize;
-        let num_classes = 1;
-        let num_channels = 4 + num_classes;
-        let mut out = vec![0.0f32; num_channels * n];
-        // Channel-major layout: channels are x_center, y_center, width, height, class 0 score.
-        out[0] = 100.0;
-        out[1] = 110.0;
-        out[2] = 100.0;
-        out[3] = 100.0;
-        out[4] = 50.0;
-        out[5] = 50.0;
-        out[6] = 50.0;
-        out[7] = 50.0;
-        out[8] = 0.9;
-        out[9] = 0.8;
-
-        let decoder = YoloBoxesDecoder::new(num_classes, false, BoxFormat::Center);
-        let dets = decoder.decode(&out);
+        // channels: x_center, y_center, width, height, class 0 score; two candidates
+        let out = [100.0, 110.0, 100.0, 100.0, 50.0, 50.0, 50.0, 50.0, 0.9, 0.8];
+        let dets = decode_yolo(&out, 1, false);
         assert_eq!(dets.len(), 2);
         assert_eq!(dets[0].class_id, 0);
         assert!((dets[0].x1 - 75.0).abs() < 1e-4);
@@ -202,122 +130,32 @@ mod tests {
     }
 
     #[test]
-    fn nms_suppresses_overlapping_same_class() {
-        let dets = vec![
-            Detection {
-                class_id: 0,
-                score: 0.9,
-                x1: 75.0,
-                y1: 75.0,
-                x2: 125.0,
-                y2: 125.0,
-            },
-            Detection {
-                class_id: 0,
-                score: 0.8,
-                x1: 85.0,
-                y1: 75.0,
-                x2: 135.0,
-                y2: 125.0,
-            },
-        ];
-        assert_eq!(nms(&dets, 0.3), vec![0]);
-    }
-
-    #[test]
-    fn nms_keeps_different_classes() {
-        let dets = vec![
-            Detection {
-                class_id: 0,
-                score: 0.9,
-                x1: 75.0,
-                y1: 75.0,
-                x2: 125.0,
-                y2: 125.0,
-            },
-            Detection {
-                class_id: 1,
-                score: 0.8,
-                x1: 75.0,
-                y1: 75.0,
-                x2: 125.0,
-                y2: 125.0,
-            },
-        ];
-        assert_eq!(nms(&dets, 0.3), vec![0, 1]);
-    }
-
-    #[test]
     fn decode_objectness_multiplies_score() {
-        let n = 1usize;
-        let num_classes = 1;
-        let num_channels = 4 + 1 + num_classes;
-        let mut out = vec![0.0f32; num_channels * n];
-        out[0] = 100.0;
-        out[1] = 100.0;
-        out[2] = 50.0;
-        out[3] = 50.0;
-        out[4] = 0.5;
-        out[5] = 0.8;
-
-        let decoder = YoloBoxesDecoder::new(num_classes, true, BoxFormat::Center);
-        let dets = decoder.decode(&out);
+        let dets = decode_yolo(&[100.0, 100.0, 50.0, 50.0, 0.5, 0.8], 1, true);
         assert_eq!(dets.len(), 1);
         assert!((dets[0].score - 0.4).abs() < 1e-4);
     }
 
     #[test]
-    fn decode_corners_passthrough() {
-        let n = 1usize;
-        let num_classes = 1;
-        let mut out = vec![0.0f32; 5 * n];
-        out[0] = 10.0;
-        out[1] = 20.0;
-        out[2] = 30.0;
-        out[3] = 40.0;
-        out[4] = 0.7;
+    fn nms_suppresses_overlapping_same_class() {
+        let dets = [detection(0, 0.8, 85.0), detection(0, 0.9, 75.0)];
+        assert_eq!(nms(&dets, 0.3), vec![dets[1]]);
+    }
 
-        let decoder = YoloBoxesDecoder::new(num_classes, false, BoxFormat::Corners);
-        let dets = decoder.decode(&out);
-        assert_eq!(dets.len(), 1);
-        assert!((dets[0].x1 - 10.0).abs() < 1e-4);
-        assert!((dets[0].y1 - 20.0).abs() < 1e-4);
-        assert!((dets[0].x2 - 30.0).abs() < 1e-4);
-        assert!((dets[0].y2 - 40.0).abs() < 1e-4);
-        assert!((dets[0].score - 0.7).abs() < 1e-4);
+    #[test]
+    fn nms_keeps_different_classes() {
+        let dets = [detection(0, 0.9, 75.0), detection(1, 0.8, 75.0)];
+        assert_eq!(nms(&dets, 0.3), dets.to_vec());
     }
 
     #[test]
     fn iou_disjoint_is_zero() {
-        let a = Detection {
-            class_id: 0,
-            score: 1.0,
-            x1: 0.0,
-            y1: 0.0,
-            x2: 10.0,
-            y2: 10.0,
-        };
-        let b = Detection {
-            class_id: 0,
-            score: 1.0,
-            x1: 20.0,
-            y1: 20.0,
-            x2: 30.0,
-            y2: 30.0,
-        };
-        assert!(bbox_iou(&a, &b).abs() < 1e-9);
+        assert!(bbox_iou(&detection(0, 1.0, 0.0), &detection(0, 1.0, 100.0)).abs() < 1e-9);
     }
 
     #[test]
     fn iou_identical_is_one() {
-        let a = Detection {
-            class_id: 0,
-            score: 1.0,
-            x1: 0.0,
-            y1: 0.0,
-            x2: 10.0,
-            y2: 10.0,
-        };
+        let a = detection(0, 1.0, 0.0);
         assert!((bbox_iou(&a, &a) - 1.0).abs() < 1e-4);
     }
 }

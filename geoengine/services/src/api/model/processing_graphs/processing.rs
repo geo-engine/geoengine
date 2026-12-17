@@ -22,7 +22,6 @@ use geoengine_operators::{
         onnx::Onnx as OperatorsOnnx,
         onnx::OnnxParams as OperatorsOnnxParameters,
         onnx_object_detection::{
-            DetectionLayout as OperatorsDetectionLayout,
             OnnxObjectDetection as OperatorsOnnxObjectDetection,
             OnnxObjectDetectionParams as OperatorsOnnxObjectDetectionParams,
         },
@@ -2087,7 +2086,7 @@ impl TryFrom<Onnx> for OperatorsOnnx {
             "model": "my-detection-model",
             "expectedResolution": 0.1,
             "resolutionEpsilon": 0.01,
-            "layout": { "yoloBoxes": { "objectness": false } },
+            "objectness": false,
             "numClasses": 80,
             "confThreshold": 0.5,
             "iouThreshold": 0.5,
@@ -2116,46 +2115,23 @@ pub struct OnnxObjectDetectionParameters {
     /// Relative tolerance for the resolution check, not negative. A source is accepted when
     /// `|actual - expected| / expected <= resolution_epsilon`.
     pub resolution_epsilon: f64,
-    /// How the model's raw output tensor is interpreted.
-    pub layout: DetectionLayout,
-    /// Number of object classes the model can predict, at most 256.
+    /// Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an
+    /// objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there
+    /// (YOLOv8/v9/v10).
+    pub objectness: bool,
+    /// Number of object classes the model can predict, 1 to 256.
     #[schema(examples(json!(80)))]
     pub num_classes: u32,
-    /// Confidence threshold applied to decoded detections.
+    /// Confidence threshold applied to decoded detections, in [0, 1].
     pub conf_threshold: f32,
-    /// `IoU` threshold for non-maximum suppression.
+    /// `IoU` threshold for non-maximum suppression, in [0, 1].
     pub iou_threshold: f32,
     /// How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;
     /// neighbouring windows share twice as many.
     /// Less than half the model input per axis.
-    #[serde(default, skip_serializing_if = "is_zero_overlap")]
+    #[serde(default)]
     #[schema(examples(json!([32, 32])))]
     pub overlap: [u32; 2],
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
-fn is_zero_overlap(overlap: &[u32; 2]) -> bool {
-    *overlap == [0, 0]
-}
-
-/// How to interpret the raw output tensor of a detection model.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum DetectionLayout {
-    /// YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`.
-    /// `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)
-    /// vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
-    YoloBoxes { objectness: bool },
-}
-
-impl From<DetectionLayout> for OperatorsDetectionLayout {
-    fn from(value: DetectionLayout) -> Self {
-        match value {
-            DetectionLayout::YoloBoxes { objectness } => {
-                OperatorsDetectionLayout::YoloBoxes { objectness }
-            }
-        }
-    }
 }
 
 impl TryFrom<OnnxObjectDetection> for OperatorsOnnxObjectDetection {
@@ -2167,7 +2143,7 @@ impl TryFrom<OnnxObjectDetection> for OperatorsOnnxObjectDetection {
                 model: value.params.model.into(),
                 expected_resolution: value.params.expected_resolution,
                 resolution_epsilon: value.params.resolution_epsilon,
-                layout: value.params.layout.into(),
+                objectness: value.params.objectness,
                 num_classes: value.params.num_classes,
                 conf_threshold: value.params.conf_threshold,
                 iou_threshold: value.params.iou_threshold,
