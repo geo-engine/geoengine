@@ -5438,15 +5438,15 @@ mod tests {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))

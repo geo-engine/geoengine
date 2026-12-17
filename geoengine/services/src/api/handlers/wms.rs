@@ -1168,7 +1168,7 @@ mod tests {
                         ("format", "image/png"),
                         ("time", "2014-04-01T12:00:00.0Z"),
                     ];
-                    let req = actix_web::test::TestRequest::get()
+                    let req = TestRequest::get()
                         .uri(&format!(
                             "/wms/{id}?{}",
                             serde_urlencoded::to_string(params).unwrap()
@@ -1180,7 +1180,7 @@ mod tests {
                     let res = send_test_request(req, app_ctx.clone()).await;
                     assert_eq!(res.status(), 200);
                     assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
-                    images.push((size, actix_web::test::read_body(res).await));
+                    images.push((size, read_body(res).await));
                 }
                 assert!(
                     geoengine_datatypes::util::image_has_data(
