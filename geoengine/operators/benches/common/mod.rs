@@ -362,12 +362,7 @@ impl Env {
             "query_context.available_parallelism_per_query",
             1,
         );
-        let raster_cache_parallelism = setting(
-            &settings,
-            "cache.parallel_child_queries",
-            ChildQueryPlanning::default().parallel_child_queries,
-        )
-        .get();
+        let raster_cache_parallelism = child_query_planning(&settings).parallel_child_queries.get();
         let query_ctx = Arc::new(query_ctx(
             &runtime,
             &exe_ctx,
@@ -710,6 +705,29 @@ impl<S: Source + Clone + Send + Sync + 'static> Source for WorkerOptionNamesInLo
 
 /// The setting `key`, or `default` while the settings do not have the key (the keys that wp1 adds,
 /// until it is merged). Prints what it uses.
+/// The raster cache's child query planning from `[cache]` of the settings, as in the server.
+pub fn child_query_planning(settings: &Config) -> ChildQueryPlanning {
+    let defaults = ChildQueryPlanning::default();
+    ChildQueryPlanning {
+        max_open_child_queries: setting(
+            settings,
+            "cache.max_open_child_queries",
+            defaults.max_open_child_queries,
+        ),
+        plan_window_tiles: setting(
+            settings,
+            "cache.plan_window_tiles",
+            defaults.plan_window_tiles,
+        ),
+        tile_read_ahead: setting(settings, "cache.tile_read_ahead", defaults.tile_read_ahead),
+        parallel_child_queries: setting(
+            settings,
+            "cache.parallel_child_queries",
+            defaults.parallel_child_queries,
+        ),
+    }
+}
+
 pub fn setting<T: DeserializeOwned + Debug>(settings: &Config, key: &str, default: T) -> T {
     let value = match settings.get(key) {
         Ok(value) => value,

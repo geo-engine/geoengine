@@ -88,9 +88,7 @@ use geoengine_datatypes::{
     util::Identifier,
 };
 use geoengine_operators::{
-    cache::new_raster_cache::{
-        BlockReadMode, CacheStats, ChildQueryPlanning, NewRasterCacheEnum, RasterCacheOperator,
-    },
+    cache::new_raster_cache::{BlockReadMode, CacheStats, NewRasterCacheEnum, RasterCacheOperator},
     engine::{
         BoxRasterQueryProcessor, InitializedRasterOperator, ProcessingGraphOperatorPath,
         QueryContext, QueryProcessor, RasterBandDescriptor, RasterBandDescriptors, RasterOperator,
@@ -336,9 +334,8 @@ enum Query {
     /// An export of the whole scene and, started shortly after it, a view inside of it. The view
     /// needs tiles that the export computes late in its stream, which a view must not wait for.
     SceneAndView(Vec<GridBoundingBox2D>),
-    /// The same export twice, the second started shortly after the first. Both compute every
-    /// tile that is not cached yet when they look: this measures the cost of not sharing work
-    /// that is still running.
+    /// The same export twice, the second started shortly after the first. Measures two exports
+    /// that compute the same missing tiles at once.
     SceneTwice,
 }
 
@@ -442,7 +439,8 @@ impl Counts {
         let per = |count: u64| count as f64 / iterations as f64;
         println!(
             "{id} {label}: {:.1} GET, {:.1} HEAD, {:.1} MB, pool {:.1} reads +{:.1} joined, \
-             {:.1} headers +{:.1} joined, cache {:.1} hits, {:.1} misses, {:.1} stored +{:.1} joined, {:.1} block reads joined",
+             {:.1} headers +{:.1} joined, cache {:.1} hits, {:.1} misses, {:.1} stored +{:.1} joined, {:.1} block reads joined, \
+             {:.1} box queries",
             per(self.gets),
             per(self.requests - self.gets),
             per(self.bytes) / 1e6,
@@ -455,6 +453,7 @@ impl Counts {
             per(self.cache.stored),
             per(self.cache.inserts_joined),
             per(self.cache.reads_joined),
+            per(self.cache.box_queries),
         );
     }
 }
@@ -475,8 +474,14 @@ async fn run(
     hash_tiles: bool,
     view_times: &Mutex<ViewTimes>,
 ) -> u64 {
-    if matches!(query, Query::SceneTwice) {
-        let first = Box::pin(run(
+    // an export and, started shortly after it, a second query
+    let second = match query {
+        Query::SceneTwice => Some(Query::Scene),
+        Query::SceneAndView(view) => Some(Query::Views(vec![view.clone()])),
+        _ => None,
+    };
+    if let Some(second) = second {
+        let export = Box::pin(run(
             env,
             source.clone(),
             bands,
@@ -492,7 +497,7 @@ async fn run(
                 env,
                 source,
                 bands,
-                &Query::Scene,
+                &second,
                 cache,
                 cache_tiles,
                 hash_tiles,
@@ -500,36 +505,8 @@ async fn run(
             ))
             .await
         };
-        let (first, second) = tokio::join!(first, second);
-        return first ^ second.rotate_left(1);
-    }
-    if let Query::SceneAndView(view) = query {
-        let export = Box::pin(run(
-            env,
-            source.clone(),
-            bands,
-            &Query::Scene,
-            cache.clone(),
-            cache_tiles,
-            hash_tiles,
-            view_times,
-        ));
-        let view = async {
-            tokio::time::sleep(EXPORT_HEAD_START).await;
-            Box::pin(run(
-                env,
-                source,
-                bands,
-                &Query::Views(vec![view.clone()]),
-                cache,
-                cache_tiles,
-                hash_tiles,
-                view_times,
-            ))
-            .await
-        };
-        let (export, view) = tokio::join!(export, view);
-        return export ^ view.rotate_left(1);
+        let (export, second) = tokio::join!(export, second);
+        return export ^ second.rotate_left(1);
     }
 
     let mut processor = source
@@ -1096,20 +1073,11 @@ fn block_reads(c: &mut Criterion) {
     let cache_bytes = std::env::var("GEOENGINE_BENCH_CACHE_MB")
         .map_or(CACHE_BYTES, |mb| mb.parse::<usize>().unwrap() << 20);
     // blocks live longer than a run, so that warm runs stay warm
-    let settings = common::settings();
-    let defaults = ChildQueryPlanning::default();
     let cache = Arc::new(
         NewRasterCacheEnum::new_lru(cache_bytes)
             .with_min_block_ttl(CacheTtlSeconds::new(3600))
             .with_block_read_mode(BlockReadMode::On)
-            .with_child_query_planning(ChildQueryPlanning {
-                plan_window_tiles: common::setting(
-                    &settings,
-                    "cache.plan_window_tiles",
-                    defaults.plan_window_tiles,
-                ),
-                ..defaults
-            }),
+            .with_child_query_planning(common::child_query_planning(&common::settings())),
     );
     let hashes: Mutex<BTreeMap<String, u64>> = Mutex::default();
 
@@ -1184,10 +1152,6 @@ fn block_reads(c: &mut Criterion) {
                             seconds.push(start.elapsed().as_secs_f64());
                         }
                         println!("{id}: rounds {seconds:.3?} s");
-                        println!(
-                            "{id}: {} box queries since start",
-                            cache.stats().box_queries
-                        );
                         Counts::now(server, pool, cache).since(before).print(
                             &id,
                             "per round",

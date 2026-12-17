@@ -18,7 +18,7 @@ use common::{Area, Env, expression, stack};
 use criterion::{Criterion, criterion_group, criterion_main};
 use geoengine_datatypes::primitives::{Coordinate2D, SpatialPartition2D};
 use geoengine_operators::{
-    cache::new_raster_cache::{ChildQueryPlanning, NewRasterCacheEnum, RasterCacheOperator},
+    cache::new_raster_cache::{NewRasterCacheEnum, RasterCacheOperator},
     engine::InitializedRasterOperator,
 };
 use std::{
@@ -49,16 +49,10 @@ fn cold(
 
 fn raster_cache(c: &mut Criterion) {
     let mut env = Env::new();
-    let planning = ChildQueryPlanning {
-        plan_window_tiles: common::setting(
-            &common::settings(),
-            "cache.plan_window_tiles",
-            ChildQueryPlanning::default().plan_window_tiles,
-        ),
-        ..ChildQueryPlanning::default()
-    };
-    let cache =
-        Arc::new(NewRasterCacheEnum::new_lru(CACHE_BYTES).with_child_query_planning(planning));
+    let cache = Arc::new(
+        NewRasterCacheEnum::new_lru(CACHE_BYTES)
+            .with_child_query_planning(common::child_query_planning(&common::settings())),
+    );
     // before any case shares the query context
     Arc::get_mut(&mut env.query_ctx).unwrap().new_raster_cache = Some(cache.clone());
 
