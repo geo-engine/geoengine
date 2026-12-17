@@ -2,7 +2,9 @@
 //! of one level at native size.
 //!
 //! A level source reads any level of a raster file, the full resolution or an overview, one
-//! window at a time.
+//! window at a time. A level is named by its factor: factor 1 is the full resolution, factor `f`
+//! the overview of `ceil(size / f)` pixels, whose pixel covers `f × f` pixels of the full
+//! resolution ([`level_of_factor`]).
 //!
 //! The GDAL workers ([`crate::source::gdal_worker_process::GdalPoolReader`]) and the native reader
 //! ([`crate::source::native_read::NativeRasterReader`]) both answer with the types of this
@@ -24,8 +26,8 @@ use snafu::Snafu;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 
-/// The pixels and properties of a window of a level; `None` if the file is missing and its
-/// dataset counts that as no data.
+/// The pixels and properties of a window of one level, at the level's own size; `None` if the
+/// file is missing and its dataset counts that as no data.
 pub type LevelRead<T> = Option<GridAndProperties<T, GridBoundingBox2D>>;
 
 /// The cause of an error of a source, which the contract does not know: each source has its own.
