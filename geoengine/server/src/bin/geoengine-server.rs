@@ -5,6 +5,7 @@ use geoengine_services::{
 };
 use snafu::{ResultExt, Snafu};
 use std::{
+    num::NonZeroUsize,
     process::ExitCode,
     sync::{
         Arc,
@@ -28,16 +29,17 @@ use tracing_subscriber::{
     registry::LookupSpan,
 };
 
-/// Wait for blocking tasks at shutdown, as long as actix waits for its workers by default
+/// How long the shutdown waits for blocking tasks, so a hanging one cannot keep the process alive
 const RUNTIME_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Errors that end the server process.
 #[derive(Debug, Snafu)]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 enum ServerError {
-    /// The config of the processing runtime could not be read, before logging is set up.
-    #[snafu(display("Could not read the processing runtime config"))]
+    /// The config of a runtime could not be read, before logging is set up.
+    #[snafu(display("Could not read the config section `[{section}]`"))]
     ReadRuntimeConfig {
+        section: &'static str,
         source: geoengine_services::error::Error,
     },
     /// Logging could not be set up.
@@ -93,9 +95,15 @@ impl ServerError {
     }
 }
 
-/// Sets up logging and starts the server.
-/// Errors that occur once logging is set up are logged.
-async fn start_server() -> Result<(), ServerError> {
+/// Keeps the non-blocking log writers alive. Dropping them flushes the remaining log lines.
+struct LogGuards {
+    _console: WorkerGuard,
+    _file: Option<WorkerGuard>,
+}
+
+/// Sets up logging as the global tracing subscriber. Runs inside the processing runtime, since
+/// the OpenTelemetry exporter needs one.
+fn set_up_logging() -> Result<LogGuards, ServerError> {
     reroute_gdal_logging();
     let logging_config: config::Logging = get_config_element()
         .context(ReadConfig {
@@ -149,19 +157,24 @@ async fn start_server() -> Result<(), ServerError> {
     // initialize the registry as the global tracing subscriber
     registry.init();
 
-    let result = run_server().await.context(Start);
+    Ok(LogGuards {
+        _console: console_guard,
+        _file: writer_drop_guard,
+    })
+}
+
+/// Starts the server, which serves requests on `http_runtime`, and logs how it stopped.
+async fn start_server(http_runtime: tokio::runtime::Handle) -> Result<(), ServerError> {
+    let result = run_server(http_runtime).await.context(Start);
     match &result {
         Ok(()) => tracing::info!("Server stopped successfully"),
         Err(error) => tracing::error!("{}", ErrorReport::new(error)),
     }
-    drop(writer_drop_guard);
-    drop(console_guard);
-
     result
 }
 
 /// Starts the server once logging is set up.
-async fn run_server() -> Result<()> {
+async fn run_server(http_runtime: tokio::runtime::Handle) -> Result<()> {
     let runtime_config: config::ProcessingRuntime = get_config_element()?;
     tracing::info!(
         worker_threads = tokio::runtime::Handle::current().metrics().num_workers(),
@@ -179,7 +192,7 @@ async fn run_server() -> Result<()> {
         features: env!("VERGEN_CARGO_FEATURES"),
     };
 
-    geoengine_services::server::start_server(None, server_info).await
+    geoengine_services::server::start_server(None, server_info, http_runtime).await
 }
 
 /// Parses the `log_spec` into a filter.
@@ -353,28 +366,56 @@ fn reroute_gdal_logging() {
     });
 }
 
-/// Builds the same runtime as `#[tokio::main]` with the sizes of `config`, but names worker threads `ge-tokio-w-N` and blocking threads `ge-tokio-b-N`.
-fn build_runtime(config: &config::ProcessingRuntime) -> tokio::runtime::Runtime {
+/// The sizes and thread names of a runtime.
+struct RuntimeSpec {
+    /// Worker threads are named `{thread_prefix}-w-N`, blocking threads `{thread_prefix}-b-N`.
+    thread_prefix: &'static str,
+    /// `0` for Tokio's default (one per core)
+    worker_threads: usize,
+    max_blocking_threads: NonZeroUsize,
+}
+
+impl RuntimeSpec {
+    fn processing(config: &config::ProcessingRuntime) -> Self {
+        Self {
+            thread_prefix: "ge-tokio",
+            worker_threads: config.worker_threads,
+            max_blocking_threads: config.max_blocking_threads,
+        }
+    }
+
+    fn http(config: &config::Web) -> Self {
+        Self {
+            thread_prefix: "ge-http",
+            worker_threads: config.workers,
+            max_blocking_threads: config.max_blocking_threads,
+        }
+    }
+}
+
+/// Builds the same runtime as `#[tokio::main]` with the sizes and thread names of `spec`.
+fn build_runtime(spec: &RuntimeSpec) -> tokio::runtime::Runtime {
     // the builder spawns all worker threads inside `build()`, so names generated before it returns belong to workers
     let building = Arc::new(AtomicBool::new(true));
     let next_index = Arc::new(AtomicUsize::new(0));
 
     let mut builder = tokio::runtime::Builder::new_multi_thread();
-    if config.worker_threads > 0 {
-        builder.worker_threads(config.worker_threads);
+    if spec.worker_threads > 0 {
+        builder.worker_threads(spec.worker_threads);
     }
+    let thread_prefix = spec.thread_prefix;
     let runtime = builder
         .enable_all()
-        .max_blocking_threads(config.max_blocking_threads.get())
+        .max_blocking_threads(spec.max_blocking_threads.get())
         .thread_name_fn({
             let building = building.clone();
             let next_index = next_index.clone();
             move || {
                 let index = next_index.fetch_add(1, Ordering::Relaxed);
                 if building.load(Ordering::Relaxed) {
-                    format!("ge-tokio-w-{index}")
+                    format!("{thread_prefix}-w-{index}")
                 } else {
-                    format!("ge-tokio-b-{index}")
+                    format!("{thread_prefix}-b-{index}")
                 }
             }
         })
@@ -391,16 +432,41 @@ fn build_runtime(config: &config::ProcessingRuntime) -> tokio::runtime::Runtime 
 }
 
 fn main() -> ExitCode {
-    // read before the runtime starts, since its sizes are fixed at build time
-    let runtime_config: config::ProcessingRuntime =
-        match get_config_element().context(ReadRuntimeConfig) {
-            Ok(runtime_config) => runtime_config,
-            Err(error) => return exit_with_error(&error),
-        };
-    let runtime = build_runtime(&runtime_config);
-    let result = runtime.block_on(start_server());
-    // `start_server` returns once actix has stopped; a hanging blocking task must not keep the process alive
-    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    // read before the runtimes start, since their sizes are fixed at build time
+    let runtime_configs = get_config_element::<config::ProcessingRuntime>()
+        .context(ReadRuntimeConfig {
+            section: config::ProcessingRuntime::KEY,
+        })
+        .and_then(|processing| {
+            let web = get_config_element::<config::Web>().context(ReadRuntimeConfig {
+                section: config::Web::KEY,
+            })?;
+            Ok((processing, web))
+        });
+    let (processing_config, web_config) = match runtime_configs {
+        Ok(configs) => configs,
+        Err(error) => return exit_with_error(&error),
+    };
+    let processing_runtime = build_runtime(&RuntimeSpec::processing(&processing_config));
+    let http_runtime = build_runtime(&RuntimeSpec::http(&web_config));
+
+    // queries run on the processing runtime, requests are served on the HTTP runtime
+    let (result, log_guards) = match processing_runtime.block_on(async { set_up_logging() }) {
+        Ok(log_guards) => (
+            processing_runtime.block_on(start_server(http_runtime.handle().clone())),
+            Some(log_guards),
+        ),
+        Err(error) => (Err(error), None),
+    };
+
+    // `start_server` returns once the server has stopped; a hanging blocking task must not keep the process alive
+    // one deadline for both runtimes, so a stop does not take twice as long
+    let deadline = std::time::Instant::now() + RUNTIME_SHUTDOWN_TIMEOUT;
+    http_runtime.shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+    processing_runtime
+        .shutdown_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+    // after the runtimes, which may still log, e.g. queries of connections they drop
+    drop(log_guards);
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
