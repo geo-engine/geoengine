@@ -22,11 +22,11 @@ use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
 use geoengine_datatypes::primitives::{
-    BandSelection, CacheHint, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
+    BandSelection, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    EmptyGrid2D, Grid2D, GridBoundingBox2D, GridIntersection, MaskedGrid, Pixel, RasterTile2D,
-    TileInformation, TileSize,
+    EmptyGrid2D, Grid2D, GridBoundingBox2D, MaskedGrid, Pixel, RasterTile2D, TileInformation,
+    TileSize,
 };
 use ndarray::{ArrayView2, Axis, s};
 use ort::session::Session;
@@ -303,14 +303,6 @@ where
                 cache_hint,
             )
         };
-
-        if !window.intersects(
-            &source_descriptor
-                .tiling_grid_definition()
-                .tiling_grid_bounds(),
-        ) {
-            return Ok((empty_tile(CacheHint::max_duration()), session));
-        }
 
         let in_no_data_value = metadata
             .input_no_data_handling
