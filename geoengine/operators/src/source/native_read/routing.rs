@@ -307,7 +307,7 @@ pub(super) async fn without_sidecars(
     // a check that did not run found nothing out: the workers read the file
     .unwrap_or(true);
     if found {
-        return Err(LevelReadError::not_read(
+        return Err(LevelReadError::declined(
             params,
             "files next to it that GDAL reads with it",
         ));

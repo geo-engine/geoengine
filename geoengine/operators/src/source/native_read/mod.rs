@@ -5,8 +5,8 @@
 //! local ones if the settings say so, whose extension is listed in the settings, with options it
 //! understands. It builds grids and properties by the rules the workers follow, so the result
 //! does not depend on who read a file; tests compare the two. A file it cannot read (a feature
-//! the reader does not support, another sample type than the read's) it refuses with
-//! [`LevelReadError::NotRead`]; who routes the reads decides what reads it instead. A refusal
+//! the reader does not support, another sample type than the read's) it declines with
+//! [`LevelReadError::Declined`]; who routes the reads decides what reads it instead. A refusal
 //! that depends on the file (unsupported, invalid, changing) also turns the file down for a
 //! while, for every dataset on it; one that depends on the dataset (its band, sample type or
 //! alpha mask) does not.
@@ -350,7 +350,7 @@ impl NativeRasterReader {
     /// cost on its span; the requests and decodes it caused are spans of the reader below it.
     ///
     /// # Errors
-    /// [`LevelReadError::NotRead`] for a file the reader does not read after all.
+    /// [`LevelReadError::Declined`] for a file the reader does not read after all.
     pub async fn raster_info(
         &self,
         target: &Target,
@@ -383,7 +383,7 @@ impl NativeRasterReader {
     /// native size and without resampling. `window` is in the level's pixels, in stored row order.
     ///
     /// # Errors
-    /// [`LevelReadError::NotRead`] for a file the reader finds it does not read after all (a
+    /// [`LevelReadError::Declined`] for a file the reader finds it does not read after all (a
     /// late refusal): the header is read again by the workers, who read the file then.
     pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
@@ -585,7 +585,7 @@ impl NativeRasterReader {
     ) -> LevelReadError {
         let reason = "it kept changing while it was read";
         self.turn_down(location, &reason).await;
-        LevelReadError::not_read(params, reason)
+        LevelReadError::declined(params, reason)
     }
 
     /// Leaves `location` to GDAL until it is forgotten, and says why, once per file: of reads
@@ -637,7 +637,7 @@ fn plan(
 ) -> Result<ReadPlan, LevelReadError> {
     let band = band_of(header, params)?;
     if data_type(header.data_type) != request.data_type {
-        return Err(LevelReadError::not_read(
+        return Err(LevelReadError::declined(
             params,
             "its sample type is not the dataset's, which needs a conversion",
         ));
@@ -736,7 +736,7 @@ impl NativeRasterReader {
             | ReaderError::Tiff { .. }
             | ReaderError::InvalidLocation { .. } => {
                 self.turn_down(location.clone(), &error).await;
-                Err(LevelReadError::not_read(params, error))
+                Err(LevelReadError::declined(params, error))
             }
             // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`), not of the file
             ReaderError::Changed { .. }
@@ -769,7 +769,7 @@ fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, Level
         .checked_sub(1)
         .and_then(|band| u16::try_from(band).ok())
         .filter(|&band| band < header.bands)
-        .ok_or_else(|| LevelReadError::not_read(params, "a band the file does not have"))
+        .ok_or_else(|| LevelReadError::declined(params, "a band the file does not have"))
 }
 
 /// A mask from an alpha band only where the dataset allows it; else the workers read the file
@@ -779,7 +779,7 @@ fn alpha_mask_allowed(
     params: &GdalDatasetParameters,
 ) -> Result<(), LevelReadError> {
     if header.mask_is_alpha && !params.allow_alphaband_as_mask {
-        return Err(LevelReadError::not_read(
+        return Err(LevelReadError::declined(
             params,
             "an alpha band as mask, which the dataset does not allow",
         ));
@@ -1442,7 +1442,7 @@ mod tests {
         let target = local.target(&with_sidecar).unwrap();
         let read = local.raster_info(&target, &with_sidecar).await;
         assert!(
-            matches!(read, Err(LevelReadError::NotRead { .. })),
+            matches!(read, Err(LevelReadError::Declined { .. })),
             "{:?}",
             read.err()
         );
@@ -1546,7 +1546,7 @@ mod tests {
             .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
             .await;
         assert!(
-            matches!(read, Err(LevelReadError::NotRead { .. })),
+            matches!(read, Err(LevelReadError::Declined { .. })),
             "{:?}",
             read.err()
         );
@@ -1687,7 +1687,7 @@ mod tests {
             .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
             .await;
         assert!(
-            matches!(read, Err(LevelReadError::NotRead { .. })),
+            matches!(read, Err(LevelReadError::Declined { .. })),
             "{:?}",
             read.err()
         );
@@ -1707,7 +1707,7 @@ mod tests {
         let target = native.target(&params).unwrap();
         let header = native.raster_info(&target, &params).await;
         assert!(
-            matches!(header, Err(LevelReadError::NotRead { .. })),
+            matches!(header, Err(LevelReadError::Declined { .. })),
             "{header:?}"
         );
     }
@@ -2010,7 +2010,7 @@ mod tests {
         params.properties_mapping = None;
         let error = tile(&params, CacheHint::max_duration()).await.unwrap_err();
         assert!(
-            error.to_string().contains("does not read"),
+            error.to_string().contains("declined to read"),
             "the reason, not only that there are no workers: {error}"
         );
 
@@ -2057,7 +2057,7 @@ mod tests {
         touch.join().unwrap();
 
         assert!(
-            matches!(read, Err(LevelReadError::NotRead { .. })),
+            matches!(read, Err(LevelReadError::Declined { .. })),
             "{:?}",
             read.err()
         );

@@ -51,11 +51,12 @@ pub enum LevelReadError {
     #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
     MissingLevel { file: String, factor: NonZeroUsize },
 
-    /// This source does not read the file; another may. Found when the header is read, the file
-    /// is read by the other source; found by a read of the native reader later (a late refusal),
-    /// the header is read again by the other source, which then reads the file.
-    #[snafu(display("The source does not read {file}: {source}"))]
-    NotRead { file: String, source: Cause },
+    /// This source does not read the file; another may. Declined when the header is read, the
+    /// file is read by the other source; declined by a read of the native reader later (a late
+    /// refusal), the header is read again by the other source, which then reads the file. A read
+    /// over a limit of one read is not declined: it is [`Self::Failed`].
+    #[snafu(display("The source declined to read {file}: {source}"))]
+    Declined { file: String, source: Cause },
 
     #[snafu(display("Reading {file} failed: {source}"))]
     Failed { file: String, source: Cause },
@@ -220,12 +221,12 @@ impl HeaderCache {
 }
 
 impl LevelReadError {
-    /// See [`LevelReadError::NotRead`].
-    pub fn not_read(
+    /// See [`LevelReadError::Declined`].
+    pub fn declined(
         file: &GdalDatasetParameters,
         cause: impl Into<Box<dyn std::error::Error + Send + Sync>>,
     ) -> Self {
-        Self::NotRead {
+        Self::Declined {
             file: file.file_path.display().to_string(),
             source: cause.into().into(),
         }

@@ -82,7 +82,7 @@ impl LevelSources {
         if self.gdal.has_workers() {
             return Ok(());
         }
-        Err(LevelReadError::not_read(
+        Err(LevelReadError::declined(
             file,
             format!(
                 "{reason}, and there are no GDAL workers ([gdal_process_pool] \
@@ -105,7 +105,7 @@ impl LevelSources {
                 let listener = &*self.listener;
                 let read = Box::pin(native.raster_info(&target, file));
                 match native.reporting_rate_limits(&target, listener, read).await {
-                    Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                    Err(LevelReadError::Declined { file, source }) if self.gdal.has_workers() => {
                         tracing::debug!(file, reason = &*source, "read with the GDAL workers");
                     }
                     answer => {
@@ -141,7 +141,7 @@ impl LevelSources {
     /// missing and its dataset counts that as no data.
     ///
     /// # Errors
-    /// [`LevelReadError::NotRead`] if the native reader refuses the read after all; the caller
+    /// [`LevelReadError::Declined`] if the native reader refuses the read after all; the caller
     /// then reads the header again with [`Self::gdal_raster_info`].
     pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
@@ -154,7 +154,7 @@ impl LevelSources {
         if let (HeaderReader::Native(target), Some(native)) = (reader, self.native.as_deref()) {
             // turned down in a read of another dataset on the file since its header was read
             if native.has_turned_down(target) {
-                return Err(LevelReadError::not_read(
+                return Err(LevelReadError::declined(
                     file,
                     "a file it turned down in an earlier read",
                 ));

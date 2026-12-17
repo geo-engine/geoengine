@@ -284,7 +284,7 @@ impl BlockIo {
         };
         match read(header).await {
             // without workers, the refusal is the error
-            Err(LevelReadError::NotRead { file: name, source })
+            Err(LevelReadError::Declined { file: name, source })
                 if native && self.sources.has_workers() =>
             {
                 tracing::debug!(
