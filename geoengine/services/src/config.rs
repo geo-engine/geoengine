@@ -2074,11 +2074,17 @@ mod tests {
         }
     }
 
-    /// A 0 where at least 1 is needed stops the start, with a message that names the setting.
+    /// A 0 where at least 1 is needed stops the start. The `config` crate names the section, not
+    /// the setting.
     #[test]
     fn it_rejects_a_native_reader_setting_of_zero_that_needs_at_least_one() {
-        let error = native_settings(&[("LIMITS__MAX_READ_MB", "0")]).unwrap_err();
-        assert!(error.to_string().contains("max_read_mb"), "{error}");
+        let error = native_settings(&[("LIMITS__MAX_READ_MB", "0")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected a nonzero u64") && error.contains("raster.native_reader"),
+            "{error}"
+        );
     }
 
     #[test]
