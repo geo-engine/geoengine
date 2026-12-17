@@ -100,8 +100,8 @@ struct OpenBox<'a, T> {
     unread: usize,
     /// tiles × bands still to hand to the merge, buffered or unread
     remaining: usize,
-    /// the most a stripe with a permit buffers: one row of the box (columns × bands), which is
-    /// what it produces while the merge serves the boxes beside it
+    /// the most it buffers: one row of the box (columns × bands), which is what it produces
+    /// while the merge serves the boxes beside it
     read_ahead_limit: usize,
     /// A stripe beside the box the merge needs reads ahead with one of the query's permits, so
     /// stripes run in parallel within [`QueryContext::raster_cache_parallelism`]. Other boxes are
@@ -367,13 +367,7 @@ where
             if index != id && open_box.permit.is_none() {
                 continue;
             }
-            // a box without a permit only computes the tile the merge needs now
-            let limit = if open_box.permit.is_some() {
-                open_box.read_ahead_limit
-            } else {
-                1
-            };
-            while open_box.unread > 0 && open_box.buffer.len() < limit {
+            while open_box.unread > 0 && open_box.buffer.len() < open_box.read_ahead_limit {
                 match open_box.stream.poll_next_unpin(cx) {
                     Poll::Ready(Some(item)) => {
                         open_box.unread -= 1;
