@@ -21,22 +21,16 @@ pub mod wfs;
 pub mod wms;
 
 /// The session id from the `Authorization: Bearer <session id>` header.
+/// The header value has the scheme `Bearer`, one space and a non-empty token.
 pub fn get_token(headers: &axum::http::HeaderMap) -> Result<SessionId> {
-    session_id_from_authorization(
+    let authorization =
         headers
             .get(axum::http::header::AUTHORIZATION)
-            .map(axum::http::HeaderValue::as_bytes),
-    )
-}
+            .ok_or(Error::Unauthorized {
+                source: Box::new(Error::MissingAuthorizationHeader),
+            })?;
 
-/// The session id from the value of an `Authorization` header: scheme `Bearer`, one space and a
-/// non-empty token.
-pub(crate) fn session_id_from_authorization(authorization: Option<&[u8]>) -> Result<SessionId> {
-    let authorization = authorization.ok_or(Error::Unauthorized {
-        source: Box::new(Error::MissingAuthorizationHeader),
-    })?;
-
-    let token = std::str::from_utf8(authorization)
+    let token = std::str::from_utf8(authorization.as_bytes())
         .ok()
         .and_then(|value| value.split_once(' '))
         .filter(|(scheme, token)| *scheme == "Bearer" && !token.is_empty())

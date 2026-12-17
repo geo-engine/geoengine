@@ -4,7 +4,7 @@ use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
     api::ogc::{
-        util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
+        util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url, typed_response},
         wcs::request::{DescribeCoverage, GetCapabilities, GetCoverage, WcsVersion},
     },
     config::{self},
@@ -48,15 +48,6 @@ where
     routes!(Router::new(),
         GET "/wcs/{processingGraph}" -> wcs_handler::<C>,
     )
-}
-
-/// An XML response.
-fn xml_response(body: String) -> Response {
-    (
-        [(header::CONTENT_TYPE, HeaderValue::from_static("text/xml"))],
-        body,
-    )
-        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,7 +218,7 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
     </wcs:Capabilities>"#
     );
 
-    Ok(xml_response(mock))
+    Ok(typed_response(&mime::TEXT_XML, mock))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -360,7 +351,7 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
         pixel_size_x = pixel_size_x
     );
 
-    Ok(xml_response(mock))
+    Ok(typed_response(&mime::TEXT_XML, mock))
 }
 
 #[allow(clippy::too_many_lines)]

@@ -350,11 +350,9 @@ mod tests {
         let app = axum::Router::new()
             .route("/test/{id}", axum::routing::post(dummy_handler))
             .layer(axum::middleware::map_response(render_framework_errors));
-        let response = app
-            .oneshot(req.into_request())
+        app.oneshot(req.into_request())
             .await
-            .expect("the router is infallible");
-        TestResponse::new(response)
+            .expect("the router is infallible")
     }
 
     async fn run_dummy_example(app_ctx: PostgresContext<NoTls>, example: serde_json::Value) {

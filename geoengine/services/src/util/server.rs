@@ -1,7 +1,5 @@
 use crate::{
-    api::model::responses::{ErrorResponse, json_response},
-    config::get_config_element,
-    error::Result,
+    api::model::responses::ErrorResponse, config::get_config_element, error::Result,
     util::middleware::RequestId,
 };
 use axum::{extract::State, http::StatusCode};
@@ -33,7 +31,7 @@ pub fn error_response(
     body: &impl Serialize,
     error: &dyn std::error::Error,
 ) -> axum::response::Response {
-    let mut response = json_response(status, body);
+    let mut response = axum::response::IntoResponse::into_response((status, axum::Json(body)));
     let logged = if status.is_server_error() {
         tracing::enabled!(Level::ERROR)
     } else {
@@ -415,9 +413,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let response: serde_json::Value =
-            crate::util::tests::read_body_json_as(crate::util::tests::TestResponse::new(response))
-                .await;
+        let response: serde_json::Value = crate::util::tests::read_body_json_as(response).await;
 
         assert_eq!(
             response,

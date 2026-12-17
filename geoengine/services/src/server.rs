@@ -683,9 +683,7 @@ mod tests {
 
             let response = app.clone().oneshot(request).await.unwrap();
             assert_eq!(response.status(), 200, "{encoding}");
-            let body = crate::util::tests::TestResponse::new(response)
-                .into_bytes()
-                .await;
+            let body = crate::util::tests::read_body(response).await;
             assert_eq!(&body[..], json, "{encoding}");
         }
 
@@ -696,9 +694,7 @@ mod tests {
             .unwrap();
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), 415);
-        let body = crate::util::tests::TestResponse::new(response)
-            .into_bytes()
-            .await;
+        let body = crate::util::tests::read_body(response).await;
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
             serde_json::json!({

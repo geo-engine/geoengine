@@ -752,16 +752,25 @@ pub const TEST_SERVER_INFO: ServerInfo = ServerInfo {
 pub async fn send_test_request(req: TestRequest, app_ctx: PostgresContext<NoTls>) -> TestResponse {
     use tower::ServiceExt;
 
-    let response = create_test_app(app_ctx)
+    create_test_app(app_ctx)
         .oneshot(req.into_request())
         .await
-        .expect("the router is infallible");
-    TestResponse(response)
+        .expect("the router is infallible")
 }
 
 /// The response body.
+///
+/// # Panics
+///
+/// Panics if the body cannot be read.
 pub async fn read_body(res: TestResponse) -> axum::body::Bytes {
-    res.into_bytes().await
+    use http_body_util::BodyExt;
+
+    res.into_body()
+        .collect()
+        .await
+        .expect("the body should be readable")
+        .to_bytes()
 }
 
 /// # Panics
@@ -769,7 +778,7 @@ pub async fn read_body(res: TestResponse) -> axum::body::Bytes {
 /// Panics if response string is not valid utf8
 ///
 pub async fn read_body_string(res: TestResponse) -> String {
-    String::from_utf8(res.into_bytes().await.to_vec()).expect("Body is utf 8 string")
+    String::from_utf8(read_body(res).await.to_vec()).expect("Body is utf 8 string")
 }
 
 /// # Panics
@@ -787,7 +796,7 @@ pub async fn read_body_json(res: TestResponse) -> serde_json::Value {
 ///
 /// Panics if the body is not a valid `T`.
 pub async fn read_body_json_as<T: serde::de::DeserializeOwned>(res: TestResponse) -> T {
-    serde_json::from_slice(&res.into_bytes().await).expect("the body should be valid JSON")
+    serde_json::from_slice(&read_body(res).await).expect("the body should be valid JSON")
 }
 
 /// A request of the tests, built step by step and sent with [`send_test_request`].
@@ -975,38 +984,7 @@ impl Bearer {
 }
 
 /// A response of [`send_test_request`].
-#[derive(Debug)]
-pub struct TestResponse(axum::response::Response);
-
-impl TestResponse {
-    pub fn new(response: axum::response::Response) -> Self {
-        Self(response)
-    }
-
-    pub fn status(&self) -> axum::http::StatusCode {
-        self.0.status()
-    }
-
-    pub fn headers(&self) -> &axum::http::HeaderMap {
-        self.0.headers()
-    }
-
-    /// The whole body.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the body cannot be read.
-    pub async fn into_bytes(self) -> axum::body::Bytes {
-        use http_body_util::BodyExt;
-
-        self.0
-            .into_body()
-            .collect()
-            .await
-            .expect("the body should be readable")
-            .to_bytes()
-    }
-}
+pub type TestResponse = axum::response::Response;
 
 /// Serves `app` on a free local port, for tests that need a real connection, e.g. websockets.
 ///

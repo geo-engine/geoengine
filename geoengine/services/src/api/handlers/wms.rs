@@ -9,7 +9,7 @@ use crate::{
             responses::ErrorResponse,
         },
         ogc::{
-            util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
+            util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url, typed_response},
             wms::request::{
                 GetCapabilities, GetFeatureInfo, GetLegendGraphic, GetMap, GetMapExceptionFormat,
                 GetStyles,
@@ -32,7 +32,7 @@ use crate::{
 };
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
@@ -55,18 +55,6 @@ where
     routes!(Router::new(),
         GET "/wms/{processingGraph}" -> wms_handler::<C>,
     )
-}
-
-/// A response with the given content type.
-fn typed_response(content_type: &'static mime::Mime, body: impl IntoResponse) -> Response {
-    (
-        [(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static(content_type.as_ref()),
-        )],
-        body,
-    )
-        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -476,6 +464,7 @@ mod tests {
         register_ne2_multiband_processing_graph, send_test_request,
     };
     use axum::http::Method;
+    use axum::http::header;
     use axum::http::header::CONTENT_TYPE;
     use geoengine_datatypes::operations::image::{Colorizer, RgbaColor};
     use geoengine_datatypes::primitives::CacheTtlSeconds;

@@ -73,7 +73,7 @@ impl ErrorResponse {
     ) {
         assert_eq!(res.status(), status);
 
-        let body: Self = serde_json::from_slice(&res.into_bytes().await)
+        let body: Self = serde_json::from_slice(&crate::util::tests::read_body(res).await)
             .expect("the body should be an ErrorResponse");
         assert_eq!(
             body,
@@ -97,7 +97,7 @@ impl ErrorResponse {
     ) {
         assert_eq!(res.status(), status);
 
-        let body: Self = serde_json::from_slice(&res.into_bytes().await)
+        let body: Self = serde_json::from_slice(&crate::util::tests::read_body(res).await)
             .expect("the body should be an ErrorResponse");
         assert_eq!(&body.error, error);
         assert!(&body.message.starts_with(message));
@@ -145,16 +145,6 @@ where
             message,
         }
     }
-}
-
-/// A JSON response with `status` and `body`.
-pub(crate) fn json_response(
-    status: axum::http::StatusCode,
-    body: &impl Serialize,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-
-    (status, axum::Json(body)).into_response()
 }
 
 impl axum::response::IntoResponse for ErrorResponse {

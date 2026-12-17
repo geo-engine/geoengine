@@ -316,6 +316,20 @@ where
     }
 }
 
+/// A response with the given content type.
+pub(crate) fn typed_response(
+    content_type: &'static mime::Mime,
+    body: impl axum::response::IntoResponse,
+) -> axum::response::Response {
+    axum::response::IntoResponse::into_response((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static(content_type.as_ref()),
+        )],
+        body,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::api::model::datatypes::SpatialReferenceAuthority;
