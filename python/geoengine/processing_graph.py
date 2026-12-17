@@ -7,8 +7,9 @@ A processing graph representation and methods on processing graphs
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from io import BytesIO
 from logging import debug
 from os import PathLike
@@ -43,6 +44,15 @@ from geoengine.error import (
     OGCXMLError,
 )
 from geoengine.processing_graph_builder.operators import Operator as ProcessingGraphBuilderOperator
+from geoengine.processing_graph_parameters import (
+    Bindings,
+    ParameterValue,
+    ProcessingGraphParameter,
+    bindings_to_body,
+    bindings_to_query,
+    check_bindings,
+    with_parameters,
+)
 from geoengine.raster import RasterTile2D
 from geoengine.tasks import Task, TaskId
 from geoengine.types import (
@@ -201,20 +211,92 @@ class RasterStreamProcessing:
 class ProcessingGraph:
     """
     Holds a processing graph id and allows querying data
+
+    A processing graph can declare parameters (see `parameters`). A `ProcessingGraph` can carry
+    bindings, i.e. values for these parameters (see `bind`). All queries of a `ProcessingGraph` with
+    bindings, including its result descriptor, use the graph with these values. Without bindings,
+    the parameters keep their defaults.
+
+    A `required` parameter without a binding is not reported when the `ProcessingGraph` is created
+    or bound, because the result descriptor is computed with the defaults. It fails with a
+    `BadRequestException` at the first query that returns data (e.g. `get_xarray`, the streams,
+    the plots, `save_as_dataset`), also if the `ProcessingGraph` has no bindings at all.
+    `definition()` only fails with bindings: without them, it returns the stored graph.
     """
 
     __processing_graph_id: ProcessingGraphId
+    __bindings: dict[str, ParameterValue]
     __result_descriptor: ResultDescriptor
 
-    def __init__(self, processing_graph_id: ProcessingGraphId) -> None:
+    def __init__(self, processing_graph_id: ProcessingGraphId, bindings: Bindings | None = None) -> None:
+        """
+        Create a `ProcessingGraph` for a registered processing graph and query its result descriptor.
+
+        Parameters
+        ----------
+        processing_graph_id : ProcessingGraphId
+            The id of the registered processing graph.
+        bindings : Mapping[str, int | float | str | bool], optional
+            Values for the parameters of the graph, keyed by parameter name (without the `param.` prefix).
+            All queries use them. Without bindings, the parameters keep their defaults.
+        """
         self.__processing_graph_id = processing_graph_id
+        self.__bindings = check_bindings(bindings)
         self.__result_descriptor = self.__query_result_descriptor()
 
     def __str__(self) -> str:
         return str(self.__processing_graph_id)
 
     def __repr__(self) -> str:
+        if self.__bindings:
+            return f"{self.__processing_graph_id!r} with bindings {self.__bindings!r}"
         return repr(self.__processing_graph_id)
+
+    @property
+    def processing_graph_id(self) -> ProcessingGraphId:
+        """The id of the registered processing graph, independent of the bindings"""
+        return self.__processing_graph_id
+
+    @property
+    def bindings(self) -> dict[str, ParameterValue]:
+        """The values that this `ProcessingGraph` binds to the parameters of the graph (a copy)"""
+        return dict(self.__bindings)
+
+    def bind(self, bindings: Bindings | None = None, /, **values: ParameterValue) -> ProcessingGraph:
+        """
+        Return a `ProcessingGraph` of the same graph that binds values to its parameters.
+
+        The new bindings are added to the bindings of this `ProcessingGraph`; a name that is bound
+        again gets the new value. This `ProcessingGraph` does not change.
+        The result descriptor of the bound graph is queried right away, so an undeclared name or an
+        invalid value fails here with a `BadRequestException`.
+        A `required` parameter that stays unbound does not fail here, since the result descriptor
+        uses the defaults. It fails with a `BadRequestException` at the first query that returns
+        data (e.g. `get_xarray`, the streams, the plots, `save_as_dataset`) or at `definition()`.
+
+        Parameters
+        ----------
+        bindings : Mapping[str, int | float | str | bool], optional
+            Values keyed by parameter name (without the `param.` prefix).
+        **values : int | float | str | bool
+            Further values as keyword arguments, e.g. `graph.bind(threshold=5)`.
+
+        Returns
+        -------
+        ProcessingGraph
+            The bound processing graph.
+
+        Examples
+        --------
+        >>> bound = graph.bind(threshold=5)  # doctest: +SKIP
+        >>> bound.get_xarray(query)  # doctest: +SKIP
+        """
+        merged = {**self.__bindings, **check_bindings(bindings), **check_bindings(values)}
+        return ProcessingGraph(self.__processing_graph_id, merged)
+
+    def __query_bindings(self) -> dict[str, str] | None:
+        """The bindings as query parameters `param.<name>`, or `None` without bindings"""
+        return bindings_to_query(self.__bindings)
 
     def __query_result_descriptor(self, timeout: int = 60) -> ResultDescriptor:
         """
@@ -226,7 +308,7 @@ class ProcessingGraph:
         with geoc.ApiClient(session.configuration) as api_client:
             processing_graphs_api = geoc.ProcessingGraphsApi(api_client)
             response = processing_graphs_api.get_processing_graph_metadata_handler(
-                self.__processing_graph_id.to_dict(), _request_timeout=timeout
+                self.__processing_graph_id.to_dict(), bindings=self.__query_bindings(), _request_timeout=timeout
             )
 
         debug(response)
@@ -235,13 +317,48 @@ class ProcessingGraph:
 
     def get_result_descriptor(self) -> ResultDescriptor:
         """
-        Return the metadata of the processing graph result
+        Return the metadata of the processing graph result (with the bindings of this `ProcessingGraph`)
         """
 
         return self.__result_descriptor
 
     def definition(self, timeout: int = 60) -> geoc.ProcessingGraph:
-        """Return the definition of this processing graph"""
+        """
+        Return the definition of this processing graph
+
+        Without bindings, it is the registered graph with its parameter declarations.
+        With bindings, it is the bound graph: the values are written into the graph and the
+        declarations are removed, so it can be embedded into another graph. Then a `required`
+        parameter without a binding makes the request fail with HTTP 400 (`BadRequestException`).
+        """
+
+        session = get_session()
+
+        with geoc.ApiClient(session.configuration) as api_client:
+            processing_graphs_api = geoc.ProcessingGraphsApi(api_client)
+            response = processing_graphs_api.load_processing_graph_handler(
+                self.__processing_graph_id.to_dict(), bindings=self.__query_bindings(), _request_timeout=timeout
+            )
+
+        return response
+
+    def parameters(self, timeout: int = 60) -> list[ProcessingGraphParameter]:
+        """
+        Return the parameters that the registered processing graph declares
+
+        Each declaration has its type, constraints and its `default`, the value in the graph.
+        The bindings of this `ProcessingGraph` do not change the result.
+
+        Parameters
+        ----------
+        timeout : int
+            HTTP request timeout in seconds
+
+        Returns
+        -------
+        list[ProcessingGraphParameter]
+            The declared parameters, empty if the graph declares none.
+        """
 
         session = get_session()
 
@@ -251,7 +368,7 @@ class ProcessingGraph:
                 self.__processing_graph_id.to_dict(), _request_timeout=timeout
             )
 
-        return response
+        return ProcessingGraphParameter.from_processing_graph_dict(cast(dict[str, Any], json.loads(response.to_json())))
 
     @deprecated("Use `ProcessingGraph.definition` instead.", category=DeprecationWarning)
     def workflow_definition(self, timeout: int = 60) -> geoc.ProcessingGraph:
@@ -284,6 +401,7 @@ class ProcessingGraph:
                 version=geoc.WfsVersion(geoc.WfsVersion.ENUM_2_DOT_0_DOT_0),
                 time=bbox.time_str,
                 srs_name=bbox.srs,
+                bindings=self.__query_bindings(),
                 _request_timeout=timeout,
             )
 
@@ -361,6 +479,7 @@ class ProcessingGraph:
                 styles="custom:" + raster_colorizer.to_api_dict().to_json(),
                 crs=bbox.srs,
                 time=bbox.time_str,
+                bindings=self.__query_bindings(),
             )
 
         if OGCXMLError.is_ogc_error(response):
@@ -391,6 +510,7 @@ class ProcessingGraph:
                 id=self.__processing_graph_id.to_dict(),
                 crs=bbox.srs,
                 spatial_resolution=str(spatial_resolution) if spatial_resolution is not None else None,
+                bindings=self.__query_bindings(),
                 _request_timeout=timeout,
             )
 
@@ -455,6 +575,8 @@ class ProcessingGraph:
             kwargs["resx"] = str(resx)
         if resy is not None:
             kwargs["resy"] = str(resy)
+        # vendor specific parameters of OWSLib go into the query string of the GetCoverage request
+        kwargs.update(self.__query_bindings() or {})
 
         return wcs.getCoverage(
             identifier=f"{self.__processing_graph_id}",
@@ -596,7 +718,7 @@ class ProcessingGraph:
         with geoc.ApiClient(session.configuration) as api_client:
             processing_graphs_api = geoc.ProcessingGraphsApi(api_client)
             response = processing_graphs_api.get_processing_graph_provenance_handler(
-                self.__processing_graph_id.to_dict(), _request_timeout=timeout
+                self.__processing_graph_id.to_dict(), bindings=self.__query_bindings(), _request_timeout=timeout
             )
 
         return [ProvenanceEntry.from_response(item) for item in response]
@@ -611,7 +733,7 @@ class ProcessingGraph:
         with geoc.ApiClient(session.configuration) as api_client:
             processing_graphs_api = geoc.ProcessingGraphsApi(api_client)
             response = processing_graphs_api.get_processing_graph_all_metadata_zip_handler(
-                self.__processing_graph_id.to_dict(), _request_timeout=timeout
+                self.__processing_graph_id.to_dict(), bindings=self.__query_bindings(), _request_timeout=timeout
             )
 
         if isinstance(path, BytesIO):
@@ -629,7 +751,12 @@ class ProcessingGraph:
         description: str = "",
         timeout: int = 3600,
     ) -> Task:
-        """Init task to store the processing graph result as a layer"""
+        """
+        Init task to store the processing graph result as a layer
+
+        With bindings, the dataset is computed from the bound graph, which Geo Engine registers,
+        because the dataset refers to it permanently.
+        """
 
         # Currently, it only works for raster results
         if not self.__result_descriptor.is_raster_result():
@@ -650,7 +777,11 @@ class ProcessingGraph:
             response = processing_graphs_api.dataset_from_processing_graph_handler(
                 self.__processing_graph_id.to_dict(),
                 geoc.RasterDatasetFromProcessingGraph(
-                    name=name, display_name=display_name, description=description, query=qrect
+                    name=name,
+                    display_name=display_name,
+                    description=description,
+                    query=qrect,
+                    bindings=bindings_to_body(self.__bindings),
                 ),
                 _request_timeout=timeout,
             )
@@ -687,6 +818,7 @@ class ProcessingGraph:
                     "spatialBounds": query_rectangle.bbox_str,
                     "timeInterval": query_rectangle.time_str,
                     "attributes": ",".join(map(str, query_rectangle.raster_bands)),
+                    **(self.__query_bindings() or {}),
                 },
             )
             .prepare()
@@ -889,6 +1021,7 @@ class ProcessingGraph:
             "resultType": "arrow",
             "spatialBounds": query_rectangle.bbox_str,
             "timeInterval": query_rectangle.time_str,
+            **(self.__query_bindings() or {}),
         }
 
         url = (
@@ -1017,14 +1150,34 @@ class ProcessingGraph:
 
 
 def register_processing_graph(
-    processing_graph: dict[str, Any] | ProcessingGraphBuilderOperator, timeout: int = 60
+    processing_graph: dict[str, Any] | ProcessingGraphBuilderOperator,
+    timeout: int = 60,
+    parameters: Sequence[ProcessingGraphParameter] | None = None,
 ) -> ProcessingGraph:
     """
     Register a processing graph in Geo Engine and receive a `ProcessingGraph`
+
+    Parameters
+    ----------
+    processing_graph : dict[str, Any] | Operator
+        The processing graph as a dict in its API form, or the root operator of the graph builder.
+        A dict may already declare parameters in its `parameters` field.
+    timeout : int
+        HTTP request timeout in seconds
+    parameters : Sequence[ProcessingGraphParameter], optional
+        Parameters to declare. Their targets are JSON Pointers into the graph in its API form,
+        e.g. `/operator/params/expression`. Not allowed if the dict already declares parameters.
+
+    Returns
+    -------
+    ProcessingGraph
+        The registered processing graph, without bindings.
     """
 
     if isinstance(processing_graph, ProcessingGraphBuilderOperator):
         processing_graph = processing_graph.to_processing_graph_dict()
+
+    processing_graph = with_parameters(processing_graph, parameters)
 
     processing_graph_model = geoc.ProcessingGraph.from_dict(processing_graph)
 
@@ -1042,14 +1195,21 @@ def register_processing_graph(
     return ProcessingGraph(ProcessingGraphId.from_response(response))
 
 
-def processing_graph_by_id(processing_graph_id: UUID | str) -> ProcessingGraph:
+def processing_graph_by_id(processing_graph_id: UUID | str, bindings: Bindings | None = None) -> ProcessingGraph:
     """
     Create a processing graph object from a processing graph id
+
+    Parameters
+    ----------
+    processing_graph_id : UUID | str
+        The id of the registered processing graph.
+    bindings : Mapping[str, int | float | str | bool], optional
+        Values for the parameters of the graph, keyed by parameter name. See `ProcessingGraph.bind`.
     """
 
     # TODO: check that processing graph exists
 
-    return ProcessingGraph(ProcessingGraphId(processing_graph_id))
+    return ProcessingGraph(ProcessingGraphId(processing_graph_id), bindings)
 
 
 @deprecated("Use `register_processing_graph` instead.", category=DeprecationWarning)

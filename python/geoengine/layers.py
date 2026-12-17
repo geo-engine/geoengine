@@ -20,6 +20,7 @@ from geoengine.error import InputException, ModificationNotOnLayerDbException
 from geoengine.permissions import Permission, RoleId, add_permission
 from geoengine.processing_graph import ProcessingGraph, ProcessingGraphId
 from geoengine.processing_graph_builder.operators import Operator as ProcessingGraphBuilderOperator
+from geoengine.processing_graph_parameters import Bindings, ProcessingGraphParameter, bindings_to_body
 from geoengine.resource_identifier import LAYER_DB_PROVIDER_ID, LayerCollectionId, LayerId, LayerProviderId, Resource
 from geoengine.tasks import Task, TaskId
 from geoengine.types import Symbology
@@ -690,15 +691,49 @@ class Layer:
 
         return buf.getvalue()
 
-    def save_as_dataset(self, timeout: int = 60) -> Task:
+    def parameters(self) -> list[ProcessingGraphParameter]:
+        """
+        Return the parameters that the processing graph of the layer declares
+
+        Each declaration has its type, constraints and its `default`, the value in the graph.
+        The declarations are read from `processing_graph`, so this sends no request.
+
+        Returns
+        -------
+        list[ProcessingGraphParameter]
+            The declared parameters, empty if the graph declares none.
+        """
+        return ProcessingGraphParameter.from_processing_graph_dict(self.processing_graph)
+
+    def save_as_dataset(self, timeout: int = 60, bindings: Bindings | None = None) -> Task:
         """
         Save a layer as a new dataset.
+
+        Parameters
+        ----------
+        timeout : int
+            HTTP request timeout in seconds
+        bindings : Mapping[str, int | float | str | bool], optional
+            Values for the parameters of the layer's processing graph, keyed by parameter name.
+            Unbound parameters keep their defaults.
+
+        Returns
+        -------
+        Task
+            The task that creates the dataset.
         """
         session = get_session()
 
+        body_bindings = bindings_to_body(bindings)
+        layer_to_dataset = (
+            geoengine_api_client.LayerToDataset(bindings=body_bindings) if body_bindings is not None else None
+        )
+
         with geoengine_api_client.ApiClient(session.configuration) as api_client:
             layers_api = geoengine_api_client.LayersApi(api_client)
-            response = layers_api.layer_to_dataset(self.provider_id, str(self.layer_id), _request_timeout=timeout)
+            response = layers_api.layer_to_dataset(
+                self.provider_id, str(self.layer_id), layer_to_dataset, _request_timeout=timeout
+            )
 
         return Task(TaskId.from_response(response))
 
@@ -731,13 +766,26 @@ class Layer:
 
         return ProcessingGraphId.from_response(response)
 
-    def as_processing_graph(self, timeout: int = 60) -> ProcessingGraph:
+    def as_processing_graph(self, timeout: int = 60, bindings: Bindings | None = None) -> ProcessingGraph:
         """
         Register a layer as a processing graph and returns the processing graph
+
+        Parameters
+        ----------
+        timeout : int
+            HTTP request timeout in seconds
+        bindings : Mapping[str, int | float | str | bool], optional
+            Values for the parameters of the layer's processing graph, keyed by parameter name.
+            The returned `ProcessingGraph` uses them for all queries (see `ProcessingGraph.bind`).
+
+        Returns
+        -------
+        ProcessingGraph
+            The processing graph of the layer.
         """
         processing_graph_id = self.as_processing_graph_id(timeout=timeout)
 
-        return ProcessingGraph(processing_graph_id)
+        return ProcessingGraph(processing_graph_id, bindings)
 
     @deprecated("Use `Layer.as_processing_graph_id` instead.", category=DeprecationWarning)
     def as_workflow_id(self, timeout: int = 60) -> ProcessingGraphId:

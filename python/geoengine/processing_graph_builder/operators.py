@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from abc import abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal, cast
@@ -13,6 +14,7 @@ import numpy as np
 from typing_extensions import deprecated
 
 from geoengine.datasets import DatasetName
+from geoengine.processing_graph_parameters import ProcessingGraphParameter, with_parameters
 from geoengine.types import Measurement, RasterBandDescriptor
 
 # pylint: disable=too-many-lines
@@ -33,14 +35,31 @@ class Operator:
     def data_type(self) -> Literal["Raster", "Vector"]:
         """Returns the type of the operator."""
 
-    def to_processing_graph_dict(self) -> dict[str, Any]:
-        """Returns a dictionary representation of a processing graph that calls the operator" \
-             "that can be used to create a JSON request for the processing graph API."""
+    def to_processing_graph_dict(self, parameters: Sequence[ProcessingGraphParameter] | None = None) -> dict[str, Any]:
+        """
+        Returns a dictionary representation of a processing graph that calls the operator
+        that can be used to create a JSON request for the processing graph API.
 
-        return {
+        Parameters
+        ----------
+        parameters : Sequence[ProcessingGraphParameter], optional
+            Parameters that the graph declares. Their targets are JSON Pointers into the returned dict,
+            so they start with `/operator/`, e.g. `/operator/params/expression` for a field of this
+            operator or `/operator/sources/raster/params/data` for a field of its source.
+            Without parameters, the dict has no `parameters` field.
+
+        Returns
+        -------
+        dict[str, Any]
+            The processing graph.
+        """
+
+        processing_graph: dict[str, Any] = {
             "type": self.data_type(),
             "operator": self.to_dict(),
         }
+
+        return with_parameters(processing_graph, parameters)
 
     @deprecated("Use `Operator.to_processing_graph_dict` instead.", category=DeprecationWarning)
     def to_workflow_dict(self) -> dict[str, Any]:
