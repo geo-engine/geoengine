@@ -208,7 +208,6 @@ impl InitializedRasterOperator for InitializedRasterStacker {
         &self.result_descriptor
     }
 
-    #[allow(clippy::too_many_lines)]
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let typed_raster_processors = self
             .raster_sources

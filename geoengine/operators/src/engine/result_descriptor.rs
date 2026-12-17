@@ -314,14 +314,13 @@ impl SpatialGridDescriptor {
         })
     }
 
-    pub fn as_parts(&self) -> (SpatialGridDescriptorState, SpatialGridDefinition, TileSize) {
+    pub fn as_parts(&self) -> (SpatialGridDescriptorState, SpatialGridDefinition) {
         let SpatialGridDescriptor {
             spatial_grid,
             state,
-            tile_size,
             ..
         } = *self;
-        (state, spatial_grid, tile_size)
+        (state, spatial_grid)
     }
 }
 

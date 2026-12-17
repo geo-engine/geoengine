@@ -9181,7 +9181,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9242,7 +9242,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9295,7 +9295,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9377,7 +9377,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -9417,7 +9417,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+                "description": "The dataset's tile size. If absent, the configured default tile size is used."
               },
               {
                 "type": "null"
@@ -14407,7 +14407,7 @@
       "ReTile": {
         "type": "object",
         "title": "ReTile",
-        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity). The tile size can be\noverridden via the parameters; by default the tiling specification's tile size is used.\nThe tiles start at the pixel edge nearest to (0, 0), as those of every raster.\nA tile size smaller than the input's reads each input tile once per output tile that overlaps it.\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
+        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity).\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
         "required": [
           "type",
           "params",
@@ -14455,7 +14455,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "Override the output tile size.\nIf `None`, the configured default tile size is used.\nA size smaller than the input's reads each input tile once per output tile."
+                "description": "Override the output tile size.\nIf `None`, the configured default tile size is used.\nA size smaller than the input's reads each input tile once per output tile that overlaps it."
               },
               {
                 "type": "null"
@@ -16953,7 +16953,7 @@
           "maximum": 4096,
           "minimum": 64
         },
-        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.",
+        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
         "examples": [
           [
             512,

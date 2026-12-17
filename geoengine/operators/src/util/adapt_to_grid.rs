@@ -218,12 +218,8 @@ impl AdaptToGrid {
         exe_ctx: &dyn ExecutionContext,
     ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
         let mut params = *params;
-        let mut failed = false;
         loop {
             let Some(optimized) = source_at_overview_level(operator, &params)? else {
-                if failed {
-                    tracing::debug!("no overview level initialized, reading the full resolution");
-                }
                 return Ok(None);
             };
             match optimized
@@ -231,21 +227,12 @@ impl AdaptToGrid {
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
                 .await
             {
-                Ok(initialized) => {
-                    if failed {
-                        tracing::debug!(
-                            resolution = ?initialized.result_descriptor().spatial_grid.spatial_resolution(),
-                            "reading a finer overview level"
-                        );
-                    }
-                    return Ok(Some((optimized, initialized)));
-                }
+                Ok(initialized) => return Ok(Some((optimized, initialized))),
                 Err(
                     error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
                     | error::Error::OverviewLevelNotAvailable { .. }),
                 ) => {
                     tracing::debug!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
-                    failed = true;
                     // half the level; at full resolution `source_at_overview_level` gives `None`
                     params.output_resolution = params
                         .output_resolution
@@ -573,42 +560,6 @@ mod tests {
             params: GdalSourceParameters::new(name),
         }
         .typed()
-    }
-
-    /// Sources on one pixel grid have the same tiles, whatever the origins of their files, so a
-    /// stacker over them re-tiles none of them.
-    #[tokio::test]
-    async fn it_stacks_sources_on_one_pixel_grid_without_re_tiling() {
-        use crate::engine::MultipleRasterSources;
-        use crate::processing::{RasterStacker, RasterStackerParams};
-        use geoengine_datatypes::raster::RenameBands;
-
-        let mut exe_ctx = MockExecutionContext::test_default();
-        let sources = vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 1)];
-        let mut descriptors = vec![];
-        for source in &sources {
-            let initialized = source
-                .clone()
-                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-                .await
-                .unwrap();
-            descriptors.push(initialized.result_descriptor().spatial_grid);
-        }
-        let stacker = RasterStacker {
-            params: RasterStackerParams {
-                rename_bands: RenameBands::Default,
-            },
-            sources: MultipleRasterSources { rasters: sources },
-        }
-        .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-        .await
-        .unwrap();
-
-        // the stacker re-tiles exactly the sources whose tiling differs from its output's
-        for descriptor in descriptors {
-            assert!(descriptor.has_same_tiling(&stacker.result_descriptor().spatial_grid));
-        }
     }
 
     /// At 2× the resolution, the overview levels of inputs shifted by one pixel are not

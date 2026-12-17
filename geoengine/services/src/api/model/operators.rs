@@ -668,8 +668,6 @@ pub struct GdalMetaDataStatic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
@@ -1183,8 +1181,6 @@ pub struct GdalMetaDataRegular {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
@@ -1415,8 +1411,6 @@ pub struct GdalMetadataNetCdfCf {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
@@ -1459,8 +1453,6 @@ pub struct GdalMetaDataList {
     pub result_descriptor: RasterResultDescriptor,
     pub params: Vec<GdalLoadingInfoTemporalSlice>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
@@ -1529,8 +1521,6 @@ pub struct GdalMultiBand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
