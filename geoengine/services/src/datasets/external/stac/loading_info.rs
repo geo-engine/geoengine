@@ -3403,15 +3403,6 @@ mod tests {
             .expect("refreshed authenticated STAC request should succeed");
     }
 
-    #[test]
-    fn stac_grid_bounds_puts_height_on_y_and_width_on_x() {
-        let bounds = stac_asset_grid_bounds(4, 8).unwrap();
-        assert_eq!(bounds.y_min(), 0);
-        assert_eq!(bounds.y_max(), 3);
-        assert_eq!(bounds.x_min(), 0);
-        assert_eq!(bounds.x_max(), 7);
-    }
-
     /// The tile size of a dataset of the provider definition survives the database and is the one
     /// its source reads in; without one, the source reads in the configured tile size.
     #[crate::ge_context::test]

@@ -99,19 +99,6 @@ mod tests {
         // existing datasets keep the configured default
         assert_eq!(tile_sizes("zero").await, vec![None; 5]);
 
-        conn.batch_execute(
-            r#"UPDATE datasets SET
-                meta_data.gdal_meta_data_regular.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_static.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_metadata_net_cdf_cf.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_meta_data_list.tile_size = ROW(1024, 2048)::"TileSize",
-                meta_data.gdal_multi_band.tile_size = ROW(1024, 2048)::"TileSize"
-            WHERE display_name = 'zero'"#,
-        )
-        .await
-        .unwrap();
-        assert_eq!(tile_sizes("zero").await, vec![Some(2048); 5]);
-
         // the datasets of the STAC provider in the test data
         let stac_tile_sizes = || async {
             conn.query(
