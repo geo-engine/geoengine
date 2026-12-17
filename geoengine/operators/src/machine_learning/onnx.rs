@@ -241,7 +241,6 @@ where
 {
     /// Computes the output tile of the model window of all `bands` and returns the session for the
     /// next one.
-    #[allow(clippy::too_many_lines)]
     async fn output_tile(
         &self,
         session: Session,
@@ -263,11 +262,14 @@ where
             )
         };
 
-        let in_no_data_value = metadata
-            .input_no_data_handling
-            .no_data_value_encoding()
-            .map_or(TIn::NO_DATA_IN_FALLBACK, |v| TIn::from_(v));
-        let input = model_input(&bands, self.tiling.window.into_inner(), in_no_data_value)?;
+        let input = model_input(
+            &bands,
+            self.tiling.window.into_inner(),
+            metadata
+                .input_no_data_handling
+                .no_data_value_encoding()
+                .map_or(TIn::NO_DATA_IN_FALLBACK, |v| TIn::from_(v)),
+        )?;
 
         // the output mask comes from the tile's pixels, the halo does not count
         let tile_valid = input
@@ -292,8 +294,7 @@ where
             ));
         }
 
-        let per_pixel = metadata.input_is_single_pixel();
-        let input_data = if per_pixel {
+        let input_data = if metadata.input_is_single_pixel() {
             // a per-pixel model gets one sample per pixel: [pixels, bands]
             let (_, height, width, bands) = input.data.dim();
             input
@@ -308,13 +309,14 @@ where
         };
         let (output, session) = run_model_blocking::<TIn, TOut>(session, input_data).await?;
 
-        // update the mask based on out no data value
-        let out_no_data_value = metadata
+        // update the mask based on out no data value; int types have none without a value of the
+        // model, float types fall back to NaN
+        if let Some(out_no_data) = metadata
             .output_no_data_handling
             .no_data_value_encoding()
             .map(|v| TOut::from_(v))
-            .or(TOut::NO_DATA_OUT_FALLBACK); // Int types return Some or None while float types fallback to Some(NaN)
-        if let Some(out_no_data) = out_no_data_value {
+            .or(TOut::NO_DATA_OUT_FALLBACK)
+        {
             for (valid, value) in output_mask.iter_mut().zip(&output) {
                 *valid = *valid && !out_no_data.is_no_data(*value);
             }
@@ -331,7 +333,6 @@ where
             Grid2D::new(shape, output)?,
             Grid2D::new(shape, output_mask.iter().copied().collect())?,
         )?;
-
         Ok((output_tile(grid.into(), input.cache_hint), session))
     }
 }
