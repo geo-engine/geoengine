@@ -1,16 +1,23 @@
+use crate::engine::{BoxRasterQueryProcessor, QueryContext};
 use crate::machine_learning::{
-    MachineLearningError, MlModelLoadingInfo, MlModelMetadata,
+    MachineLearningError, MlModelLoadingInfo, MlModelMetadata, ensure_at_most_max_tile_size,
     error::{
-        InvalidInputPixelShape, InvalidInputTensorShape, InvalidOutputPixelShape,
         InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
-        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort, UnsupportedInOutMapping,
-        UnsupportedNumberOfOutputAttributes,
+        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort,
     },
 };
+use crate::util::Result;
+use futures::StreamExt;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{GridShape2D, GridSize, RasterDataType},
+    primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
+    raster::{
+        GridBoundingBox2D, GridBounds, GridIntersection, GridOrEmpty, GridSize, Pixel,
+        RasterDataType, TileInformation,
+    },
 };
+use ndarray::{Array3, Array4, ArrayD, ArrayView2, Zip, s};
+use ort::value::{PrimitiveTensorElementType, TensorRef};
 use ort::{environment::Environment, session::Session};
 use snafu::{ResultExt, ensure};
 use std::sync::Arc;
@@ -62,74 +69,18 @@ pub fn load_onnx_model_from_loading_info(
         })
 }
 
-pub fn check_model_shape(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    check_model_input_shape_supported(model_metadata, tiling_shape)?;
-    check_model_output_shape_supported(model_metadata, tiling_shape)?;
-    check_input_output_mapping_supported(model_metadata)
-}
-
-pub fn check_model_input_shape_supported(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    // check that we can use the model input shape with the operator
-    ensure!(
-        model_metadata.input_is_single_pixel()
-            || model_metadata
-                .input_shape
-                .yx_matches_tile_shape(&tiling_shape),
-        InvalidInputPixelShape {
-            tensor_shape: model_metadata.input_shape,
-            tiling_shape
-        }
-    );
-
-    Ok(())
-}
-
-pub fn check_model_output_shape_supported(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    // check that we can use the model output shape with the operator
-    ensure!(
-        model_metadata.output_is_single_pixel()
-            || model_metadata
-                .output_shape
-                .yx_matches_tile_shape(&tiling_shape),
-        InvalidOutputPixelShape {
-            tensor_shape: model_metadata.output_shape,
-            tiling_shape
-        }
-    );
-
-    ensure!(
-        model_metadata.output_is_single_attribute(),
-        UnsupportedNumberOfOutputAttributes {
-            output_attributes: model_metadata.num_output_bands()
-        }
-    );
-
-    Ok(())
-}
-
-pub fn check_input_output_mapping_supported(
-    model_metadata: &MlModelMetadata,
-) -> Result<(), MachineLearningError> {
-    ensure!(
-        model_metadata.input_shape.axis_size_x() == model_metadata.output_shape.axis_size_x()
-            && model_metadata.input_shape.axis_size_y()
-                == model_metadata.output_shape.axis_size_y(),
-        UnsupportedInOutMapping {
-            in_shape: model_metadata.input_shape,
-            out_shape: model_metadata.output_shape
-        }
-    );
-
-    Ok(())
+/// [`load_onnx_model_from_loading_info`] off the async runtime: loading reads and optimizes the
+/// whole model file.
+pub async fn load_onnx_model(
+    ort_environment: &OrtEnvironment,
+    ml_model_loading_info: &MlModelLoadingInfo,
+) -> Result<Session> {
+    let environment = ort_environment.get().await?.clone();
+    let ml_model_loading_info = ml_model_loading_info.clone();
+    Ok(crate::util::spawn_blocking(move || {
+        load_onnx_model_from_loading_info(&environment, &ml_model_loading_info)
+    })
+    .await??)
 }
 
 pub fn try_onnx_tensor_to_ml_tensorshape_3d(
@@ -148,12 +99,13 @@ pub fn try_onnx_tensor_to_ml_tensorshape_3d(
             y: 1,
             bands: (bands as u32),
         }),
-        [x, y] | [-1..=1, x, y] if x > 0 && y > 0 => Ok(MlTensorShape3D {
+        // NHWC: rows before columns
+        [y, x] | [-1..=1, y, x] if x > 0 && y > 0 => Ok(MlTensorShape3D {
             x: x as u32,
             y: y as u32,
             bands: 1,
         }),
-        [x, y, bands] | [-1..=1, x, y, bands] if x > 0 && y > 0 && bands > 0 => {
+        [y, x, bands] | [-1..=1, y, x, bands] if x > 0 && y > 0 && bands > 0 => {
             Ok(MlTensorShape3D {
                 x: x as u32,
                 y: y as u32,
@@ -283,6 +235,8 @@ pub fn check_onnx_model_matches_metadata(
     session: &Session,
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
+    // the output shape depends on the parameters of the operator, which checks it
+    ensure_at_most_max_tile_size(model_metadata.input_shape)?;
     check_onnx_model_input_matches_metadata(
         session,
         model_metadata.input_shape,
@@ -293,33 +247,6 @@ pub fn check_onnx_model_matches_metadata(
         model_metadata.output_shape,
         model_metadata.output_type,
     )
-}
-
-pub fn check_model_input_features(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-    num_bands: u32,
-) -> Result<(), MachineLearningError> {
-    let used_in_shape = if model_metadata.input_is_single_pixel() {
-        MlTensorShape3D::new_single_pixel_bands(num_bands)
-    } else {
-        MlTensorShape3D::new_y_x_bands(
-            tiling_shape.axis_size_y() as u32,
-            tiling_shape.axis_size_x() as u32,
-            num_bands,
-        )
-    };
-
-    // check that number of input bands fits number of model features
-    ensure!(
-        model_metadata.input_shape == used_in_shape,
-        InvalidInputTensorShape {
-            input_shape: used_in_shape,
-            model_shape: model_metadata.input_shape
-        }
-    );
-
-    Ok(())
 }
 
 // can't implement `TryFrom` here because `RasterDataType` is in operators crate
@@ -343,4 +270,131 @@ pub(crate) fn try_raster_datatype_from_tensor_element_type(
             element_type: value,
         }),
     }
+}
+
+/// A model input read from a raster, see [`read_model_input`].
+pub(crate) struct ModelInput<T> {
+    /// NHWC, batch 1: `[1, window height, window width, bands]`, `no_data` where the source has none
+    pub data: Array4<T>,
+    /// `[window height, window width, bands]`: whether the pixel has data
+    pub valid: Array3<bool>,
+    /// merged over all source tiles read
+    pub cache_hint: CacheHint,
+}
+
+// shortcut: each model window reads the whole source tiles under it again, from the cache if enabled; keep the last decoded tiles if benchmarks show the cost
+/// Reads `window` of all `bands` of `source` at `time` into one model input.
+///
+/// One query reads the whole source tiles under the window, so that it hits the raster caches.
+/// Pixels of the window outside the source's grid are `no_data` and invalid.
+pub(crate) async fn read_model_input<T: Pixel>(
+    source: &BoxRasterQueryProcessor<T>,
+    window: GridBoundingBox2D,
+    time: TimeInterval,
+    bands: u32,
+    no_data: T,
+    ctx: &dyn QueryContext,
+) -> Result<ModelInput<T>> {
+    let [height, width] = window.axis_size();
+    let mut input = ModelInput {
+        data: Array4::from_elem((1, height, width, bands as usize), no_data),
+        valid: Array3::from_elem((height, width, bands as usize), false),
+        cache_hint: CacheHint::max_duration(),
+    };
+
+    let tiling_grid = source.raster_result_descriptor().tiling_grid_definition();
+    let Some(readable) = window.intersection(&tiling_grid.tiling_grid_bounds()) else {
+        return Ok(input);
+    };
+    let all_bands = BandSelection::new((0..bands).collect())?;
+
+    // the source tiles under the window, whole
+    let strategy = tiling_grid.generate_data_tiling_strategy();
+    let tiles = strategy.global_pixel_grid_bounds_to_tile_grid_bounds(readable);
+    let tile_bounds = |tile| {
+        TileInformation::new(tile, strategy.tile_size, strategy.geo_transform).global_pixel_bounds()
+    };
+    let query = RasterQueryRectangle::new(
+        GridBoundingBox2D::new_unchecked(
+            tile_bounds(tiles.min_index()).min_index(),
+            tile_bounds(tiles.max_index()).max_index(),
+        ),
+        time,
+        all_bands,
+    );
+
+    // one tile at a time is copied into the window
+    let mut tiles = source.raster_query(query, ctx).await?;
+    while let Some(tile) = tiles.next().await {
+        let tile = tile?;
+        input.cache_hint.merge_with(&tile.cache_hint);
+
+        let GridOrEmpty::Grid(grid) = &tile.grid_array else {
+            continue;
+        };
+        let tile_bounds = tile.tile_information().global_pixel_bounds();
+        let Some(copied) = tile_bounds.intersection(&window) else {
+            continue;
+        };
+        let shape = (tile_bounds.axis_size_y(), tile_bounds.axis_size_x());
+        // the copied pixels, in the tile and in the window
+        let rows = |bounds: GridBoundingBox2D| {
+            (copied.y_min() - bounds.y_min()) as usize..=(copied.y_max() - bounds.y_min()) as usize
+        };
+        let columns = |bounds: GridBoundingBox2D| {
+            (copied.x_min() - bounds.x_min()) as usize..=(copied.x_max() - bounds.x_min()) as usize
+        };
+        let band = tile.band as usize;
+
+        let values = ArrayView2::from_shape(shape, &grid.inner_grid.data).map_err(|_| {
+            crate::error::Error::MustNotHappen {
+                message: "a tile's data has the tile's shape".to_string(),
+            }
+        })?;
+        let validity = ArrayView2::from_shape(shape, &grid.validity_mask.data).map_err(|_| {
+            crate::error::Error::MustNotHappen {
+                message: "a tile's mask has the tile's shape".to_string(),
+            }
+        })?;
+        let validity = validity.slice(s![rows(tile_bounds), columns(tile_bounds)]);
+        Zip::from(
+            input
+                .data
+                .slice_mut(s![0, rows(window), columns(window), band]),
+        )
+        .and(values.slice(s![rows(tile_bounds), columns(tile_bounds)]))
+        .and(validity)
+        .for_each(|pixel, &value, &valid| *pixel = if valid { value } else { no_data });
+        input
+            .valid
+            .slice_mut(s![rows(window), columns(window), band])
+            .assign(&validity);
+    }
+
+    Ok(input)
+}
+
+/// Runs the model on `input` off the async runtime and returns its first output, flattened, and
+/// the session for the next run.
+pub(crate) async fn run_model_blocking<TIn, TOut>(
+    mut session: Session,
+    input: ArrayD<TIn>,
+) -> Result<(Vec<TOut>, Session)>
+where
+    TIn: PrimitiveTensorElementType + std::fmt::Debug + Clone + Send + 'static,
+    TOut: PrimitiveTensorElementType + Clone + Send + 'static,
+{
+    crate::util::spawn_blocking(move || {
+        // the first output is the prediction, its name varies, e.g. "output_label" vs "variable"
+        let input_name = session.inputs()[0].name().to_string();
+        let output = {
+            let outputs = session
+                .run(ort::inputs![input_name => TensorRef::from_array_view(&input).context(Ort)?])
+                .context(Ort)?;
+            let (_, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
+            values.to_vec()
+        };
+        Ok((output, session))
+    })
+    .await?
 }

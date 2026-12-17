@@ -41,7 +41,6 @@ def register_ml_model(
         input_shape=model_config.metadata.input_shape,
         out_shape=model_config.metadata.output_shape,
     )
-    check_backend_constraints(model_config.metadata.input_shape, model_config.metadata.output_shape)
 
     session = get_session()
 
@@ -100,18 +99,6 @@ def model_dim_to_tensorshape(model_dims):
     else:
         raise InputException(f"Only 1D and 3D input tensors are supported. Got model dim {model_dims}")
     return mts
-
-
-def check_backend_constraints(input_shape: MlTensorShape3D, output_shape: MlTensorShape3D, ge_tile_size=(512, 512)):
-    """Checks that the shapes match the constraintsof the backend"""
-
-    if not (input_shape.x in [1, ge_tile_size[0]] and input_shape.y in [1, ge_tile_size[1]] and input_shape.bands > 0):
-        raise InputException(f"Backend currently supports single pixel and full tile shaped input! Got {input_shape}!")
-
-    if not (
-        output_shape.x in [1, ge_tile_size[0]] and output_shape.y in [1, ge_tile_size[1]] and output_shape.bands > 0
-    ):
-        raise InputException(f"Backend currently supports single pixel and full tile shaped Output! Got {input_shape}!")
 
 
 # pylint: disable=too-many-branches,too-many-statements

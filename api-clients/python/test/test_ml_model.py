@@ -55,7 +55,8 @@ class TestMlModel(unittest.TestCase):
                         no_data_value = 1.337, ), 
                     output_no_data_handling = geoengine_api_client.models.ml_model_output_no_data_handling.MlModelOutputNoDataHandling(
                         variant = 'encodedNoData', 
-                        no_data_value = 1.337, ), ),
+                        no_data_value = 1.337, ), 
+                    resolution_independent = True, ),
                 file_name = ''
             )
         else:
@@ -80,7 +81,8 @@ class TestMlModel(unittest.TestCase):
                         no_data_value = 1.337, ), 
                     output_no_data_handling = geoengine_api_client.models.ml_model_output_no_data_handling.MlModelOutputNoDataHandling(
                         variant = 'encodedNoData', 
-                        no_data_value = 1.337, ), ),
+                        no_data_value = 1.337, ), 
+                    resolution_independent = True, ),
                 file_name = '',
         )
         """

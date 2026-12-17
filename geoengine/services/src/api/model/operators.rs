@@ -1713,6 +1713,10 @@ pub struct MlModelMetadata {
     pub output_shape: MlTensorShape3D,
     pub input_no_data_handling: MlModelInputNoDataHandling,
     pub output_no_data_handling: MlModelOutputNoDataHandling,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it
+    /// may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+    #[serde(default)]
+    pub resolution_independent: bool,
 }
 
 impl From<MlModelMetadata> for geoengine_operators::machine_learning::MlModelMetadata {
@@ -1724,6 +1728,7 @@ impl From<MlModelMetadata> for geoengine_operators::machine_learning::MlModelMet
             output_shape: value.output_shape.into(),
             input_no_data_handling: value.input_no_data_handling.into(),
             output_no_data_handling: value.output_no_data_handling.into(),
+            resolution_independent: value.resolution_independent,
         }
     }
 }
@@ -1737,6 +1742,7 @@ impl From<geoengine_operators::machine_learning::MlModelMetadata> for MlModelMet
             output_shape: value.output_shape.into(),
             input_no_data_handling: value.input_no_data_handling.into(),
             output_no_data_handling: value.output_no_data_handling.into(),
+            resolution_independent: value.resolution_independent,
         }
     }
 }

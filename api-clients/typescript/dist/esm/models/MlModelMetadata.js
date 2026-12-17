@@ -46,6 +46,7 @@ export function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
+        'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
     };
 }
 export function MlModelMetadataToJSON(json) {
@@ -62,5 +63,6 @@ export function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputShape': MlTensorShape3DToJSON(value['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingToJSON(value['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
+        'resolutionIndependent': value['resolutionIndependent'],
     };
 }

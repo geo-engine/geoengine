@@ -3,10 +3,11 @@
 
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{GridShape2D, RasterDataType},
+    raster::{RasterDataType, TileSize},
 };
 pub use metadata::{
     MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
+    ModelTiling, ensure_at_most_max_tile_size,
 };
 use ort::value::TensorElementType;
 use snafu::Snafu;
@@ -30,15 +31,6 @@ pub enum MachineLearningError {
     ))]
     InvalidDimensions { dimensions: Vec<i64> },
     #[snafu(display(
-        "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
-        tensor_shape,
-        tiling_shape
-    ))]
-    InvalidInputPixelShape {
-        tensor_shape: MlTensorShape3D,
-        tiling_shape: GridShape2D,
-    },
-    #[snafu(display(
         "Onnx model tensor shape must match the combination of raster y,x pixels * bands. Found {:?} and {:?}.",
         model_shape,
         input_shape
@@ -46,15 +38,6 @@ pub enum MachineLearningError {
     InvalidInputTensorShape {
         model_shape: MlTensorShape3D,
         input_shape: MlTensorShape3D,
-    },
-    #[snafu(display(
-        "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
-        tensor_shape,
-        tiling_shape
-    ))]
-    InvalidOutputPixelShape {
-        tensor_shape: MlTensorShape3D,
-        tiling_shape: GridShape2D,
     },
     #[snafu(display(
         "Currently only a single (1) output feature (band) is supported. Found {output_attributes}"
@@ -106,12 +89,17 @@ pub enum MachineLearningError {
         source_type: RasterDataType,
     },
     #[snafu(display(
-        "Model input and output shapes must match. Found in: {in_shape:?} and out: {out_shape:?}."
+        "Onnx model input {in_shape:?}, output {out_shape:?} and tile size {tile_size:?} are not supported: the model would change the resolution or needs an asymmetric halo. The input and the output must each be larger than the tile by an even number of pixels per axis, and a model with a single output pixel must have a single input pixel."
     ))]
-    UnsupportedInOutMapping {
+    UnsupportedModelTiling {
         in_shape: MlTensorShape3D,
         out_shape: MlTensorShape3D,
+        tile_size: Option<TileSize>,
     },
+    #[snafu(display(
+        "The model shape {shape:?} has more than {max} rows or columns, the largest tile size."
+    ))]
+    ModelShapeTooLarge { shape: MlTensorShape3D, max: usize },
 }
 
 impl From<MachineLearningError> for crate::error::Error {

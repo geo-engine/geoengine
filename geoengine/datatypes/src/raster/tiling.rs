@@ -11,7 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
-/// The largest tile size accepted from users, per axis.
+/// The largest tile size accepted from users and models, per axis.
 /// Larger tiles let a single request allocate huge grids.
 pub const MAX_TILE_SIZE_AXIS: usize = 4096;
 

@@ -4,8 +4,7 @@ use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::engine::ExecutionContext;
 use geoengine_operators::machine_learning::onnx_util::{
-    check_input_output_mapping_supported, check_onnx_model_matches_metadata,
-    load_onnx_model_from_loading_info,
+    check_onnx_model_matches_metadata, load_onnx_model_from_loading_info,
 };
 
 use crate::{
@@ -79,9 +78,7 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
 
     // This call also checks that the file is available!
     let ml_model_metadata = model.loading_info()?;
-    // tile shapes are source-specific, so only the shape-independent part is checked here;
-    // the `Onnx` operator checks the shapes against its input's tiles
-    check_input_output_mapping_supported(&ml_model_metadata.metadata)?;
+    // the shapes are checked by the operator that uses the model: they depend on its parameters
     // initialize model
     let session = load_onnx_model_from_loading_info(
         exe_context.ort_environment().get().await?,
@@ -213,6 +210,7 @@ mod tests {
                 output_shape: MlTensorShape3D::new_y_x_bands(1, 1, 1),
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
             },
         };
 

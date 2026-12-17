@@ -71,6 +71,11 @@ export interface MlModelMetadata {
      * 
      */
     outputNoDataHandling: MlModelOutputNoDataHandling;
+    /**
+     * The model also gives meaningful results on coarser pixels than its training data, so it
+     * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+     */
+    resolutionIndependent?: boolean;
 }
 
 
@@ -104,6 +109,7 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
+        'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
     };
 }
 
@@ -124,6 +130,7 @@ export function MlModelMetadataToJSONTyped(value?: MlModelMetadata | null, ignor
         'outputShape': MlTensorShape3DToJSON(value['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingToJSON(value['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
+        'resolutionIndependent': value['resolutionIndependent'],
     };
 }
 

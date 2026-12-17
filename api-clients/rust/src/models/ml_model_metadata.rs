@@ -24,6 +24,9 @@ pub struct MlModelMetadata {
     pub input_no_data_handling: Box<models::MlModelInputNoDataHandling>,
     #[serde(rename = "outputNoDataHandling")]
     pub output_no_data_handling: Box<models::MlModelOutputNoDataHandling>,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+    #[serde(rename = "resolutionIndependent", skip_serializing_if = "Option::is_none")]
+    pub resolution_independent: Option<bool>,
 }
 
 impl MlModelMetadata {
@@ -35,6 +38,7 @@ impl MlModelMetadata {
             output_shape: Box::new(output_shape),
             input_no_data_handling: Box::new(input_no_data_handling),
             output_no_data_handling: Box::new(output_no_data_handling),
+            resolution_independent: None,
         }
     }
 }
