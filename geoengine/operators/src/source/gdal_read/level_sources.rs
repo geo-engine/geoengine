@@ -12,6 +12,7 @@ use crate::source::native_read::{NativeRasterReader, Target};
 use crate::source::read_status::ReadStatusListener;
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel};
+use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
 use num::FromPrimitive;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -121,6 +122,30 @@ impl LevelSources {
             Route::Gdal { reason } => self.require_workers(file, reason)?,
         }
         self.gdal_raster_info(file).await
+    }
+
+    /// [`Self::raster_info`] with the georeference as GDAL gives it: where the native reader read
+    /// no CRS or no geo transform, the workers, if there are any, read the header for theirs. The
+    /// native reader still reads the file's units.
+    pub async fn raster_info_with_georeference(
+        &self,
+        file: &GdalDatasetParameters,
+    ) -> Result<Option<ReadHeader>, LevelReadError> {
+        let Some(mut header) = self.raster_info(file).await? else {
+            return Ok(None);
+        };
+        let info = &header.info;
+        let lacks_georeference = info.spatial_reference == SpatialReferenceOption::Unreferenced
+            || info.geo_transform.is_none();
+        if header.reader.is_native()
+            && lacks_georeference
+            && self.gdal.has_workers()
+            && let Some(gdal) = self.gdal_raster_info(file).await?
+        {
+            header.info.spatial_reference = gdal.info.spatial_reference;
+            header.info.geo_transform = gdal.info.geo_transform;
+        }
+        Ok(Some(header))
     }
 
     /// The file's header as the GDAL workers read it, whoever reads the file otherwise.

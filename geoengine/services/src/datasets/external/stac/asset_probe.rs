@@ -155,7 +155,7 @@ impl AssetProber {
             None => {
                 let sources = LevelSources::new(reader.clone(), self.io.native.clone(), listener);
                 let header = sources
-                    .raster_info(&params)
+                    .raster_info_with_georeference(&params)
                     .await
                     .context(error::Read { path: &file_path })?
                     .context(error::Missing { path: &file_path })?;
@@ -366,6 +366,82 @@ mod tests {
                 ))
             );
         }
+    }
+
+    /// A JPEG 2000 file whose georeference only GDAL reads is probed with the georeference as the
+    /// workers read it, and its tiles stay with the native reader. A file without any
+    /// georeference costs one header read of the workers and fails as before.
+    #[tokio::test]
+    async fn it_probes_jpeg_2000_with_the_georeference_of_the_workers_where_it_reads_none() {
+        use crate::config::{NativeRasterReader, get_config_element};
+        use geoengine_operators::source::native_read::NativeFormat;
+
+        let directory = tempfile::tempdir().unwrap();
+        let without_georeference = directory.path().join("plain.jp2");
+        let dataset = gdal::DriverManager::get_driver_by_name("MEM")
+            .unwrap()
+            .create_with_band_type::<u8, _>("", 16, 16, 1)
+            .unwrap();
+        let driver = gdal::DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
+        dataset
+            .create_copy(&driver, &without_georeference, &Default::default())
+            .unwrap();
+        // GDAL reads its GMLJP2 box, the native reader does not
+        let only_gdal = directory.path().join("gmljp2.jp2");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "../raster-reader/test_data/gdal_autotest/files/gdrivers/data/jpeg2000/\
+                 gmljp2_epsg3035_easting_northing.jp2",
+            ),
+            &only_gdal,
+        )
+        .unwrap();
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        settings.formats = vec![NativeFormat::Jp2];
+        settings.local_files = true;
+        settings.jp2.trusted_hosts = vec!["local".to_string()];
+        let ttl = Some(CacheTtlSeconds::new(60));
+        let with_native = |pool| {
+            AssetProber::new(pool).with_raster_io(&geoengine_operators::source::RasterIo {
+                native: settings.reader(&Default::default()),
+                ..Default::default()
+            })
+        };
+
+        let pool = gdal_process_pool_with_workers(1);
+        let prober = with_native(pool.clone());
+        let probe = prober
+            .probe(only_gdal.clone(), None, ttl, noop_read_status_listener())
+            .await
+            .unwrap();
+        let with_gdal = AssetProber::new(gdal_process_pool_with_workers(1))
+            .probe(only_gdal.clone(), None, ttl, noop_read_status_listener())
+            .await
+            .unwrap();
+        assert_eq!(probe, with_gdal);
+        assert_eq!(
+            probe.spatial_reference,
+            Some(SpatialReference::new(
+                geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                3035
+            ))
+        );
+        let cached = prober
+            .headers()
+            .get(&file_id(&header_params(only_gdal, None)))
+            .unwrap();
+        assert!(cached.reader.is_native(), "the tiles are read natively");
+        assert_eq!(pool.request_stats().headers, 1);
+
+        let pool = gdal_process_pool_with_workers(1);
+        let probe = with_native(pool.clone())
+            .probe(without_georeference, None, ttl, noop_read_status_listener())
+            .await;
+        assert!(
+            matches!(probe, Err(AssetProbeError::NoGeoTransform { .. })),
+            "{probe:?}"
+        );
+        assert_eq!(pool.request_stats().headers, 1);
     }
 
     #[tokio::test]

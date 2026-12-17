@@ -46,7 +46,6 @@ use geoengine_datatypes::{
 };
 use geoengine_operators::source::gdal_read::LevelSources;
 use geoengine_operators::source::gdal_worker_process::GdalPoolReader;
-use geoengine_operators::source::level_source::HeaderReader;
 use geoengine_operators::source::read_status::noop_read_status_listener;
 use geoengine_operators::{
     engine::{
@@ -308,26 +307,15 @@ async fn validate_tile(
 
     let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     params.file_path = absolute_path;
-    let cannot_open = || CannotOpenTileFile {
-        file_path: tile.params.file_path.to_string_lossy().to_string(),
-    };
-    let mut header = sources
-        .raster_info(&params)
-        .await
-        .context(cannot_open())?
-        .context(missing.clone())?;
     // the native reader names a CRS only by its EPSG code; the GDAL workers identify others too
-    if header.info.spatial_reference == SpatialReferenceOption::Unreferenced
-        && matches!(header.reader, HeaderReader::Native(_))
-        && sources.has_workers()
-    {
-        header = sources
-            .gdal_raster_info(&params)
-            .await
-            .context(cannot_open())?
-            .context(missing)?;
-    }
-    let rd = header.info;
+    let rd = sources
+        .raster_info_with_georeference(&params)
+        .await
+        .context(CannotOpenTileFile {
+            file_path: tile.params.file_path.to_string_lossy().to_string(),
+        })?
+        .context(missing)?
+        .info;
 
     // TODO: move this inside the db? we do not want to open datasets while keeping a database transaction, though
     ensure!(
