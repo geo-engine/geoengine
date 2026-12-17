@@ -315,6 +315,17 @@ pub enum Error {
 
     NotImplemented,
 
+    #[snafu(display("A percentage must be a number from 0 to 100, but it is {value}"))]
+    InvalidPercent {
+        value: f64,
+    },
+
+    #[snafu(display("The data {data:?} cannot filter its items: {reason}"))]
+    ItemFilterNotSupported {
+        data: geoengine_datatypes::dataset::DataId,
+        reason: String,
+    },
+
     #[snafu(display("Exceeded the tile limit {limit}"))]
     TileLimitExceeded {
         limit: usize,

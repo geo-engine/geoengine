@@ -4,7 +4,7 @@ use crate::{
         model::{
             datatypes::{DataProviderId, LayerId},
             processing_graphs::{
-                GdalSourceParameters, MultiBandGdalSource, RasterOperator, TypedOperator,
+                MultiBandGdalSource, MultiBandGdalSourceParameters, RasterOperator, TypedOperator,
             },
         },
     },
@@ -311,8 +311,9 @@ pub async fn session_and_ndvi_multi_band_layer_id(
     let operator =
         TypedOperator::Raster(RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset.name.into(),
+                item_filter: None,
             },
         }));
 

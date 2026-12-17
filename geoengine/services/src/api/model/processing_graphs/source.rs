@@ -10,10 +10,10 @@ use geoengine_operators::{
     },
     source::{
         AttributeFilter as OperatorsAttributeFilter, GdalSource as OperatorsGdalSource,
-        GdalSourceParameters as OperatorsGdalSourceParameters,
+        GdalSourceParameters as OperatorsGdalSourceParameters, ItemFilter as OperatorsItemFilter,
         MultiBandGdalSource as OperatorsMultiBandGdalSource,
         MultiBandGdalSourceParameters as OperatorsMultiBandGdalSourceParameters,
-        OgrSource as OperatorsOgrSource,
+        OgrSource as OperatorsOgrSource, Percent as OperatorsPercent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -61,17 +61,87 @@ impl TryFrom<GdalSource> for OperatorsGdalSource {
 }
 
 /// The [`MultiBandGdalSource`] is a source operator that reads multi-band raster data using GDAL.
+///
+/// ## Item filter
+///
+/// Data that consists of items, like the scenes of a STAC collection, can be restricted to the
+/// items that pass `itemFilter`. With `maxCloudCover`, only items whose cloud cover in percent is
+/// at most this value are read; items without a cloud cover are left out. A value of 100 reads all
+/// items, as if no filter were given.
+///
+/// ## Errors
+///
+/// If the given dataset does not exist or is not readable, an error is thrown.
+/// If an item filter that leaves out items is given for data that cannot filter its items, like
+/// internal datasets or a STAC provider without a `cloudCoverProperty`, an error is thrown.
 #[api_operator(
     title = "Multi Band GDAL Source",
-    examples(json!({
-        "type": "MultiBandGdalSource",
-        "params": {
-            "data": "sentinel-2-l2a_EPSG32632_U16_10"
-        }
-    }))
+    examples(
+        json!({
+            "type": "MultiBandGdalSource",
+            "params": {
+                "data": "sentinel-2-l2a_EPSG32632_U16_10"
+            }
+        }),
+        json!({
+            "type": "MultiBandGdalSource",
+            "params": {
+                "data": "sentinel-2-l2a_EPSG32632_U16_10",
+                "itemFilter": {
+                    "maxCloudCover": 20.0
+                }
+            }
+        })
+    )
 )]
 pub struct MultiBandGdalSource {
-    pub params: GdalSourceParameters,
+    pub params: MultiBandGdalSourceParameters,
+}
+
+/// Parameters for the [`MultiBandGdalSource`] operator.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiBandGdalSourceParameters {
+    /// Dataset name or identifier to be loaded.
+    #[schema(value_type = String, examples("sentinel-2-l2a_EPSG32632_U16_10"))]
+    pub data: NamedData,
+
+    /// Which items of the data to read. Omitted, all items are read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(examples(json!({ "maxCloudCover": 20.0 })))]
+    pub item_filter: Option<ItemFilter>,
+}
+
+/// Which items, like the scenes of a STAC collection, the [`MultiBandGdalSource`] reads.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Default, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemFilter {
+    /// The maximum cloud cover of an item in percent, from 0 to 100, which may have decimals.
+    /// Items above it and items without a cloud cover are not read. 100 reads all items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0, maximum = 100, examples(20.0))]
+    pub max_cloud_cover: Option<f64>,
+}
+
+impl TryFrom<ItemFilter> for OperatorsItemFilter {
+    type Error = anyhow::Error;
+
+    fn try_from(value: ItemFilter) -> Result<Self, Self::Error> {
+        Ok(OperatorsItemFilter {
+            max_cloud_cover: value
+                .max_cloud_cover
+                .map(OperatorsPercent::new)
+                .transpose()?,
+        })
+    }
+}
+
+impl From<OperatorsItemFilter> for ItemFilter {
+    fn from(value: OperatorsItemFilter) -> Self {
+        Self {
+            max_cloud_cover: value.max_cloud_cover.map(OperatorsPercent::value),
+        }
+    }
 }
 
 impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
@@ -82,6 +152,14 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
             params: OperatorsMultiBandGdalSourceParameters {
                 data: value.params.data.into(),
                 overview_level: None,
+                // a filter that filters nothing is no filter, so that it gives the same graph id
+                item_filter: OperatorsItemFilter::normalized(
+                    value
+                        .params
+                        .item_filter
+                        .map(TryInto::try_into)
+                        .transpose()?,
+                ),
             },
         })
     }
@@ -239,8 +317,9 @@ mod tests {
     fn it_converts_into_multi_band_gdal_source() {
         let api_operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
+                item_filter: None,
             },
         };
 
@@ -255,8 +334,9 @@ mod tests {
         let typed_operator =
             TypedOperator::Raster(RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
                 r#type: Default::default(),
-                params: GdalSourceParameters {
+                params: MultiBandGdalSourceParameters {
                     data: NamedData::with_system_name("example_dataset"),
+                    item_filter: None,
                 },
             }));
 
@@ -342,5 +422,95 @@ mod tests {
         }));
 
         OperatorsTypedOperator::try_from(typed_operator).expect("it should convert");
+    }
+
+    #[test]
+    fn it_keeps_the_json_of_a_multi_band_gdal_source_without_an_item_filter() {
+        let json = serde_json::json!({
+            "type": "MultiBandGdalSource",
+            "params": { "data": "example_dataset" }
+        });
+        let operator: RasterOperator = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&operator).unwrap(), json);
+    }
+
+    #[test]
+    fn it_converts_the_item_filter_of_a_multi_band_gdal_source_both_ways() {
+        let api_operator: MultiBandGdalSource = serde_json::from_value(serde_json::json!({
+            "type": "MultiBandGdalSource",
+            "params": {
+                "data": "example_dataset",
+                "itemFilter": { "maxCloudCover": 20.5 }
+            }
+        }))
+        .unwrap();
+
+        let operators_operator: OperatorsMultiBandGdalSource =
+            api_operator.clone().try_into().expect("it should convert");
+        assert_eq!(
+            operators_operator.params.item_filter,
+            Some(OperatorsItemFilter {
+                max_cloud_cover: Some(OperatorsPercent::new(20.5).unwrap()),
+            })
+        );
+
+        let back = MultiBandGdalSource::try_from(&operators_operator).expect("it should convert");
+        assert_eq!(back, api_operator);
+    }
+
+    #[test]
+    fn it_rejects_a_max_cloud_cover_outside_0_to_100() {
+        for max_cloud_cover in [-1., 100.5, f64::NAN] {
+            let api_operator = MultiBandGdalSource {
+                r#type: Default::default(),
+                params: MultiBandGdalSourceParameters {
+                    data: NamedData::with_system_name("example_dataset"),
+                    item_filter: Some(ItemFilter {
+                        max_cloud_cover: Some(max_cloud_cover),
+                    }),
+                },
+            };
+            assert!(
+                OperatorsMultiBandGdalSource::try_from(api_operator).is_err(),
+                "{max_cloud_cover}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_gives_a_filter_that_filters_nothing_the_graph_id_of_no_filter() {
+        use crate::processing_graphs::processing_graph::{ProcessingGraph, ProcessingGraphId};
+
+        let graph_id = |params: serde_json::Value| {
+            let api_operator: TypedOperator = serde_json::from_value(serde_json::json!({
+                "type": "Raster",
+                "operator": { "type": "MultiBandGdalSource", "params": params }
+            }))
+            .unwrap();
+            let operator = OperatorsTypedOperator::try_from(api_operator).unwrap();
+            ProcessingGraphId::from_hash(&ProcessingGraph { operator })
+        };
+
+        let without = graph_id(serde_json::json!({ "data": "example_dataset" }));
+        for item_filter in [
+            serde_json::json!({}),
+            serde_json::json!({ "maxCloudCover": 100 }),
+        ] {
+            assert_eq!(
+                graph_id(serde_json::json!({
+                    "data": "example_dataset",
+                    "itemFilter": item_filter
+                })),
+                without,
+                "{item_filter}"
+            );
+        }
+        assert_ne!(
+            graph_id(serde_json::json!({
+                "data": "example_dataset",
+                "itemFilter": { "maxCloudCover": 20 }
+            })),
+            without
+        );
     }
 }

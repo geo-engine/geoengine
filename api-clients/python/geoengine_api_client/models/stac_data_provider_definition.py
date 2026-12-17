@@ -56,7 +56,8 @@ class StacDataProviderDefinition(BaseModel):
     time_bounds: Optional[TimeInterval] = Field(default=None, description="The time of the datasets. Omitted values come from the temporal extent of the collection, so this is only needed where that is missing or wrong. Apps use it to ask no dates before the data starts.", alias="timeBounds")
     item_time: Optional[StacItemTime] = Field(default=None, description="Which item time decides the layer time steps an item belongs to; omitted values use `datetime`.", alias="itemTime")
     max_concurrent_asset_probes: Optional[Annotated[int, Field(le=65535, strict=True, ge=1)]] = Field(default=None, description="Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8.", alias="maxConcurrentAssetProbes")
-    __properties: ClassVar[List[str]] = ["type", "name", "id", "description", "priority", "apiUrl", "collectionName", "s3Config", "authentication", "timeDimension", "datasets", "queryTimeoutSecs", "pageLimit", "cacheTtlSecs", "stacGrid", "maxConcurrentCellSearches", "datetimeFrequencyAggregation", "timeBounds", "itemTime", "maxConcurrentAssetProbes"]
+    cloud_cover_property: Optional[StrictStr] = Field(default=None, description="The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start with an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server needs the filter extension for `GET` item searches. Omitted, a cloud cover filter is an error.  With `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`. Item searches are checked again by Geo Engine, but aggregations are not: a server that ignores the filter there makes the calendar offer days that the source then leaves empty.", alias="cloudCoverProperty")
+    __properties: ClassVar[List[str]] = ["type", "name", "id", "description", "priority", "apiUrl", "collectionName", "s3Config", "authentication", "timeDimension", "datasets", "queryTimeoutSecs", "pageLimit", "cacheTtlSecs", "stacGrid", "maxConcurrentCellSearches", "datetimeFrequencyAggregation", "timeBounds", "itemTime", "maxConcurrentAssetProbes", "cloudCoverProperty"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -175,6 +176,11 @@ class StacDataProviderDefinition(BaseModel):
         if self.max_concurrent_asset_probes is None and "max_concurrent_asset_probes" in self.model_fields_set:
             _dict['maxConcurrentAssetProbes'] = None
 
+        # set to None if cloud_cover_property (nullable) is None
+        # and model_fields_set contains the field
+        if self.cloud_cover_property is None and "cloud_cover_property" in self.model_fields_set:
+            _dict['cloudCoverProperty'] = None
+
         return _dict
 
     @classmethod
@@ -206,7 +212,8 @@ class StacDataProviderDefinition(BaseModel):
             "datetimeFrequencyAggregation": obj.get("datetimeFrequencyAggregation"),
             "timeBounds": TimeInterval.from_dict(obj["timeBounds"]) if obj.get("timeBounds") is not None else None,
             "itemTime": obj.get("itemTime"),
-            "maxConcurrentAssetProbes": obj.get("maxConcurrentAssetProbes")
+            "maxConcurrentAssetProbes": obj.get("maxConcurrentAssetProbes"),
+            "cloudCoverProperty": obj.get("cloudCoverProperty")
         })
         return _obj
 

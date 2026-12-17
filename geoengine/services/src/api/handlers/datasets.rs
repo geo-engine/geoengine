@@ -1695,7 +1695,7 @@ mod tests {
                 TimeDescriptor, TimeDimension,
             },
             processing_graphs::{
-                GdalSourceParameters, MultiBandGdalSource, RasterOperator, TypedOperator,
+                MultiBandGdalSource, MultiBandGdalSourceParameters, RasterOperator, TypedOperator,
             },
             responses::{IdResponse, datasets::DatasetNameResponse},
             services::{DatasetDefinition, Provenance},
@@ -1744,8 +1744,8 @@ mod tests {
             VectorResultDescriptor,
         },
         source::{
-            MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaDataProvider, OgrSource,
-            OgrSourceDataset, OgrSourceErrorSpec, OgrSourceParameters,
+            ItemFilter, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaDataProvider,
+            OgrSource, OgrSourceDataset, OgrSourceErrorSpec, OgrSourceParameters,
         },
         util::{
             gdal::{create_ndvi_meta_data, create_ndvi_result_descriptor},
@@ -3736,8 +3736,9 @@ mod tests {
             operator: TypedOperator::Raster(RasterOperator::MultiBandGdalSource(
                 MultiBandGdalSource {
                     r#type: Default::default(),
-                    params: GdalSourceParameters {
+                    params: MultiBandGdalSourceParameters {
                         data: dataset_name.into(),
+                        item_filter: None,
                     },
                 },
             ))
@@ -3967,8 +3968,9 @@ mod tests {
             operator: TypedOperator::Raster(RasterOperator::MultiBandGdalSource(
                 MultiBandGdalSource {
                     r#type: Default::default(),
-                    params: GdalSourceParameters {
+                    params: MultiBandGdalSourceParameters {
                         data: dataset_name.into(),
+                        item_filter: None,
                     },
                 },
             ))
@@ -4199,13 +4201,60 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_rejects_an_item_filter_on_an_internal_dataset(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
+        let execution_context = ctx.execution_context()?;
+
+        let source = |max_cloud_cover| MultiBandGdalSource {
+            r#type: Default::default(),
+            params: MultiBandGdalSourceParameters {
+                data: dataset_name.clone().into(),
+                item_filter: Some(crate::api::model::processing_graphs::ItemFilter {
+                    max_cloud_cover: Some(max_cloud_cover),
+                }),
+            },
+        };
+
+        let result = OperatorsMultiBandGdalSource::try_from(source(20.))
+            .unwrap()
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await;
+        let Err(error) = result else {
+            panic!("an internal dataset cannot filter its items");
+        };
+        assert!(
+            error.to_string().contains("cannot filter its items"),
+            "{error}"
+        );
+
+        // 100 % filters nothing
+        OperatorsMultiBandGdalSource::try_from(source(100.))
+            .unwrap()
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await?;
+
+        Ok(())
+    }
+
+    #[ge_context::test]
     async fn it_loads_multi_band_multi_file_mosaics(app_ctx: PostgresContext<NoTls>) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -4301,8 +4350,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -4407,8 +4457,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -4539,8 +4590,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -4769,8 +4821,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -4996,8 +5049,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -5093,8 +5147,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -5563,6 +5618,7 @@ mod tests {
                         crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
                 })
                 .into(),
+                ItemFilter::default(),
             )
             .await?;
         let metadata_rd = meta_data.result_descriptor().await?;
@@ -5648,6 +5704,7 @@ mod tests {
                         crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
                 })
                 .into(),
+                ItemFilter::default(),
             )
             .await?;
         let metadata_rd = meta_data.result_descriptor().await?;
@@ -5708,6 +5765,7 @@ mod tests {
                         crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
                 })
                 .into(),
+                ItemFilter::default(),
             )
             .await?;
         // 40 monthly steps, the tiles are in the last four months
@@ -5788,6 +5846,7 @@ mod tests {
                         crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
                 })
                 .into(),
+                ItemFilter::default(),
             )
             .await?;
         // 40 monthly steps in two parts, the tiles are in the last four months
@@ -5850,8 +5909,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 
@@ -5943,8 +6003,9 @@ mod tests {
 
         let operator = MultiBandGdalSource {
             r#type: Default::default(),
-            params: GdalSourceParameters {
+            params: MultiBandGdalSourceParameters {
                 data: dataset_name.into(),
+                item_filter: None,
             },
         };
 

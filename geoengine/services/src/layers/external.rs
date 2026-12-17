@@ -26,7 +26,8 @@ use geoengine_operators::engine::{
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
+    GdalLoadingInfo, ItemFilter, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
+    OgrSourceDataset,
 };
 use oauth2::AccessToken;
 use serde::{Deserialize, Serialize};
@@ -229,8 +230,9 @@ impl MultiBandGdalMetaDataProvider for SharedDataConnector {
     async fn multi_band_gdal_meta_data(
         &self,
         id: &DataId,
+        item_filter: ItemFilter,
     ) -> geoengine_operators::util::Result<Box<dyn MultiBandGdalMetaData>> {
-        self.0.multi_band_gdal_meta_data(id).await
+        self.0.multi_band_gdal_meta_data(id, item_filter).await
     }
 }
 

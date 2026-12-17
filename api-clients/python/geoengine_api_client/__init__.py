@@ -190,6 +190,7 @@ __all__ = [
     "InterpolationResolutionFraction",
     "InterpolationResolutionResolution",
     "Irregular",
+    "ItemFilter",
     "LandingPage",
     "Layer",
     "LayerCollection",
@@ -227,6 +228,7 @@ __all__ = [
     "MockPointSource",
     "MockPointSourceParameters",
     "MultiBandGdalSource",
+    "MultiBandGdalSourceParameters",
     "MultiBandRasterColorizer",
     "MultiLineString",
     "MultiPoint",
@@ -683,6 +685,7 @@ from geoengine_api_client.models.interpolation_resolution import InterpolationRe
 from geoengine_api_client.models.interpolation_resolution_fraction import InterpolationResolutionFraction as InterpolationResolutionFraction
 from geoengine_api_client.models.interpolation_resolution_resolution import InterpolationResolutionResolution as InterpolationResolutionResolution
 from geoengine_api_client.models.irregular import Irregular as Irregular
+from geoengine_api_client.models.item_filter import ItemFilter as ItemFilter
 from geoengine_api_client.models.landing_page import LandingPage as LandingPage
 from geoengine_api_client.models.layer import Layer as Layer
 from geoengine_api_client.models.layer_collection import LayerCollection as LayerCollection
@@ -720,6 +723,7 @@ from geoengine_api_client.models.mock_meta_data import MockMetaData as MockMetaD
 from geoengine_api_client.models.mock_point_source import MockPointSource as MockPointSource
 from geoengine_api_client.models.mock_point_source_parameters import MockPointSourceParameters as MockPointSourceParameters
 from geoengine_api_client.models.multi_band_gdal_source import MultiBandGdalSource as MultiBandGdalSource
+from geoengine_api_client.models.multi_band_gdal_source_parameters import MultiBandGdalSourceParameters as MultiBandGdalSourceParameters
 from geoengine_api_client.models.multi_band_raster_colorizer import MultiBandRasterColorizer as MultiBandRasterColorizer
 from geoengine_api_client.models.multi_line_string import MultiLineString as MultiLineString
 from geoengine_api_client.models.multi_point import MultiPoint as MultiPoint

@@ -2,7 +2,7 @@ use super::common;
 use super::{
     StacClient, StacDataProvider, StacItemTime, StacProviderDataset, StacProviderS3Config,
     asset_probe,
-    cache::StacQueryCache,
+    cache::{DatasetKey, StacQueryCache},
     coordinator::step_has_items,
     grid::{ProjectedStacGrid, StacGrid, StacGridCells},
 };
@@ -35,9 +35,10 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
-    GdalRetryOptions, LoadingInfoResolution, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
-    MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
-    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
+    GdalRetryOptions, ItemFilter, LoadingInfoResolution, MultiBandGdalFootprints,
+    MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
+    MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint,
+    TileFile,
 };
 use itertools::Itertools;
 use stac::Item;
@@ -75,6 +76,9 @@ pub struct StacMultiBandMetaData {
     time_bounds: Option<TimeInterval>,
     grid: StacGrid,
     asset_prober: asset_probe::AssetProber,
+    /// The cloud cover filter of the items, from the item filter of the source; none for no
+    /// filter and for 100 %
+    cloud_cover_filter: Option<common::CloudCoverFilter>,
 }
 
 #[derive(Debug, Clone)]
@@ -509,7 +513,7 @@ impl StacMultiBandMetaData {
                         .query_cache
                         .clone()
                         .get_or_fetch(
-                            metadata.dataset.clone(),
+                            metadata.dataset_key(),
                             cell,
                             step,
                             listener,
@@ -611,7 +615,16 @@ impl StacMultiBandMetaData {
             item_time: provider.item_time,
             grid: provider.grid,
             asset_prober: provider.asset_prober.clone(),
+            cloud_cover_filter: None,
         }
+    }
+
+    /// The key of the dataset and its item filter in the query cache.
+    fn dataset_key(&self) -> DatasetKey {
+        self.query_cache.dataset_key(
+            self.dataset.clone(),
+            self.cloud_cover_filter.as_ref().map(|filter| filter.max),
+        )
     }
 
     /// Estimate the metadata cache weight of a complete query result, in bytes.
@@ -702,12 +715,12 @@ impl StacMultiBandMetaData {
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
         spatial_bounds: SpatialPartition2D,
     ) -> Option<Vec<bool>> {
-        let dataset_id = self.query_cache.dataset_id(self.dataset.clone());
+        let dataset_key = self.dataset_key();
         let mut has_data = Vec::with_capacity(time_steps.len());
         for step in time_steps {
             let mut step_has_data = false;
             for (cell, _) in cell_bboxes {
-                let files = self.query_cache.get(dataset_id, *cell, *step).await?;
+                let files = self.query_cache.get(dataset_key, *cell, *step).await?;
                 // the files of this step, matched like in `files_per_step`
                 step_has_data |= files.iter().any(|file| {
                     file.file.time == *step
@@ -749,11 +762,11 @@ impl StacMultiBandMetaData {
             .ok()?
             .next()
             .unwrap_or(time_interval);
-        let dataset_id = self.query_cache.dataset_id(self.dataset.clone());
+        let dataset_key = self.dataset_key();
         let with_items = self
             .query_cache
             .get_or_aggregate(
-                dataset_id,
+                dataset_key,
                 view_bbox,
                 chunk,
                 self.intervals_with_items(items_url, regular.step, chunk, view_bbox),
@@ -765,7 +778,7 @@ impl StacMultiBandMetaData {
             .copied()
             .collect();
         if inside.len() <= self.query_cache.max_footprint_searches() {
-            self.store_empty_steps(dataset_id, time_steps, &with_items, &inside)
+            self.store_empty_steps(dataset_key, time_steps, &with_items, &inside)
                 .await;
         }
         Some(
@@ -798,10 +811,13 @@ impl StacMultiBandMetaData {
             .then(|| items_url.join("aggregate").ok())
             .flatten()
             .map(|aggregate_url| (self.client.clone(), aggregate_url));
+        // the aggregation counts the same items as the searches
+        let filter_params =
+            common::CloudCoverFilter::query_params(self.cloud_cover_filter.as_ref());
         async move {
             let (client, aggregate_url) = request?;
             client
-                .datetime_frequency(aggregate_url, bbox, range, step)
+                .datetime_frequency(aggregate_url, bbox, range, step, filter_params)
                 .await
         }
         .boxed()
@@ -811,7 +827,7 @@ impl StacMultiBandMetaData {
     /// need no search, neither now nor for the map tiles that read them later.
     async fn store_empty_steps(
         &self,
-        dataset_id: u64,
+        dataset_key: DatasetKey,
         steps: &[TimeInterval],
         intervals_with_items: &[TimeInterval],
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
@@ -821,9 +837,9 @@ impl StacMultiBandMetaData {
             .filter(|step| !step_has_items(**step, intervals_with_items))
         {
             for (cell, _) in cell_bboxes {
-                if !self.query_cache.contains(dataset_id, *cell, *step) {
+                if !self.query_cache.contains(dataset_key, *cell, *step) {
                     self.query_cache
-                        .insert(self.dataset.clone(), *cell, *step, Vec::new())
+                        .insert(dataset_key, *cell, *step, Vec::new())
                         .await;
                 }
             }
@@ -878,10 +894,10 @@ impl StacMultiBandMetaData {
         time_steps: &[TimeInterval],
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
     ) -> KnownSteps {
-        let dataset_id = self.query_cache.dataset_id(self.dataset.clone());
+        let dataset_key = self.dataset_key();
         let mut known = KnownSteps::new();
         for (step, (cell, _)) in time_steps.iter().cartesian_product(cell_bboxes) {
-            if let Some(files) = self.query_cache.get(dataset_id, *cell, *step).await {
+            if let Some(files) = self.query_cache.get(dataset_key, *cell, *step).await {
                 known.insert((*cell, *step), files);
             }
         }
@@ -926,7 +942,7 @@ impl StacMultiBandMetaData {
         else {
             return Ok(known);
         };
-        let dataset_id = self.query_cache.dataset_id(self.dataset.clone());
+        let dataset_key = self.dataset_key();
         let steps = regular_time_steps(self.time_dimension, chunk)?
             .collect::<geoengine_operators::util::Result<Vec<_>>>()?;
 
@@ -948,7 +964,7 @@ impl StacMultiBandMetaData {
                 .intervals_with_items(items_url, regular.step, chunk, union)
                 .await
         {
-            self.store_empty_steps(dataset_id, &steps, &with_items, cell_bboxes)
+            self.store_empty_steps(dataset_key, &steps, &with_items, cell_bboxes)
                 .await;
             let empty = Arc::new(Vec::new());
             for step in steps
@@ -974,7 +990,7 @@ impl StacMultiBandMetaData {
         }
 
         self.reject_too_many_searches(searches.len())?;
-        known.extend(self.search_spans(items_url, dataset_id, searches).await?);
+        known.extend(self.search_spans(items_url, dataset_key, searches).await?);
         Ok(known)
     }
 
@@ -983,7 +999,7 @@ impl StacMultiBandMetaData {
     async fn search_spans(
         &self,
         items_url: &Url,
-        dataset_id: u64,
+        dataset_key: DatasetKey,
         searches: Vec<(GridIdx2D, BoundingBox2D, TimeInterval, bool)>,
     ) -> geoengine_operators::util::Result<KnownSteps> {
         let found = futures::stream::iter(searches)
@@ -997,7 +1013,7 @@ impl StacMultiBandMetaData {
                         // A map tile for the same step joins it.
                         let files = cache
                             .get_or_fetch(
-                                metadata.dataset.clone(),
+                                metadata.dataset_key(),
                                 cell,
                                 span,
                                 noop_read_status_listener(),
@@ -1013,7 +1029,7 @@ impl StacMultiBandMetaData {
                     // result is the span's files, which every caller splits into steps itself.
                     let result = cache
                         .get_or_fetch(
-                            metadata.dataset.clone(),
+                            metadata.dataset_key(),
                             cell,
                             span,
                             noop_read_status_listener(),
@@ -1025,7 +1041,7 @@ impl StacMultiBandMetaData {
                                 {
                                     metadata
                                         .query_cache
-                                        .insert(metadata.dataset.clone(), cell, step, step_files)
+                                        .insert(dataset_key, cell, step, step_files)
                                         .await;
                                 }
                                 Ok(files)
@@ -1033,7 +1049,7 @@ impl StacMultiBandMetaData {
                         )
                         .await;
                     // Only the step entries count: a stale marker must not hide evicted steps.
-                    cache.remove(dataset_id, cell, span).await;
+                    cache.remove(dataset_key, cell, span).await;
                     let files = result?;
                     files_per_step(time_dimension, span, &files)
                         .map_err(Arc::new)
@@ -1142,10 +1158,17 @@ impl StacMultiBandMetaData {
                 ),
             ),
             ("limit".to_owned(), self.page_limit.to_string()),
-            ("fields".to_owned(), common::STAC_ITEM_FIELDS.to_owned()),
+            (
+                "fields".to_owned(),
+                common::CloudCoverFilter::item_fields(self.cloud_cover_filter.as_ref()),
+            ),
         ];
 
-        Ok(query_params)
+        Ok([
+            query_params,
+            common::CloudCoverFilter::query_params(self.cloud_cover_filter.as_ref()),
+        ]
+        .concat())
     }
 
     /// Append matching assets from a STAC item to the dataset's tile file list.
@@ -1166,6 +1189,19 @@ impl StacMultiBandMetaData {
         files: &mut Vec<StacTileFile>,
         unprobed_assets: &mut Vec<UnprobedAsset>,
     ) -> Result<()> {
+        // the server filters by the cloud cover, unless it ignores the filter
+        if let Some(filter) = &self.cloud_cover_filter
+            && !filter.admits(item)
+        {
+            debug!(
+                item = %item.id,
+                property = %filter.property,
+                max = %filter.max,
+                "Skipping STAC item above the maximum cloud cover or without one"
+            );
+            return Ok(());
+        }
+
         let Some((time, z_index)) = self.item_time_and_z_index(item, step)? else {
             return Ok(());
         };
@@ -1958,8 +1994,9 @@ impl MultiBandGdalMetaDataProvider for StacDataProvider {
     async fn multi_band_gdal_meta_data(
         &self,
         id: &DataId,
+        item_filter: ItemFilter,
     ) -> geoengine_operators::util::Result<Box<dyn MultiBandGdalMetaData>> {
-        Ok(Box::new(self.stac_meta_data(id).await?))
+        Ok(Box::new(self.stac_meta_data(id, item_filter).await?))
     }
 }
 
@@ -1967,12 +2004,26 @@ impl StacDataProvider {
     async fn stac_meta_data(
         &self,
         id: &DataId,
+        item_filter: ItemFilter,
     ) -> geoengine_operators::util::Result<StacMultiBandMetaData> {
         let dataset = self.dataset_from_data_id(id)?;
+
+        let max_cloud_cover = item_filter.effective_max_cloud_cover();
+        let cloud_cover_filter = match (&self.cloud_cover_property, max_cloud_cover) {
+            (_, None) => None,
+            (Some(property), max) => common::CloudCoverFilter::new(property, max),
+            (None, Some(_)) => {
+                return Err(geoengine_operators::error::Error::ItemFilterNotSupported {
+                    data: id.clone(),
+                    reason: "the STAC provider has no `cloudCoverProperty`".to_owned(),
+                });
+            }
+        };
 
         // like other providers, e.g. Pangaea, the metadata asks the server once when it is created
         Ok(StacMultiBandMetaData {
             time_bounds: self.time_bounds().await,
+            cloud_cover_filter,
             ..StacMultiBandMetaData::new(self, dataset.clone())
         })
     }
@@ -2112,6 +2163,7 @@ mod tests {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         }
     }
 
@@ -2495,6 +2547,7 @@ mod tests {
                 asset_prober: asset_probe::AssetProber::new(
                     crate::util::tests::gdal_process_pool_without_workers(),
                 ),
+                cloud_cover_filter: None,
             };
             let bounds = SpatialPartition2D::new(
                 (500_000., 5_800_000.).into(),
@@ -2616,6 +2669,7 @@ mod tests {
             asset_prober: asset_probe::AssetProber::new(
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
+            cloud_cover_filter: None,
         };
         let bounds =
             SpatialPartition2D::new((500_000., 5_800_000.).into(), (500_120., 5_799_880.).into())
@@ -2690,6 +2744,7 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
             cache_ttl_secs: definition.cache_ttl_secs,
+            cloud_cover_filter: None,
         };
         let bounds = SpatialPartition2D::new(
             (-500_000., 5_800_000.).into(),
@@ -2784,6 +2839,7 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
             cache_ttl_secs: definition.cache_ttl_secs,
+            cloud_cover_filter: None,
         };
 
         let item: Item = serde_json::from_value(serde_json::json!({
@@ -2896,6 +2952,7 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
             cache_ttl_secs: definition.cache_ttl_secs,
+            cloud_cover_filter: None,
         };
         let asset = |href: &str, title: &str, pixel_size: Option<f64>| {
             let mut asset = serde_json::json!({
@@ -3014,6 +3071,7 @@ mod tests {
             grid: StacGrid::default(),
             cache_ttl_secs: definition.cache_ttl_secs,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
+            cloud_cover_filter: None,
         }
     }
 
@@ -3452,7 +3510,7 @@ mod tests {
         .into();
 
         let meta = provider
-            .multi_band_gdal_meta_data(&data_id)
+            .multi_band_gdal_meta_data(&data_id, ItemFilter::default())
             .await
             .expect("meta_data should succeed");
 
@@ -3669,6 +3727,7 @@ mod tests {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         };
 
         admin_ctx
@@ -3761,7 +3820,9 @@ mod tests {
             }
             .into();
 
-            let meta_result = provider.multi_band_gdal_meta_data(&data_id).await;
+            let meta_result = provider
+                .multi_band_gdal_meta_data(&data_id, ItemFilter::default())
+                .await;
 
             assert!(
                 meta_result.is_ok(),
@@ -3800,13 +3861,13 @@ mod grid_request_tests {
     use geoengine_operators::{
         engine::{FootprintDetail, SpatialGridDescriptor},
         source::{
-            MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
-            MultiBandGdalMetaData as _, StepFootprint,
+            ItemFilter, MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
+            MultiBandGdalMetaData as _, Percent, StepFootprint,
         },
     };
     use httptest::{
         Expectation, Server, all_of,
-        matchers::{contains, request, url_decoded},
+        matchers::{contains, key, not, request, url_decoded},
         responders,
     };
     use serde_json::{Value, json};
@@ -3963,6 +4024,7 @@ mod grid_request_tests {
             datetime_frequency_aggregation: Some(true),
             // most tests are not about the time of the collection, which the metadata would ask for
             time_bounds: Some(TimeInterval::default()),
+            cloud_cover_property: None,
         }
     }
 
@@ -3997,10 +4059,13 @@ mod grid_request_tests {
 
     async fn metadata(provider: &StacDataProvider, index: usize) -> LoadingMetadata {
         provider
-            .stac_meta_data(&DataId::External(ExternalDataId {
-                provider_id: provider.id,
-                layer_id: LayerId(format!("dataset/{index}")),
-            }))
+            .stac_meta_data(
+                &DataId::External(ExternalDataId {
+                    provider_id: provider.id,
+                    layer_id: LayerId(format!("dataset/{index}")),
+                }),
+                ItemFilter::default(),
+            )
             .await
             .unwrap()
     }
@@ -6211,5 +6276,531 @@ mod grid_request_tests {
             .await
             .unwrap();
         assert_file(&retry, 0., "complete");
+    }
+
+    /// The definition of `provider_definition` with the cloud cover property of Earth Search and
+    /// CODE-DE.
+    fn provider_with_cloud_cover(server: &Server) -> StacDataProvider {
+        StacDataProvider::from_definition(
+            StacDataProviderDefinition {
+                cloud_cover_property: Some("eo:cloud_cover".to_owned()),
+                ..provider_definition(
+                    server,
+                    StacGrid {
+                        target_number_of_cells: 64_800,
+                    },
+                )
+            },
+            crate::util::tests::gdal_process_pool_without_workers(),
+        )
+        .unwrap()
+        .with_query_cache_capacity(1024 * 1024, Duration::from_mins(1))
+    }
+
+    fn cloud_cover_filter(max_cloud_cover: f64) -> ItemFilter {
+        ItemFilter {
+            max_cloud_cover: Some(Percent::new(max_cloud_cover).unwrap()),
+        }
+    }
+
+    async fn filtered_metadata(
+        provider: &StacDataProvider,
+        item_filter: ItemFilter,
+    ) -> geoengine_operators::util::Result<LoadingMetadata> {
+        provider
+            .stac_meta_data(
+                &DataId::External(ExternalDataId {
+                    provider_id: provider.id,
+                    layer_id: LayerId("dataset/0".to_owned()),
+                }),
+                item_filter,
+            )
+            .await
+    }
+
+    fn item_with_cloud_cover(id: &str, cloud_cover: Option<f64>) -> Value {
+        let mut result = item(id, 0.);
+        if let Some(cloud_cover) = cloud_cover {
+            result["properties"]["eo:cloud_cover"] = json!(cloud_cover);
+        }
+        result
+    }
+
+    /// A search of the cell at 0° on day 3 with the CQL2 filter `filter`, or without any filter.
+    fn expect_filtered_search(server: &Server, filter: Option<&str>, features: &[Value]) {
+        let response = responders::json_encoded(collection(features, None));
+        let search = all_of![
+            request::method_path("GET", "/collections/test/items"),
+            request::query(url_decoded(contains((
+                "bbox",
+                "0.00000,0.00000,1.00000,1.00000"
+            )))),
+            request::query(url_decoded(contains((
+                "datetime",
+                "2026-01-03T00:00:00.000Z/2026-01-03T23:59:59.999999Z"
+            )))),
+        ];
+        let expectation = match filter {
+            Some(filter) => Expectation::matching(all_of![
+                search,
+                request::query(url_decoded(contains(("filter", filter.to_owned())))),
+                request::query(url_decoded(contains(("filter-lang", "cql2-text")))),
+                request::query(url_decoded(contains((
+                    "fields",
+                    format!(
+                        "{},properties.eo:cloud_cover",
+                        super::common::STAC_ITEM_FIELDS
+                    )
+                )))),
+            ])
+            .times(1)
+            .respond_with(response),
+            None => Expectation::matching(all_of![
+                search,
+                request::query(url_decoded(not(contains(key("filter"))))),
+                request::query(url_decoded(not(contains(key("filter-lang"))))),
+                request::query(url_decoded(contains((
+                    "fields",
+                    super::common::STAC_ITEM_FIELDS
+                )))),
+            ])
+            .times(1)
+            .respond_with(response),
+        };
+        server.expect(expectation);
+    }
+
+    /// An aggregation of `bbox` with the CQL2 filter `filter`, or without any filter, that finds
+    /// no item at all.
+    fn expect_filtered_aggregation_without_items(
+        server: &Server,
+        bbox: &str,
+        filter: Option<&str>,
+    ) {
+        let response = responders::json_encoded(json!({"aggregations": [{
+            "name": "datetime_frequency", "data_type": "frequency_distribution",
+            "overflow": 0, "buckets": [],
+        }]}));
+        let aggregation = all_of![
+            request::method_path("GET", "/collections/test/aggregate"),
+            request::query(url_decoded(contains(("bbox", bbox.to_owned())))),
+        ];
+        let expectation = match filter {
+            Some(filter) => Expectation::matching(all_of![
+                aggregation,
+                request::query(url_decoded(contains(("filter", filter.to_owned())))),
+                request::query(url_decoded(contains(("filter-lang", "cql2-text")))),
+            ])
+            .times(1)
+            .respond_with(response),
+            None => Expectation::matching(all_of![
+                aggregation,
+                request::query(url_decoded(not(contains(key("filter"))))),
+            ])
+            .times(1)
+            .respond_with(response),
+        };
+        server.expect(expectation);
+    }
+
+    #[tokio::test]
+    async fn it_searches_with_the_cloud_cover_filter_and_drops_items_the_server_lets_pass() {
+        let server = Server::run();
+        // a server that ignores the filter: only the item at or below the maximum is read
+        expect_filtered_search(
+            &server,
+            Some("eo:cloud_cover<=20.5"),
+            &[
+                item_with_cloud_cover("cloudy", Some(50.)),
+                item_with_cloud_cover("unknown", None),
+                item_with_cloud_cover("clear", Some(20.5)),
+            ],
+        );
+        let provider = provider_with_cloud_cover(&server);
+        let meta = filtered_metadata(&provider, cloud_cover_filter(20.5))
+            .await
+            .unwrap();
+
+        let info = meta
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+
+        assert_file(&info, 0., "clear");
+    }
+
+    #[tokio::test]
+    async fn it_sends_no_cloud_cover_filter_for_100_percent() {
+        let server = Server::run();
+        expect_filtered_search(&server, None, &[item_with_cloud_cover("unknown", None)]);
+        let provider = provider_with_cloud_cover(&server);
+        let meta = filtered_metadata(&provider, cloud_cover_filter(100.))
+            .await
+            .unwrap();
+
+        let info = meta
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+        assert_file(&info, 0., "unknown");
+
+        // no filter shares the search of 100 %, so it needs no request
+        let meta = filtered_metadata(&provider, ItemFilter::default())
+            .await
+            .unwrap();
+        let info = meta
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+        assert_file(&info, 0., "unknown");
+    }
+
+    #[tokio::test]
+    async fn it_never_shares_cached_searches_between_cloud_cover_filters() {
+        let server = Server::run();
+        expect_filtered_search(
+            &server,
+            Some("eo:cloud_cover<=20"),
+            &[item_with_cloud_cover("clear", Some(10.))],
+        );
+        expect_filtered_search(
+            &server,
+            Some("eo:cloud_cover<=30"),
+            &[item_with_cloud_cover("hazy", Some(25.))],
+        );
+        expect_filtered_search(&server, None, &[item_with_cloud_cover("cloudy", Some(90.))]);
+        let provider = provider_with_cloud_cover(&server);
+
+        // each filter searches once, also when it is asked again
+        for _ in 0..2 {
+            for (item_filter, expected) in [
+                (cloud_cover_filter(20.), "clear"),
+                (cloud_cover_filter(30.), "hazy"),
+                (ItemFilter::default(), "cloudy"),
+            ] {
+                let meta = filtered_metadata(&provider, item_filter).await.unwrap();
+                let info = meta
+                    .first_part(query(bounds(0.1, 0.4), interval(3)))
+                    .await
+                    .unwrap();
+                assert_file(&info, 0., expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_aggregates_with_the_cloud_cover_filter_and_seeds_empty_days_per_filter() {
+        let server = Server::run();
+        // with the filter, the aggregation finds no item, so day 3 is stored as empty for it
+        expect_filtered_aggregation_without_items(
+            &server,
+            "0.00000,0.00000,1.00000,1.00000",
+            Some("eo:cloud_cover<=20"),
+        );
+        // without the filter, the empty day of the filter must not answer the map tile
+        expect_filtered_search(&server, None, &[item_with_cloud_cover("cloudy", Some(90.))]);
+        let provider = provider_with_cloud_cover(&server);
+
+        let filtered = filtered_metadata(&provider, cloud_cover_filter(20.))
+            .await
+            .unwrap();
+        let info = filtered
+            .first_availability(bounds(0., 1.), window(3, 4))
+            .await
+            .unwrap();
+        assert_eq!(
+            info,
+            [StepFootprint {
+                time: interval(3),
+                areas: vec![],
+            }]
+        );
+        // the day is empty for the filter without a search
+        let part = filtered
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+        assert_eq!(part.tile_files(interval(3), tile(0.), 0).len(), 0);
+
+        let unfiltered = filtered_metadata(&provider, ItemFilter::default())
+            .await
+            .unwrap();
+        let info = unfiltered
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+        assert_file(&info, 0., "cloudy");
+    }
+
+    #[tokio::test]
+    async fn it_aggregates_without_a_filter_for_100_percent() {
+        let server = Server::run();
+        expect_filtered_aggregation_without_items(&server, "0.00000,0.00000,1.00000,1.00000", None);
+        let provider = provider_with_cloud_cover(&server);
+        let meta = filtered_metadata(&provider, cloud_cover_filter(100.))
+            .await
+            .unwrap();
+
+        let info = meta
+            .first_availability(bounds(0., 1.), window(3, 4))
+            .await
+            .unwrap();
+        assert_eq!(info[0].areas, vec![]);
+    }
+
+    #[tokio::test]
+    async fn it_rejects_a_cloud_cover_filter_without_a_cloud_cover_property() {
+        let server = Server::run();
+        let provider = provider(
+            &server,
+            1024 * 1024,
+            StacGrid {
+                target_number_of_cells: 64_800,
+            },
+        );
+
+        let error = filtered_metadata(&provider, cloud_cover_filter(20.))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                geoengine_operators::error::Error::ItemFilterNotSupported { .. }
+            ),
+            "{error:?}"
+        );
+
+        // 100 % filters nothing, so it needs no property
+        filtered_metadata(&provider, cloud_cover_filter(100.))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn it_never_shares_aggregations_between_cloud_cover_filters() {
+        let server = Server::run();
+        // the view lies inside its cell, so no empty days are stored and only the kept
+        // aggregation could answer a second request: `times(1)` each, and none for another filter
+        let view = "0.10000,0.00000,0.40000,1.00000";
+        expect_filtered_aggregation_without_items(&server, view, Some("eo:cloud_cover<=20"));
+        expect_filtered_aggregation_without_items(&server, view, Some("eo:cloud_cover<=30"));
+        expect_filtered_aggregation_without_items(&server, view, None);
+        let provider = provider_with_cloud_cover(&server);
+
+        for _ in 0..2 {
+            for item_filter in [
+                cloud_cover_filter(20.),
+                cloud_cover_filter(30.),
+                ItemFilter::default(),
+            ] {
+                let meta = filtered_metadata(&provider, item_filter).await.unwrap();
+                let info = meta
+                    .first_availability(bounds(0.1, 0.4), window(3, 4))
+                    .await
+                    .unwrap();
+                assert_eq!(info[0].areas, vec![]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_filters_window_searches_and_their_later_pages() {
+        let server = Server::run();
+        // the next page is asked as the server links it, without the parameters of the first
+        // page, so only the check of the provider drops the cloudy item on it
+        let next_page = server.url_str("/next-page");
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test/items"),
+                request::query(url_decoded(contains((
+                    "bbox",
+                    "0.00000,0.00000,1.00000,1.00000"
+                )))),
+                request::query(url_decoded(contains((
+                    "datetime",
+                    "2025-12-08T00:00:00.000Z/2026-01-06T23:59:59.999999Z"
+                )))),
+                request::query(url_decoded(contains(("filter", "eo:cloud_cover<=20")))),
+                request::query(url_decoded(contains(("filter-lang", "cql2-text")))),
+            ])
+            .times(1)
+            .respond_with(responders::json_encoded(collection(
+                &[item_with_cloud_cover("clear", Some(10.))],
+                Some(next_page),
+            ))),
+        );
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/next-page"))
+                .times(1)
+                .respond_with(responders::json_encoded(collection(
+                    &[
+                        item_with_cloud_cover("cloudy", Some(80.)),
+                        item_with_cloud_cover("unknown", None),
+                    ],
+                    None,
+                ))),
+        );
+        let mut provider = provider_with_cloud_cover(&server);
+        // no aggregation, so that the window is searched
+        provider.datetime_frequency_aggregation = false;
+        let meta = filtered_metadata(&provider, cloud_cover_filter(20.))
+            .await
+            .unwrap();
+
+        let info = meta
+            .first_coverage(bounds(0.1, 0.4), window(3, 5))
+            .await
+            .unwrap();
+        let files = info.tile_files(interval(3), tile(0.), 0);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files[0].file_path,
+            PathBuf::from("https://assets.example/clear.tif")
+        );
+
+        // the map tile of the day uses what the window search found
+        let info = meta
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+        assert_file(&info, 0., "clear");
+    }
+
+    #[crate::ge_context::test]
+    async fn it_forwards_the_item_filter_of_a_graph_to_the_stac_provider(
+        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::layers::storage::LayerProviderDb;
+        use geoengine_operators::engine::{
+            ExecutionContext as _, ProcessingGraphOperatorPath, RasterOperator as _,
+            RasterQueryProcessor as _,
+        };
+        use geoengine_operators::source::{MultiBandGdalSource, MultiBandGdalSourceParameters};
+
+        let server = Server::run();
+        // every search must carry the filter: one without it matches nothing and fails, also if
+        // the execution context or the provider registry forwarded no filter
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test/items"),
+                request::query(url_decoded(contains(("filter", "eo:cloud_cover<=20")))),
+                request::query(url_decoded(contains(("filter-lang", "cql2-text")))),
+            ])
+            .times(1..)
+            .respond_with(responders::json_encoded(collection(
+                &[item_with_cloud_cover("clear", Some(10.))],
+                None,
+            ))),
+        );
+        let definition = StacDataProviderDefinition {
+            cloud_cover_property: Some("eo:cloud_cover".to_owned()),
+            // searches, not an aggregation, so that every request is an item search
+            datetime_frequency_aggregation: None,
+            ..provider_definition(
+                &server,
+                StacGrid {
+                    target_number_of_cells: 64_800,
+                },
+            )
+        };
+        let provider_id = definition.id;
+
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        ctx.db()
+            .add_layer_provider(definition.clone().into())
+            .await
+            .unwrap();
+
+        let source = MultiBandGdalSource {
+            params: MultiBandGdalSourceParameters::new(geoengine_datatypes::dataset::NamedData {
+                namespace: None,
+                provider: Some(provider_id.to_string()),
+                name: "dataset/0".to_owned(),
+            })
+            .with_item_filter(Some(cloud_cover_filter(20.))),
+        };
+        let execution_context = ctx.execution_context().unwrap();
+        let initialized = source
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await
+            .unwrap();
+        let processor = initialized.query_processor().unwrap();
+        let query_ctx = ctx
+            .query_context(
+                crate::processing_graphs::processing_graph::ProcessingGraphId::new(),
+                crate::quota::ComputationId::new(),
+            )
+            .unwrap();
+        let grid_bounds = processor
+            .result_descriptor()
+            .spatial_grid_descriptor()
+            .tiling_grid_definition(execution_context.tiling_specification())
+            .tiling_spatial_grid_definition()
+            .spatial_bounds_to_compatible_spatial_grid(bounds(0.1, 0.4))
+            .grid_bounds();
+
+        let footprints = geoengine_operators::call_on_generic_raster_processor!(
+            processor, p => p
+                .footprint_query(
+                    geoengine_datatypes::primitives::RasterQueryRectangle::new(
+                        grid_bounds,
+                        interval(3),
+                        BandSelection::first(),
+                    ),
+                    FootprintDetail::Areas,
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap()
+        );
+        assert_eq!(footprints.len(), 1);
+    }
+
+    #[crate::ge_context::test]
+    async fn it_stores_the_cloud_cover_property_of_a_provider(
+        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::layers::external::TypedDataProviderDefinition;
+        use crate::layers::storage::LayerProviderDb;
+
+        let server = Server::run();
+        let definition = StacDataProviderDefinition {
+            cloud_cover_property: Some("eo:cloud_cover".to_owned()),
+            ..provider_definition(
+                &server,
+                StacGrid {
+                    target_number_of_cells: 64_800,
+                },
+            )
+        };
+
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+        db.add_layer_provider(definition.clone().into())
+            .await
+            .unwrap();
+
+        let TypedDataProviderDefinition::StacDataProviderDefinition(loaded) = db
+            .get_layer_provider_definition(definition.id)
+            .await
+            .unwrap()
+        else {
+            panic!("the provider should be a STAC provider");
+        };
+        assert_eq!(
+            loaded.cloud_cover_property.as_deref(),
+            Some("eo:cloud_cover")
+        );
+        assert_eq!(loaded, definition);
     }
 }

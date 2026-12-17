@@ -60,6 +60,9 @@ pub struct StacDataProviderDefinition {
     /// Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8.
     #[serde(rename = "maxConcurrentAssetProbes", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub max_concurrent_asset_probes: Option<Option<i32>>,
+    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start with an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server needs the filter extension for `GET` item searches. Omitted, a cloud cover filter is an error.  With `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`. Item searches are checked again by Geo Engine, but aggregations are not: a server that ignores the filter there makes the calendar offer days that the source then leaves empty.
+    #[serde(rename = "cloudCoverProperty", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub cloud_cover_property: Option<Option<String>>,
 }
 
 impl StacDataProviderDefinition {
@@ -85,6 +88,7 @@ impl StacDataProviderDefinition {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         }
     }
 }

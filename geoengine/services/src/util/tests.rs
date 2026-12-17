@@ -604,6 +604,7 @@ pub async fn add_file_definition_to_datasets_and_return_layer<D: GeoEngineDb>(
                 params: MultiBandGdalSourceParameters {
                     data: dataset.name.into(),
                     overview_level: None,
+                    item_filter: None,
                 },
             }
             .typed(),

@@ -20,10 +20,10 @@ pub use self::gdal_worker_process::{
 };
 pub use self::multi_band_gdal_source::{
     GdalMultiBand, GdalSourceError as MultiBandGdalSourceError,
-    GdalSourceParameters as MultiBandGdalSourceParameters, LoadingInfoResolution,
+    GdalSourceParameters as MultiBandGdalSourceParameters, ItemFilter, LoadingInfoResolution,
     MultiBandGdalFootprints, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart,
     MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
-    MultiBandGdalSource, StepFootprint, TileFile,
+    MultiBandGdalSource, Percent, StepFootprint, TileFile,
 };
 pub use self::ogr_source::{
     AttributeFilter, CsvHeader, FormatSpecifics, OgrSource, OgrSourceColumnSpec, OgrSourceDataset,

@@ -543,6 +543,7 @@ mod tests {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         };
         StacDataProvider::from_definition(
             definition,
@@ -626,6 +627,7 @@ mod tests {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         };
         StacDataProvider::from_definition(
             definition,

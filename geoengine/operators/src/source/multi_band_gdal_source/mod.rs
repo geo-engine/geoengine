@@ -53,8 +53,11 @@ use std::time::Instant;
 use tracing::{debug, trace};
 
 mod error;
+mod item_filter;
 mod loading_info;
 mod meta_data;
+
+pub use item_filter::{ItemFilter, Percent};
 
 /// Parameters for the GDAL Source Operator
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
@@ -63,6 +66,15 @@ pub struct GdalSourceParameters {
     pub data: NamedData,
     #[serde(default)]
     pub overview_level: Option<NonZeroU32>, // TODO: should also allow a resolution? Add resample method?
+    /// Which items of the data to read. A filter that filters nothing (none, `{}` or 100 %) is not
+    /// serialized and reads as none, so that it gives the same JSON, id and canonic name as a
+    /// graph without it.
+    #[serde(
+        default,
+        skip_serializing_if = "ItemFilter::is_noop",
+        deserialize_with = "ItemFilter::deserialize_normalized"
+    )]
+    pub item_filter: Option<ItemFilter>,
 }
 
 impl GdalSourceParameters {
@@ -71,6 +83,7 @@ impl GdalSourceParameters {
         Self {
             data,
             overview_level: None,
+            item_filter: None,
         }
     }
 
@@ -79,7 +92,15 @@ impl GdalSourceParameters {
         Self {
             data,
             overview_level: Some(overview_level),
+            item_filter: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_item_filter(mut self, item_filter: Option<ItemFilter>) -> Self {
+        // a filter that filters nothing is none, see `ItemFilter::normalized`
+        self.item_filter = ItemFilter::normalized(item_filter);
+        self
     }
 
     #[must_use]
@@ -424,7 +445,9 @@ impl RasterOperator for MultiBandGdalSource {
         context: &dyn crate::engine::ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let data_id = context.resolve_named_data(&self.params.data).await?;
-        let meta_data = context.multi_band_gdal_meta_data(&data_id).await?;
+        let meta_data = context
+            .multi_band_gdal_meta_data(&data_id, self.params.item_filter.unwrap_or_default())
+            .await?;
 
         debug!(
             "Initializing MultiBandGdalSource for {:?}.",
@@ -445,6 +468,7 @@ impl RasterOperator for MultiBandGdalSource {
         }
 
         let op_name = CanonicOperatorName::from(&self);
+        let item_filter = self.params.item_filter;
         let op = if self.params.overview_level.is_none() {
             InitializedGdalSourceOperator::initialize_original_resolution(
                 op_name,
@@ -469,7 +493,7 @@ impl RasterOperator for MultiBandGdalSource {
             )
         };
 
-        Ok(op.boxed())
+        Ok(op.with_item_filter(item_filter).boxed())
     }
 
     span_fn!(MultiBandGdalSource);
@@ -479,6 +503,8 @@ pub struct InitializedGdalSourceOperator {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
     data_name: NamedData,
+    /// The item filter of the parameters, which an optimized graph keeps
+    item_filter: Option<ItemFilter>,
     pub meta_data: Box<dyn MultiBandGdalMetaData>,
     pub produced_result_descriptor: RasterResultDescriptor,
     pub tiling_specification: TilingSpecification,
@@ -491,6 +517,14 @@ pub struct InitializedGdalSourceOperator {
 }
 
 impl InitializedGdalSourceOperator {
+    /// Keeps the item filter of the parameters, so that an optimized graph reads the same items.
+    #[must_use]
+    pub fn with_item_filter(mut self, item_filter: Option<ItemFilter>) -> Self {
+        // a filter that filters nothing is none, see `ItemFilter::normalized`
+        self.item_filter = ItemFilter::normalized(item_filter);
+        self
+    }
+
     pub fn initialize_original_resolution(
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
@@ -504,6 +538,7 @@ impl InitializedGdalSourceOperator {
             name,
             path,
             data_name,
+            item_filter: None,
             max_overview_level: result_descriptor.spatial_grid.max_overview_level(),
             produced_result_descriptor: result_descriptor,
             meta_data,
@@ -549,6 +584,7 @@ impl InitializedGdalSourceOperator {
             name,
             path,
             data_name,
+            item_filter: None,
             produced_result_descriptor: result_descriptor,
             meta_data,
             tiling_specification,
@@ -662,6 +698,7 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
                     params: GdalSourceParameters {
                         data: self.data_name.clone(),
                         overview_level: Some(overview_level),
+                        item_filter: self.item_filter,
                     },
                 }
                 .typed()
@@ -719,6 +756,54 @@ mod tests {
             MultiBandGdalSource {
                 params: GdalSourceParameters::new(NamedData::with_namespaced_name("ns", "dataset")),
             }
+        );
+    }
+
+    #[test]
+    fn it_serializes_without_an_item_filter_as_before() {
+        let operator = MultiBandGdalSource {
+            params: GdalSourceParameters::new(NamedData::with_namespaced_name("ns", "dataset")),
+        };
+
+        // graphs without an item filter keep their JSON, and so their id
+        assert_eq!(
+            serde_json::to_value(&operator).unwrap(),
+            serde_json::json!({
+                "params": {
+                    "data": "ns:dataset",
+                    "overviewLevel": null
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn it_deserializes_an_item_filter() {
+        let operator: MultiBandGdalSource = serde_json::from_value(serde_json::json!({
+            "type": "MultiBandGdalSource",
+            "params": {
+                "data": "ns:dataset",
+                "itemFilter": { "maxCloudCover": 12.5 }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(
+            operator.params.item_filter,
+            Some(ItemFilter {
+                max_cloud_cover: Some(Percent::new(12.5).unwrap()),
+            })
+        );
+
+        assert!(
+            serde_json::from_value::<MultiBandGdalSource>(serde_json::json!({
+                "type": "MultiBandGdalSource",
+                "params": {
+                    "data": "ns:dataset",
+                    "itemFilter": { "maxCloudCover": 100.5 }
+                }
+            }))
+            .is_err()
         );
     }
 
@@ -2970,5 +3055,147 @@ mod tests {
             panic!("the optimized operator should be a multi-band GDAL source, was {optimized:?}");
         };
         assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_rejects_an_item_filter_for_meta_data_without_items() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let time_steps = vec![TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+        )];
+        let files = tiles_by_file_name(&["2025-01-01_tile_x0_y0_b0.tif"]);
+        let data = add_multi_tile_dataset(&mut exe_ctx, files, time_steps);
+
+        let source = |max_cloud_cover| MultiBandGdalSource {
+            params: GdalSourceParameters::new(data.clone()).with_item_filter(Some(ItemFilter {
+                max_cloud_cover: Some(Percent::new(max_cloud_cover).unwrap()),
+            })),
+        };
+
+        let result = source(20.)
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await;
+        assert!(
+            matches!(
+                result,
+                Err(crate::error::Error::ItemFilterNotSupported { .. })
+            ),
+            "the mock meta data cannot filter items"
+        );
+
+        // 100 % filters nothing
+        source(100.)
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn it_keeps_the_item_filter_when_optimizing() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let time_steps = vec![TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+        )];
+        let files = tiles_by_file_name(&["2025-01-01_tile_x0_y0_b0.tif"]);
+        let data = add_multi_tile_dataset(&mut exe_ctx, files, time_steps);
+
+        let optimize = |initialized: Box<dyn InitializedRasterOperator>| {
+            let optimized = initialized
+                .optimize(SpatialResolution::new_unchecked(0.8, 0.8))
+                .unwrap();
+            let TypedRasterOperator::MultiBandGdalSource(optimized) = optimized else {
+                panic!(
+                    "the optimized operator should be a multi-band GDAL source, was {optimized:?}"
+                );
+            };
+            assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
+            optimized.params.item_filter
+        };
+
+        // 100 % filters nothing, so the optimized graph has no filter, like one without it
+        let initialized = MultiBandGdalSource {
+            params: GdalSourceParameters {
+                item_filter: Some(ItemFilter {
+                    max_cloud_cover: Some(Percent::MAX),
+                }),
+                ..GdalSourceParameters::new(data.clone())
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+        assert_eq!(optimize(initialized), None);
+
+        // a filter that drops items stays; the mock meta data cannot filter, so the operator is
+        // built directly with its meta data
+        let item_filter = Some(ItemFilter {
+            max_cloud_cover: Some(Percent::new(20.).unwrap()),
+        });
+        let data_id = exe_ctx.resolve_named_data(&data).await.unwrap();
+        let meta_data = exe_ctx
+            .multi_band_gdal_meta_data(&data_id, ItemFilter::default())
+            .await
+            .unwrap();
+        let result_descriptor = meta_data.result_descriptor().await.unwrap();
+        let initialized = InitializedGdalSourceOperator::initialize_original_resolution(
+            CanonicOperatorName::new_unchecked(&"test"),
+            ProcessingGraphOperatorPath::initialize_root(),
+            data,
+            meta_data,
+            result_descriptor,
+            exe_ctx.tiling_specification(),
+            exe_ctx.default_cache_ttl(),
+        )
+        .with_item_filter(item_filter)
+        .boxed();
+        assert_eq!(optimize(initialized), item_filter);
+    }
+
+    #[test]
+    fn it_gives_a_filter_that_filters_nothing_the_json_of_no_filter() {
+        let json_of = |params: serde_json::Value| {
+            let operator: MultiBandGdalSource = serde_json::from_value(params).unwrap();
+            (
+                serde_json::to_value(&operator).unwrap(),
+                CanonicOperatorName::from(&operator),
+            )
+        };
+
+        let without = json_of(serde_json::json!({"params": {"data": "ns:dataset"}}));
+        for item_filter in [
+            serde_json::json!({}),
+            serde_json::json!({"maxCloudCover": 100}),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(
+                json_of(serde_json::json!({
+                    "params": {"data": "ns:dataset", "itemFilter": item_filter}
+                })),
+                without,
+                "{item_filter}"
+            );
+        }
+
+        // also when the parameters are built in code
+        let operator = MultiBandGdalSource {
+            params: GdalSourceParameters {
+                item_filter: Some(ItemFilter {
+                    max_cloud_cover: Some(Percent::MAX),
+                }),
+                ..GdalSourceParameters::new(NamedData::with_namespaced_name("ns", "dataset"))
+            },
+        };
+        assert_eq!(
+            (
+                serde_json::to_value(&operator).unwrap(),
+                CanonicOperatorName::from(&operator)
+            ),
+            without
+        );
     }
 }

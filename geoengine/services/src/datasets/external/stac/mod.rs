@@ -79,6 +79,29 @@ fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> crate::error:
     Ok(())
 }
 
+/// The cloud cover property is put into a CQL2 text expression as an identifier and looked up as a
+/// flat key of the item properties, so it must be a plain property name like `eo:cloud_cover`: no
+/// `-` (not part of a CQL2 text identifier) and no `.` (a nested path for the server).
+fn validate_cloud_cover_property(property: Option<&str>) -> crate::error::Result<()> {
+    let Some(property) = property else {
+        return Ok(());
+    };
+    let valid = property.starts_with(|c: char| c.is_ascii_alphabetic())
+        && property
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'));
+    if valid {
+        Ok(())
+    } else {
+        Err(crate::error::Error::InvalidConfig {
+            reason: format!(
+                "STAC cloud cover property {property:?} must start with an ASCII letter and \
+                 contain only ASCII letters, digits, `_` and `:`"
+            ),
+        })
+    }
+}
+
 /// Coarser assets need a factor of at least 2, and each band lists them finest first, so that
 /// every factor names one file.
 fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> crate::error::Result<()> {
@@ -170,6 +193,18 @@ pub struct StacDataProviderDefinition {
     /// metadata; omitted values use 8.
     #[serde(default)]
     pub max_concurrent_asset_probes: Option<i32>,
+    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start
+    /// with an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a
+    /// `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover
+    /// (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server
+    /// needs the filter extension for `GET` item searches. Omitted, a cloud cover filter is an
+    /// error.
+    ///
+    /// With `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`.
+    /// Item searches are checked again by Geo Engine, but aggregations are not: a server that
+    /// ignores the filter there makes the calendar offer days that the source then leaves empty.
+    #[serde(default)]
+    pub cloud_cover_property: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -473,6 +508,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
                 validate_time_dimension(new.time_dimension)?;
                 validate_coarser_assets(&new.datasets)?;
+                validate_cloud_cover_property(new.cloud_cover_property.as_deref())?;
 
                 TypedDataProviderDefinition::StacDataProviderDefinition(new)
             }
@@ -510,6 +546,8 @@ pub struct StacDataProvider {
     grid: StacGrid,
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
+    /// The item property with the cloud cover, without which items cannot be filtered by it
+    cloud_cover_property: Option<String>,
 }
 
 impl StacDataProvider {
@@ -539,6 +577,7 @@ impl StacDataProvider {
         validate_s3_config(definition.s3_config.as_ref())?;
         validate_time_dimension(definition.time_dimension)?;
         validate_coarser_assets(&definition.datasets)?;
+        validate_cloud_cover_property(definition.cloud_cover_property.as_deref())?;
         let grid = definition.stac_grid.unwrap_or_default().validate()?;
         let max_concurrent_cell_searches =
             positive_limit(definition.max_concurrent_cell_searches, "cell searches")?;
@@ -575,6 +614,7 @@ impl StacDataProvider {
             item_time: definition.item_time.unwrap_or_default(),
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
+            cloud_cover_property: definition.cloud_cover_property,
         })
     }
 
@@ -1186,6 +1226,36 @@ mod tests {
             db.get_layer_provider_definition(id).await.unwrap(),
             definition.into()
         );
+    }
+
+    #[test]
+    fn it_validates_the_cloud_cover_property() {
+        for property in [
+            None,
+            Some("eo:cloud_cover"),
+            Some("s2:cloudy_pixel_percentage"),
+        ] {
+            assert!(
+                validate_cloud_cover_property(property).is_ok(),
+                "{property:?}"
+            );
+        }
+        for property in [
+            "",
+            "eo:cloud_cover<=1 OR 1",
+            "1abc",
+            "a b",
+            "a'b",
+            "eo:cloud-cover",
+            "properties.eo:cloud_cover",
+            "_cloud",
+            "wolkenbedeckung_ä",
+        ] {
+            assert!(
+                validate_cloud_cover_property(Some(property)).is_err(),
+                "{property:?}"
+            );
+        }
     }
 
     #[test]

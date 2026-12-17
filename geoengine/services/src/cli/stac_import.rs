@@ -1215,6 +1215,7 @@ impl StacImporter {
                                 name: dataset_name.clone(),
                             },
                             overview_level: None,
+                            item_filter: None,
                         },
                     }
                     .typed(),

@@ -83,6 +83,7 @@ function StacDataProviderDefinitionFromJSONTyped(json, ignoreDiscriminator) {
         'timeBounds': json['timeBounds'] === undefined ? undefined : json['timeBounds'] === null ? null : (0, TimeInterval_1.TimeIntervalFromJSON)(json['timeBounds']),
         'itemTime': json['itemTime'] === undefined ? undefined : json['itemTime'] === null ? null : (0, StacItemTime_1.StacItemTimeFromJSON)(json['itemTime']),
         'maxConcurrentAssetProbes': json['maxConcurrentAssetProbes'] === undefined ? undefined : json['maxConcurrentAssetProbes'] === null ? null : json['maxConcurrentAssetProbes'],
+        'cloudCoverProperty': json['cloudCoverProperty'] === undefined ? undefined : json['cloudCoverProperty'] === null ? null : json['cloudCoverProperty'],
     };
 }
 function StacDataProviderDefinitionToJSON(json) {
@@ -113,5 +114,6 @@ function StacDataProviderDefinitionToJSONTyped(value, ignoreDiscriminator = fals
         'timeBounds': (0, TimeInterval_1.TimeIntervalToJSON)(value['timeBounds']),
         'itemTime': (0, StacItemTime_1.StacItemTimeToJSON)(value['itemTime']),
         'maxConcurrentAssetProbes': value['maxConcurrentAssetProbes'],
+        'cloudCoverProperty': value['cloudCoverProperty'],
     };
 }
