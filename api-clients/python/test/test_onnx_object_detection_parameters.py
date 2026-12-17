@@ -38,9 +38,7 @@ class TestOnnxObjectDetectionParameters(unittest.TestCase):
                 model = '',
                 expected_resolution = 1.337,
                 resolution_epsilon = 1.337,
-                layout = geoengine_api_client.models.detection_layout.DetectionLayout(
-                    yolo_boxes = geoengine_api_client.models.detection_layout_yolo_boxes.DetectionLayoutYoloBoxes(
-                        objectness = True, ), ),
+                objectness = True,
                 num_classes = 0,
                 conf_threshold = 1.337,
                 iou_threshold = 1.337,
@@ -53,9 +51,7 @@ class TestOnnxObjectDetectionParameters(unittest.TestCase):
                 model = '',
                 expected_resolution = 1.337,
                 resolution_epsilon = 1.337,
-                layout = geoengine_api_client.models.detection_layout.DetectionLayout(
-                    yolo_boxes = geoengine_api_client.models.detection_layout_yolo_boxes.DetectionLayoutYoloBoxes(
-                        objectness = True, ), ),
+                objectness = True,
                 num_classes = 0,
                 conf_threshold = 1.337,
                 iou_threshold = 1.337,

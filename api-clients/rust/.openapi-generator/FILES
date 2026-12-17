@@ -87,8 +87,6 @@ docs/DensityParams.md
 docs/DeriveOutRasterSpecsSource.md
 docs/DerivedColor.md
 docs/DerivedNumber.md
-docs/DetectionLayout.md
-docs/DetectionLayoutYoloBoxes.md
 docs/Downsampling.md
 docs/DownsamplingMethod.md
 docs/DownsamplingParameters.md
@@ -590,8 +588,6 @@ src/models/density_params.rs
 src/models/derive_out_raster_specs_source.rs
 src/models/derived_color.rs
 src/models/derived_number.rs
-src/models/detection_layout.rs
-src/models/detection_layout_yolo_boxes.rs
 src/models/downsampling.rs
 src/models/downsampling_method.rs
 src/models/downsampling_parameters.rs

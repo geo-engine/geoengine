@@ -8,7 +8,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { DetectionLayout } from './DetectionLayout';
 /**
  *
  * @export
@@ -29,19 +28,21 @@ export interface OnnxObjectDetectionParameters {
      */
     resolutionEpsilon: number;
     /**
-     * How the model's raw output tensor is interpreted.
+     * Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an
+     * objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there
+     * (YOLOv8/v9/v10).
      */
-    layout: DetectionLayout;
+    objectness: boolean;
     /**
-     * Number of object classes the model can predict, at most 256.
+     * Number of object classes the model can predict, 1 to 256.
      */
     numClasses: number;
     /**
-     * Confidence threshold applied to decoded detections.
+     * Confidence threshold applied to decoded detections, in [0, 1].
      */
     confThreshold: number;
     /**
-     * `IoU` threshold for non-maximum suppression.
+     * `IoU` threshold for non-maximum suppression, in [0, 1].
      */
     iouThreshold: number;
     /**

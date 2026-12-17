@@ -9,7 +9,7 @@ Name | Type
 `model` | string
 `expectedResolution` | number
 `resolutionEpsilon` | number
-`layout` | [DetectionLayout](DetectionLayout.md)
+`objectness` | boolean
 `numClasses` | number
 `confThreshold` | number
 `iouThreshold` | number
@@ -25,7 +25,7 @@ const example = {
   "model": null,
   "expectedResolution": null,
   "resolutionEpsilon": null,
-  "layout": null,
+  "objectness": null,
   "numClasses": null,
   "confThreshold": null,
   "iouThreshold": null,

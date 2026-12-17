@@ -96,8 +96,6 @@ from geoengine_api_client.models.density_params import DensityParams
 from geoengine_api_client.models.derive_out_raster_specs_source import DeriveOutRasterSpecsSource
 from geoengine_api_client.models.derived_color import DerivedColor
 from geoengine_api_client.models.derived_number import DerivedNumber
-from geoengine_api_client.models.detection_layout import DetectionLayout
-from geoengine_api_client.models.detection_layout_yolo_boxes import DetectionLayoutYoloBoxes
 from geoengine_api_client.models.downsampling import Downsampling
 from geoengine_api_client.models.downsampling_method import DownsamplingMethod
 from geoengine_api_client.models.downsampling_parameters import DownsamplingParameters

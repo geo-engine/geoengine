@@ -81,8 +81,6 @@ export * from './DensityParams';
 export * from './DeriveOutRasterSpecsSource';
 export * from './DerivedColor';
 export * from './DerivedNumber';
-export * from './DetectionLayout';
-export * from './DetectionLayoutYoloBoxes';
 export * from './Downsampling';
 export * from './DownsamplingMethod';
 export * from './DownsamplingParameters';

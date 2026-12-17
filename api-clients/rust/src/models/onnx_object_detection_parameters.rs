@@ -21,16 +21,16 @@ pub struct OnnxObjectDetectionParameters {
     /// Relative tolerance for the resolution check, not negative. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.
     #[serde(rename = "resolutionEpsilon")]
     pub resolution_epsilon: f64,
-    /// How the model's raw output tensor is interpreted.
-    #[serde(rename = "layout")]
-    pub layout: Box<models::DetectionLayout>,
-    /// Number of object classes the model can predict, at most 256.
+    /// Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/v10).
+    #[serde(rename = "objectness")]
+    pub objectness: bool,
+    /// Number of object classes the model can predict, 1 to 256.
     #[serde(rename = "numClasses")]
     pub num_classes: i32,
-    /// Confidence threshold applied to decoded detections.
+    /// Confidence threshold applied to decoded detections, in [0, 1].
     #[serde(rename = "confThreshold")]
     pub conf_threshold: f32,
-    /// `IoU` threshold for non-maximum suppression.
+    /// `IoU` threshold for non-maximum suppression, in [0, 1].
     #[serde(rename = "iouThreshold")]
     pub iou_threshold: f32,
     /// How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`; neighbouring windows share twice as many. Less than half the model input per axis.
@@ -39,12 +39,12 @@ pub struct OnnxObjectDetectionParameters {
 }
 
 impl OnnxObjectDetectionParameters {
-    pub fn new(model: String, expected_resolution: f64, resolution_epsilon: f64, layout: models::DetectionLayout, num_classes: i32, conf_threshold: f32, iou_threshold: f32) -> OnnxObjectDetectionParameters {
+    pub fn new(model: String, expected_resolution: f64, resolution_epsilon: f64, objectness: bool, num_classes: i32, conf_threshold: f32, iou_threshold: f32) -> OnnxObjectDetectionParameters {
         OnnxObjectDetectionParameters {
             model,
             expected_resolution,
             resolution_epsilon,
-            layout: Box::new(layout),
+            objectness,
             num_classes,
             conf_threshold,
             iou_threshold,

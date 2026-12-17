@@ -88,8 +88,6 @@ docs/DensityParams.md
 docs/DeriveOutRasterSpecsSource.md
 docs/DerivedColor.md
 docs/DerivedNumber.md
-docs/DetectionLayout.md
-docs/DetectionLayoutYoloBoxes.md
 docs/Downsampling.md
 docs/DownsamplingMethod.md
 docs/DownsamplingParameters.md
@@ -594,8 +592,6 @@ geoengine_api_client/models/density_params.py
 geoengine_api_client/models/derive_out_raster_specs_source.py
 geoengine_api_client/models/derived_color.py
 geoengine_api_client/models/derived_number.py
-geoengine_api_client/models/detection_layout.py
-geoengine_api_client/models/detection_layout_yolo_boxes.py
 geoengine_api_client/models/downsampling.py
 geoengine_api_client/models/downsampling_method.py
 geoengine_api_client/models/downsampling_parameters.py
@@ -1070,8 +1066,6 @@ test/test_density_params.py
 test/test_derive_out_raster_specs_source.py
 test/test_derived_color.py
 test/test_derived_number.py
-test/test_detection_layout.py
-test/test_detection_layout_yolo_boxes.py
 test/test_downsampling.py
 test/test_downsampling_method.py
 test/test_downsampling_parameters.py

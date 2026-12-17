@@ -32,16 +32,16 @@ and the time interval of the time step that produced them.
 
 ## Parameters
 
-| Name               | Type            | Description                                                                                                                                                                           | Examples                             |
-| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| model              | MlModelName     | The object-detection model to run.                                                                                                                                                    | `"my-detection-model"`               |
-| expectedResolution | number          | The spatial resolution (in linear units per pixel) the model was trained at, positive.                                                                                                | `0.1`                                |
-| resolutionEpsilon  | number          | Relative tolerance for the resolution check, not negative. A source is accepted when<br>`\|actual - expected\| / expected <= resolution_epsilon`.                                     | `0.01`                               |
-| layout             | DetectionLayout | How the model's raw output tensor is interpreted.                                                                                                                                     | `{"yoloBoxes":{"objectness":false}}` |
-| numClasses         | integer         | Number of object classes the model can predict, at most 256.                                                                                                                          | `80`                                 |
-| confThreshold      | number          | Confidence threshold applied to decoded detections.                                                                                                                                   | `0.5`                                |
-| iouThreshold       | number          | `IoU` threshold for non-maximum suppression.                                                                                                                                          | `0.5`                                |
-| overlap            | array           | How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;<br>neighbouring windows share twice as many.<br>Less than half the model input per axis. | `[32,32]`                            |
+| Name               | Type        | Description                                                                                                                                                                                          | Examples               |
+| ------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| model              | MlModelName | The object-detection model to run.                                                                                                                                                                   | `"my-detection-model"` |
+| expectedResolution | number      | The spatial resolution (in linear units per pixel) the model was trained at, positive.                                                                                                               | `0.1`                  |
+| resolutionEpsilon  | number      | Relative tolerance for the resolution check, not negative. A source is accepted when<br>`\|actual - expected\| / expected <= resolution_epsilon`.                                                    | `0.01`                 |
+| objectness         | boolean     | Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an<br>objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there<br>(YOLOv8/v9/v10). | `false`                |
+| numClasses         | integer     | Number of object classes the model can predict, 1 to 256.                                                                                                                                            | `80`                   |
+| confThreshold      | number      | Confidence threshold applied to decoded detections, in [0, 1].                                                                                                                                       | `0.5`                  |
+| iouThreshold       | number      | `IoU` threshold for non-maximum suppression, in [0, 1].                                                                                                                                              | `0.5`                  |
+| overlap            | array       | How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;<br>neighbouring windows share twice as many.<br>Less than half the model input per axis.                | `[32,32]`              |
 
 ## Sources
 
@@ -58,11 +58,7 @@ and the time interval of the time step that produced them.
         "model": "my-detection-model",
         "expectedResolution": 0.1,
         "resolutionEpsilon": 0.01,
-        "layout": {
-            "yoloBoxes": {
-                "objectness": false
-            }
-        },
+        "objectness": false,
         "numClasses": 80,
         "confThreshold": 0.5,
         "iouThreshold": 0.5,

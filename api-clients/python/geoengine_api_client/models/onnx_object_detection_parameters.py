@@ -17,10 +17,9 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional, Union
 from typing_extensions import Annotated
-from geoengine_api_client.models.detection_layout import DetectionLayout
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -32,12 +31,12 @@ class OnnxObjectDetectionParameters(BaseModel):
     model: StrictStr = Field(description="The object-detection model to run.")
     expected_resolution: Union[StrictFloat, StrictInt] = Field(description="The spatial resolution (in linear units per pixel) the model was trained at, positive.", alias="expectedResolution")
     resolution_epsilon: Union[StrictFloat, StrictInt] = Field(description="Relative tolerance for the resolution check, not negative. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.", alias="resolutionEpsilon")
-    layout: DetectionLayout = Field(description="How the model's raw output tensor is interpreted.")
-    num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict, at most 256.", alias="numClasses")
-    conf_threshold: Union[StrictFloat, StrictInt] = Field(description="Confidence threshold applied to decoded detections.", alias="confThreshold")
-    iou_threshold: Union[StrictFloat, StrictInt] = Field(description="`IoU` threshold for non-maximum suppression.", alias="iouThreshold")
+    objectness: StrictBool = Field(description="Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/v10).")
+    num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict, 1 to 256.", alias="numClasses")
+    conf_threshold: Union[StrictFloat, StrictInt] = Field(description="Confidence threshold applied to decoded detections, in [0, 1].", alias="confThreshold")
+    iou_threshold: Union[StrictFloat, StrictInt] = Field(description="`IoU` threshold for non-maximum suppression, in [0, 1].", alias="iouThreshold")
     overlap: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`; neighbouring windows share twice as many. Less than half the model input per axis.")
-    __properties: ClassVar[List[str]] = ["model", "expectedResolution", "resolutionEpsilon", "layout", "numClasses", "confThreshold", "iouThreshold", "overlap"]
+    __properties: ClassVar[List[str]] = ["model", "expectedResolution", "resolutionEpsilon", "objectness", "numClasses", "confThreshold", "iouThreshold", "overlap"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -78,9 +77,6 @@ class OnnxObjectDetectionParameters(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # override the default output from pydantic by calling `to_dict()` of layout
-        if self.layout:
-            _dict['layout'] = self.layout.to_dict()
         return _dict
 
     @classmethod
@@ -96,7 +92,7 @@ class OnnxObjectDetectionParameters(BaseModel):
             "model": obj.get("model"),
             "expectedResolution": obj.get("expectedResolution"),
             "resolutionEpsilon": obj.get("resolutionEpsilon"),
-            "layout": DetectionLayout.from_dict(obj["layout"]) if obj.get("layout") is not None else None,
+            "objectness": obj.get("objectness"),
             "numClasses": obj.get("numClasses"),
             "confThreshold": obj.get("confThreshold"),
             "iouThreshold": obj.get("iouThreshold"),

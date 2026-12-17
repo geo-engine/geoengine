@@ -99,8 +99,6 @@ __exportStar(require("./DensityParams"), exports);
 __exportStar(require("./DeriveOutRasterSpecsSource"), exports);
 __exportStar(require("./DerivedColor"), exports);
 __exportStar(require("./DerivedNumber"), exports);
-__exportStar(require("./DetectionLayout"), exports);
-__exportStar(require("./DetectionLayoutYoloBoxes"), exports);
 __exportStar(require("./Downsampling"), exports);
 __exportStar(require("./DownsamplingMethod"), exports);
 __exportStar(require("./DownsamplingParameters"), exports);

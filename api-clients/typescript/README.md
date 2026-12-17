@@ -244,8 +244,6 @@ All URIs are relative to *https://geoengine.io/api*
 - [DeriveOutRasterSpecsSource](docs/DeriveOutRasterSpecsSource.md)
 - [DerivedColor](docs/DerivedColor.md)
 - [DerivedNumber](docs/DerivedNumber.md)
-- [DetectionLayout](docs/DetectionLayout.md)
-- [DetectionLayoutYoloBoxes](docs/DetectionLayoutYoloBoxes.md)
 - [Downsampling](docs/Downsampling.md)
 - [DownsamplingMethod](docs/DownsamplingMethod.md)
 - [DownsamplingParameters](docs/DownsamplingParameters.md)

@@ -8442,32 +8442,6 @@
           }
         }
       },
-      "DetectionLayout": {
-        "oneOf": [
-          {
-            "type": "object",
-            "description": "YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`.\n`objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)\nvs YOLOv8/v9/v10 (`false`, class scores start at channel 4).",
-            "required": [
-              "yoloBoxes"
-            ],
-            "properties": {
-              "yoloBoxes": {
-                "type": "object",
-                "description": "YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`.\n`objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)\nvs YOLOv8/v9/v10 (`false`, class scores start at channel 4).",
-                "required": [
-                  "objectness"
-                ],
-                "properties": {
-                  "objectness": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        ],
-        "description": "How to interpret the raw output tensor of a detection model."
-      },
       "Downsampling": {
         "type": "object",
         "title": "Downsampling",
@@ -12145,11 +12119,7 @@
               "model": "my-detection-model",
               "expectedResolution": 0.1,
               "resolutionEpsilon": 0.01,
-              "layout": {
-                "yoloBoxes": {
-                  "objectness": false
-                }
-              },
+              "objectness": false,
               "numClasses": 80,
               "confThreshold": 0.5,
               "iouThreshold": 0.5,
@@ -12175,7 +12145,7 @@
           "model",
           "expectedResolution",
           "resolutionEpsilon",
-          "layout",
+          "objectness",
           "numClasses",
           "confThreshold",
           "iouThreshold"
@@ -12195,14 +12165,14 @@
             "format": "double",
             "description": "Relative tolerance for the resolution check, not negative. A source is accepted when\n`|actual - expected| / expected <= resolution_epsilon`."
           },
-          "layout": {
-            "$ref": "#/components/schemas/DetectionLayout",
-            "description": "How the model's raw output tensor is interpreted."
+          "objectness": {
+            "type": "boolean",
+            "description": "Whether the model's raw YOLO output, channel-major `[4 (+1), classes, candidates]`, has an\nobjectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there\n(YOLOv8/v9/v10)."
           },
           "numClasses": {
             "type": "integer",
             "format": "int32",
-            "description": "Number of object classes the model can predict, at most 256.",
+            "description": "Number of object classes the model can predict, 1 to 256.",
             "examples": [
               80
             ],
@@ -12211,12 +12181,12 @@
           "confThreshold": {
             "type": "number",
             "format": "float",
-            "description": "Confidence threshold applied to decoded detections."
+            "description": "Confidence threshold applied to decoded detections, in [0, 1]."
           },
           "iouThreshold": {
             "type": "number",
             "format": "float",
-            "description": "`IoU` threshold for non-maximum suppression."
+            "description": "`IoU` threshold for non-maximum suppression, in [0, 1]."
           },
           "overlap": {
             "type": "array",

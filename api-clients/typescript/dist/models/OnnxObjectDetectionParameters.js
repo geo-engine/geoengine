@@ -17,7 +17,6 @@ exports.OnnxObjectDetectionParametersFromJSON = OnnxObjectDetectionParametersFro
 exports.OnnxObjectDetectionParametersFromJSONTyped = OnnxObjectDetectionParametersFromJSONTyped;
 exports.OnnxObjectDetectionParametersToJSON = OnnxObjectDetectionParametersToJSON;
 exports.OnnxObjectDetectionParametersToJSONTyped = OnnxObjectDetectionParametersToJSONTyped;
-const DetectionLayout_1 = require("./DetectionLayout");
 /**
  * Check if a given object implements the OnnxObjectDetectionParameters interface.
  */
@@ -28,7 +27,7 @@ function instanceOfOnnxObjectDetectionParameters(value) {
         return false;
     if (!('resolutionEpsilon' in value) || value['resolutionEpsilon'] === undefined)
         return false;
-    if (!('layout' in value) || value['layout'] === undefined)
+    if (!('objectness' in value) || value['objectness'] === undefined)
         return false;
     if (!('numClasses' in value) || value['numClasses'] === undefined)
         return false;
@@ -49,7 +48,7 @@ function OnnxObjectDetectionParametersFromJSONTyped(json, ignoreDiscriminator) {
         'model': json['model'],
         'expectedResolution': json['expectedResolution'],
         'resolutionEpsilon': json['resolutionEpsilon'],
-        'layout': (0, DetectionLayout_1.DetectionLayoutFromJSON)(json['layout']),
+        'objectness': json['objectness'],
         'numClasses': json['numClasses'],
         'confThreshold': json['confThreshold'],
         'iouThreshold': json['iouThreshold'],
@@ -67,7 +66,7 @@ function OnnxObjectDetectionParametersToJSONTyped(value, ignoreDiscriminator = f
         'model': value['model'],
         'expectedResolution': value['expectedResolution'],
         'resolutionEpsilon': value['resolutionEpsilon'],
-        'layout': (0, DetectionLayout_1.DetectionLayoutToJSON)(value['layout']),
+        'objectness': value['objectness'],
         'numClasses': value['numClasses'],
         'confThreshold': value['confThreshold'],
         'iouThreshold': value['iouThreshold'],

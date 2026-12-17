@@ -10,7 +10,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { DetectionLayoutFromJSON, DetectionLayoutToJSON, } from './DetectionLayout';
 /**
  * Check if a given object implements the OnnxObjectDetectionParameters interface.
  */
@@ -21,7 +20,7 @@ export function instanceOfOnnxObjectDetectionParameters(value) {
         return false;
     if (!('resolutionEpsilon' in value) || value['resolutionEpsilon'] === undefined)
         return false;
-    if (!('layout' in value) || value['layout'] === undefined)
+    if (!('objectness' in value) || value['objectness'] === undefined)
         return false;
     if (!('numClasses' in value) || value['numClasses'] === undefined)
         return false;
@@ -42,7 +41,7 @@ export function OnnxObjectDetectionParametersFromJSONTyped(json, ignoreDiscrimin
         'model': json['model'],
         'expectedResolution': json['expectedResolution'],
         'resolutionEpsilon': json['resolutionEpsilon'],
-        'layout': DetectionLayoutFromJSON(json['layout']),
+        'objectness': json['objectness'],
         'numClasses': json['numClasses'],
         'confThreshold': json['confThreshold'],
         'iouThreshold': json['iouThreshold'],
@@ -60,7 +59,7 @@ export function OnnxObjectDetectionParametersToJSONTyped(value, ignoreDiscrimina
         'model': value['model'],
         'expectedResolution': value['expectedResolution'],
         'resolutionEpsilon': value['resolutionEpsilon'],
-        'layout': DetectionLayoutToJSON(value['layout']),
+        'objectness': value['objectness'],
         'numClasses': value['numClasses'],
         'confThreshold': value['confThreshold'],
         'iouThreshold': value['iouThreshold'],
