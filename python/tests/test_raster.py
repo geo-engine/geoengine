@@ -9,6 +9,7 @@ import pyarrow as pa
 import rasterio as rio
 
 import geoengine as ge
+from geoengine.processing_graph import RasterStreamProcessing
 
 
 class RasterTests(unittest.TestCase):
@@ -24,19 +25,25 @@ class RasterTests(unittest.TestCase):
         numpy_array = raster_data.read(1)
         numpy_masked = np.ma.masked_equal(numpy_array, no_data_value)
         array = pa.array(numpy_masked.reshape(-1))
+        geo_transform = ge.types.GeoTransform(
+            x_min=bounds[0],
+            y_max=bounds[3],
+            x_pixel_size=45.0,
+            y_pixel_size=-22.5,
+        )
+        pixel_bounds = ge.GridBoundingBox2D(
+            top_left_idx=ge.GridIdx2D(x_idx=0, y_idx=0),
+            bottom_right_idx=ge.GridIdx2D(x_idx=raster_data.shape[1] - 1, y_idx=raster_data.shape[0] - 1),
+        )
 
         self.test_data = ge.RasterTile2D(
-            shape=raster_data.shape,
             data=array,
-            geo_transform=ge.types.GeoTransform(
-                x_min=bounds[0],
-                y_max=bounds[3],
-                x_pixel_size=45.0,
-                y_pixel_size=-22.5,
-            ),
+            geo_transform=geo_transform,
             crs="EPSG:4326",
             time=time,
             band=0,
+            tile_pixel_bounds=pixel_bounds,
+            query_pixel_bounds=pixel_bounds,
         )
 
     def test_shape(self) -> None:
@@ -96,6 +103,42 @@ class RasterTests(unittest.TestCase):
         self.assertEqual(origin_x, self.test_data.geo_transform.x_min + self.test_data.geo_transform.x_pixel_size / 2)
         self.assertEqual(origin_y, self.test_data.geo_transform.y_max + self.test_data.geo_transform.y_pixel_size / 2)
 
+    def test_to_xarray_clips_to_the_pixels_of_the_query(self) -> None:
+        """The clip keeps the query's pixels, as the server sends their bounds with each tile"""
+        # the server's tiling grid has its origin at (0, 0)
+        grid = ge.GeoTransform(x_min=0.0, y_max=0.0, x_pixel_size=0.1, y_pixel_size=-0.1)
+
+        def tiles(bbox: ge.BoundingBox2D) -> list[ge.RasterTile2D]:
+            """The tiles of 512 × 512 pixels around (0, 0) that intersect -60..60, -40..40"""
+            return [
+                ge.RasterTile2D(
+                    data=pa.array(np.zeros(512 * 512, dtype=np.uint8)),
+                    geo_transform=grid,
+                    crs="EPSG:4326",
+                    time=ge.TimeInterval(start=datetime(2020, 1, 1)),
+                    band=0,
+                    tile_pixel_bounds=ge.GridBoundingBox2D(
+                        top_left_idx=ge.GridIdx2D(x_idx=tile_x * 512, y_idx=tile_y * 512),
+                        bottom_right_idx=ge.GridIdx2D(x_idx=tile_x * 512 + 511, y_idx=tile_y * 512 + 511),
+                    ),
+                    query_pixel_bounds=grid.spatial_to_grid_bounds(bbox),
+                )
+                for tile_y in [-1, 0]
+                for tile_x in [-2, -1, 0, 1]
+            ]
+
+        bbox = ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0)
+        merged = RasterStreamProcessing.merge_tiles([tile.to_xarray(clip_to_query=True) for tile in tiles(bbox)])
+        assert merged is not None
+        self.assertEqual(merged.shape, (1, 800, 1200))
+
+        # bounds within pixels keep them
+        bbox = ge.BoundingBox2D(-59.97, -39.97, 59.97, 39.97)
+        merged = RasterStreamProcessing.merge_tiles([tile.to_xarray(clip_to_query=True) for tile in tiles(bbox)])
+        assert merged is not None
+        self.assertEqual(merged.shape, (1, 800, 1200))
+        self.assertAlmostEqual(float(merged.y.max()), 39.95)
+
     def test_from_ge_record_batch(self) -> None:
         time = np.datetime64(datetime(2020, 1, 1, 0, 0, 0, 0), "ms").astype(np.int64)
         raster_data = rio.open("tests/responses/ndvi.tiff")
@@ -122,6 +165,24 @@ class RasterTests(unittest.TestCase):
             "spatialReference": "EPSG:4326",
             "time": json.dumps({"start": int(time), "end": int(time)}),
             "band": "0",
+            "tilePixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": 0, "yIdx": 0},
+                    "bottomRightIdx": {
+                        "xIdx": raster_data.shape[1] - 1,
+                        "yIdx": raster_data.shape[0] - 1,
+                    },
+                }
+            ),
+            "queryPixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": 0, "yIdx": 0},
+                    "bottomRightIdx": {
+                        "xIdx": raster_data.shape[1] - 1,
+                        "yIdx": raster_data.shape[0] - 1,
+                    },
+                }
+            ),
         }
 
         batch = pa.RecordBatch.from_arrays([array], names=["data"], metadata=metadata)
