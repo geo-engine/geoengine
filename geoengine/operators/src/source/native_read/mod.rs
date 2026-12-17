@@ -66,7 +66,10 @@ use tracing::field::Empty;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NativeFormat {
-    /// cloud-optimized `GeoTIFF`: files with the extension `tif` or `tiff`
+    /// Tiled `GeoTIFF`s, cloud-optimized or not: files with the extension `tif` or `tiff`. Their
+    /// images (IFDs) may lie anywhere in the file; one beyond the bytes of the first fetch costs
+    /// more requests. Strips and the other features it does not read (some compressions, `YCbCr`,
+    /// `SubIFDs`, …) are refused, and the GDAL workers read those files.
     Tif,
     /// JPEG 2000 in the layout of Sentinel-2: files with the extension `jp2`, and codestreams
     /// with `j2k` or `j2c`
