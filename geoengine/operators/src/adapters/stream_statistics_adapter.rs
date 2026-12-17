@@ -21,6 +21,8 @@ pub struct StreamStatisticsAdapter<S> {
     operator_name: &'static str,
     /// If the wrapped stream is a source, pass the value of the `data` parameter to the quota tracking
     data: Option<String>,
+    /// The quota units that each element costs
+    quota_units: u64,
     /// Compute metrics, only collected if this module logs at debug level
     metrics: Option<StreamMetrics>,
 }
@@ -73,6 +75,7 @@ impl<S> StreamStatisticsAdapter<S> {
         path: ProcessingGraphOperatorPath,
         operator_name: &'static str,
         data: Option<String>,
+        quota_units: u64,
     ) -> StreamStatisticsAdapter<S> {
         Self::with_metrics(
             stream,
@@ -81,6 +84,7 @@ impl<S> StreamStatisticsAdapter<S> {
             path,
             operator_name,
             data,
+            quota_units,
             tracing::enabled!(Level::DEBUG),
         )
     }
@@ -113,6 +117,7 @@ impl<S> StreamStatisticsAdapter<S> {
         path: ProcessingGraphOperatorPath,
         operator_name: &'static str,
         data: Option<String>,
+        quota_units: u64,
         metrics: bool,
     ) -> StreamStatisticsAdapter<S> {
         StreamStatisticsAdapter {
@@ -124,6 +129,7 @@ impl<S> StreamStatisticsAdapter<S> {
             path,
             operator_name,
             data,
+            quota_units,
             metrics: metrics.then(StreamMetrics::default),
         }
     }
@@ -184,11 +190,13 @@ where
                     empty = false,
                 );
 
-                (*this.quota).work_unit_done(
-                    this.operator_name,
-                    this.path.clone(),
-                    this.data.clone(),
-                );
+                for _ in 0..*this.quota_units {
+                    (*this.quota).work_unit_done(
+                        this.operator_name,
+                        this.path.clone(),
+                        this.data.clone(),
+                    );
+                }
             }
             None => {
                 tracing::trace!(
@@ -274,6 +282,7 @@ mod tests {
                 ProcessingGraphOperatorPath::initialize_root(),
                 "test",
                 None,
+                1,
                 true,
             )
         };
@@ -320,6 +329,7 @@ mod tests {
             ProcessingGraphOperatorPath::initialize_root(),
             "test",
             None,
+            1,
         );
 
         let one = v_stat_stream.next().await;
