@@ -66,20 +66,9 @@ pub enum GetDatasetError {
     CannotLoadDataset { source: error::Error },
 }
 
-impl GetDatasetError {
-    /// The HTTP status code of the error response.
-    #[expect(
-        clippy::unused_self,
-        reason = "same signature as `status_code` of the other API errors, whose code depends on the variant"
-    )]
-    pub fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
-    }
-}
-
 impl axum::response::IntoResponse for GetDatasetError {
     fn into_response(self) -> axum::response::Response {
-        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
+        error_response(StatusCode::BAD_REQUEST, &ErrorResponse::from(&self), &self)
     }
 }
 
@@ -99,20 +88,9 @@ pub enum UpdateDatasetError {
     CannotUpdateDataset { source: error::Error },
 }
 
-impl UpdateDatasetError {
-    /// The HTTP status code of the error response.
-    #[expect(
-        clippy::unused_self,
-        reason = "same signature as `status_code` of the other API errors, whose code depends on the variant"
-    )]
-    pub fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
-    }
-}
-
 impl axum::response::IntoResponse for UpdateDatasetError {
     fn into_response(self) -> axum::response::Response {
-        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
+        error_response(StatusCode::BAD_REQUEST, &ErrorResponse::from(&self), &self)
     }
 }
 
@@ -181,20 +159,9 @@ pub enum AddDatasetTilesError {
     },
 }
 
-impl AddDatasetTilesError {
-    /// The HTTP status code of the error response.
-    #[expect(
-        clippy::unused_self,
-        reason = "same signature as `status_code` of the other API errors, whose code depends on the variant"
-    )]
-    pub fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
-    }
-}
-
 impl axum::response::IntoResponse for AddDatasetTilesError {
     fn into_response(self) -> axum::response::Response {
-        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
+        error_response(StatusCode::BAD_REQUEST, &ErrorResponse::from(&self), &self)
     }
 }
 
