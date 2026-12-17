@@ -629,6 +629,7 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
 mod tests {
     use super::RangeServer;
     use std::io::{BufRead, Read, Write};
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     /// Bytes `start..=end` of `file` from the server, with one raw HTTP/1.1 request.
@@ -749,9 +750,18 @@ mod tests {
         });
         assert_eq!(server.peak_concurrent_requests(), 4);
 
+        // a request counts until the server's last write returns, which may be after the client
+        // read the answer
+        let idle = || {
+            while server.concurrency.active.load(Ordering::SeqCst) > 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        idle();
         server.reset();
         for _ in 0..2 {
             get_range(&server, "a.bin", 0, 9);
+            idle();
         }
         assert_eq!(server.peak_concurrent_requests(), 1);
     }
