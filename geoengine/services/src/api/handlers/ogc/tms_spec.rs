@@ -774,9 +774,11 @@ pub fn calculate_tiles_for_zoom_level(
     // Create the spatial grid at this zoom level's resolution
     let downsampled_grid = original_spatial_grid.with_changed_resolution(downsampled_resolution);
 
-    // Create the tiling definition for this resolution
+    // Create the tiling definition for this resolution; the tile matrices do not move with the
+    // tile origin of the data
     let tiling_def = downsampled_grid
         .with_tile_size(tiling_specification.tile_size)
+        .with_tile_origin(None)
         .tiling_grid_definition();
 
     // Calculate actual tiles (accounts for origin alignment)
@@ -824,6 +826,7 @@ fn calculate_tiles_for_zoom_levels(
         // Create the tiling definition for this resolution
         let tiling_def = downsampled_grid
             .with_tile_size(tiling_specification.tile_size)
+            .with_tile_origin(None)
             .tiling_grid_definition();
 
         // Calculate actual tiles (accounts for origin alignment)
