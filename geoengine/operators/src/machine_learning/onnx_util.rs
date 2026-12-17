@@ -1,28 +1,25 @@
-use crate::engine::{BoxRasterQueryProcessor, QueryContext, RasterResultDescriptor};
+use crate::engine::{BoxRasterQueryProcessor, QueryContext};
 use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata, ensure_at_most_max_tile_size,
     error::{
-        InputTypeMismatch, InvalidInputTensorShape, InvalidOutputType,
-        MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
+        InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
         MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort,
     },
 };
 use crate::util::Result;
-use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::StreamExt;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{
         GridBoundingBox2D, GridBounds, GridIntersection, GridOrEmpty, GridSize, Pixel,
-        RasterDataType, TileInformation, TileInformationIter,
+        RasterDataType, TileInformation,
     },
 };
 use ndarray::{Array3, Array4, ArrayD, ArrayView2, Zip, s};
 use ort::value::{PrimitiveTensorElementType, TensorRef};
 use ort::{environment::Environment, session::Session};
 use snafu::{ResultExt, ensure};
-use std::future::Future;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
@@ -238,7 +235,7 @@ pub fn check_onnx_model_matches_metadata(
     session: &Session,
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
-    // the output of a detection model is a list of candidates, not a raster: the operators check it
+    // the output shape depends on the parameters of the operator, which checks it
     ensure_at_most_max_tile_size(model_metadata.input_shape)?;
     check_onnx_model_input_matches_metadata(
         session,
@@ -377,94 +374,27 @@ pub(crate) async fn read_model_input<T: Pixel>(
     Ok(input)
 }
 
-/// Checks that the source has the bands and the data type of the model input.
-pub(crate) fn check_model_input(
-    metadata: &MlModelMetadata,
-    source: &RasterResultDescriptor,
-) -> Result<()> {
-    ensure!(
-        metadata.num_input_bands() == source.bands.count(),
-        InvalidInputTensorShape {
-            model_shape: metadata.input_shape,
-            input_shape: MlTensorShape3D::new_y_x_bands(
-                metadata.input_shape.y,
-                metadata.input_shape.x,
-                source.bands.count()
-            ),
-        }
-    );
-    ensure!(
-        metadata.input_type == source.data_type,
-        InputTypeMismatch {
-            model_input_type: metadata.input_type,
-            source_type: source.data_type,
-        }
-    );
-    Ok(())
-}
-
-/// `bounds` grown by `[y, x]` pixels on each side.
-pub(crate) fn grow(bounds: GridBoundingBox2D, [y, x]: [isize; 2]) -> GridBoundingBox2D {
-    GridBoundingBox2D::new_unchecked(
-        [bounds.y_min() - y, bounds.x_min() - x],
-        [bounds.y_max() + y, bounds.x_max() + x],
-    )
-}
-
-/// Runs the model on `input` off the async runtime and passes the shape and the values of its
-/// first output to `decode`. Returns the session for the next run.
-pub(crate) async fn run_model_blocking<TIn, TOut, R>(
+/// Runs the model on `input` off the async runtime and returns its first output, flattened, and
+/// the session for the next run.
+pub(crate) async fn run_model_blocking<TIn, TOut>(
     mut session: Session,
     input: ArrayD<TIn>,
-    decode: impl FnOnce(&[i64], &[TOut]) -> Result<R> + Send + 'static,
-) -> Result<(R, Session)>
+) -> Result<(Vec<TOut>, Session)>
 where
     TIn: PrimitiveTensorElementType + std::fmt::Debug + Clone + Send + 'static,
-    TOut: PrimitiveTensorElementType + Send + 'static,
-    R: Send + 'static,
+    TOut: PrimitiveTensorElementType + Clone + Send + 'static,
 {
     crate::util::spawn_blocking(move || {
         // the first output is the prediction, its name varies, e.g. "output_label" vs "variable"
         let input_name = session.inputs()[0].name().to_string();
-        let result = {
+        let output = {
             let outputs = session
                 .run(ort::inputs![input_name => TensorRef::from_array_view(&input).context(Ort)?])
                 .context(Ort)?;
-            let (shape, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
-            decode(shape, values)?
+            let (_, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
+            values.to_vec()
         };
-        Ok((result, session))
+        Ok((output, session))
     })
     .await?
-}
-
-/// Calls `f` for every tile of `tiles` at every time of `times`, in this order, and streams the
-/// results. `f` gets the session and returns it for the next call.
-pub(crate) fn per_time_and_tile<'a, T, Fut>(
-    session: Session,
-    times: BoxStream<'a, Result<TimeInterval>>,
-    tiles: TileInformationIter,
-    f: impl Fn(Session, TimeInterval, TileInformation) -> Fut + Send + 'a,
-) -> BoxStream<'a, Result<T>>
-where
-    T: Send + 'a,
-    Fut: Future<Output = Result<(T, Session)>> + Send + 'a,
-{
-    let times_and_tiles = times
-        .map_ok(move |time| {
-            stream::iter(tiles.clone()).map(move |tile| Ok::<_, crate::error::Error>((time, tile)))
-        })
-        .try_flatten()
-        .boxed();
-    stream::try_unfold(
-        (session, times_and_tiles, f),
-        |(session, mut times_and_tiles, f)| async move {
-            let Some((time, tile)) = times_and_tiles.try_next().await? else {
-                return Ok(None);
-            };
-            let (output, session) = f(session, time, tile).await?;
-            Ok(Some((output, (session, times_and_tiles, f))))
-        },
-    )
-    .boxed()
 }
