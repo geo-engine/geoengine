@@ -275,8 +275,9 @@ pub enum AddDatasetMdTilesError {
     ))]
     MdTileMissingTimeSteps { file_path: String },
     #[snafu(display(
-        "MD tile '{file_path}' declares time steps with a gap; a file's slices must be \
-         consecutive, since the reader maps a requested time step to a slice by offset"
+        "MD tile '{file_path}' declares time steps with a gap or an inverted step; a file's \
+         slices must be consecutive, since the reader maps a requested time step to a slice by \
+         offset"
     ))]
     MdTileTimeAxisHoles { file_path: String },
 }

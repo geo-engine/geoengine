@@ -45,7 +45,7 @@ CREATE TABLE dataset_md_tiles (
     -- the raw footprint in the file's own grid; wrap is applied at read time
     bbox "SpatialPartition2D" NOT NULL,
     band oid NOT NULL,
-    -- position in the concatenated z axis of its band
+    -- orders overlapping pieces of the same time step; the higher z_index wins
     z_index bigint NOT NULL,
     array_name text NOT NULL,
     array_group text,
