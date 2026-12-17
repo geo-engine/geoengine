@@ -366,6 +366,7 @@ impl LayerCollectionProvider for GfbioAbcdDataProvider {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: None, // TODO
             properties: vec![],

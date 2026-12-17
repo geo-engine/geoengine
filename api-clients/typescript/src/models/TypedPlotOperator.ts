@@ -19,6 +19,13 @@ import {
     PlotOperatorToJSON,
     PlotOperatorToJSONTyped,
 } from './PlotOperator';
+import type { ProcessingGraphParameter } from './ProcessingGraphParameter';
+import {
+    ProcessingGraphParameterFromJSON,
+    ProcessingGraphParameterFromJSONTyped,
+    ProcessingGraphParameterToJSON,
+    ProcessingGraphParameterToJSONTyped,
+} from './ProcessingGraphParameter';
 
 /**
  * 
@@ -30,6 +37,11 @@ export interface TypedPlotOperator {
      * 
      */
     operator: PlotOperator;
+    /**
+     * The parameters of the graph. Each one names the paths in this graph that a binding sets.
+     * A graph declares at most 64 parameters.
+     */
+    parameters?: Array<ProcessingGraphParameter>;
     /**
      * 
      */
@@ -68,6 +80,7 @@ export function TypedPlotOperatorFromJSONTyped(json: any, ignoreDiscriminator: b
     return {
         
         'operator': PlotOperatorFromJSON(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : ((json['parameters'] as Array<any>).map(ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -84,6 +97,7 @@ export function TypedPlotOperatorToJSONTyped(value?: TypedPlotOperator | null, i
     return {
         
         'operator': PlotOperatorToJSON(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : ((value['parameters'] as Array<any>).map(ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

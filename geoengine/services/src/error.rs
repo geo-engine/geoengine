@@ -441,6 +441,11 @@ pub enum Error {
         source: anyhow::Error,
     },
 
+    #[snafu(context(false))]
+    ProcessingGraphParameter {
+        source: crate::processing_graphs::bind::ParameterError,
+    },
+
     #[snafu(display("The sub path '{}' escapes the base path '{}'", sub_path.display(), base.display()))]
     SubPathMustNotEscapeBasePath {
         base: PathBuf,

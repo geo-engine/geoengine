@@ -28,7 +28,7 @@ PROCESSINGGRAPH_ONE_OF_SCHEMAS = ["TypedPlotOperator", "TypedRasterOperator", "T
 
 class ProcessingGraph(BaseModel):
     """
-    Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
+    A processing graph: a root operator and the parameters that a request can bind.  Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
     """
     # data type: TypedVectorOperator
     oneof_schema_1_validator: Optional[TypedVectorOperator] = None

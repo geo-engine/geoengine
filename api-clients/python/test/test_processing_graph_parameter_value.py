@@ -14,10 +14,10 @@
 
 import unittest
 
-from geoengine_api_client.models.typed_operator import TypedOperator
+from geoengine_api_client.models.processing_graph_parameter_value import ProcessingGraphParameterValue
 
-class TestTypedOperator(unittest.TestCase):
-    """TypedOperator unit test stubs"""
+class TestProcessingGraphParameterValue(unittest.TestCase):
+    """ProcessingGraphParameterValue unit test stubs"""
 
     def setUp(self):
         pass
@@ -25,28 +25,24 @@ class TestTypedOperator(unittest.TestCase):
     def tearDown(self):
         pass
 
-    def make_instance(self, include_optional) -> TypedOperator:
-        """Test TypedOperator
+    def make_instance(self, include_optional) -> ProcessingGraphParameterValue:
+        """Test ProcessingGraphParameterValue
             include_optional is a boolean, when False only required
             params are included, when True both required and
             optional params are included """
-        # uncomment below to create an instance of `TypedOperator`
+        # uncomment below to create an instance of `ProcessingGraphParameterValue`
         """
-        model = TypedOperator()
+        model = ProcessingGraphParameterValue()
         if include_optional:
-            return TypedOperator(
-                operator = None,
-                type = 'Vector'
+            return ProcessingGraphParameterValue(
             )
         else:
-            return TypedOperator(
-                operator = None,
-                type = 'Vector',
+            return ProcessingGraphParameterValue(
         )
         """
 
-    def testTypedOperator(self):
-        """Test TypedOperator"""
+    def testProcessingGraphParameterValue(self):
+        """Test ProcessingGraphParameterValue"""
         # inst_req_only = self.make_instance(include_optional=False)
         # inst_req_and_optional = self.make_instance(include_optional=True)
 

@@ -295,6 +295,9 @@ __all__ = [
     "PolygonRasterizationValueCount",
     "PolygonSymbology",
     "ProcessingGraph",
+    "ProcessingGraphParameter",
+    "ProcessingGraphParameterType",
+    "ProcessingGraphParameterValue",
     "ProcessingGraphReadStatus",
     "Project",
     "ProjectLayer",
@@ -451,7 +454,6 @@ __all__ = [
     "TypedGeometryMultiPoint",
     "TypedGeometryMultiPolygon",
     "TypedGeometryNoGeometry",
-    "TypedOperator",
     "TypedPlotOperator",
     "TypedPlotResultDescriptor",
     "TypedRasterOperator",
@@ -788,6 +790,9 @@ from geoengine_api_client.models.polygon_rasterization_value_constant import Pol
 from geoengine_api_client.models.polygon_rasterization_value_count import PolygonRasterizationValueCount as PolygonRasterizationValueCount
 from geoengine_api_client.models.polygon_symbology import PolygonSymbology as PolygonSymbology
 from geoengine_api_client.models.processing_graph import ProcessingGraph as ProcessingGraph
+from geoengine_api_client.models.processing_graph_parameter import ProcessingGraphParameter as ProcessingGraphParameter
+from geoengine_api_client.models.processing_graph_parameter_type import ProcessingGraphParameterType as ProcessingGraphParameterType
+from geoengine_api_client.models.processing_graph_parameter_value import ProcessingGraphParameterValue as ProcessingGraphParameterValue
 from geoengine_api_client.models.processing_graph_read_status import ProcessingGraphReadStatus as ProcessingGraphReadStatus
 from geoengine_api_client.models.project import Project as Project
 from geoengine_api_client.models.project_layer import ProjectLayer as ProjectLayer
@@ -944,7 +949,6 @@ from geoengine_api_client.models.typed_geometry_multi_line_string import TypedGe
 from geoengine_api_client.models.typed_geometry_multi_point import TypedGeometryMultiPoint as TypedGeometryMultiPoint
 from geoengine_api_client.models.typed_geometry_multi_polygon import TypedGeometryMultiPolygon as TypedGeometryMultiPolygon
 from geoengine_api_client.models.typed_geometry_no_geometry import TypedGeometryNoGeometry as TypedGeometryNoGeometry
-from geoengine_api_client.models.typed_operator import TypedOperator as TypedOperator
 from geoengine_api_client.models.typed_plot_operator import TypedPlotOperator as TypedPlotOperator
 from geoengine_api_client.models.typed_plot_result_descriptor import TypedPlotResultDescriptor as TypedPlotResultDescriptor
 from geoengine_api_client.models.typed_raster_operator import TypedRasterOperator as TypedRasterOperator

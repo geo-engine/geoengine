@@ -10,8 +10,8 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// ProcessingGraph : Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
-/// Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
+/// ProcessingGraph : A processing graph: a root operator and the parameters that a request can bind.  Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
+/// A processing graph: a root operator and the parameters that a request can bind.  Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ProcessingGraph {

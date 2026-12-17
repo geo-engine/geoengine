@@ -226,6 +226,8 @@ Name | Type | Description  | Required | Notes
 > models::IdResponse register_processing_graph_handler(processing_graph)
 Registers a new processing graph.
 
+The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
+
 ### Parameters
 
 

@@ -9,6 +9,7 @@
  * Do not edit the class manually.
  */
 import type { VectorOperator } from './VectorOperator';
+import type { ProcessingGraphParameter } from './ProcessingGraphParameter';
 /**
  *
  * @export
@@ -19,6 +20,11 @@ export interface TypedVectorOperator {
      *
      */
     operator: VectorOperator;
+    /**
+     * The parameters of the graph. Each one names the paths in this graph that a binding sets.
+     * A graph declares at most 64 parameters.
+     */
+    parameters?: Array<ProcessingGraphParameter>;
     /**
      *
      */

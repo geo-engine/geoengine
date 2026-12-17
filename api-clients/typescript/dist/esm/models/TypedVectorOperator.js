@@ -11,6 +11,7 @@
  * Do not edit the class manually.
  */
 import { VectorOperatorFromJSON, VectorOperatorToJSON, } from './VectorOperator';
+import { ProcessingGraphParameterFromJSON, ProcessingGraphParameterToJSON, } from './ProcessingGraphParameter';
 /**
  * @export
  */
@@ -38,6 +39,7 @@ export function TypedVectorOperatorFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'operator': VectorOperatorFromJSON(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : (json['parameters'].map(ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -50,6 +52,7 @@ export function TypedVectorOperatorToJSONTyped(value, ignoreDiscriminator = fals
     }
     return {
         'operator': VectorOperatorToJSON(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : (value['parameters'].map(ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

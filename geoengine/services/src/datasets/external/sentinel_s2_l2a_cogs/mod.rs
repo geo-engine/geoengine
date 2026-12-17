@@ -246,7 +246,7 @@ impl SentinelS2L2aCogsDataProvider {
                                     name: layer_id.to_string(),
                                 },
                             )
-                            .expect("Gdal source is a valid operator."),
+                            .expect("Gdal source is a valid operator."), parameters: Vec::new(),
                         },
                         symbology: Some(Symbology::Raster(RasterSymbology {
                             r#type: Default::default(),
@@ -383,6 +383,7 @@ impl LayerCollectionProvider for SentinelS2L2aCogsDataProvider {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: dataset.listing.symbology.clone(),
             properties: vec![],

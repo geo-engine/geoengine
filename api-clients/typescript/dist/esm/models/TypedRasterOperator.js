@@ -11,6 +11,7 @@
  * Do not edit the class manually.
  */
 import { RasterOperatorFromJSON, RasterOperatorToJSON, } from './RasterOperator';
+import { ProcessingGraphParameterFromJSON, ProcessingGraphParameterToJSON, } from './ProcessingGraphParameter';
 /**
  * @export
  */
@@ -38,6 +39,7 @@ export function TypedRasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'operator': RasterOperatorFromJSON(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : (json['parameters'].map(ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -50,6 +52,7 @@ export function TypedRasterOperatorToJSONTyped(value, ignoreDiscriminator = fals
     }
     return {
         'operator': RasterOperatorToJSON(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : (value['parameters'].map(ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

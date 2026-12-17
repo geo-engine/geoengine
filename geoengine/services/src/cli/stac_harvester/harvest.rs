@@ -599,6 +599,7 @@ async fn create_harvest_layer_collections(
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: None,
             properties: vec![],

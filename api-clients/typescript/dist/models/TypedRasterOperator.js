@@ -19,6 +19,7 @@ exports.TypedRasterOperatorFromJSONTyped = TypedRasterOperatorFromJSONTyped;
 exports.TypedRasterOperatorToJSON = TypedRasterOperatorToJSON;
 exports.TypedRasterOperatorToJSONTyped = TypedRasterOperatorToJSONTyped;
 const RasterOperator_1 = require("./RasterOperator");
+const ProcessingGraphParameter_1 = require("./ProcessingGraphParameter");
 /**
  * @export
  */
@@ -46,6 +47,7 @@ function TypedRasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'operator': (0, RasterOperator_1.RasterOperatorFromJSON)(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : (json['parameters'].map(ProcessingGraphParameter_1.ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -58,6 +60,7 @@ function TypedRasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'operator': (0, RasterOperator_1.RasterOperatorToJSON)(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : (value['parameters'].map(ProcessingGraphParameter_1.ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

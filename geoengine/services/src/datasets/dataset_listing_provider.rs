@@ -274,7 +274,10 @@ where
             },
             name: dataset.display_name,
             description: dataset.description,
-            processing_graph: ProcessingGraph { operator },
+            processing_graph: ProcessingGraph {
+                operator,
+                parameters: Vec::new(),
+            },
             symbology: dataset.symbology,
             properties: vec![],
             metadata: HashMap::new(),

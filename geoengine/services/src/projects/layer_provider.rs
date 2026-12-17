@@ -212,6 +212,7 @@ mod tests {
         let layer_graph = db
             .register_processing_graph(ProcessingGraph {
                 operator: TypedOperator::Vector(points()),
+                parameters: Vec::new(),
             })
             .await
             .unwrap();
@@ -227,6 +228,7 @@ mod tests {
                 }
                 .typed()
                 .into(),
+                parameters: Vec::new(),
             })
             .await
             .unwrap();
