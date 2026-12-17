@@ -249,17 +249,7 @@ where
         let shape = tile.tile_size.grid_shape();
         let [height, width] = tile.tile_size.into_inner();
         let [halo_y, halo_x] = self.tiling.halo();
-        let tile_bounds = tile.global_pixel_bounds();
-        let window = GridBoundingBox2D::new_unchecked(
-            [
-                tile_bounds.y_min() - halo_y as isize,
-                tile_bounds.x_min() - halo_x as isize,
-            ],
-            [
-                tile_bounds.y_max() + halo_y as isize,
-                tile_bounds.x_max() + halo_x as isize,
-            ],
-        );
+        let window = tile.global_pixel_bounds().grown_by([halo_y, halo_x]);
         let empty_tile = |cache_hint| {
             RasterTile2D::new_with_tile_info(
                 time,
@@ -1996,6 +1986,7 @@ mod window_tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn it_computes_a_zoomed_out_stack_on_the_full_resolution_if_not_resolution_independent() {
         use crate::engine::MultipleRasterSources;
         use crate::processing::{
