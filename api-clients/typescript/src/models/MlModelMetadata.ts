@@ -86,9 +86,9 @@ export interface MlModelMetadata {
      */
     outputNoDataHandling: MlModelOutputNoDataHandling;
     /**
-     * The measurement of the output band, e.g. the class names of a classification. Defaults to unitless.
+     * The measurement of the output band, e.g. the class names of a classification
      */
-    outputMeasurement?: Measurement;
+    outputMeasurement: Measurement;
     /**
      * The order of the model's tensor dimensions. Defaults to the bands last.
      */
@@ -107,6 +107,7 @@ export function instanceOfMlModelMetadata(value: object): value is MlModelMetada
     if (!('outputShape' in value) || value['outputShape'] === undefined) return false;
     if (!('inputNoDataHandling' in value) || value['inputNoDataHandling'] === undefined) return false;
     if (!('outputNoDataHandling' in value) || value['outputNoDataHandling'] === undefined) return false;
+    if (!('outputMeasurement' in value) || value['outputMeasurement'] === undefined) return false;
     return true;
 }
 
@@ -126,7 +127,7 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
-        'outputMeasurement': json['outputMeasurement'] == null ? undefined : MeasurementFromJSON(json['outputMeasurement']),
+        'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
         'inputDimOrder': json['inputDimOrder'] == null ? undefined : MlModelInputDimOrderFromJSON(json['inputDimOrder']),
     };
 }

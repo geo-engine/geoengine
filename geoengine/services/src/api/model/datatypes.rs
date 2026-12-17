@@ -1025,12 +1025,6 @@ impl From<Measurement> for geoengine_datatypes::primitives::Measurement {
     }
 }
 
-impl Default for Measurement {
-    fn default() -> Self {
-        Self::Unitless(UnitlessMeasurement::default())
-    }
-}
-
 #[type_tag(value = "unitless")]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema, Default)]
 pub struct UnitlessMeasurement {}

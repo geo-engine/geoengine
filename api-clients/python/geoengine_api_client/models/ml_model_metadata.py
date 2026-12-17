@@ -39,7 +39,7 @@ class MlModelMetadata(BaseModel):
     output_shape: MlTensorShape3D = Field(alias="outputShape")
     input_no_data_handling: MlModelInputNoDataHandling = Field(alias="inputNoDataHandling")
     output_no_data_handling: MlModelOutputNoDataHandling = Field(alias="outputNoDataHandling")
-    output_measurement: Optional[Measurement] = Field(default=None, description="The measurement of the output band, e.g. the class names of a classification. Defaults to unitless.", alias="outputMeasurement")
+    output_measurement: Measurement = Field(description="The measurement of the output band, e.g. the class names of a classification", alias="outputMeasurement")
     input_dim_order: Optional[MlModelInputDimOrder] = Field(default=None, description="The order of the model's tensor dimensions. Defaults to the bands last.", alias="inputDimOrder")
     __properties: ClassVar[List[str]] = ["inputType", "outputType", "inputShape", "outputShape", "inputNoDataHandling", "outputNoDataHandling", "outputMeasurement", "inputDimOrder"]
 

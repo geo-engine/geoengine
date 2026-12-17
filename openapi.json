@@ -10832,7 +10832,8 @@
           "inputShape",
           "outputShape",
           "inputNoDataHandling",
-          "outputNoDataHandling"
+          "outputNoDataHandling",
+          "outputMeasurement"
         ],
         "properties": {
           "inputType": {
@@ -10855,7 +10856,7 @@
           },
           "outputMeasurement": {
             "$ref": "#/components/schemas/Measurement",
-            "description": "The measurement of the output band, e.g. the class names of a classification. Defaults to unitless."
+            "description": "The measurement of the output band, e.g. the class names of a classification"
           },
           "inputDimOrder": {
             "$ref": "#/components/schemas/MlModelInputDimOrder",

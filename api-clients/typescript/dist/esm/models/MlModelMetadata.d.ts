@@ -45,9 +45,9 @@ export interface MlModelMetadata {
      */
     outputNoDataHandling: MlModelOutputNoDataHandling;
     /**
-     * The measurement of the output band, e.g. the class names of a classification. Defaults to unitless.
+     * The measurement of the output band, e.g. the class names of a classification
      */
-    outputMeasurement?: Measurement;
+    outputMeasurement: Measurement;
     /**
      * The order of the model's tensor dimensions. Defaults to the bands last.
      */

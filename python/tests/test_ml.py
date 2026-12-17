@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 from geoengine_api_client.models import (
+    Measurement,
     MlModelInputNoDataHandling,
     MlModelInputNoDataHandlingVariant,
     MlModelMetadata,
@@ -11,6 +12,7 @@ from geoengine_api_client.models import (
     MlModelOutputNoDataHandlingVariant,
     MlTensorShape3D,
     RasterDataType,
+    UnitlessMeasurement,
 )
 from onnx import TensorShapeProto as TSP
 from skl2onnx import to_onnx
@@ -135,6 +137,7 @@ class MlModelTests(unittest.TestCase):
                         output_no_data_handling=MlModelOutputNoDataHandling(
                             variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                         ),
+                        output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
                     ),
                     display_name="Decision Tree",
                     description="A simple decision tree model",
@@ -177,6 +180,7 @@ class MlModelTests(unittest.TestCase):
                             output_no_data_handling=MlModelOutputNoDataHandling(
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
+                            output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
@@ -203,6 +207,7 @@ class MlModelTests(unittest.TestCase):
                             output_no_data_handling=MlModelOutputNoDataHandling(
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
+                            output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
@@ -230,6 +235,7 @@ class MlModelTests(unittest.TestCase):
                             output_no_data_handling=MlModelOutputNoDataHandling(
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
+                            output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",

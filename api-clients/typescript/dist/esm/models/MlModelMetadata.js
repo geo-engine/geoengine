@@ -32,6 +32,8 @@ export function instanceOfMlModelMetadata(value) {
         return false;
     if (!('outputNoDataHandling' in value) || value['outputNoDataHandling'] === undefined)
         return false;
+    if (!('outputMeasurement' in value) || value['outputMeasurement'] === undefined)
+        return false;
     return true;
 }
 export function MlModelMetadataFromJSON(json) {
@@ -48,7 +50,7 @@ export function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
-        'outputMeasurement': json['outputMeasurement'] == null ? undefined : MeasurementFromJSON(json['outputMeasurement']),
+        'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
         'inputDimOrder': json['inputDimOrder'] == null ? undefined : MlModelInputDimOrderFromJSON(json['inputDimOrder']),
     };
 }

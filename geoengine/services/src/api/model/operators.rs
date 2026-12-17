@@ -1688,8 +1688,7 @@ pub struct MlModelMetadata {
     pub output_shape: MlTensorShape3D,
     pub input_no_data_handling: MlModelInputNoDataHandling,
     pub output_no_data_handling: MlModelOutputNoDataHandling,
-    /// The measurement of the output band, e.g. the class names of a classification. Defaults to unitless.
-    #[serde(default)]
+    /// The measurement of the output band, e.g. the class names of a classification
     pub output_measurement: Measurement,
     /// The order of the model's tensor dimensions. Defaults to the bands last.
     #[serde(default)]
@@ -1769,18 +1768,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ml_model_output_measurement_and_dim_order_have_defaults() {
-        let metadata: MlModelMetadata = serde_json::from_value(json!({
+    fn ml_model_requires_the_output_measurement_and_defaults_the_dim_order() {
+        let mut metadata = json!({
             "inputType": "F32",
             "outputType": "I64",
             "inputShape": {"y": 1, "x": 1, "bands": 2},
             "outputShape": {"y": 1, "x": 1, "bands": 1},
             "inputNoDataHandling": {"variant": "skipIfNoData"},
             "outputNoDataHandling": {"variant": "nanIsNoData"}
-        }))
-        .unwrap();
+        });
+        assert!(serde_json::from_value::<MlModelMetadata>(metadata.clone()).is_err());
 
-        assert_eq!(metadata.output_measurement, Measurement::default());
+        metadata["outputMeasurement"] = json!({"type": "unitless"});
+        let metadata: MlModelMetadata = serde_json::from_value(metadata).unwrap();
         assert_eq!(metadata.input_dim_order, MlModelInputDimOrder::BandsLast);
     }
 
