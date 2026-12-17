@@ -115,7 +115,7 @@ pub enum MachineLearningError {
         "Model output shape {shape:?} is not `[channels, N]` or `[1, channels, N]` with {expected_channels} channels. Set `numClasses` and `objectness` to match the model."
     ))]
     UnsupportedDetectionOutputShape {
-        shape: Vec<i64>,
+        shape: MlTensorShape3D,
         expected_channels: usize,
     },
 }

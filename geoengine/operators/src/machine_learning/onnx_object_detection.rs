@@ -172,6 +172,17 @@ impl VectorOperator for OnnxObjectDetection {
             }
         );
         check_model_input(metadata, in_descriptor)?;
+        // detectors export `[channels, N]` or `[1, channels, N]`, both `y = channels, x = N`;
+        // other channels would decode garbage
+        let expected_channels = num_channels(params.num_classes as usize, params.objectness);
+        ensure!(
+            metadata.output_shape.y as usize == expected_channels
+                && metadata.output_shape.bands == 1,
+            UnsupportedDetectionOutputShape {
+                shape: metadata.output_shape,
+                expected_channels,
+            }
+        );
 
         let columns = HashMap::from([
             (
@@ -321,8 +332,8 @@ impl OnnxObjectDetectionProcessor {
 
         let params = self.params.clone();
         let (detections, session) =
-            run_model_blocking(session, input.data.into_dyn(), move |shape, raw| {
-                decode(&params, shape, raw)
+            run_model_blocking(session, input.data.into_dyn(), move |raw| {
+                Ok(decode(&params, raw))
             })
             .await?;
 
@@ -396,27 +407,12 @@ impl OnnxObjectDetectionProcessor {
 }
 
 /// Decodes the model output, applies the confidence threshold and the non-maximum suppression.
-fn decode(
-    params: &OnnxObjectDetectionParams,
-    shape: &[i64],
-    raw: &[f32],
-) -> Result<Vec<Detection>> {
-    let num_classes = params.num_classes as usize;
-    // detectors export `[channels, N]` or `[1, channels, N]`; other channels would decode garbage
-    let expected_channels = num_channels(num_classes, params.objectness);
-    ensure!(
-        matches!(shape, [channels, _] | [1, channels, _] if *channels == expected_channels as i64),
-        UnsupportedDetectionOutputShape {
-            shape: shape.to_vec(),
-            expected_channels,
-        }
-    );
-
-    let detections = decode_yolo(raw, num_classes, params.objectness)
+fn decode(params: &OnnxObjectDetectionParams, raw: &[f32]) -> Vec<Detection> {
+    let detections = decode_yolo(raw, params.num_classes as usize, params.objectness)
         .into_iter()
         .filter(|detection| detection.score >= params.conf_threshold)
         .collect::<Vec<_>>();
-    Ok(nms(&detections, params.iou_threshold))
+    nms(&detections, params.iou_threshold)
 }
 
 #[async_trait]

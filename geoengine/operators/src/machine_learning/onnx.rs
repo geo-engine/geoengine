@@ -327,12 +327,7 @@ where
             input.data.into_dyn()
         };
         let (output, session) =
-            run_model_blocking(
-                session,
-                input_data,
-                |_, values: &[TOut]| Ok(values.to_vec()),
-            )
-            .await?;
+            run_model_blocking(session, input_data, |values: &[TOut]| Ok(values.to_vec())).await?;
 
         // cut the crop off the model output
         let out_shape = if per_pixel {

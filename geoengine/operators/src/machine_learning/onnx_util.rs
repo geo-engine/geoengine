@@ -411,12 +411,12 @@ pub(crate) fn grow(bounds: GridBoundingBox2D, [y, x]: [isize; 2]) -> GridBoundin
     )
 }
 
-/// Runs the model on `input` off the async runtime and passes the shape and the values of its
-/// first output to `decode`. Returns the session for the next run.
+/// Runs the model on `input` off the async runtime and passes the values of its first output to
+/// `decode`. Returns the session for the next run.
 pub(crate) async fn run_model_blocking<TIn, TOut, R>(
     mut session: Session,
     input: ArrayD<TIn>,
-    decode: impl FnOnce(&[i64], &[TOut]) -> Result<R> + Send + 'static,
+    decode: impl FnOnce(&[TOut]) -> Result<R> + Send + 'static,
 ) -> Result<(R, Session)>
 where
     TIn: PrimitiveTensorElementType + std::fmt::Debug + Clone + Send + 'static,
@@ -430,8 +430,8 @@ where
             let outputs = session
                 .run(ort::inputs![input_name => TensorRef::from_array_view(&input).context(Ort)?])
                 .context(Ort)?;
-            let (shape, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
-            decode(shape, values)?
+            let (_, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
+            decode(values)?
         };
         Ok((result, session))
     })
