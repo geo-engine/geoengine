@@ -5,6 +5,7 @@
 mod blocks;
 
 pub use blocks::BlockIo;
+pub(crate) use blocks::Picked;
 pub use blocks::file_id;
 pub use blocks::{UnitRead, UnitResult};
 

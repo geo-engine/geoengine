@@ -1,13 +1,13 @@
 use std::fmt::Display;
-use std::num::NonZeroUsize;
 
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::Pixel;
 use geoengine_operators::source::gdal_worker_process::{
     GdalDatasetParameters, OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig,
     process_common::{
-        GdalIpcBytePayload, GdalReadAdvise, GdalRequest, HandedBackRead, IpcChannelMessagePayload,
-        IpcChannelResult, IpcProcessError, WorkerRequest, WorkerResponse,
+        GdalHeaderKind, GdalIpcBytePayload, GdalReadAdvise, GdalReadKind, GdalRequest,
+        HandedBackRead, IpcChannelMessagePayload, IpcChannelResult, IpcProcessError, WorkerRequest,
+        WorkerResponse,
     },
     process_impl::{
         GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder, GdalHandling,
@@ -120,6 +120,9 @@ fn set_gdal_process_global_options(options: &[(String, String)]) {
             tracing::warn!("Failed to set GDAL config option {key}={value}: {err}");
         }
     }
+    // Log what was applied: several of these are frozen at first /vsicurl/ use, so the only
+    // way to tell a tuning change took effect is to see it here rather than assume it.
+    tracing::info!(?options, "GDAL worker config options applied");
 }
 
 /// Initializes a tracing subscriber. Writes to stderr (filtered by `log_spec`) and,
@@ -307,21 +310,34 @@ fn handle_request(
         GdalRequest::Read {
             read_advise,
             data_type,
-            level_factor,
+            kind,
         } => raster_type_dispatch(
             &dataset_params,
             read_advise,
             data_type,
-            level_factor,
+            kind,
             retry,
             dataset_cache,
             sender,
         ),
-        GdalRequest::Header => {
+        GdalRequest::Header(GdalHeaderKind::Raster) => {
             let outcome =
                 GdalHandling::load_raster_info_resumable(dataset_cache, &dataset_params, retry);
             send_outcome(
                 map_done(outcome, |info| Ok(IpcChannelResult::RasterInfo(info))),
+                sender,
+            )
+        }
+        GdalRequest::Header(GdalHeaderKind::MdArray { group, array_name }) => {
+            let outcome = GdalHandling::load_md_array_info_resumable(
+                dataset_cache,
+                &dataset_params,
+                group.as_deref(),
+                &array_name,
+                retry,
+            );
+            send_outcome(
+                map_done(outcome, |info| Ok(IpcChannelResult::MdArrayInfo(info))),
                 sender,
             )
         }
@@ -332,7 +348,7 @@ fn raster_type_dispatch(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
     data_type: geoengine_datatypes::raster::RasterDataType,
-    level_factor: Option<NonZeroUsize>,
+    kind: GdalReadKind,
     retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
     sender: &IpcSender<WorkerResponse>,
@@ -343,7 +359,7 @@ fn raster_type_dispatch(
             read_and_send::<$t>(
                 dataset_params,
                 read_advise,
-                level_factor,
+                kind,
                 retry,
                 dataset_cache,
                 sender,
@@ -412,26 +428,33 @@ fn run(token: Token, retry: WorkerRetryConfig) {
 fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
-    level_factor: Option<NonZeroUsize>,
+    kind: GdalReadKind,
     retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
-    let outcome = GdalHandling::load_tile_data_resumable::<T>(
-        dataset_cache,
-        dataset_params,
-        read_advise,
-        level_factor,
-        retry,
-    );
-    send_outcome(
-        map_done(outcome, |payload| {
-            GdalIpcBytePayload::try_from(payload)
-                .map(IpcChannelResult::Raster)
-                .map_err(Into::into)
-        }),
-        sender,
-    )
+    let outcome = match kind {
+        GdalReadKind::Raster { level_factor } => GdalHandling::load_tile_data_resumable::<T>(
+            dataset_cache,
+            dataset_params,
+            read_advise,
+            level_factor,
+            retry,
+        ),
+        GdalReadKind::MdArray(md_read) => GdalHandling::load_md_tile_data_resumable::<T>(
+            dataset_cache,
+            dataset_params,
+            read_advise,
+            &md_read,
+            retry,
+        ),
+    };
+    let outcome = map_done(outcome, |payload| {
+        GdalIpcBytePayload::try_from(payload)
+            .map(IpcChannelResult::Raster)
+            .map_err(Into::into)
+    });
+    send_outcome(outcome, sender)
 }
 
 /// Maps the value of a finished read, keeping a deferred retry.
@@ -472,6 +495,18 @@ fn send_outcome(
         },
     };
     // Propagate channel send errors directly up out of the handler
+    if let WorkerResponse::ReadResult(Err(err)) = &response {
+        // This is the only place the real cause survives. The parent wraps it into
+        // `GdalProcessPoolError`, whose `Display` is just the variant name, so the error that
+        // reaches the client says nothing about *why* the read failed - and the caller's span
+        // (`gdal_worker_read_tile`) carries the read id, dataset and band this happened on.
+        if err.is_file_not_found() {
+            // expected for time series with missing files, which the parent may read as no data
+            tracing::debug!(error = ?err, "gdal worker read failed");
+        } else {
+            tracing::error!(error = ?err, "gdal worker read failed");
+        }
+    }
     sender.send(response)?;
 
     Ok(())

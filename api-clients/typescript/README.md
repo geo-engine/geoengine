@@ -51,6 +51,7 @@ All URIs are relative to *https://geoengine.io/api*
 | ----- | ------ | ------------ | -------------
 *CacheApi* | [**clearHandler**](docs/CacheApi.md#clearhandler) | **POST** /cache/clear | Clear operator results, STAC query metadata and GDAL worker caches.
 *DatasetsApi* | [**addDatasetTilesHandler**](docs/DatasetsApi.md#adddatasettileshandler) | **POST** /dataset/{dataset}/tiles | Add a tile to a gdal dataset.
+*DatasetsApi* | [**addMdDatasetTilesHandler**](docs/DatasetsApi.md#addmddatasettileshandler) | **POST** /dataset/{dataset}/mdTiles | Adds MD array files to an &#x60;MultiDimensionalGdalSource&#x60; dataset.
 *DatasetsApi* | [**autoCreateDatasetHandler**](docs/DatasetsApi.md#autocreatedatasethandler) | **POST** /dataset/auto | Creates a new dataset using previously uploaded files. The format of the files will be automatically detected when possible.
 *DatasetsApi* | [**createDatasetHandler**](docs/DatasetsApi.md#createdatasethandler) | **POST** /dataset | Creates a new dataset referencing files. Users can reference previously uploaded files. Admins can reference files from a volume.
 *DatasetsApi* | [**deleteDatasetHandler**](docs/DatasetsApi.md#deletedatasethandler) | **DELETE** /dataset/{dataset} | Delete a dataset
@@ -163,6 +164,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 - [AccessConstraints](docs/AccessConstraints.md)
 - [AddDataset](docs/AddDataset.md)
+- [AddDatasetMdTile](docs/AddDatasetMdTile.md)
 - [AddDatasetTile](docs/AddDatasetTile.md)
 - [AddLayer](docs/AddLayer.md)
 - [AddLayerCollection](docs/AddLayerCollection.md)
@@ -268,6 +270,7 @@ All URIs are relative to *https://geoengine.io/api*
 - [GbifDataProviderDefinition](docs/GbifDataProviderDefinition.md)
 - [GdalDatasetParameters](docs/GdalDatasetParameters.md)
 - [GdalLoadingInfoTemporalSlice](docs/GdalLoadingInfoTemporalSlice.md)
+- [GdalMdMetaData](docs/GdalMdMetaData.md)
 - [GdalMetaDataList](docs/GdalMetaDataList.md)
 - [GdalMetaDataRegular](docs/GdalMetaDataRegular.md)
 - [GdalMetaDataStatic](docs/GdalMetaDataStatic.md)
@@ -323,6 +326,12 @@ All URIs are relative to *https://geoengine.io/api*
 - [LinearGradient](docs/LinearGradient.md)
 - [Link](docs/Link.md)
 - [LogarithmicGradient](docs/LogarithmicGradient.md)
+- [MdAxisMapping](docs/MdAxisMapping.md)
+- [MdAxisMappingFixed](docs/MdAxisMappingFixed.md)
+- [MdAxisMappingTime](docs/MdAxisMappingTime.md)
+- [MdAxisMappingX](docs/MdAxisMappingX.md)
+- [MdAxisMappingY](docs/MdAxisMappingY.md)
+- [MdVariable](docs/MdVariable.md)
 - [MeanRasterPixelValuesOverTime](docs/MeanRasterPixelValuesOverTime.md)
 - [MeanRasterPixelValuesOverTimeParameters](docs/MeanRasterPixelValuesOverTimeParameters.md)
 - [MeanRasterPixelValuesOverTimePosition](docs/MeanRasterPixelValuesOverTimePosition.md)
@@ -344,6 +353,7 @@ All URIs are relative to *https://geoengine.io/api*
 - [MockPointSourceParameters](docs/MockPointSourceParameters.md)
 - [MultiBandGdalSource](docs/MultiBandGdalSource.md)
 - [MultiBandRasterColorizer](docs/MultiBandRasterColorizer.md)
+- [MultiDimensionalGdalSource](docs/MultiDimensionalGdalSource.md)
 - [MultiLineString](docs/MultiLineString.md)
 - [MultiPoint](docs/MultiPoint.md)
 - [MultiPolygon](docs/MultiPolygon.md)

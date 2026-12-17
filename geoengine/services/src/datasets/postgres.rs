@@ -1,4 +1,4 @@
-use crate::api::handlers::datasets::AddDatasetTile;
+use crate::api::handlers::datasets::{AddDatasetMdTile, AddDatasetTile};
 use crate::api::model::datatypes::SpatialPartition2D;
 use crate::api::model::services::{DataPath, UpdateDataset};
 use crate::config::{DatasetService, get_config_element};
@@ -37,12 +37,15 @@ use geoengine_operators::engine::{
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalDatasetParameters, GdalLoadingInfo, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
-    MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
-    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
+    GdalDatasetParameters, GdalLoadingInfo, GdalMdMetaData, MdDatasetFile, MdLoadingInfo,
+    MdLoadingInfoQueryRectangle, MdPresentation, MdVariable, MultiBandGdalFootprints,
+    MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
+    MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint,
+    TileFile,
 };
 use postgres_types::{FromSql, ToSql};
-use tokio_postgres::Transaction;
+use std::collections::HashSet;
+use tokio_postgres::{GenericClient, Transaction};
 
 pub async fn resolve_dataset_name_to_id<Tls>(
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
@@ -234,7 +237,8 @@ where
                 d.tags,
                 d.source_operator,
                 d.result_descriptor,
-                d.symbology
+                d.symbology,
+                ((d.meta_data).gdal_md_meta_data).wrap
             FROM 
                 user_permitted_datasets p JOIN datasets d 
                     ON (p.dataset_id = d.id)
@@ -304,7 +308,8 @@ where
             .iter()
             .map(|row| {
                 // get the real TypedResultDescriptor and convert it to the API one
-                let result_desc: TypedResultDescriptor = row.get(6);
+                let result_desc: TypedResultDescriptor =
+                    presented_descriptor(row.get(6), row.get(8));
                 let result_desc = result_desc.into();
 
                 Result::<DatasetListing>::Ok(DatasetListing {
@@ -337,7 +342,8 @@ where
                 d.symbology,
                 d.provenance,
                 d.tags,
-                d.data_path
+                d.data_path,
+                ((d.meta_data).gdal_md_meta_data).wrap
             FROM 
                 user_permitted_datasets p JOIN datasets d 
                     ON (p.dataset_id = d.id)
@@ -359,7 +365,7 @@ where
             name: row.get(1),
             display_name: row.get(2),
             description: row.get(3),
-            result_descriptor: row.get(4),
+            result_descriptor: presented_descriptor(row.get(4), row.get(10)),
             source_operator: row.get(5),
             symbology: row.get(6),
             provenance: row.get(7),
@@ -670,22 +676,18 @@ where
     }
 }
 
-#[async_trait]
-impl<Tls> MultiBandGdalMetaDataProvider for PostgresDb<Tls>
+impl<Tls> PostgresDb<Tls>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    async fn multi_band_gdal_meta_data(
+    /// The meta data and data path of a dataset the session may read.
+    async fn meta_data_and_data_path(
         &self,
-        data_id: &DataId,
-    ) -> geoengine_operators::util::Result<Box<dyn MultiBandGdalMetaData>> {
-        let id = data_id
-            .internal()
-            .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
-
+        id: DatasetId,
+    ) -> geoengine_operators::util::Result<(MetaDataDefinition, DataPath)> {
         let mut conn = self.conn_pool.get().await.map_err(|e| {
             geoengine_operators::error::Error::MetaData {
                 source: Box::new(e),
@@ -717,7 +719,7 @@ where
                     ON (p.dataset_id = d.id)
             WHERE
                 d.id = $1 AND p.user_id = $2
-            LIMIT 
+            LIMIT
                 1",
             )
             .await
@@ -733,13 +735,94 @@ where
             })?;
 
         let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
+        let data_path: DataPath = try_get_dataset_by_index_operators(&row, 1, &id)?;
+
+        Ok((meta_data, data_path))
+    }
+}
+
+#[async_trait]
+impl<Tls> MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
+    for PostgresDb<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    async fn meta_data(
+        &self,
+        data_id: &DataId,
+    ) -> geoengine_operators::util::Result<
+        Box<dyn MetaData<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>>,
+    > {
+        let id = data_id
+            .internal()
+            .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
+
+        let (meta_data, data_path) = self.meta_data_and_data_path(id).await?;
+
+        let MetaDataDefinition::GdalMdMetaData(m) = meta_data else {
+            return Err(geoengine_operators::error::Error::DataIdTypeMissMatch);
+        };
+        let GdalMdMetaData {
+            result_descriptor,
+            variables,
+            wrap,
+            cache_ttl,
+        } = m;
+
+        Ok(Box::new(MdGdalLoadingInfoProvider {
+            dataset_id: id,
+            result_descriptor,
+            variables,
+            wrap,
+            dataset_cache_ttl: cache_ttl,
+            data_path,
+            db: self.clone(),
+        }))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MdGdalLoadingInfoProvider<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    dataset_id: DatasetId,
+    result_descriptor: RasterResultDescriptor,
+    variables: Vec<MdVariable>,
+    wrap: bool,
+    dataset_cache_ttl: Option<geoengine_datatypes::primitives::CacheTtlSeconds>,
+    data_path: DataPath,
+    db: PostgresDb<Tls>,
+}
+
+#[async_trait]
+impl<Tls> MultiBandGdalMetaDataProvider for PostgresDb<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    async fn multi_band_gdal_meta_data(
+        &self,
+        data_id: &DataId,
+    ) -> geoengine_operators::util::Result<Box<dyn MultiBandGdalMetaData>> {
+        let id = data_id
+            .internal()
+            .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
+
+        let (meta_data, data_path) = self.meta_data_and_data_path(id).await?;
 
         let (result_descriptor, dataset_cache_ttl) = match meta_data {
             MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl),
             _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
         };
-
-        let data_path: DataPath = try_get_dataset_by_index_operators(&row, 1, &id)?;
 
         let part_steps = get_config_element::<DatasetService>()
             .map_err(|e| geoengine_operators::error::Error::MetaData {
@@ -788,7 +871,7 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     // determine the regularity of the dataset
-    let time_dim = resolve_time_dim(dataset_id, conn).await?;
+    let time_dim = resolve_time_dim(dataset_id, &**conn).await?;
 
     // fill the gaps before, between and after the data tiles to fully cover the query time range
     match time_dim {
@@ -918,16 +1001,12 @@ where
     })
 }
 
-async fn resolve_time_dim<Tls>(
+/// Reads the time dimension of a dataset's result descriptor. Takes any client so that both
+/// the pooled query path and an open transaction can share it.
+async fn resolve_time_dim(
     dataset_id: DatasetId,
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<TimeDimension>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+    conn: &impl GenericClient,
+) -> Result<TimeDimension> {
     let time_dim: TimeDimension = conn
         .query_one(
             r#"
@@ -1251,6 +1330,285 @@ fn files_time(
     })
 }
 
+impl<Tls> MdGdalLoadingInfoProvider<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    /// The dataset's time axis over `query`: the union of the slices of the files that `query`
+    /// touches, across all bands, gap-filled. Only the two time columns are read. As the rows
+    /// are filtered by time, the boundaries of a gap step at the edge of `query` follow `query`.
+    async fn dataset_time_axis(
+        &self,
+        query: TimeInterval,
+    ) -> Result<Vec<TimeInterval>, geoengine_operators::error::Error> {
+        let conn = self.db.conn_pool.get().await.map_err(|e| {
+            geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            }
+        })?;
+
+        // Not filtered by bbox or band: the axis is a property of the dataset. Every band's
+        // rows are read, so a file one variable lacks still contributes its steps; the
+        // per-band copies of a shared step collapse in `md_time_axis`. Filtered by time like
+        // the multi-band time query, so a gap at the query's edge is filled from that edge.
+        let rows = conn
+            .query(
+                "
+            SELECT
+                time_steps
+            FROM
+                dataset_md_tiles
+            WHERE
+                dataset_id = $1 AND time_interval_intersects(time, $2)",
+                &[&self.dataset_id, &query],
+            )
+            .await
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })?;
+
+        let times: Vec<Vec<TimeInterval>> = rows.iter().map(|row| row.get(0)).collect();
+
+        // `try_time_irregular_range_fill` *extends* coverage to `query` but never clips the
+        // source intervals to it, so a row's whole axis (8760 hourly slices for a year) would
+        // come back for a one-hour window. The gap fills all intersect `query` by construction,
+        // so filtering keeps them.
+        md_time_axis(&times, query)
+            .map(|steps| {
+                steps
+                    .into_iter()
+                    .filter(|step| step.intersects(&query))
+                    .collect()
+            })
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })
+    }
+
+    /// The dataset's files that `query` touches, placed on `time_steps`.
+    async fn md_files(
+        &self,
+        query: &RasterQueryRectangle,
+        time_steps: &[TimeInterval],
+    ) -> Result<Vec<MdDatasetFile>, geoengine_operators::error::Error> {
+        // Unlike `MultiBandGdalLoadingInfoProvider`, one MD row spans a whole file, so the
+        // time and band filters narrow this far more than the bbox filter does.
+
+        let conn = self.db.conn_pool.get().await.map_err(|e| {
+            geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            }
+        })?;
+
+        // Resolve the base path once before the row loop to avoid repeated volume lookups
+        let base_path = self.data_path.resolve_base_path().map_err(|e| {
+            geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            }
+        })?;
+
+        // `dataset_md_tiles.bbox` is stored raw, while a `RasterQueryRectangle` carries grid
+        // coordinates of the presented grid. The query box goes through the transform of the
+        // presented dataset grid (a south-up grid flips around the dataset's rows, not the
+        // query's), then is split into the raw windows that hold it (one, or two across the seam).
+        let presentation = MdPresentation::from_wrap(self.wrap);
+        let presented_geo_transform =
+            presented_raster_descriptor(self.result_descriptor.clone(), self.wrap)
+                .spatial_grid_descriptor()
+                .geo_transform();
+        let query_partition =
+            SpatialGridDefinition::new(presented_geo_transform, query.spatial_bounds())
+                .spatial_partition();
+        let raw_grid = SpatialGridDefinition::new(
+            self.result_descriptor
+                .spatial_grid_descriptor()
+                .geo_transform(),
+            query.spatial_bounds(),
+        );
+        let windows = presentation.raw_partitions(&raw_grid, query_partition);
+        let first = windows.first().copied().unwrap_or(query_partition);
+        let second = windows.last().copied().unwrap_or(query_partition);
+
+        let rows = conn
+            .query(
+                "
+            SELECT
+                z_index, band, array_name, array_group, time_steps, gdal_params
+            FROM
+                dataset_md_tiles
+            WHERE
+                dataset_id = $1 AND
+                (spatial_partition2d_intersects(bbox, $2) OR spatial_partition2d_intersects(bbox, $5)) AND
+                time_interval_intersects(time, $3) AND
+                band = ANY($4)
+            ORDER BY
+                band, (time).start, z_index",
+                &[
+                    &self.dataset_id,
+                    &first,
+                    &query.time_interval(),
+                    &query.attributes().as_slice(),
+                    &second,
+                ],
+            )
+            .await
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })?;
+
+        Ok(md_files_from_rows(
+            rows,
+            base_path.as_deref(),
+            query.time_interval(),
+            time_steps,
+        ))
+    }
+}
+
+#[async_trait]
+impl<Tls> MetaData<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
+    for MdGdalLoadingInfoProvider<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    async fn loading_info(
+        &self,
+        query: MdLoadingInfoQueryRectangle,
+    ) -> Result<MdLoadingInfo, geoengine_operators::error::Error> {
+        // the axis spans all bands, so it is the same whichever bands the query selects
+        let time_steps = self
+            .dataset_time_axis(query.query_rectangle.time_interval())
+            .await?;
+        // a time query needs only the steps, not the file rows
+        let files = if query.fetch_files {
+            self.md_files(&query.query_rectangle, &time_steps).await?
+        } else {
+            vec![]
+        };
+
+        MdLoadingInfo::new(
+            time_steps,
+            files,
+            self.variables.clone(),
+            self.dataset_cache_ttl, // fall back to the dataset TTL, then the context default
+            self.wrap,
+        )
+        .map_err(|e| geoengine_operators::error::Error::MetaData {
+            source: Box::new(e),
+        })
+    }
+
+    async fn result_descriptor(
+        &self,
+    ) -> Result<RasterResultDescriptor, geoengine_operators::error::Error> {
+        // the stored descriptor holds the raw grid, so a wrapped dataset is presented here
+        Ok(presented_raster_descriptor(
+            self.result_descriptor.clone(),
+            self.wrap,
+        ))
+    }
+
+    fn box_clone(
+        &self,
+    ) -> Box<dyn MetaData<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>> {
+        Box::new(self.clone())
+    }
+}
+
+/// Turns `dataset_md_tiles` rows into the files of a loading info, placed on `time_steps`.
+///
+/// `time_steps` is the dataset's axis (all bands) clipped to `query_time`. A file's `z_start`
+/// is its position in that axis, derived from its first in-window slice's start rather than
+/// from a running slice count: a gap shifts every later file, and a running count would
+/// silently return the wrong slice for every date after it.
+fn md_files_from_rows(
+    rows: Vec<tokio_postgres::Row>,
+    base_path: Option<&std::path::Path>,
+    query_time: TimeInterval,
+    time_steps: &[TimeInterval],
+) -> Vec<MdDatasetFile> {
+    let mut files: Vec<MdDatasetFile> = Vec::with_capacity(rows.len());
+
+    for row in rows {
+        let mut params: GdalDatasetParameters = row.get(5);
+
+        if let Some(base_path) = base_path {
+            params.file_path = base_path.join(&params.file_path);
+        }
+
+        let intervals: Vec<TimeInterval> = row.get(4);
+        // a file with no slice in the window keeps `z_start == z_end`, which `z_slices` skips
+        let (z_start, z_end, local_offset) =
+            match intervals.iter().position(|iv| iv.intersects(&query_time)) {
+                Some(first) => {
+                    let in_window_count = intervals[first..]
+                        .iter()
+                        .take_while(|iv| iv.intersects(&query_time))
+                        .count();
+                    let z_start =
+                        time_steps.partition_point(|step| step.start() < intervals[first].start());
+                    (z_start, z_start + in_window_count, first)
+                }
+                None => (0, 0, 0),
+            };
+
+        files.push(MdDatasetFile {
+            params,
+            array_name: row.get(2),
+            group: row.get(3),
+            z_start,
+            z_end,
+            local_offset,
+            steps: intervals,
+            output_band: row.get(1),
+        });
+    }
+
+    files
+}
+
+/// The dataset's time axis: the union of every file's per-slice intervals, gap-filled to cover
+/// `query_time`.
+///
+/// Rows are read in `(band, (time).start, z_index)` order, i.e. by each file's *first* slice, so
+/// the concatenation is only monotonic while no two rows of a band overlap. Sorting gives the
+/// union regardless - and `md_files_from_rows` needs a sorted axis for its
+/// `partition_point`. Equal neighbours are the same step stored once per spatial piece (or per
+/// overlapping file), so collapsing them keeps one step instead of N, which would otherwise
+/// leave every file but the first realigned onto one index and the rest of the axis as gap
+/// tiles.
+fn md_time_axis(
+    times: &[Vec<TimeInterval>],
+    query_time: TimeInterval,
+) -> Result<Vec<TimeInterval>> {
+    let mut intervals: Vec<TimeInterval> = times.iter().flatten().copied().collect();
+    intervals.sort_by_key(TimeInterval::start);
+    intervals.dedup();
+    // steps that overlap without being equal (e.g. bands with different steps) have no z index
+    // on a shared axis; `md_files_from_rows` would place files onto the wrong steps
+    if let Some(steps) = intervals.windows(2).find(|w| w[1].start() < w[0].end()) {
+        return Err(geoengine_operators::error::Error::from(
+            geoengine_operators::source::MultiDimensionalGdalSourceError::OverlappingTimeSteps {
+                first: steps[0],
+                second: steps[1],
+            },
+        )
+        .into());
+    }
+
+    intervals
+        .into_iter()
+        .map(Result::Ok)
+        .try_time_irregular_range_fill(query_time)
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
 struct TileKey {
     time: crate::api::model::datatypes::TimeInterval,
@@ -1269,6 +1627,30 @@ struct TileEntry {
     bbox: SpatialPartition2D,
     band: u32,
     z_index: i64,
+    gdal_params: GdalDatasetParameters,
+}
+
+#[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
+struct MdTileKey {
+    band: u32,
+    file_path: String,
+    array_group: Option<String>,
+    array_name: String,
+}
+
+identifier!(DatasetMdTileId);
+
+#[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
+struct MdTileEntry {
+    id: DatasetMdTileId,
+    dataset_id: DatasetId,
+    time: crate::api::model::datatypes::TimeInterval,
+    bbox: SpatialPartition2D,
+    band: u32,
+    z_index: i64,
+    array_name: String,
+    array_group: Option<String>,
+    time_steps: Vec<crate::api::model::datatypes::TimeInterval>,
     gdal_params: GdalDatasetParameters,
 }
 
@@ -1514,17 +1896,198 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
+        lock_dataset_for_tiles(&tx, dataset).await?;
+
         validate_time(&tx, dataset, &tiles).await?;
 
         validate_z_index(&tx, dataset, &tiles).await?;
 
         batch_insert_tiles(&tx, dataset, &tiles).await?;
 
-        update_dataset_extents(&tx, dataset, &tiles).await?;
+        update_dataset_extents(
+            &tx,
+            dataset,
+            tiles.iter().map(|t| (t.spatial_partition, t.time.into())),
+            "gdal_multi_band",
+        )
+        .await?;
 
         tx.commit().await?;
 
         Ok(())
+    }
+
+    async fn add_md_dataset_tiles(
+        &self,
+        dataset: DatasetId,
+        tiles: Vec<AddDatasetMdTile>,
+    ) -> Result<()> {
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
+
+        self.ensure_permission_in_tx(dataset.into(), Permission::Owner, &tx)
+            .await
+            .boxed_context(crate::error::PermissionDb)?;
+
+        lock_dataset_for_tiles(&tx, dataset).await?;
+
+        validate_md_tiles(&tx, dataset, &tiles).await?;
+
+        batch_insert_md_tiles(&tx, dataset, &tiles).await?;
+
+        update_dataset_extents(
+            &tx,
+            dataset,
+            tiles
+                .iter()
+                .map(|t| (t.spatial_partition, t.file_time_bounds().into())),
+            "gdal_md_meta_data",
+        )
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+}
+
+/// Serializes tile batches of one dataset, so each validates against the rows the others added
+/// and extends the extents they wrote. Not FOR UPDATE, which conflicts with the tile FKs' KEY SHARE.
+async fn lock_dataset_for_tiles(tx: &Transaction<'_>, dataset: DatasetId) -> Result<()> {
+    tx.execute(
+        "SELECT 1 FROM datasets WHERE id = $1 FOR NO KEY UPDATE",
+        &[&dataset],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Rejects MD tiles that would duplicate an existing row or another tile of the batch.
+///
+/// A row is identified by its band and the array it reads: `(band, file_path, array_group,
+/// array_name)`, the key of `dataset_md_tiles_unique_idx`. Unlike `validate_time`/
+/// `validate_z_index` for multi-band tiles, times and footprints may overlap: one MD row spans
+/// all of a file's slices, and a hole *between* files is gap-filled by `md_time_axis`. A hole
+/// *inside* one file's own steps is rejected earlier, by `validate_md_tile`.
+async fn validate_md_tiles(
+    tx: &Transaction<'_>,
+    dataset: DatasetId,
+    tiles: &[AddDatasetMdTile],
+) -> Result<()> {
+    let tile_keys = tiles
+        .iter()
+        .map(|tile| MdTileKey {
+            band: tile.band,
+            file_path: tile.params.file_path.to_string_lossy().to_string(),
+            array_group: tile.array_group.clone(),
+            array_name: tile.array_name.clone(),
+        })
+        .collect::<Vec<_>>();
+
+    // `None` and "" are the same group to the unique index
+    let mut seen = HashSet::new();
+    let duplicates_in_batch: Vec<String> = tile_keys
+        .iter()
+        .filter(|k| {
+            !seen.insert((
+                k.band,
+                &k.file_path,
+                k.array_group.as_deref().unwrap_or_default(),
+                &k.array_name,
+            ))
+        })
+        .map(|k| k.file_path.clone())
+        .collect();
+    if !duplicates_in_batch.is_empty() {
+        return Err(Error::DuplicateMdTiles {
+            files: duplicates_in_batch,
+        });
+    }
+
+    let duplicates = tx
+        .query(
+            r#"
+                SELECT DISTINCT
+                    (gdal_params).file_path
+                FROM
+                    dataset_md_tiles dt, unnest($2::"MdTileKey"[]) as tk
+                WHERE
+                    dataset_id = $1 AND
+                    dt.band = tk.band AND
+                    (dt.gdal_params).file_path = tk.file_path AND
+                    COALESCE(dt.array_group, '') = COALESCE(tk.array_group, '') AND
+                    dt.array_name = tk.array_name
+                ;
+                "#,
+            &[&dataset, &tile_keys],
+        )
+        .await?;
+
+    if !duplicates.is_empty() {
+        return Err(Error::DuplicateMdTiles {
+            files: duplicates.iter().map(|row| row.get(0)).collect(),
+        });
+    }
+
+    Ok(())
+}
+
+async fn batch_insert_md_tiles(
+    tx: &Transaction<'_>,
+    dataset: DatasetId,
+    tiles: &[AddDatasetMdTile],
+) -> Result<()> {
+    let tile_entries = tiles
+        .iter()
+        .map(|tile| MdTileEntry {
+            id: DatasetMdTileId::new(),
+            dataset_id: dataset,
+            time: tile.file_time_bounds(),
+            bbox: tile.spatial_partition,
+            band: tile.band,
+            z_index: tile.z_index,
+            array_name: tile.array_name.clone(),
+            array_group: tile.array_group.clone(),
+            time_steps: tile.time_steps.clone(),
+            gdal_params: tile.params.clone().into(),
+        })
+        .collect::<Vec<_>>();
+
+    tx.execute(
+        r#"
+            INSERT INTO dataset_md_tiles (
+                id, dataset_id, time, bbox, band, z_index,
+                array_name, array_group, time_steps, gdal_params
+            )
+                SELECT * FROM unnest($1::"MdTileEntry"[]);
+            "#,
+        &[&tile_entries],
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// The grid an MD dataset is shown with: its stored grid is raw, so it is presented here.
+fn presented_raster_descriptor(raw: RasterResultDescriptor, wrap: bool) -> RasterResultDescriptor {
+    let presentation = MdPresentation::from_wrap(wrap);
+    RasterResultDescriptor {
+        spatial_grid: raw.spatial_grid.map(|g| presentation.presented_grid(g)),
+        ..raw
+    }
+}
+
+/// [`presented_raster_descriptor`] for the typed descriptor a dataset row carries. `md_wrap` is
+/// the row's MD `wrap`, `None` for any other dataset, which is shown as stored.
+fn presented_descriptor(
+    raw: TypedResultDescriptor,
+    md_wrap: Option<bool>,
+) -> TypedResultDescriptor {
+    match (raw, md_wrap) {
+        (TypedResultDescriptor::Raster(raster), Some(wrap)) => {
+            TypedResultDescriptor::Raster(presented_raster_descriptor(raster, wrap))
+        }
+        (other, _) => other,
     }
 }
 
@@ -1534,17 +2097,7 @@ async fn validate_time(
     tiles: &[AddDatasetTile],
 ) -> Result<()> {
     // validate the time of the tiles
-    let time_dim: TimeDimension = tx
-        .query_one(
-            r#"
-                    SELECT (result_descriptor).raster."time".dimension
-                    FROM datasets
-                    WHERE id = $1;
-                "#,
-            &[&dataset],
-        )
-        .await?
-        .get(0);
+    let time_dim = resolve_time_dim(dataset, tx).await?;
 
     match time_dim {
         TimeDimension::Regular(regular_time_dimension) => {
@@ -1692,12 +2245,18 @@ fn extend_spatial_bounds(
     )
 }
 
+/// Grows the dataset's spatial and temporal extents to cover the newly added files.
+///
+/// The spatial bounds come from each tile's raw footprint, not from the file's geo transform.
+/// `meta_path` is the meta data composite
+/// attribute whose result descriptor is mirrored, e.g. `gdal_multi_band` or
+/// `gdal_md_meta_data`.
 async fn update_dataset_extents(
     tx: &Transaction<'_>,
     dataset: DatasetId,
-    tiles: &[AddDatasetTile],
+    extents: impl Iterator<Item = (SpatialPartition2D, TimeInterval)>,
+    meta_path: &str,
 ) -> Result<()> {
-    // update the dataset extents
     let row = tx
         .query_one(
             r#"
@@ -1716,25 +2275,24 @@ async fn update_dataset_extents(
     let (mut dataset_grid, mut time_bounds): (SpatialGridDefinition, Option<TimeInterval>) =
         (row.get(0), row.get(1));
 
-    for tile in tiles {
-        dataset_grid = extend_spatial_bounds(dataset_grid, tile.spatial_partition);
-
-        time_bounds = Some(extend_time_bounds(time_bounds, tile.time.into()));
+    for (spatial_partition, file_time) in extents {
+        dataset_grid = extend_spatial_bounds(dataset_grid, spatial_partition);
+        time_bounds = Some(extend_time_bounds(time_bounds, file_time));
     }
 
-    tx.execute(
+    let sql = format!(
         r#"
             UPDATE datasets
-            SET 
+            SET
                 result_descriptor.raster.spatial_grid.spatial_grid = $2,
                 result_descriptor.raster."time".bounds = $3,
-                meta_data.gdal_multi_band.result_descriptor.spatial_grid.spatial_grid = $2,
-                meta_data.gdal_multi_band.result_descriptor."time".bounds = $3
+                meta_data.{meta_path}.result_descriptor.spatial_grid.spatial_grid = $2,
+                meta_data.{meta_path}.result_descriptor."time".bounds = $3
             WHERE id = $1;
-            "#,
-        &[&dataset, &dataset_grid, &time_bounds],
-    )
-    .await?;
+            "#
+    );
+    tx.execute(&sql, &[&dataset, &dataset_grid, &time_bounds])
+        .await?;
 
     Ok(())
 }
@@ -1831,6 +2389,71 @@ mod tests {
         },
     };
     use tokio_postgres::NoTls;
+
+    fn interval(start: i64, end: i64) -> TimeInterval {
+        TimeInterval::new_unchecked(
+            TimeInstance::from_millis_unchecked(start),
+            TimeInstance::from_millis_unchecked(end),
+        )
+    }
+
+    /// Two rows that share a time step (spatial pieces of one image, or two files with
+    /// overlapping ranges) must contribute one step, not N. Left as N, every file but the first
+    /// realigns onto one index and the rest of the axis becomes empty tiles.
+    #[test]
+    fn it_collapses_shared_time_steps_in_the_md_time_axis() {
+        let mosaic = vec![vec![interval(0, 1)], vec![interval(0, 1)]];
+        assert_eq!(
+            md_time_axis(&mosaic, interval(0, 1)).unwrap().len(),
+            1,
+            "two pieces of one time step give one step"
+        );
+
+        // overlapping ranges: A covers 0..3, B covers 2..5, so 2..3 is stored twice
+        let overlap = vec![
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+            vec![interval(2, 3), interval(3, 4), interval(4, 5)],
+        ];
+        let axis = md_time_axis(&overlap, interval(0, 5)).unwrap();
+        assert_eq!(axis.len(), 5);
+        assert_eq!(axis[2], interval(2, 3));
+
+        // the case `dedup` alone cannot fix: two spatial pieces that share *all* their steps.
+        // Concatenated this is 0,1,2,0,1,2, and no two neighbours are equal, so the axis used
+        // to hold six steps and both files realigned onto z 0..2
+        let mosaic = vec![
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+        ];
+        let axis = md_time_axis(&mosaic, interval(0, 3)).unwrap();
+        assert_eq!(axis.len(), 3, "shared multi-slice ranges give one copy");
+        assert!(
+            axis.windows(2).all(|w| w[0].start() < w[1].start()),
+            "the axis must be monotonic for `partition_point` to realign the files"
+        );
+
+        // overlapping and shifted: A covers 0..3, B covers 1..4
+        let shifted = vec![
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+            vec![interval(1, 2), interval(2, 3), interval(3, 4)],
+        ];
+        let axis = md_time_axis(&shifted, interval(0, 4)).unwrap();
+        assert_eq!(
+            axis.iter().map(|iv| iv.start().inner()).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
+    }
+
+    /// Steps that overlap without being equal, e.g. a band with two-day and one with daily steps,
+    /// have no shared axis to place their files on.
+    #[test]
+    fn it_rejects_overlapping_unequal_md_time_steps() {
+        let bands = vec![
+            vec![interval(0, 2), interval(2, 4)],
+            vec![interval(0, 1), interval(1, 2), interval(2, 3)],
+        ];
+        assert!(md_time_axis(&bands, interval(0, 4)).is_err());
+    }
 
     #[test]
     fn it_initializes_missing_dataset_time_bounds_from_the_first_tile() {
@@ -1932,6 +2555,55 @@ mod tests {
         db_a.load_loading_info(&dataset_id).await.unwrap();
         let _: Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>> =
             db_a.meta_data(&DataId::from(dataset_id)).await.unwrap();
+    }
+
+    /// Only MD grids are stored raw: a south-up classic grid is shown as it is stored.
+    #[ge_context::test]
+    async fn it_shows_a_south_up_classic_dataset_as_stored(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let db = app_ctx.session_context(session).db();
+        let south_up = geoengine_datatypes::raster::GeoTransform::new_unchecked(
+            (-180.0, -90.0).into(),
+            1.0,
+            1.0,
+        );
+        let result_descriptor = RasterResultDescriptor::new(
+            geoengine_datatypes::raster::RasterDataType::U8,
+            SpatialReference::epsg_4326().into(),
+            geoengine_operators::engine::TimeDescriptor::new_irregular(None),
+            geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
+                south_up,
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [179, 359]),
+            ),
+            geoengine_operators::engine::RasterBandDescriptors::new_single_band(),
+        );
+        let id = db
+            .add_dataset(
+                AddDataset {
+                    name: None,
+                    display_name: "south up".to_owned(),
+                    description: String::new(),
+                    source_operator: "MultiBandGdalSource".to_owned(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                MetaDataDefinition::GdalMultiBand(geoengine_operators::source::GdalMultiBand {
+                    result_descriptor,
+                    cache_ttl: None,
+                }),
+                None,
+            )
+            .await
+            .unwrap()
+            .id;
+
+        let TypedResultDescriptor::Raster(raster) =
+            db.load_dataset(&id).await.unwrap().result_descriptor
+        else {
+            panic!("the dataset is a raster");
+        };
+        assert_eq!(raster.spatial_grid.geo_transform(), south_up);
     }
 
     async fn add_single_dataset(db: &PostgresDb<NoTls>, session: &UserSession) -> DatasetIdAndName {

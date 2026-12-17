@@ -277,6 +277,16 @@ impl From<GdalDatasetGeoTransform> for GeoTransform {
     }
 }
 
+impl From<GeoTransform> for GdalDatasetGeoTransform {
+    fn from(geo_transform: GeoTransform) -> Self {
+        Self {
+            origin_coordinate: geo_transform.origin_coordinate(),
+            x_pixel_size: geo_transform.x_pixel_size().into(),
+            y_pixel_size: geo_transform.y_pixel_size().into(),
+        }
+    }
+}
+
 /// Fails if a pixel size is zero or not finite.
 impl TryFrom<gdal::GeoTransform> for GdalDatasetGeoTransform {
     type Error = typed_floats::InvalidNumber;
@@ -404,6 +414,13 @@ const REMOTE_FILE_SYSTEM_PREFIXES: [&str; 15] = [
     "/vsiwebhdfs/",
     "/vsihdfs/",
 ];
+
+/// Whether `path` starts with a GDAL virtual file system that reads over the network.
+pub fn is_remote_gdal_path(path: &str) -> bool {
+    REMOTE_FILE_SYSTEM_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
 
 /// Whether a GDAL config option holds credentials or an endpoint of a remote file system, so
 /// that datasets that differ in it are rate limited separately.

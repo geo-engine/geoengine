@@ -1,0 +1,316 @@
+use futures::StreamExt;
+use futures::stream::FuturesOrdered;
+use gdal::raster::GdalType;
+use geoengine_datatypes::{
+    primitives::{CacheHint, CacheTtlSeconds},
+    raster::{
+        ChangeGridBounds, EmptyGrid, GeoTransform, GridBoundingBox2D, GridBounds, GridOrEmpty,
+        GridShapeAccess, Pixel, RasterProperties, RasterTile2D, SpatialGridDefinition,
+        TileInformation,
+    },
+};
+use num::FromPrimitive;
+use snafu::ResultExt;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use tracing::{debug, trace};
+
+use crate::cache::new_raster_cache::SupportedRasterDataType;
+use crate::source::gdal_read::{BlockIo, Picked};
+use crate::source::gdal_worker_process::process_common::{
+    GdalReadAdvise, GdalReadWindow, MdArrayRead,
+};
+use crate::source::gdal_worker_process::reader::GdalPoolReader;
+use crate::source::gdal_worker_process::{
+    GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
+};
+use crate::source::multi_dimensional_gdal_source::error::ReadTile;
+use crate::source::multi_dimensional_gdal_source::{
+    MdDatasetFile, MdLoadingInfo, MdPresentation, MultiDimensionalGdalSourceError,
+};
+
+/// One z-slice request: which file, and which file-local z index within it.
+/// The Geo Engine band follows from the file (`MdDatasetFile::output_band`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MdTileRequest {
+    /// index into [`MdLoadingInfo::files`]
+    pub file_idx: usize,
+    /// z index within that file, file-local
+    pub local_z: usize,
+}
+
+/// The dataset of an MD query and how its tiles are read, shared by all of them.
+#[derive(Clone)]
+pub struct MdTileSource {
+    pub loading_info: Arc<MdLoadingInfo>,
+    pub reader_mode: GdalReaderMode,
+    /// how many times coarser than the full resolution the tiles are
+    pub level_factor: NonZeroUsize,
+    pub gdal_worker: GdalPoolDispatcher,
+    /// the block cache, if reads go through it
+    pub blocks: Option<BlockIo>,
+    pub default_cache_ttl: CacheTtlSeconds,
+}
+
+/// Reads the z slice `global_z` for one query tile: every file in `requests` that holds that
+/// slice is blitted into the same tile, the way the spatial pieces of one time step are mosaicked.
+/// A tile no file intersects, or a slice with no `requests` (a gap), comes back as an empty tile
+/// of `output_band`, never dropped: the stream must stay gap-free.
+/// Reads go through `blocks` if given and the cache hint allows it, like the reads of a
+/// `MultiBandGdalSource`.
+///
+/// # Errors
+/// Returns a `MultiDimensionalGdalSourceError` if a read window cannot be computed or a pool read fails.
+pub async fn load_md_tile_from_files_async<
+    T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+>(
+    source: &MdTileSource,
+    requests: &[MdTileRequest],
+    global_z: usize,
+    output_band: u32,
+    tile_information: TileInformation,
+) -> Result<RasterTile2D<T>, MultiDimensionalGdalSourceError> {
+    let loading_info = &*source.loading_info;
+    let cache_hint = loading_info.cache_hint(source.default_cache_ttl);
+    let blocks = source
+        .blocks
+        .as_ref()
+        .filter(|blocks| blocks.caches(cache_hint));
+    let mut frame: GridOrEmpty<GridBoundingBox2D, T> =
+        GridOrEmpty::from(EmptyGrid::new(tile_information.global_pixel_bounds()));
+    let mut properties = RasterProperties::default();
+
+    // All files and read windows of the slice are read at the same time and blitted in their
+    // order, so where they overlap the later one still wins, as when read one after another.
+    let reader = GdalPoolReader::from(source.gdal_worker.clone());
+    let mut reads: FuturesOrdered<_> = requests
+        .iter()
+        .flat_map(|request| {
+            md_file_reads::<T>(
+                source,
+                request,
+                tile_information,
+                &reader,
+                blocks,
+                cache_hint,
+            )
+        })
+        .collect();
+    while let Some(read) = reads.next().await {
+        match read? {
+            GdalProcessReadResult::Grid(grid_and_properties) => {
+                frame.grid_blit_valid_only(&grid_and_properties.grid);
+                properties = grid_and_properties.properties;
+            }
+            // leave the frame empty to signal no data
+            GdalProcessReadResult::FileNotFoundAsNoData => {}
+        }
+    }
+
+    Ok(RasterTile2D::new_with_properties(
+        loading_info.time_steps()[global_z],
+        tile_information.tile_position,
+        output_band,
+        tile_information.global_geo_transform,
+        frame.unbounded(),
+        properties,
+        cache_hint,
+    ))
+}
+
+/// The reads of one file's windows for one z slice, none if the file does not intersect the
+/// tile. Each read goes through `blocks` if they can serve it, else straight to the MD read of
+/// the workers. A tile `level_factor` times coarser than the full resolution takes the pixel of
+/// the full resolution under the center of each of its pixels, see [`LevelPick`].
+fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType>(
+    source: &'a MdTileSource,
+    request: &MdTileRequest,
+    tile_information: TileInformation,
+    reader: &'a GdalPoolReader,
+    blocks: Option<&'a BlockIo>,
+    cache_hint: CacheHint,
+) -> Vec<impl Future<Output = Result<GdalProcessReadResult<T>, MultiDimensionalGdalSourceError>> + 'a>
+{
+    let (loading_info, level_factor) = (&*source.loading_info, source.level_factor);
+    let file: &MdDatasetFile = &loading_info.files()[request.file_idx];
+    let dataset_params = &file.params;
+    let tile_spatial_grid = full_resolution_tile(&tile_information, level_factor);
+
+    debug!(
+        "loading md tile {:?} for z-index {} of array {}",
+        tile_information.tile_position.grid_idx().inner(),
+        request.local_z,
+        file.array_name,
+    );
+
+    let advises = MdPresentation::from_wrap(loading_info.wrap()).read_advises(
+        dataset_params,
+        &tile_spatial_grid,
+        source.reader_mode,
+    );
+    if advises.is_empty() {
+        trace!("no read advise for tile, skipping.");
+    }
+
+    let blocks = blocks.filter(|blocks| blocks.reads(dataset_params));
+    let slice = Arc::new(MdArrayRead {
+        group: file.group.clone(),
+        array_name: file.array_name.clone(),
+        z_index: request.local_z,
+        axis_mapping: loading_info.variable_of(file).axis_mapping.clone(),
+        step: NonZeroUsize::MIN,
+    });
+
+    advises
+        .into_iter()
+        .filter_map(|advise| {
+            let slice = Arc::clone(&slice);
+            let pick = LevelPick::of(advise, level_factor);
+            // a coarser level only reads windows under the center of one of its pixels: the full
+            // resolution pixels of another window do not fit its grid
+            if pick.is_none() && level_factor > NonZeroUsize::MIN {
+                return None;
+            }
+            Some(async move {
+                let (window, picked, read_advise) = match &pick {
+                    Some(pick) => (pick.window, Some(&pick.picked), pick.read_advise),
+                    None => (advise, None, advise),
+                };
+                if let Some(blocks) = blocks
+                    && let Some(read) = blocks
+                        .read_md::<T>(
+                            dataset_params,
+                            &slice,
+                            window,
+                            picked,
+                            read_advise,
+                            cache_hint,
+                        )
+                        .await
+                        .context(ReadTile)?
+                {
+                    return Ok(read);
+                }
+                // the worker reads the window and answers only the picked pixels, the window's
+                // every `level_factor`-th row and column
+                reader
+                    .read_md_slice_data::<T>(
+                        dataset_params.clone(),
+                        GdalReadAdvise {
+                            gdal_read_widow: window.gdal_read_widow,
+                            ..read_advise
+                        },
+                        MdArrayRead {
+                            step: level_factor,
+                            ..(*slice).clone()
+                        },
+                    )
+                    .await
+                    .context(ReadTile)
+            })
+        })
+        .collect()
+}
+
+/// Where the pixels of a tile `level_factor` times coarser than the full resolution are, as a tile
+/// of the full resolution: the same area in pixels `level_factor` times smaller.
+fn full_resolution_tile(
+    tile_information: &TileInformation,
+    level_factor: NonZeroUsize,
+) -> SpatialGridDefinition {
+    let tile = tile_information.spatial_grid_definition();
+    if level_factor == NonZeroUsize::MIN {
+        return tile;
+    }
+    let factor = level_factor.get() as isize;
+    let geo_transform = tile.geo_transform();
+    let bounds = tile.grid_bounds();
+    SpatialGridDefinition::new(
+        GeoTransform::new_unchecked(
+            geo_transform.origin_coordinate,
+            geo_transform.x_pixel_size().get() / factor as f64,
+            geo_transform.y_pixel_size().get() / factor as f64,
+        ),
+        GridBoundingBox2D::new_unchecked(
+            [bounds.y_min() * factor, bounds.x_min() * factor],
+            [
+                (bounds.y_max() + 1) * factor - 1,
+                (bounds.x_max() + 1) * factor - 1,
+            ],
+        ),
+    )
+}
+
+/// The read of a coarser tile from one read of the full resolution: each pixel of the tile takes
+/// the pixel of the full resolution under its center, the nearest pixel as in a `Downsampling`.
+struct LevelPick {
+    /// the read of the full resolution that holds the picked pixels, in the pixels of the slice
+    window: GdalReadAdvise,
+    /// the picked pixels, in the pixels of the slice
+    picked: Picked,
+    /// where the picked pixels go in the tile
+    read_advise: GdalReadAdvise,
+}
+
+impl LevelPick {
+    /// The pick for `advise`, a read of the full resolution tile of a tile `level_factor` times
+    /// coarser (see [`full_resolution_tile`]). `None` at the full resolution, or if no center of a
+    /// pixel of the tile lies in the read.
+    fn of(advise: GdalReadAdvise, level_factor: NonZeroUsize) -> Option<Self> {
+        if level_factor == NonZeroUsize::MIN {
+            return None;
+        }
+        let factor = level_factor.get() as isize;
+        let target = advise.read_window_bounds;
+        let (window_x, window_y) = advise.gdal_read_widow.gdal_window_start();
+        // the pixels of the tile whose centers are in the read, and the pixels under the centers
+        let centers = |min: isize, max: isize| {
+            let first = (min - factor / 2 + factor - 1).div_euclid(factor);
+            let last = (max - factor / 2).div_euclid(factor);
+            (first <= last).then_some((first, last))
+        };
+        let (row_first, row_last) = centers(target.y_min(), target.y_max())?;
+        let (column_first, column_last) = centers(target.x_min(), target.x_max())?;
+        let center = |pixel: isize| pixel * factor + factor / 2;
+        // a south-up slice is read top row last, see `flip_grid_y_if_needed`
+        let mut rows: Vec<usize> = (row_first..=row_last)
+            .map(|row| {
+                let offset = if advise.flip_y {
+                    target.y_max() - center(row)
+                } else {
+                    center(row) - target.y_min()
+                };
+                (window_y + offset) as usize
+            })
+            .collect();
+        rows.sort_unstable();
+        let columns: Vec<usize> = (column_first..=column_last)
+            .map(|column| (window_x + center(column) - target.x_min()) as usize)
+            .collect();
+
+        let (first_row, last_row) = (rows[0] as isize, rows[rows.len() - 1] as isize);
+        let (first_column, last_column) =
+            (columns[0] as isize, columns[columns.len() - 1] as isize);
+        let window_bounds =
+            GridBoundingBox2D::new_min_max(first_row, last_row, first_column, last_column).ok()?;
+        let tile_bounds =
+            GridBoundingBox2D::new_min_max(row_first, row_last, column_first, column_last).ok()?;
+        Some(Self {
+            window: GdalReadAdvise {
+                gdal_read_widow: GdalReadWindow::new(
+                    window_bounds.min_index(),
+                    window_bounds.grid_shape(),
+                ),
+                read_window_bounds: window_bounds,
+                bounds_of_target: window_bounds,
+                flip_y: false,
+            },
+            picked: Picked { rows, columns },
+            read_advise: GdalReadAdvise {
+                read_window_bounds: tile_bounds,
+                bounds_of_target: tile_bounds,
+                ..advise
+            },
+        })
+    }
+}

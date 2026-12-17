@@ -17,7 +17,8 @@ use crate::source::gdal_worker_process::{
     DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, GdalProcessPoolAccess, WorkerConfig,
 };
 use crate::source::{
-    GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
+    GdalLoadingInfo, MdLoadingInfo, MdLoadingInfoQueryRectangle, MultiBandGdalMetaData,
+    MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
 use crate::util::test::{test_expression_environment, test_ort_environment};
 use crate::util::{Result, create_rayon_thread_pool};
@@ -45,6 +46,7 @@ pub trait ExecutionContext: Send
     + MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
     + MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
     + MultiBandGdalMetaDataProvider
+    + MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
     + GdalProcessPoolAccess
 {
     fn thread_pool(&self) -> &Arc<ThreadPool>;

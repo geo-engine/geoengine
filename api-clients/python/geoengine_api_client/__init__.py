@@ -47,6 +47,7 @@ __all__ = [
     "ApiException",
     "AccessConstraints",
     "AddDataset",
+    "AddDatasetMdTile",
     "AddDatasetTile",
     "AddLayer",
     "AddLayerCollection",
@@ -152,6 +153,7 @@ __all__ = [
     "GbifDataProviderDefinition",
     "GdalDatasetParameters",
     "GdalLoadingInfoTemporalSlice",
+    "GdalMdMetaData",
     "GdalMetaDataList",
     "GdalMetaDataRegular",
     "GdalMetaDataStatic",
@@ -207,6 +209,12 @@ __all__ = [
     "LinearGradient",
     "Link",
     "LogarithmicGradient",
+    "MdAxisMapping",
+    "MdAxisMappingFixed",
+    "MdAxisMappingTime",
+    "MdAxisMappingX",
+    "MdAxisMappingY",
+    "MdVariable",
     "MeanRasterPixelValuesOverTime",
     "MeanRasterPixelValuesOverTimeParameters",
     "MeanRasterPixelValuesOverTimePosition",
@@ -228,6 +236,7 @@ __all__ = [
     "MockPointSourceParameters",
     "MultiBandGdalSource",
     "MultiBandRasterColorizer",
+    "MultiDimensionalGdalSource",
     "MultiLineString",
     "MultiPoint",
     "MultiPolygon",
@@ -540,6 +549,7 @@ from geoengine_api_client.exceptions import ApiException as ApiException
 # import models into sdk package
 from geoengine_api_client.models.access_constraints import AccessConstraints as AccessConstraints
 from geoengine_api_client.models.add_dataset import AddDataset as AddDataset
+from geoengine_api_client.models.add_dataset_md_tile import AddDatasetMdTile as AddDatasetMdTile
 from geoengine_api_client.models.add_dataset_tile import AddDatasetTile as AddDatasetTile
 from geoengine_api_client.models.add_layer import AddLayer as AddLayer
 from geoengine_api_client.models.add_layer_collection import AddLayerCollection as AddLayerCollection
@@ -645,6 +655,7 @@ from geoengine_api_client.models.format_specifics_csv import FormatSpecificsCsv 
 from geoengine_api_client.models.gbif_data_provider_definition import GbifDataProviderDefinition as GbifDataProviderDefinition
 from geoengine_api_client.models.gdal_dataset_parameters import GdalDatasetParameters as GdalDatasetParameters
 from geoengine_api_client.models.gdal_loading_info_temporal_slice import GdalLoadingInfoTemporalSlice as GdalLoadingInfoTemporalSlice
+from geoengine_api_client.models.gdal_md_meta_data import GdalMdMetaData as GdalMdMetaData
 from geoengine_api_client.models.gdal_meta_data_list import GdalMetaDataList as GdalMetaDataList
 from geoengine_api_client.models.gdal_meta_data_regular import GdalMetaDataRegular as GdalMetaDataRegular
 from geoengine_api_client.models.gdal_meta_data_static import GdalMetaDataStatic as GdalMetaDataStatic
@@ -700,6 +711,12 @@ from geoengine_api_client.models.line_symbology import LineSymbology as LineSymb
 from geoengine_api_client.models.linear_gradient import LinearGradient as LinearGradient
 from geoengine_api_client.models.link import Link as Link
 from geoengine_api_client.models.logarithmic_gradient import LogarithmicGradient as LogarithmicGradient
+from geoengine_api_client.models.md_axis_mapping import MdAxisMapping as MdAxisMapping
+from geoengine_api_client.models.md_axis_mapping_fixed import MdAxisMappingFixed as MdAxisMappingFixed
+from geoengine_api_client.models.md_axis_mapping_time import MdAxisMappingTime as MdAxisMappingTime
+from geoengine_api_client.models.md_axis_mapping_x import MdAxisMappingX as MdAxisMappingX
+from geoengine_api_client.models.md_axis_mapping_y import MdAxisMappingY as MdAxisMappingY
+from geoengine_api_client.models.md_variable import MdVariable as MdVariable
 from geoengine_api_client.models.mean_raster_pixel_values_over_time import MeanRasterPixelValuesOverTime as MeanRasterPixelValuesOverTime
 from geoengine_api_client.models.mean_raster_pixel_values_over_time_parameters import MeanRasterPixelValuesOverTimeParameters as MeanRasterPixelValuesOverTimeParameters
 from geoengine_api_client.models.mean_raster_pixel_values_over_time_position import MeanRasterPixelValuesOverTimePosition as MeanRasterPixelValuesOverTimePosition
@@ -721,6 +738,7 @@ from geoengine_api_client.models.mock_point_source import MockPointSource as Moc
 from geoengine_api_client.models.mock_point_source_parameters import MockPointSourceParameters as MockPointSourceParameters
 from geoengine_api_client.models.multi_band_gdal_source import MultiBandGdalSource as MultiBandGdalSource
 from geoengine_api_client.models.multi_band_raster_colorizer import MultiBandRasterColorizer as MultiBandRasterColorizer
+from geoengine_api_client.models.multi_dimensional_gdal_source import MultiDimensionalGdalSource as MultiDimensionalGdalSource
 from geoengine_api_client.models.multi_line_string import MultiLineString as MultiLineString
 from geoengine_api_client.models.multi_point import MultiPoint as MultiPoint
 from geoengine_api_client.models.multi_polygon import MultiPolygon as MultiPolygon

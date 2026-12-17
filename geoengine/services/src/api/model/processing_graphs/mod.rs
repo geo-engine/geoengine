@@ -51,7 +51,8 @@ pub use crate::api::model::processing_graphs::{
     },
     source::{
         AttributeFilter, GdalSource, GdalSourceParameters, MockPointSource,
-        MockPointSourceParameters, MultiBandGdalSource, OgrSource, OgrSourceParameters,
+        MockPointSourceParameters, MultiBandGdalSource, MultiDimensionalGdalSource, OgrSource,
+        OgrSourceParameters,
     },
     source_parameters::{
         MultipleRasterSources, SingleRasterOrVectorOperator, SingleRasterOrVectorSource,
@@ -150,6 +151,7 @@ pub enum RasterOperator {
     Expression(Expression),
     GdalSource(GdalSource),
     Interpolation(Interpolation),
+    MultiDimensionalGdalSource(MultiDimensionalGdalSource),
     MultiBandGdalSource(MultiBandGdalSource),
     NeighborhoodAggregate(NeighborhoodAggregate),
     Onnx(Onnx),
@@ -243,6 +245,7 @@ operator_conversions!(RasterOperator <=> OperatorsTypedRasterOperator {
     Expression,
     GdalSource,
     Interpolation,
+    MultiDimensionalGdalSource,
     MultiBandGdalSource,
     NeighborhoodAggregate,
     Onnx,
@@ -308,6 +311,7 @@ impl TryFrom<TypedOperator> for OperatorsTypedOperator {
     // Source
     GdalSource,
     GdalSourceParameters,
+    MultiDimensionalGdalSource,
     MockPointSource,
     MockPointSourceParameters,
     MultiBandGdalSource,

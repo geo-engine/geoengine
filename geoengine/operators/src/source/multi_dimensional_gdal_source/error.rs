@@ -1,0 +1,33 @@
+use crate::source::gdal_worker_process::GdalProcessPoolError;
+use snafu::Snafu;
+
+#[derive(Debug, Snafu)]
+#[snafu(visibility(pub(crate)), context(suffix(false)))]
+pub enum MultiDimensionalGdalSourceError {
+    #[snafu(display("Cannot read an MD tile from the GDAL worker processes"))]
+    ReadTile { source: GdalProcessPoolError },
+
+    #[snafu(display(
+        "MD time steps {first} and {second} overlap without being equal, e.g. as two bands have different steps, so the dataset has no common time axis"
+    ))]
+    OverlappingTimeSteps {
+        first: geoengine_datatypes::primitives::TimeInterval,
+        second: geoengine_datatypes::primitives::TimeInterval,
+    },
+
+    #[snafu(display("MD dataset variable name `{name}` is used more than once"))]
+    DuplicateVariableName { name: String },
+
+    #[snafu(display(
+        "MD file refers to variable index {index}, but the dataset has {count} variables"
+    ))]
+    UnknownVariable { index: u32, count: usize },
+
+    #[snafu(display(
+        "MD dataset mixes variables with and without a time axis; all variables must share one time axis"
+    ))]
+    MixedZAxisKinds,
+
+    #[snafu(display("MD grid cannot be presented as wrapped: {message}"))]
+    UnpresentableGrid { message: String },
+}

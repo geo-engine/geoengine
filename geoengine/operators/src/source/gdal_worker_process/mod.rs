@@ -15,9 +15,13 @@ use std::num::NonZeroU32;
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     GdalRetryOptions, GdalSourceTimePlaceholder, RateLimitDomain, TimeReference,
+    is_remote_gdal_path,
 };
 pub use grid_and_properties::GridAndProperties;
-pub use process_common::{RasterInfo, RasterLevelLayout};
+pub use process_common::{
+    MdArrayInfo, MdAxisMapping, RasterInfo, RasterLevelLayout, validate_md_axis_mapping,
+    validate_md_axis_roles,
+};
 pub use process_impl::{OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig, WorkerRetryConfig};
 pub use process_pool::{
     DEFAULT_HEADER_CACHE_ENTRIES, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolError,

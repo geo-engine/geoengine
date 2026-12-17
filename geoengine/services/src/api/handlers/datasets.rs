@@ -31,6 +31,7 @@ use actix_web::{
     FromRequest, HttpResponse, HttpResponseBuilder, Responder,
     web::{self, Json},
 };
+use futures::{StreamExt, TryStreamExt};
 use gdal::{
     DatasetOptions,
     vector::{Layer, LayerAccess, OGRFieldType},
@@ -39,18 +40,19 @@ use geoengine_datatypes::{
     collections::VectorDataType,
     error::BoxedResultExt,
     primitives::{FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle},
+    raster::GridSize,
     spatial_reference::{SpatialReference, SpatialReferenceOption},
 };
-use geoengine_operators::source::gdal_worker_process::GdalPoolReader;
 use geoengine_operators::{
     engine::{
         OperatorName, RasterResultDescriptor, StaticMetaData, TypedResultDescriptor,
         VectorColumnInfo, VectorResultDescriptor,
     },
     source::{
-        GdalProcessPoolAccess, MultiBandGdalSource as OperatorsMultiBandGdalSource,
+        GdalProcessPoolAccess, MdPresentation, MultiBandGdalSource as OperatorsMultiBandGdalSource,
         OgrSourceColumnSpec, OgrSourceDataset, OgrSourceDatasetTimeType, OgrSourceDurationSpec,
         OgrSourceErrorSpec, OgrSourceTimeFormat,
+        gdal_worker_process::{GdalPoolReader, MdArrayInfo},
     },
     util::gdal::{
         gdal_open_dataset, gdal_open_dataset_ex, gdal_parameters_from_dataset,
@@ -104,6 +106,10 @@ where
             .service(
                 web::resource("/{dataset}/tiles")
                     .route(web::post().to(add_dataset_tiles_handler::<C>)),
+            )
+            .service(
+                web::resource("/{dataset}/mdTiles")
+                    .route(web::post().to(add_md_dataset_tiles_handler::<C>)),
             )
             .service(
                 web::resource("/{dataset}")
@@ -233,6 +239,12 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
         })
         .context(CannotLoadDatasetForAddingTiles)?;
 
+    // checked before any posted file is opened, so a non-owner cannot probe paths
+    db.ensure_permission(dataset_id, Permission::Owner)
+        .await
+        .boxed_context(crate::error::PermissionDb)
+        .context(CannotLoadDatasetForAddingTiles)?;
+
     let dataset = db
         .load_dataset(&dataset_id)
         .await
@@ -281,6 +293,41 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
     Ok(HttpResponse::Ok().finish())
 }
 
+/// Validates a tile file path against the dataset's data path and returns the path to open.
+/// External data uses remote URLs (http://, https://, s3://) or remote GDAL VSI handlers
+/// (/vsicurl/, /vsis3/, ...) and must not refer to local filesystem paths; it is opened at
+/// its own path, to which GDAL's virtual file system prefix is added only when it is opened.
+fn validate_tile_file_path(
+    file_path: &Path,
+    data_path: &DataPath,
+    data_path_file_path: &Path,
+) -> Result<PathBuf, AddDatasetTilesError> {
+    if data_path.validate_file_path(file_path).is_err() {
+        let file_path = file_path.to_string_lossy().to_string();
+        return Err(match data_path {
+            DataPath::External => AddDatasetTilesError::TileFileMustBeExternalPath { file_path },
+            DataPath::Volume(_) | DataPath::Upload(_) => {
+                AddDatasetTilesError::TileFilePathNotRelative { file_path }
+            }
+        });
+    }
+    if matches!(data_path, DataPath::External) {
+        return Ok(file_path.to_path_buf());
+    }
+
+    let absolute_path = data_path_file_path.join(file_path);
+
+    ensure!(
+        absolute_path.exists(),
+        TileFilePathDoesNotExist {
+            file_path: file_path.to_string_lossy().to_string(),
+            absolute_path: absolute_path.to_string_lossy().to_string(),
+        }
+    );
+
+    Ok(absolute_path)
+}
+
 async fn validate_tile(
     tile: &AddDatasetTile,
     data_path: &DataPath,
@@ -288,38 +335,14 @@ async fn validate_tile(
     dataset_descriptor: &RasterResultDescriptor,
     reader: &GdalPoolReader,
 ) -> Result<(), AddDatasetTilesError> {
-    // External data uses remote URLs (http://, https://, s3://) and must not
-    // refer to local filesystem paths. The GDAL virtual file system prefix is
-    // added only when the dataset is opened.
+    let absolute_path =
+        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path)?;
+
+    // external paths are opened through GDAL's virtual file system, which the caller
+    // already prefixed, so there is no local file to inspect
     if matches!(data_path, DataPath::External) {
-        if data_path
-            .validate_file_path(&tile.params.file_path)
-            .is_err()
-        {
-            return Err(AddDatasetTilesError::TileFileMustBeExternalPath {
-                file_path: tile.params.file_path.to_string_lossy().to_string(),
-            });
-        }
         return Ok(());
     }
-
-    // Volume and upload paths must be relative; they are resolved against the data path
-    ensure!(
-        tile.params.file_path.is_relative(),
-        TileFilePathNotRelative {
-            file_path: tile.params.file_path.to_string_lossy().to_string()
-        }
-    );
-
-    let absolute_path = data_path_file_path.join(&tile.params.file_path);
-
-    ensure!(
-        absolute_path.exists(),
-        TileFilePathDoesNotExist {
-            file_path: tile.params.file_path.to_string_lossy().to_string(),
-            absolute_path: absolute_path.to_string_lossy().to_string(),
-        }
-    );
 
     let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     params.file_path = absolute_path;
@@ -419,6 +442,417 @@ pub struct AddDatasetTile {
     pub band: u32,
     pub z_index: i64,
     pub params: GdalDatasetParameters,
+}
+
+/// One MD array file of an `MultiDimensionalGdalSource` dataset, covering all of that file's z slices.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug, ToSchema)]
+pub struct AddDatasetMdTile {
+    /// the raw footprint, in the file's own longitudes (0..360 is not shifted)
+    pub spatial_partition: SpatialPartition2D,
+    pub band: u32,
+    /// orders the files of `band` that hold the same time step, e.g. overlapping spatial
+    /// pieces: where they overlap, the one with the higher `z_index` wins
+    pub z_index: i64,
+    pub array_name: String,
+    /// "/"-separated path to the MD group below the root group; `None` = root group
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array_group: Option<String>,
+    /// One interval per z slice, in slice order.
+    pub time_steps: Vec<crate::api::model::datatypes::TimeInterval>,
+    pub params: GdalDatasetParameters,
+}
+
+impl AddDatasetMdTile {
+    /// The file's overall time bounds, derived from the declared steps.
+    ///
+    /// Row filtering and gap filling read the stored `time` column, so it has to be the
+    /// extent the steps actually cover. Deriving it keeps a row from being described as
+    /// covering a window it does not.
+    pub(crate) fn file_time_bounds(&self) -> crate::api::model::datatypes::TimeInterval {
+        let (Some(first), Some(last)) = (self.time_steps.first(), self.time_steps.last()) else {
+            return geoengine_datatypes::primitives::TimeInterval::default().into();
+        };
+        crate::api::model::datatypes::TimeInterval {
+            start: first.start,
+            end: last.end,
+        }
+    }
+}
+
+/// Adds MD array files to an `MultiDimensionalGdalSource` dataset.
+///
+/// One row per file, covering all of that file's z slices. The per-slice times live in
+/// `timeSteps`, and the file's overall bounds are derived from them
+/// when the row is stored, so a request cannot describe a row as covering a window it does
+/// not.
+#[utoipa::path(
+    tag = "Datasets",
+    post,
+    path = "/dataset/{dataset}/mdTiles",
+    request_body = Vec<AddDatasetMdTile>,
+    responses(
+        (status = 200, description = "Tiles were added to the dataset"),
+        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
+    ),
+    params(
+        ("dataset" = DatasetName, description = "Dataset Name"),
+    ),
+    security(
+        ("session_token" = [])
+    )
+)]
+pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
+    session: C::Session,
+    app_ctx: web::Data<C>,
+    dataset: web::Path<DatasetName>,
+    tiles: Json<Vec<AddDatasetMdTile>>,
+) -> Result<HttpResponse, AddDatasetMdTilesError> {
+    let session_context = app_ctx.session_context(session);
+    let db = session_context.db();
+
+    let dataset = dataset.into_inner();
+    let dataset_id = db
+        .resolve_dataset_name_to_id(&dataset)
+        .await
+        .context(CannotLoadDatasetForAddingMdTiles)?;
+
+    let dataset_id = dataset_id
+        .ok_or(error::Error::UnknownDatasetName {
+            dataset_name: dataset.to_string(),
+        })
+        .context(CannotLoadDatasetForAddingMdTiles)?;
+
+    // checked before any posted file is opened, so a non-owner cannot probe paths
+    db.ensure_permission(dataset_id, Permission::Owner)
+        .await
+        .boxed_context(crate::error::PermissionDb)
+        .context(CannotLoadDatasetForAddingMdTiles)?;
+
+    let dataset = db
+        .load_dataset(&dataset_id)
+        .await
+        .context(CannotLoadDatasetForAddingMdTiles)?;
+
+    // the stored grid is raw, while `dataset.result_descriptor` is the presented one
+    let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(
+        geoengine_operators::source::GdalMdMetaData {
+            result_descriptor: dataset_descriptor,
+            variables,
+            wrap,
+            ..
+        },
+    ) = db
+        .load_loading_info(&dataset_id)
+        .await
+        .context(CannotLoadDatasetForAddingMdTiles)?
+    else {
+        return Err(AddDatasetMdTilesError::DatasetIsNotMdGdal);
+    };
+
+    let tiles = tiles.into_inner();
+
+    let data_path = dataset
+        .data_path
+        .ok_or(AddDatasetMdTilesError::MdDatasetIsMissingDataPath)?;
+
+    let data_path_file_path = file_path_from_data_path(&data_path, &session_context)
+        .context(CannotAddMdTilesToDataset)?;
+
+    // Each distinct array is read once, in a GDAL worker: the header is the only way to
+    // validate axis-mapping sizes (in particular `Fixed` indices) at the registration trust
+    // boundary, and GDAL must not run in the server process.
+    let reader = GdalPoolReader::from(
+        session_context
+            .execution_context()
+            .context(CannotAddMdTilesToDataset)?
+            .get_gdal_worker(),
+    );
+    let mut keys = Vec::new();
+    let mut to_read = HashMap::new();
+    for tile in &tiles {
+        let absolute_path = validate_md_tile(
+            tile,
+            wrap,
+            &variables,
+            &data_path,
+            &data_path_file_path,
+            &dataset_descriptor,
+        )?;
+        let mut params: geoengine_operators::source::GdalDatasetParameters =
+            tile.params.clone().into();
+        params.file_path = absolute_path;
+        let key = (
+            params.file_path.clone(),
+            tile.array_group.clone(),
+            tile.array_name.clone(),
+        );
+        to_read.entry(key.clone()).or_insert((tile, params));
+        keys.push(key);
+    }
+
+    // remote headers cost a round trip each, so up to 16 are read concurrently
+    let array_infos: HashMap<_, _> = futures::stream::iter(to_read)
+        .map(|(key, (tile, params))| {
+            let reader = &reader;
+            async move {
+                Ok::<_, AddDatasetMdTilesError>((
+                    key,
+                    read_md_tile_info(reader, tile, params).await?,
+                ))
+            }
+        })
+        .buffer_unordered(16)
+        .try_collect()
+        .await?;
+
+    for (tile, key) in tiles.iter().zip(&keys) {
+        // the band's variable exists, `validate_md_tile` checked it
+        check_md_tile_against_array(
+            tile,
+            &variables[tile.band as usize].axis_mapping,
+            &array_infos[key],
+            &dataset_descriptor,
+        )?;
+    }
+
+    db.add_md_dataset_tiles(dataset_id, tiles)
+        .await
+        .context(CannotAddMdTilesToDataset)?;
+
+    Ok(HttpResponse::Ok().finish())
+}
+
+/// Reads the shape and declared CRS of the tile's MD array in a GDAL worker.
+async fn read_md_tile_info(
+    reader: &GdalPoolReader,
+    tile: &AddDatasetMdTile,
+    params: geoengine_operators::source::GdalDatasetParameters,
+) -> Result<MdArrayInfo, AddDatasetMdTilesError> {
+    reader
+        .read_md_array_info(params, tile.array_group.as_deref(), &tile.array_name)
+        .await
+        .context(CannotOpenMdTileFile {
+            file_path: tile.params.file_path.to_string_lossy(),
+            array: tile.array_group.as_ref().map_or_else(
+                || tile.array_name.clone(),
+                |g| format!("{g}/{}", tile.array_name),
+            ),
+        })
+}
+
+/// Checks a tile's declared metadata against the array it names.
+///
+/// This is the only place a wrong axis size, grid, slice count or CRS can be caught, so
+/// it runs on every data path, external included. `shape` comes from [`read_md_tile_info`].
+fn check_md_tile_against_array(
+    tile: &AddDatasetMdTile,
+    axis_mapping: &[geoengine_operators::source::MdAxisMapping],
+    shape: &MdArrayInfo,
+    dataset_descriptor: &RasterResultDescriptor,
+) -> Result<(), AddDatasetMdTilesError> {
+    let file_path = tile.params.file_path.to_string_lossy().to_string();
+
+    geoengine_operators::source::validate_md_axis_mapping(axis_mapping, &shape.axis_sizes)
+        .map_err(|details| AddDatasetMdTilesError::MdTileAxisMappingInvalid {
+            details,
+            file_path: file_path.clone(),
+        })?;
+
+    let axis_size = |role: geoengine_operators::source::MdAxisMapping| {
+        axis_mapping
+            .iter()
+            .position(|axis| *axis == role)
+            .map(|index| shape.axis_sizes[index])
+            .ok_or_else(|| AddDatasetMdTilesError::MdTileAxisMappingInvalid {
+                details: format!("axis mapping has no {role:?} axis"),
+                file_path: file_path.clone(),
+            })
+    };
+    let slices = tile.time_steps.len();
+    // a variable without a z dimension is a single slice
+    let z_size = match axis_mapping
+        .iter()
+        .position(|&axis| axis == geoengine_operators::source::MdAxisMapping::Time)
+    {
+        Some(index) => shape.axis_sizes[index],
+        None => 1,
+    };
+    if z_size != slices {
+        return Err(AddDatasetMdTilesError::MdTileSliceCountMismatch {
+            expected: slices,
+            found: z_size,
+            file_path,
+        });
+    }
+
+    let x_size = axis_size(geoengine_operators::source::MdAxisMapping::X)?;
+    let y_size = axis_size(geoengine_operators::source::MdAxisMapping::Y)?;
+    if (x_size, y_size) != (tile.params.width, tile.params.height) {
+        return Err(AddDatasetMdTilesError::MdTileArraySizeMismatch {
+            declared: (tile.params.width, tile.params.height),
+            found: (x_size, y_size),
+            file_path,
+        });
+    }
+
+    // a declared CRS the file contradicts is a mislabelled dataset; a file that declares
+    // none is not an error, because degrees-based x units justify EPSG:4326 on their own
+    if let (Some(declared), Some(found)) = (
+        Option::<SpatialReference>::from(dataset_descriptor.spatial_reference),
+        shape.crs,
+    ) && declared != found
+    {
+        return Err(AddDatasetMdTilesError::MdTileCrsMismatch {
+            declared: declared.to_string(),
+            found: found.to_string(),
+            file_path,
+        });
+    }
+
+    // the stated transform must put the cell centres where the file's coordinates are; the
+    // usual mistake is taking the first centre for the edge, half a pixel off
+    let gt = tile.params.geo_transform;
+    for (role, origin, pixel, size) in [
+        (
+            geoengine_operators::source::MdAxisMapping::X,
+            gt.origin_coordinate.x,
+            f64::from(gt.x_pixel_size),
+            x_size,
+        ),
+        (
+            geoengine_operators::source::MdAxisMapping::Y,
+            gt.origin_coordinate.y,
+            f64::from(gt.y_pixel_size),
+            y_size,
+        ),
+    ] {
+        let Some(found) = axis_mapping
+            .iter()
+            .position(|axis| *axis == role)
+            .and_then(|index| shape.coordinates.get(index).copied().flatten())
+        else {
+            continue;
+        };
+        let centre = |i: usize| origin + (i as f64 + 0.5) * pixel;
+        let (first, last) = (centre(0), centre(size - 1));
+        let tolerance = 1e-3 * pixel.abs();
+        if !found.uniform
+            || (found.first.get() - first).abs() > tolerance
+            || (found.last.get() - last).abs() > tolerance
+        {
+            return Err(AddDatasetMdTilesError::MdTileCoordinateMismatch {
+                axis: format!("{role:?}"),
+                expected: format!("uniform cell centres {first} .. {last}"),
+                found: format!(
+                    "{}cell centres {} .. {}",
+                    if found.uniform { "" } else { "non-uniform " },
+                    found.first,
+                    found.last
+                ),
+                file_path,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Validates the declared parts of one MD tile at the trust boundary, without opening it: the
+/// path must be valid, the band and its variable must exist, the time steps must be
+/// consecutive, and the raw grid must match the dataset's and be presentable with `wrap`.
+/// Returns the resolved path. The array itself is checked by [`check_md_tile_against_array`].
+fn validate_md_tile(
+    tile: &AddDatasetMdTile,
+    wrap: bool,
+    variables: &[geoengine_operators::source::MdVariable],
+    data_path: &DataPath,
+    data_path_file_path: &Path,
+    dataset_descriptor: &RasterResultDescriptor,
+) -> Result<PathBuf, AddDatasetMdTilesError> {
+    let file_path = tile.params.file_path.to_string_lossy().to_string();
+
+    let absolute_path =
+        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path).context(
+            InvalidMdTileFile {
+                file_path: file_path.clone(),
+            },
+        )?;
+
+    ensure!(
+        tile.band < dataset_descriptor.bands.count(),
+        MdTileBandDoesNotExist {
+            band_count: dataset_descriptor.bands.count(),
+            found: tile.band,
+            file_path: file_path.clone(),
+        }
+    );
+
+    // required for every file, on every data path: the slice count below is derived from it,
+    // and a file with no declared slices would contribute nothing to the time axis
+    ensure!(
+        !tile.time_steps.is_empty(),
+        MdTileMissingTimeSteps {
+            file_path: file_path.clone(),
+        }
+    );
+
+    // the dataset declares the raw grid: the file's own transform (south-up y and 0..360
+    // longitudes are only normalised to north-up, never shifted) has to match it exactly.
+    // The descriptor may be declared in the file's own orientation, so it is normalised the
+    // same way before the comparison.
+    let expected = MdPresentation::Raw.presented_geo_transform(
+        dataset_descriptor.spatial_grid.geo_transform().into(),
+        dataset_descriptor.spatial_grid.grid_shape().axis_size_y() as isize,
+    );
+    let file_transform = MdPresentation::Raw.presented_geo_transform(
+        geoengine_operators::source::GdalDatasetGeoTransform::from(tile.params.geo_transform),
+        tile.params.height as isize,
+    );
+    // a wrapped dataset reads its rows in raw windows from the dataset origin, so a file that
+    // starts whole pixels further east would be missed there
+    let same_origin_x = (expected.origin_coordinate().x - file_transform.origin_coordinate().x)
+        .abs()
+        < expected.x_pixel_size().get().abs() / 2.0;
+    ensure!(
+        expected.is_compatible_grid(file_transform) && (!wrap || same_origin_x),
+        MdTileGeoTransformMismatch {
+            expected,
+            found: file_transform,
+            file_path: file_path.clone(),
+        }
+    );
+    MdPresentation::from_wrap(wrap)
+        .validate(&tile.params.clone().into())
+        .context(MdTileUnpresentable {
+            file_path: file_path.clone(),
+        })?;
+
+    // a file's slices must be consecutive and not inverted, which orders them: the reader maps a global z
+    // index onto a slice by offset (`gz - z_start + local_offset`), so a hole in the file's own
+    // steps would shift every slice after it and silently read the wrong data. The dataset axis
+    // fills the hole with an empty step, which no file's offset accounts for.
+    ensure!(
+        tile.time_steps.iter().all(|step| step.start <= step.end)
+            && tile
+                .time_steps
+                .windows(2)
+                .all(|pair| pair[0].end == pair[1].start),
+        MdTileTimeAxisHoles {
+            file_path: file_path.clone(),
+        }
+    );
+
+    // a dataset from `add_from_directory` did not pass `create_dataset_handler`
+    ensure!(
+        (tile.band as usize) < variables.len(),
+        MdTileAxisMappingInvalid {
+            details: format!("dataset has no variable for band {}", tile.band),
+            file_path,
+        }
+    );
+
+    Ok(absolute_path)
 }
 
 /// Retrieves details about a dataset using the internal name.
@@ -618,8 +1052,14 @@ pub async fn update_loading_info_handler<C: ApplicationContext>(
         dataset_name: real_dataset.to_string(),
     })?;
 
+    let meta_data = meta_data.into_inner();
+    if let MetaDataDefinition::GdalMdMetaData(md) = &meta_data {
+        validate_md_meta_data(md).map_err(|source| error::Error::InvalidMdMetaData {
+            source: Box::new(source),
+        })?;
+    }
     session_ctx
-        .update_dataset_loading_info(dataset_id, &meta_data.into_inner().into())
+        .update_dataset_loading_info(dataset_id, &meta_data.into())
         .await?;
 
     Ok(HttpResponse::Ok().finish())
@@ -773,6 +1213,9 @@ pub fn adjust_meta_data_path<A: AdjustFilePath>(
         }
         MetaDataDefinition::GdalMultiBand(_gdal_multi_band) => {
             // do nothing, the file paths are not inside the meta data defintion but inside the dataset's tiles
+        }
+        MetaDataDefinition::GdalMdMetaData(_gdal_md_meta_data) => {
+            // do nothing, the file paths are not inside the meta data definition but inside the dataset's MD tiles
         }
     }
     Ok(())
@@ -1564,6 +2007,35 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
     Ok(web::Json(VolumeFileLayersResponse { layers }))
 }
 
+/// The per-dataset rules every MD tile relies on: one variable per band, each with valid axis
+/// roles.
+fn validate_md_meta_data(
+    md: &crate::api::model::operators::GdalMdMetaData,
+) -> Result<(), CreateDatasetError> {
+    ensure!(!md.variables.is_empty(), MdDatasetWithoutVariables);
+    ensure!(
+        md.variables.len() == md.result_descriptor.bands.count(),
+        MdVariableCountMismatch {
+            variables: md.variables.len(),
+            bands: md.result_descriptor.bands.count(),
+        }
+    );
+    for variable in &md.variables {
+        let axis_mapping: Vec<geoengine_operators::source::MdAxisMapping> = variable
+            .axis_mapping
+            .iter()
+            .map(|&axis| axis.into())
+            .collect();
+        geoengine_operators::source::validate_md_axis_roles(&axis_mapping).map_err(|details| {
+            CreateDatasetError::MdVariableAxisMappingInvalid {
+                variable: variable.name.clone(),
+                details,
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// Creates a new dataset referencing files.
 /// Users can reference previously uploaded files.
 /// Admins can reference files from a volume.
@@ -1585,6 +2057,9 @@ async fn create_dataset_handler<C: ApplicationContext>(
     create: web::Json<CreateDataset>,
 ) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
     let create = create.into_inner();
+    if let MetaDataDefinition::GdalMdMetaData(md) = &create.definition.meta_data {
+        validate_md_meta_data(md)?;
+    }
     match create {
         CreateDataset {
             data_path: DataPath::Volume(upload),
@@ -1690,9 +2165,9 @@ mod tests {
                 TimeInstance,
             },
             operators::{
-                FileNotFoundHandling, GdalMultiBand, RasterBandDescriptor, RasterBandDescriptors,
-                RasterResultDescriptor, SpatialGridDescriptor, SpatialGridDescriptorState,
-                TimeDescriptor, TimeDimension,
+                FileNotFoundHandling, GdalMultiBand, MdAxisMapping, RasterBandDescriptor,
+                RasterBandDescriptors, RasterResultDescriptor, SpatialGridDescriptor,
+                SpatialGridDescriptorState, TimeDescriptor, TimeDimension,
             },
             processing_graphs::{
                 GdalSourceParameters, MultiBandGdalSource, RasterOperator, TypedOperator,
@@ -1700,7 +2175,7 @@ mod tests {
             responses::{IdResponse, datasets::DatasetNameResponse},
             services::{DatasetDefinition, Provenance},
         },
-        contexts::{PostgresContext, PostgresSessionContext, Session, SessionId},
+        contexts::{PostgresContext, PostgresDb, PostgresSessionContext, Session, SessionId},
         datasets::{
             DatasetIdAndName,
             storage::DatasetStore,
@@ -1724,8 +2199,7 @@ mod tests {
     use actix_web;
     use actix_web::http::header;
     use actix_web_httpauth::headers::authorization::Bearer;
-    use futures::{StreamExt as _, TryStreamExt};
-    use geoengine_datatypes::raster::TileSize;
+    use futures::TryStreamExt;
     use geoengine_datatypes::{
         collections::{GeometryCollection, MultiPointCollection, VectorDataType},
         operations::image::{RasterColorizer, RgbaColor},
@@ -1733,19 +2207,19 @@ mod tests {
             BandSelection, BoundingBox2D, ColumnSelection, DateTimeParseFormat,
             RasterQueryRectangle, SpatialPartition2D,
         },
-        raster::TilingSpecification,
+        raster::{TileSize, TilingSpecification},
         spatial_reference::SpatialReferenceOption,
         util::{Identifier, assert_image_equals, test::assert_eq_two_list_of_tiles},
     };
     use geoengine_operators::{
         engine::{
-            ExecutionContext, InitializedVectorOperator, ProcessingGraphOperatorPath,
-            QueryProcessor, RasterOperator as _, StaticMetaData, VectorOperator,
-            VectorResultDescriptor,
+            ExecutionContext, InitializedVectorOperator, MetaData, MetaDataProvider,
+            ProcessingGraphOperatorPath, QueryProcessor, RasterOperator as _, StaticMetaData,
+            VectorOperator, VectorResultDescriptor,
         },
         source::{
-            MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaDataProvider, OgrSource,
-            OgrSourceDataset, OgrSourceErrorSpec, OgrSourceParameters,
+            MdLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaDataProvider,
+            OgrSource, OgrSourceDataset, OgrSourceErrorSpec, OgrSourceParameters,
         },
         util::{
             gdal::{create_ndvi_meta_data, create_ndvi_result_descriptor},
@@ -4192,7 +4666,6 @@ mod tests {
             .set_json(tiles);
 
         let res = send_test_request(req, app_ctx.clone()).await;
-
         assert_eq!(res.status(), 200, "response: {res:?}");
 
         Ok((ctx, dataset_name))
@@ -5992,6 +6465,1328 @@ mod tests {
                 .unwrap(),
             ]
         );
+
+        Ok(())
+    }
+    /// One MD dataset row, declared the way an importer declares it. Constants are transcribed
+    /// from the fixture manifest in `test_data/md/generate_md_fixtures.py`.
+    struct MdRow {
+        path: &'static str,
+        array_name: &'static str,
+        group: Option<&'static str>,
+        band: u32,
+        /// position of this file in the concatenated z axis of `band`
+        z_index: i64,
+        /// first slice of this file in the dataset's global z axis
+        z_start: usize,
+        slices: usize,
+        axis_mapping: Vec<MdAxisMapping>,
+    }
+
+    impl MdRow {
+        /// A row of the 8x8 `time_series` grid: edges lon 0..240 (30 degree pixels),
+        /// lat 0..-8, daily slices from 2000-01-01.
+        fn of(path: &'static str, array_name: &'static str, z_start: usize, slices: usize) -> Self {
+            Self {
+                path,
+                array_name,
+                group: None,
+                band: 0,
+                z_index: 0,
+                z_start,
+                slices,
+                axis_mapping: vec![MdAxisMapping::Time, MdAxisMapping::Y, MdAxisMapping::X],
+            }
+        }
+    }
+
+    /// The presented footprint of the 8x8 / 30 degree fixture grid: pixel edges 0..240 and
+    /// 0..-8, so the box spans lon 0..240 and lat -8..0. No wrap, so the presented transform
+    /// is the stored one.
+    fn grid_8x8_spatial_bounds() -> SpatialPartition2D {
+        let grid = geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]);
+        geoengine_datatypes::raster::GeoTransform::new_unchecked((0.0, 0.0).into(), 30.0, -1.0)
+            .grid_to_spatial_bounds(&grid)
+    }
+
+    /// A regular daily axis over `steps`.
+    fn daily_descriptor(
+        steps: &[geoengine_datatypes::primitives::TimeInterval],
+    ) -> geoengine_operators::engine::TimeDescriptor {
+        geoengine_operators::engine::TimeDescriptor::new_regular(
+            Some(
+                geoengine_datatypes::primitives::TimeInterval::new_unchecked(
+                    steps[0].start(),
+                    steps[steps.len() - 1].end(),
+                ),
+            ),
+            steps[0].start(),
+            geoengine_datatypes::primitives::TimeStep::days(1).expect("one day is a valid step"),
+        )
+    }
+
+    fn api_band(name: &str) -> RasterBandDescriptor {
+        RasterBandDescriptor {
+            name: name.to_owned(),
+            measurement: geoengine_datatypes::primitives::Measurement::Unitless.into(),
+        }
+    }
+
+    const MD_DAY: i64 = 86_400_000;
+    const MD_EPOCH_2000: i64 = 946_684_800_000;
+
+    /// The rows plus the `GdalMdMetaData` that describes them, as a caller would post them to
+    /// the `test_data` volume: the paths are relative to its root.
+    #[allow(clippy::too_many_lines)]
+    fn md_dataset_meta(
+        rows: &[MdRow],
+        bands: Vec<RasterBandDescriptor>,
+    ) -> (
+        geoengine_operators::source::GdalMdMetaData,
+        Vec<AddDatasetMdTile>,
+    ) {
+        let total = rows.iter().map(|r| r.z_start + r.slices).max().unwrap();
+        let time_steps: Vec<TimeInterval> = (0..total)
+            .map(|i| {
+                TimeInterval::new_unchecked(
+                    MD_EPOCH_2000 + i as i64 * MD_DAY,
+                    MD_EPOCH_2000 + (i as i64 + 1) * MD_DAY,
+                )
+            })
+            .collect();
+
+        let tiles =
+            rows.iter()
+                .map(|r| {
+                    let file_steps = &time_steps[r.z_start..r.z_start + r.slices];
+                    let params = GdalDatasetParameters {
+                        file_path: r.path.into(),
+                        rasterband_channel: 1,
+                        // the *stored* grid; the presented one is what the descriptor carries
+                        geo_transform: GeoTransform {
+                            origin_coordinate: Coordinate2D { x: 0.0, y: 0.0 },
+                            x_pixel_size:
+                                geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(30.0),
+                            y_pixel_size:
+                                geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(-1.0),
+                        },
+                        width: 8,
+                        height: 8,
+                        file_not_found_handling: FileNotFoundHandling::NoData,
+                        no_data_value: Some(-9999.0),
+                        properties_mapping: None,
+                        gdal_open_options: None,
+                        gdal_config_options: None,
+                        allow_alphaband_as_mask: false,
+                    };
+                    // the presented footprint of an 8x8 grid at 30 degree pixels: no wrap, so
+                    // the stored and presented transforms agree
+                    let bounds = grid_8x8_spatial_bounds();
+                    AddDatasetMdTile {
+                        spatial_partition: bounds.into(),
+                        band: r.band,
+                        z_index: r.z_index,
+                        array_name: r.array_name.to_owned(),
+                        array_group: r.group.map(str::to_string),
+                        time_steps: file_steps.iter().map(|&iv| iv.into()).collect(),
+                        params,
+                    }
+                })
+                .collect::<Vec<_>>();
+
+        let variables = bands
+            .iter()
+            .enumerate()
+            .map(|(band, b)| geoengine_operators::source::MdVariable {
+                name: b.name.clone(),
+                axis_mapping: rows
+                    .iter()
+                    .find(|r| r.band == band as u32)
+                    .map_or_else(
+                        || vec![MdAxisMapping::Time, MdAxisMapping::Y, MdAxisMapping::X],
+                        |r| r.axis_mapping.clone(),
+                    )
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+
+        // the operators descriptor, so `GdalMdMetaData` takes it directly
+        let result_descriptor = geoengine_operators::engine::RasterResultDescriptor::new(
+            geoengine_datatypes::raster::RasterDataType::F32,
+            geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
+            daily_descriptor(&time_steps),
+            geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
+                geoengine_datatypes::raster::GeoTransform::new_unchecked(
+                    (0.0, 0.0).into(),
+                    30.0,
+                    -1.0,
+                ),
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+            ),
+            geoengine_operators::engine::RasterBandDescriptors::new(
+                bands
+                    .into_iter()
+                    .map(|b| {
+                        geoengine_operators::engine::RasterBandDescriptor::new(
+                            b.name,
+                            b.measurement.into(),
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+
+        (
+            geoengine_operators::source::GdalMdMetaData {
+                result_descriptor,
+                variables,
+                wrap: false,
+                cache_ttl: None,
+            },
+            tiles,
+        )
+    }
+
+    /// The MD provider of a stored dataset, as the operator asks for it.
+    type MdProvider = Box<
+        dyn MetaData<
+                MdLoadingInfo,
+                geoengine_operators::engine::RasterResultDescriptor,
+                geoengine_operators::source::MdLoadingInfoQueryRectangle,
+            >,
+    >;
+
+    /// The MD provider of a stored dataset.
+    async fn md_provider(
+        db: &PostgresDb<NoTls>,
+        dataset_id: geoengine_datatypes::dataset::DatasetId,
+    ) -> Result<MdProvider> {
+        let provider = db
+            .meta_data(
+                &DataId::Internal(InternalDataId {
+                    dataset_id: dataset_id.into(),
+                    r#type:
+                        crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
+                })
+                .into(),
+            )
+            .await?;
+        Ok(provider)
+    }
+
+    /// A loading-info query that also loads the files.
+    fn md_query(
+        query_rectangle: RasterQueryRectangle,
+    ) -> geoengine_operators::source::MdLoadingInfoQueryRectangle {
+        geoengine_operators::source::MdLoadingInfoQueryRectangle {
+            query_rectangle,
+            fetch_files: true,
+        }
+    }
+
+    /// The time steps over `time`, asked the way a time query asks: without files.
+    async fn md_time_steps(provider: &MdProvider, time: TimeInterval) -> Result<Vec<TimeInterval>> {
+        let loading_info = provider
+            .loading_info(geoengine_operators::source::MdLoadingInfoQueryRectangle {
+                query_rectangle: RasterQueryRectangle::new(
+                    geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                    time,
+                    BandSelection::first(),
+                ),
+                fetch_files: false,
+            })
+            .await?;
+        assert!(
+            loading_info.files().is_empty(),
+            "a time-only query loads no files"
+        );
+        Ok(loading_info.time_steps().to_vec())
+    }
+
+    /// Stores `meta_data` as an MD dataset on the `test_data` volume plus its rows and returns
+    /// the id.
+    async fn add_md_dataset(
+        db: &PostgresDb<NoTls>,
+        display_name: &str,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
+        tiles: Vec<AddDatasetMdTile>,
+    ) -> Result<DatasetIdAndName> {
+        let id_and_name = db
+            .add_dataset(
+                AddDataset {
+                    name: None,
+                    display_name: display_name.to_owned(),
+                    description: display_name.to_owned(),
+                    source_operator: "MultiDimensionalGdalSource".to_string(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                }
+                .into(),
+                meta_data.into(),
+                Some(DataPath::Volume(VolumeName("test_data".to_string()))),
+            )
+            .await?;
+
+        db.add_md_dataset_tiles(id_and_name.id, tiles).await?;
+
+        Ok(id_and_name)
+    }
+
+    /// Posts `meta_data` as an MD dataset on the `test_data` volume and returns its name.
+    async fn post_md_dataset(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        display_name: &str,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<DatasetName> {
+        let res = send_md_dataset(app_ctx, session_id, display_name, meta_data).await?;
+        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        Ok(dataset_name)
+    }
+
+    /// Posts `meta_data` as an MD dataset on the `test_data` volume and returns the response.
+    async fn send_md_dataset(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        display_name: &str,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<actix_web::dev::ServiceResponse> {
+        let create = CreateDataset {
+            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
+            definition: DatasetDefinition {
+                properties: AddDataset {
+                    name: None,
+                    display_name: display_name.to_string(),
+                    description: display_name.to_string(),
+                    source_operator: "MultiDimensionalGdalSource".to_string(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                meta_data: crate::datasets::storage::MetaDataDefinition::from(meta_data).into(),
+            },
+        };
+        let req = actix_web::test::TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&create)?);
+        Ok(send_test_request(req, app_ctx.clone()).await)
+    }
+
+    /// Posts `tiles` to the MD dataset `dataset_name`.
+    async fn post_md_tiles(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        dataset_name: &DatasetName,
+        tiles: &[AddDatasetMdTile],
+    ) -> Result<actix_web::dev::ServiceResponse> {
+        let req = actix_web::test::TestRequest::post()
+            .uri(&format!("/dataset/{dataset_name}/mdTiles"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(tiles)?);
+        Ok(send_test_request(req, app_ctx.clone()).await)
+    }
+
+    /// The MD loading info's time axis must come from the files' *per-slice* intervals, not
+    /// from one interval per stored row. A stored row spans a whole file (365 daily slices
+    /// for a year of CMIP6), so deriving the axis from row times collapses it to one step
+    /// per file and every query then reads the wrong slice. The gap rows make it
+    /// observable: `split_a` covers t 0..4, `gap_b` covers t 8..12, t 4..8 is absent.
+    /// Fixture values are exact integers in f32
+    #[allow(clippy::float_cmp)]
+    #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_reads_md_tiles_across_a_gap_in_the_file_sequence(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        let dataset_name = post_md_dataset(&app_ctx, session.id(), "md gap", meta_data).await?;
+
+        // two rows: one per file, z_index 0 and 1
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].z_index, 0);
+        assert_eq!(tiles[1].z_index, 1);
+
+        let res = post_md_tiles(&app_ctx, session.id(), &dataset_name, &tiles).await?;
+        assert_eq!(
+            res.status(),
+            200,
+            "response: {}",
+            String::from_utf8_lossy(&actix_web::test::read_body(res).await)
+        );
+
+        // query the whole series in one go: 4 + 1 gap step + 4 = 9 steps
+        let operator = geoengine_operators::source::MultiDimensionalGdalSource {
+            params: geoengine_operators::source::MultiDimensionalGdalSourceParameters::new(
+                dataset_name.into(),
+            ),
+        };
+        let execution_context = ctx.execution_context()?;
+        let initialized = operator
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await?;
+        let processor = initialized.query_processor()?;
+        let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
+
+        let tiling_grid = processor
+            .result_descriptor()
+            .spatial_grid_descriptor()
+            .tiling_grid_definition(execution_context.tiling_specification());
+        let query_grid = tiling_grid
+            .tiling_spatial_grid_definition()
+            .spatial_bounds_to_compatible_spatial_grid(SpatialPartition2D::new_unchecked(
+                (0., 0.).into(),
+                (240., -8.).into(),
+            ));
+
+        // 2000-01-01 .. 2000-01-13 covers t 0..12, i.e. both files plus the hole
+        let query_rect = RasterQueryRectangle::new(
+            query_grid.grid_bounds(),
+            TimeInterval::new(
+                geoengine_datatypes::primitives::TimeInstance::from_str("2000-01-01T00:00:00Z")
+                    .unwrap(),
+                geoengine_datatypes::primitives::TimeInstance::from_str("2000-01-13T00:00:00Z")
+                    .unwrap(),
+            )
+            .unwrap(),
+            BandSelection::first(),
+        );
+
+        let tiles = processor
+            .get_f32()
+            .unwrap()
+            .query(query_rect, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await?;
+
+        // The query asks for 13 days but only 8 are covered, so the axis is
+        // [t0..t3] [gap t4..t8] [t8..t11] - 9 steps, one tile each. The uncovered tail past
+        // the last slice is not represented as a step of its own.
+        let mut daily = tiles;
+        daily.sort_by_key(|t| t.time.start());
+
+        let is_empty = |t: &geoengine_datatypes::raster::RasterTile2D<f32>| {
+            matches!(
+                t.grid_array,
+                geoengine_datatypes::raster::GridOrEmpty::Empty(_)
+            )
+        };
+        let first_value = |t: &geoengine_datatypes::raster::RasterTile2D<f32>| match &t.grid_array {
+            geoengine_datatypes::raster::GridOrEmpty::Grid(g) => g.inner_grid.data[0],
+            geoengine_datatypes::raster::GridOrEmpty::Empty(_) => f32::NAN,
+        };
+
+        assert_eq!(daily.len(), 9, "got {} steps", daily.len());
+
+        // before the gap: one tile per day, each stamped with its own date
+        for (i, tile) in daily.iter().enumerate().take(4) {
+            assert_eq!(
+                tile.time.start().inner(),
+                946_684_800_000 + i64::try_from(i).unwrap() * 86_400_000,
+                "step {i} must carry its own timestamp"
+            );
+            assert_eq!(first_value(tile), i as f32 * 1000.0);
+        }
+
+        // t 4..8 is absent from the data: one gap interval, and its tile must be empty
+        assert_eq!(
+            daily[4].time.start().inner(),
+            946_684_800_000 + 4 * 86_400_000
+        );
+        assert!(is_empty(&daily[4]), "the gap step must be an empty tile");
+
+        // after the gap: file b's slices, NOT a repeat of file a's. A z_start taken from a
+        // running slice count would put t=8..12 at indices 4..8 and hand back t=3 here.
+        assert_eq!(
+            daily[5].time.start().inner(),
+            946_684_800_000 + 8 * 86_400_000
+        );
+        assert_eq!(first_value(&daily[5]), 8_000.0);
+        assert_eq!(first_value(&daily[8]), 11_000.0);
+
+        Ok(())
+    }
+
+    /// `gap_a` (== `time_series_split_a.nc`) covers z 0..4 and `gap_b` covers 8..12, so z 4..8
+    /// is a hole the read path and the time axis have to gap-fill.
+    fn gap_rows() -> Vec<MdRow> {
+        vec![
+            MdRow {
+                z_index: 0,
+                ..MdRow::of("md/time_series_split_a.nc", "temperature", 0, 4)
+            },
+            MdRow {
+                z_index: 1,
+                ..MdRow::of("md/time_series_gap_b.nc", "temperature", 8, 4)
+            },
+        ]
+    }
+
+    /// A time-only loading info (`fetch_files: false`) must answer the same gap-filled axis
+    /// as one with files, without loading the file rows: an axis derived from stored *row*
+    /// times would collapse to one step per file.
+    #[ge_context::test]
+    async fn it_answers_the_md_time_axis_without_a_bbox(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let (meta_data, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        let id_and_name = add_md_dataset(&db, "md time axis", meta_data, tiles).await?;
+        let provider = md_provider(&db, id_and_name.id).await?;
+
+        // 2000-01-01 .. 2000-01-13 spans t 0..12: 4 covered + 1 gap + 4 covered = 9 steps
+        let axis = md_time_steps(
+            &provider,
+            TimeInterval::new_unchecked(
+                TimeInstance::from_str("2000-01-01T00:00:00Z").unwrap(),
+                TimeInstance::from_str("2000-01-13T00:00:00Z").unwrap(),
+            ),
+        )
+        .await?;
+
+        assert_eq!(axis.len(), 9);
+        assert_eq!(axis[0].start().inner(), 946_684_800_000);
+        // the gap step starts where file a stopped, and file b resumes after it
+        assert_eq!(axis[4].start().inner(), 946_684_800_000 + 4 * 86_400_000);
+        assert_eq!(axis[5].start().inner(), 946_684_800_000 + 8 * 86_400_000);
+
+        let with_files = provider
+            .loading_info(md_query(RasterQueryRectangle::new(
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                TimeInterval::new_unchecked(
+                    TimeInstance::from_str("2000-01-01T00:00:00Z").unwrap(),
+                    TimeInstance::from_str("2000-01-13T00:00:00Z").unwrap(),
+                ),
+                BandSelection::first(),
+            )))
+            .await?;
+        assert_ne!(with_files.files(), []);
+        assert_eq!(with_files.time_steps(), axis.as_slice());
+
+        // a window inside a file reads only that file's steps it touches
+        let day = |d: u32| TimeInstance::from_str(&format!("2000-01-{d:02}T00:00:00Z")).unwrap();
+        assert_eq!(
+            md_time_steps(&provider, TimeInterval::new_unchecked(day(2), day(3))).await?,
+            vec![axis[1]]
+        );
+        // a window inside the gap reads no row at all, so its gap step is the window itself,
+        // as in the multi-band time query
+        assert_eq!(
+            md_time_steps(&provider, TimeInterval::new_unchecked(day(6), day(7))).await?,
+            vec![TimeInterval::new_unchecked(day(6), day(7))]
+        );
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_md_tiles_from_a_non_owner(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+
+        let admin_session = admin_login(&app_ctx).await;
+        let dataset_name =
+            post_md_dataset(&app_ctx, admin_session.id(), "md owner", meta_data).await?;
+
+        // the anonymous role can read the dataset, but does not own it
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let res = post_md_tiles(&app_ctx, session.id(), &dataset_name, &tiles).await?;
+
+        crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
+            res,
+            400,
+            "CannotLoadDatasetForAddingMdTiles",
+            "Cannot load dataset for adding MD tiles",
+        )
+        .await;
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_an_md_dataset_without_variables(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (mut meta_data, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        meta_data.variables.clear();
+
+        let session = admin_login(&app_ctx).await;
+        let res = send_md_dataset(&app_ctx, session.id(), "md empty", meta_data).await?;
+
+        crate::api::model::responses::ErrorResponse::assert(
+            res,
+            400,
+            "MdDatasetWithoutVariables",
+            "An MD dataset must declare at least one variable",
+        )
+        .await;
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_md_variables_that_do_not_fit_the_bands(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+
+        let (mut meta_data, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        meta_data.variables.push(meta_data.variables[0].clone());
+        let res = send_md_dataset(&app_ctx, session.id(), "md two variables", meta_data).await?;
+        crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
+            res,
+            400,
+            "MdVariableCountMismatch",
+            "An MD dataset needs one variable per band",
+        )
+        .await;
+
+        let (mut meta_data, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        meta_data.variables[0]
+            .axis_mapping
+            .retain(|axis| *axis != geoengine_operators::source::MdAxisMapping::X);
+        let res = send_md_dataset(&app_ctx, session.id(), "md without x", meta_data).await?;
+        crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
+            res,
+            400,
+            "MdVariableAxisMappingInvalid",
+            "MD variable 'temperature' has an invalid axis mapping",
+        )
+        .await;
+
+        Ok(())
+    }
+
+    /// A dataset's `cache_ttl` must survive the round trip through the database and reach
+    /// the loading info, mirroring `MultiBandGdalSource`. A dataset without one must fall
+    /// back to the caller's context default instead of a frozen hint.
+    #[ge_context::test]
+    async fn it_carries_a_dataset_cache_ttl_onto_md_tiles(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        for (label, cache_ttl) in [("with ttl", Some(1234_u32)), ("without ttl", None)] {
+            let (mut meta_data, tiles) = md_dataset_meta(
+                &[MdRow::of("md/time_series_split_a.nc", "temperature", 0, 4)],
+                vec![api_band("temperature")],
+            );
+            meta_data.cache_ttl =
+                cache_ttl.map(geoengine_datatypes::primitives::CacheTtlSeconds::new);
+
+            let id_and_name =
+                add_md_dataset(&db, &format!("md ttl {label}"), meta_data, tiles).await?;
+            let provider = md_provider(&db, id_and_name.id).await?;
+
+            let loading_info = provider
+                .loading_info(md_query(RasterQueryRectangle::new(
+                    geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                    TimeInterval::new_unchecked(
+                        TimeInstance::from_str("2000-01-01T00:00:00Z").unwrap(),
+                        TimeInstance::from_str("2000-01-05T00:00:00Z").unwrap(),
+                    ),
+                    BandSelection::first(),
+                )))
+                .await?;
+            assert!(
+                !loading_info.files().is_empty(),
+                "a dataset {label} must match its stored rows"
+            );
+
+            // a `CacheHint` embeds its own creation time, so compare the expiry the TTL
+            // yields rather than two hints built microseconds apart
+            let context_ttl = geoengine_datatypes::primitives::CacheTtlSeconds::new(7);
+            let expected_ttl = cache_ttl.map_or(context_ttl, |secs| {
+                geoengine_datatypes::primitives::CacheTtlSeconds::new(secs)
+            });
+            let expires_in = loading_info
+                .cache_hint(context_ttl)
+                .expires()
+                .seconds_to_expiration();
+            let expected_in = expected_ttl.seconds();
+            assert!(
+                expires_in.abs_diff(expected_in) <= 2,
+                "a dataset {label} cached for {expires_in}s, expected ~{expected_in}s"
+            );
+        }
+
+        Ok(())
+    }
+
+    /// Deleting a dataset removes its MD rows; nothing else ever would.
+    #[ge_context::test]
+    async fn it_deletes_md_tiles_with_their_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let id_and_name = add_md_dataset(&db, "md delete", meta_data, tiles).await?;
+
+        let count = || async {
+            let conn = db.conn_pool.get().await?;
+            let row = conn
+                .query_one(
+                    "SELECT count(*) FROM dataset_md_tiles WHERE dataset_id = $1",
+                    &[&id_and_name.id],
+                )
+                .await?;
+            Result::<i64>::Ok(row.get(0))
+        };
+
+        assert_eq!(count().await?, 1);
+        db.delete_dataset(id_and_name.id).await?;
+        assert_eq!(count().await?, 0);
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_duplicate_md_tiles(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        // within one batch
+        let doubled = [tiles.clone(), tiles.clone()].concat();
+        assert!(matches!(
+            add_md_dataset(&db, "md duplicate batch", meta_data.clone(), doubled).await,
+            Err(crate::error::Error::DuplicateMdTiles { .. })
+        ));
+
+        // against an existing row, even at another z index
+        let id_and_name = add_md_dataset(&db, "md duplicate row", meta_data, tiles.clone()).await?;
+        let mut again = tiles[0].clone();
+        again.z_index += 1;
+        assert!(matches!(
+            db.add_md_dataset_tiles(id_and_name.id, vec![again]).await,
+            Err(crate::error::Error::DuplicateMdTiles { .. })
+        ));
+
+        Ok(())
+    }
+
+    /// Variables need not have the same files: here `precipitation` lacks the middle file.
+    /// The axis must still be the union over all bands, whichever bands a query selects. An
+    /// axis built from one band would hold a single gap step for days 5..9, and
+    /// `temperature`'s middle file - placed by its first slice - would spill its four slices
+    /// onto days 9..13 and return the wrong days' data.
+    #[ge_context::test]
+    async fn it_builds_the_md_time_axis_from_all_bands(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let row = |band, z_index, path, z_start| MdRow {
+            band,
+            z_index,
+            ..MdRow::of(path, "temperature", z_start, 4)
+        };
+        let (meta_data, tiles) = md_dataset_meta(
+            &[
+                row(0, 0, "md/time_series_split_a.nc", 0),
+                row(0, 1, "md/time_series_split_b.nc", 4),
+                row(0, 2, "md/time_series_gap_b.nc", 8),
+                row(1, 0, "md/time_series_split_a.nc", 0),
+                row(1, 1, "md/time_series_gap_b.nc", 8),
+            ],
+            vec![api_band("temperature"), api_band("precipitation")],
+        );
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let id_and_name = add_md_dataset(&db, "md uneven bands", meta_data, tiles).await?;
+        let provider = md_provider(&db, id_and_name.id).await?;
+
+        let time = TimeInterval::new_unchecked(
+            TimeInstance::from_str("2000-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2000-01-13T00:00:00Z").unwrap(),
+        );
+        let query = |bands: Vec<u32>| {
+            RasterQueryRectangle::new(
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                time,
+                BandSelection::new(bands).unwrap(),
+            )
+        };
+
+        let both = provider.loading_info(md_query(query(vec![0, 1]))).await?;
+        assert_eq!(both.time_steps().len(), 12, "one step per day, no gap step");
+
+        let middle = both
+            .files()
+            .iter()
+            .find(|f| f.output_band == 0 && f.params.file_path.ends_with("time_series_split_b.nc"))
+            .expect("temperature's middle file is loaded");
+        assert_eq!((middle.z_start, middle.z_end), (4, 8));
+
+        // the same axis whichever bands are selected, and for a plain time query
+        let precipitation_only = provider.loading_info(md_query(query(vec![1]))).await?;
+        assert_eq!(precipitation_only.time_steps(), both.time_steps());
+        let axis = md_time_steps(&provider, time).await?;
+        assert_eq!(axis.as_slice(), both.time_steps());
+
+        Ok(())
+    }
+
+    /// A band dimension is declared as one variable per fixed index, each its own output band.
+    /// A `band = ANY(...)` filter must pick the requested variable's row: if it matched
+    /// nothing, a request for band 2 would silently come back as an empty tile instead of data.
+    #[ge_context::test]
+    async fn it_reads_md_fixed_axis_rows_for_the_requested_band(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        // `bands.nc` holds one `(band, y, x)` array; each variable pins one index of the band
+        // dimension, so every variable is a single-slice file on its own output band
+        let rows: Vec<MdRow> = (0..4)
+            .map(|band| MdRow {
+                band,
+                axis_mapping: vec![
+                    MdAxisMapping::Fixed {
+                        index: u64::from(band),
+                    },
+                    MdAxisMapping::Y,
+                    MdAxisMapping::X,
+                ],
+                ..MdRow::of("md/bands.nc", "reflectance", 0, 1)
+            })
+            .collect();
+        let (meta_data, tiles) = md_dataset_meta(
+            &rows,
+            (0..4).map(|b| api_band(&format!("band {b}"))).collect(),
+        );
+        assert_eq!(tiles.len(), 4);
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let id_and_name = add_md_dataset(&db, "md bands", meta_data, tiles).await?;
+        let provider = md_provider(&db, id_and_name.id).await?;
+
+        let loading_info = provider
+            .loading_info(md_query(RasterQueryRectangle::new(
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                TimeInterval::new_unchecked(
+                    TimeInstance::from_str("2000-01-01T00:00:00Z").unwrap(),
+                    TimeInstance::from_str("2000-01-02T00:00:00Z").unwrap(),
+                ),
+                BandSelection::new_single(2),
+            )))
+            .await?;
+
+        assert_eq!(loading_info.time_steps().len(), 1);
+        assert_eq!(
+            loading_info
+                .variable_of(&loading_info.files()[0])
+                .axis_mapping,
+            vec![
+                geoengine_operators::source::MdAxisMapping::Fixed { index: 2 },
+                geoengine_operators::source::MdAxisMapping::Y,
+                geoengine_operators::source::MdAxisMapping::X,
+            ],
+        );
+
+        // band 2 must be read from its own row, not come back as a gap
+        let slices = loading_info.z_slices(&[0], 2);
+        assert_eq!(slices.len(), 1);
+        assert!(
+            !slices[0].reads.is_empty(),
+            "band 2 must be read, not a gap"
+        );
+
+        Ok(())
+    }
+
+    /// `tile` as an external row: a bare URL is external data, the fixture's path is not.
+    fn external_md_tile(tile: &AddDatasetMdTile) -> AddDatasetMdTile {
+        let mut tile = tile.clone();
+        tile.params.file_path = "/vsicurl/https://example.invalid/variables.nc".into();
+        tile
+    }
+
+    /// Validates `tile` as an external row of `md`.
+    fn validate_external_md_tile(
+        tile: &AddDatasetMdTile,
+        wrap: bool,
+        md: &geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<PathBuf, AddDatasetMdTilesError> {
+        validate_md_tile(
+            tile,
+            wrap,
+            &md.variables,
+            &DataPath::External,
+            Path::new(""),
+            &md.result_descriptor,
+        )
+    }
+
+    #[test]
+    fn it_rejects_an_md_tile_without_time_steps() {
+        let (md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+        let mut tile = external_md_tile(&tiles[0]);
+        tile.time_steps.clear();
+
+        assert!(matches!(
+            validate_external_md_tile(&tile, false, &md),
+            Err(AddDatasetMdTilesError::MdTileMissingTimeSteps { .. })
+        ));
+    }
+
+    /// A tile path must not leave its volume or upload, even when the target exists.
+    #[test]
+    fn it_rejects_tile_paths_that_leave_the_data_path() {
+        let volume = DataPath::Volume(VolumeName("test_data".to_string()));
+        let base = test_data!("md").to_path_buf();
+        let escaping = Path::new("../md/time_series.nc");
+        assert!(base.join(escaping).exists());
+
+        assert!(matches!(
+            validate_tile_file_path(escaping, &volume, &base),
+            Err(AddDatasetTilesError::TileFilePathNotRelative { .. })
+        ));
+
+        let (md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+        let mut tile = tiles[0].clone();
+        tile.params.file_path = escaping.into();
+        assert!(matches!(
+            validate_md_tile(
+                &tile,
+                false,
+                &md.variables,
+                &volume,
+                &base,
+                &md.result_descriptor
+            ),
+            Err(AddDatasetMdTilesError::InvalidMdTileFile { .. })
+        ));
+    }
+
+    /// The array check is the only thing standing between a wrong `arrayName` and a dataset
+    /// that reads nothing, so it has to run on every data path - including external, where a
+    /// wrong CRS would otherwise be a permanent mislabel with nothing to catch it.
+    /// Reads a tile's MD array header the way the handler does: in a GDAL worker.
+    async fn md_tile_info(tile: &AddDatasetMdTile) -> Result<MdArrayInfo, AddDatasetMdTilesError> {
+        let pool = geoengine_operators::source::GdalProcessPool::new(
+            1,
+            1,
+            1,
+            geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
+            geoengine_operators::source::gdal_worker_process::WorkerConfig::default(),
+        );
+        // rows are volume-relative; the worker opens the fixture itself
+        let mut params: geoengine_operators::source::GdalDatasetParameters =
+            tile.params.clone().into();
+        params.file_path = test_data!(&tile.params.file_path).to_path_buf();
+        read_md_tile_info(&GdalPoolReader::from(pool.get_gdal_worker()), tile, params).await
+    }
+
+    /// Reads the array `row` names, after `edit` changed the row, and checks the row against
+    /// it, the way registration does.
+    async fn check_md_row(
+        row: MdRow,
+        edit: impl FnOnce(&mut AddDatasetMdTile),
+    ) -> Result<(), AddDatasetMdTilesError> {
+        let (md, mut tiles) = md_dataset_meta(&[row], vec![api_band("band")]);
+        let mut tile = tiles.remove(0);
+        edit(&mut tile);
+        let info = md_tile_info(&tile).await?;
+        check_md_tile_against_array(
+            &tile,
+            &md.variables[0].axis_mapping,
+            &info,
+            &md.result_descriptor,
+        )
+    }
+
+    /// Registration is the only place a wrong array name, axis mapping, slice count, grid,
+    /// CRS or transform can be caught: past it, each is read as wrong data without an error.
+    #[tokio::test]
+    async fn it_checks_md_rows_against_their_arrays() {
+        let series = || MdRow::of("md/time_series.nc", "temperature", 0, 8);
+        let flat = |path| MdRow {
+            axis_mapping: vec![MdAxisMapping::Y, MdAxisMapping::X],
+            ..MdRow::of(path, "grid_2d", 0, 1)
+        };
+
+        assert!(check_md_row(series(), |_| {}).await.is_ok());
+        // a `[Y, X]` variable has no z axis and is one slice
+        assert!(check_md_row(flat("md/grid_2d.nc"), |_| {}).await.is_ok());
+
+        // a missing array is an error, not a panic
+        assert!(matches!(
+            check_md_row(series(), |t| t.array_name = "no_such_array".to_owned()).await,
+            Err(AddDatasetMdTilesError::CannotOpenMdTileFile { .. })
+        ));
+        // every dimension needs exactly one valid role
+        let short_mapping = MdRow {
+            axis_mapping: vec![MdAxisMapping::Time, MdAxisMapping::Y],
+            ..series()
+        };
+        assert!(matches!(
+            check_md_row(short_mapping, |_| {}).await,
+            Err(AddDatasetMdTilesError::MdTileAxisMappingInvalid { .. })
+        ));
+        assert!(matches!(
+            check_md_row(series(), |t| {
+                t.time_steps.pop();
+            })
+            .await,
+            Err(AddDatasetMdTilesError::MdTileSliceCountMismatch {
+                expected: 7,
+                found: 8,
+                ..
+            })
+        ));
+        assert!(matches!(
+            check_md_row(series(), |t| t.params.width = 7).await,
+            Err(AddDatasetMdTilesError::MdTileArraySizeMismatch {
+                declared: (7, 8),
+                found: (8, 8),
+                ..
+            })
+        ));
+        // the file declares EPSG:32633, the dataset EPSG:4326
+        assert!(matches!(
+            check_md_row(MdRow::of("md/projected_crs.nc", "elevation", 0, 4), |_| {}).await,
+            Err(AddDatasetMdTilesError::MdTileCrsMismatch { .. })
+        ));
+        // grid_2d's lon centres are 15, 45, ..; an origin at the first centre is half a pixel
+        // off, and a Gaussian-like latitude axis has no affine transform at all
+        assert!(matches!(
+            check_md_row(flat("md/grid_2d.nc"), |t| {
+                t.params.geo_transform.origin_coordinate.x += 15.0;
+            })
+            .await,
+            Err(AddDatasetMdTilesError::MdTileCoordinateMismatch { axis, .. }) if axis == "X"
+        ));
+        assert!(matches!(
+            check_md_row(flat("md/non_uniform_lat.nc"), |_| {}).await,
+            Err(AddDatasetMdTilesError::MdTileCoordinateMismatch { axis, .. }) if axis == "Y"
+        ));
+    }
+
+    /// External data is never opened while a row is validated, so the declared axis is the
+    /// only thing that can be wrong about such a row. Out-of-order steps derive an inverted
+    /// file extent and a hole shifts every later slice - both have to be rejected on every
+    /// data path, not just the ones where a file can be opened.
+    #[test]
+    fn it_rejects_a_bad_axis_on_external_rows() {
+        let (md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+
+        // reversed: the file extent is taken from the first and last step, so it would
+        // describe the file as covering an inverted window
+        let mut tile = external_md_tile(&tiles[0]);
+        tile.time_steps.reverse();
+        assert!(matches!(
+            validate_external_md_tile(&tile, md.wrap, &md),
+            Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
+        ));
+
+        // consecutive, but one step is inverted
+        let mut tile = external_md_tile(&tiles[0]);
+        let (start, end) = (tile.time_steps[1].start, tile.time_steps[1].end);
+        tile.time_steps[1].start = end;
+        tile.time_steps[1].end = start;
+        tile.time_steps[0].end = end;
+        tile.time_steps[2].start = start;
+        assert!(matches!(
+            validate_external_md_tile(&tile, md.wrap, &md),
+            Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
+        ));
+
+        // ordered, but with a hole: the reader maps a global z index onto a slice by offset,
+        // so the slice after the hole would be read as the hole's step
+        let mut tile = external_md_tile(&tiles[0]);
+        tile.time_steps.remove(3);
+        assert!(matches!(
+            validate_external_md_tile(&tile, md.wrap, &md),
+            Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
+        ));
+    }
+
+    /// A wrapped dataset is rejected at registration unless its grid can actually be shown at
+    /// −180..180. The 8x8 fixture at 30° spans 240°, not 360°, so it is not wrappable - while
+    /// the same row as a raw dataset is fine.
+    #[test]
+    fn it_rejects_a_wrapped_md_row_whose_grid_cannot_be_presented() {
+        let (md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+        let tile = external_md_tile(&tiles[0]);
+
+        assert!(matches!(
+            validate_external_md_tile(&tile, true, &md),
+            Err(AddDatasetMdTilesError::MdTileUnpresentable { .. })
+        ));
+        assert!(validate_external_md_tile(&tile, false, &md).is_ok());
+    }
+
+    /// A south-up declaration (origin at the bottom, positive y pixel size) is the same grid
+    /// as its north-up normalisation, so both the descriptor and the file must be accepted.
+    #[test]
+    fn it_accepts_a_south_up_md_grid_declaration() {
+        let (mut md, tiles) = md_dataset_meta(
+            &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+        md.result_descriptor.spatial_grid =
+            geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
+                geoengine_datatypes::raster::GeoTransform::new_unchecked(
+                    (0.0, -8.0).into(),
+                    30.0,
+                    1.0,
+                ),
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+            );
+        let mut tile = external_md_tile(&tiles[0]);
+        tile.params.geo_transform = GeoTransform {
+            origin_coordinate: Coordinate2D { x: 0.0, y: -8.0 },
+            x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(30.0),
+            y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(1.0),
+        };
+
+        assert!(validate_external_md_tile(&tile, false, &md).is_ok());
+    }
+
+    /// A `wrap: true` dataset over `md/wrap_0_360_multitile.nc` and its one row, both in the
+    /// file's own 0..360 grid.
+    fn wrapped_md_dataset() -> (
+        geoengine_operators::source::GdalMdMetaData,
+        AddDatasetMdTile,
+    ) {
+        let time_steps: Vec<TimeInterval> = (0..2)
+            .map(|i| {
+                TimeInterval::new_unchecked(
+                    MD_EPOCH_2000 + i * MD_DAY,
+                    MD_EPOCH_2000 + (i + 1) * MD_DAY,
+                )
+            })
+            .collect();
+
+        // the file's own grid: 1440 quarter-degree columns from 0° to 360°, four rows from 1° down
+        let raw_geo_transform = GeoTransform {
+            origin_coordinate: Coordinate2D { x: 0.0, y: 1.0 },
+            x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(0.25),
+            y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(-0.25),
+        };
+        let raw_bounds = SpatialPartition2D::new_unchecked((0., 1.).into(), (360., 0.).into());
+
+        let tile = AddDatasetMdTile {
+            spatial_partition: raw_bounds.into(),
+            band: 0,
+            z_index: 0,
+            array_name: "temperature".to_owned(),
+            array_group: None,
+            time_steps: time_steps.iter().map(|&iv| iv.into()).collect(),
+            params: GdalDatasetParameters {
+                // a volume row stores the path relative to the volume root
+                file_path: Path::new("md").join("wrap_0_360_multitile.nc"),
+                rasterband_channel: 1,
+                geo_transform: raw_geo_transform,
+                width: 1440,
+                height: 4,
+                file_not_found_handling: FileNotFoundHandling::NoData,
+                no_data_value: Some(-9999.0),
+                properties_mapping: None,
+                gdal_open_options: None,
+                gdal_config_options: None,
+                allow_alphaband_as_mask: false,
+            },
+        };
+
+        let result_descriptor = geoengine_operators::engine::RasterResultDescriptor::new(
+            geoengine_datatypes::raster::RasterDataType::F32,
+            geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
+            daily_descriptor(&time_steps),
+            geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
+                geoengine_datatypes::raster::GeoTransform::new_unchecked(
+                    (0.0, 1.0).into(),
+                    0.25,
+                    -0.25,
+                ),
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [3, 1439]),
+            ),
+            geoengine_operators::engine::RasterBandDescriptors::new(vec![
+                geoengine_operators::engine::RasterBandDescriptor::new(
+                    "temperature".to_owned(),
+                    geoengine_datatypes::primitives::Measurement::Unitless,
+                ),
+            ])
+            .unwrap(),
+        );
+
+        let meta_data = geoengine_operators::source::GdalMdMetaData {
+            result_descriptor,
+            variables: vec![geoengine_operators::source::MdVariable {
+                name: "temperature".to_owned(),
+                axis_mapping: vec![MdAxisMapping::Time, MdAxisMapping::Y, MdAxisMapping::X]
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+            }],
+            wrap: true,
+            cache_ttl: None,
+        };
+
+        (meta_data, tile)
+    }
+
+    /// A wrapped row must start at the dataset origin: the wrap reads from there.
+    #[test]
+    fn it_rejects_a_wrapped_md_row_with_a_shifted_origin() {
+        let (md, mut tile) = wrapped_md_dataset();
+        tile = external_md_tile(&tile);
+        assert!(validate_external_md_tile(&tile, true, &md).is_ok());
+
+        tile.params.geo_transform.origin_coordinate.x += 0.25;
+        assert!(matches!(
+            validate_external_md_tile(&tile, true, &md),
+            Err(AddDatasetMdTilesError::MdTileGeoTransformMismatch { .. })
+        ));
+    }
+
+    /// A wrapped dataset takes rows in its stored 0..360 grid through the upload handler.
+    #[ge_context::test]
+    async fn it_adds_md_tiles_to_a_wrapped_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tile) = wrapped_md_dataset();
+        let session = admin_login(&app_ctx).await;
+
+        let dataset_name =
+            post_md_dataset(&app_ctx, session.id(), "md wrapped upload", meta_data).await?;
+        let res = post_md_tiles(&app_ctx, session.id(), &dataset_name, &[tile]).await?;
+        assert_eq!(
+            res.status(),
+            200,
+            "response: {}",
+            String::from_utf8_lossy(&actix_web::test::read_body(res).await)
+        );
+
+        Ok(())
+    }
+
+    /// Stored MD metadata stays raw: `dataset_md_tiles.bbox` and the descriptor keep the file's
+    /// own 0..360° grid and transform, and only the API and the operator present −180..180.
+    #[allow(clippy::float_cmp)]
+    #[allow(clippy::too_many_lines)]
+    #[ge_context::test]
+    async fn it_stores_a_wrapped_md_dataset_raw_and_presents_it(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let (meta_data, tile) = wrapped_md_dataset();
+
+        let id_and_name = add_md_dataset(&db, "md wrapped", meta_data, vec![tile]).await?;
+
+        // the row is stored raw: 0..360 longitudes and the file's own transform
+        let conn = db.conn_pool.get().await?;
+        let row = conn
+            .query_one(
+                "
+            SELECT
+                (bbox).upper_left_coordinate.x,
+                (bbox).lower_right_coordinate.x,
+                ((gdal_params).geo_transform).origin_coordinate.x
+            FROM
+                dataset_md_tiles
+            WHERE
+                dataset_id = $1",
+                &[&id_and_name.id],
+            )
+            .await?;
+        assert_eq!(row.get::<_, f64>(0), 0.0, "stored bbox must be raw");
+        assert_eq!(row.get::<_, f64>(1), 360.0, "stored bbox must be raw");
+        assert_eq!(row.get::<_, f64>(2), 0.0, "stored transform must be raw");
+
+        // the API presents the stored grid: −180..180 over the same 1440 pixels
+        let dataset = db.load_dataset(&id_and_name.id).await?;
+        let geoengine_operators::engine::TypedResultDescriptor::Raster(raster) =
+            &dataset.result_descriptor
+        else {
+            panic!("an MD dataset is a raster");
+        };
+        assert_eq!(
+            raster
+                .spatial_grid_descriptor()
+                .geo_transform()
+                .origin_coordinate()
+                .x,
+            -180.0
+        );
+
+        // and so does the operator's metadata provider
+        let provider = md_provider(&db, id_and_name.id).await?;
+        assert_eq!(
+            provider
+                .result_descriptor()
+                .await?
+                .spatial_grid_descriptor()
+                .geo_transform()
+                .origin_coordinate()
+                .x,
+            -180.0
+        );
+
+        // a presented query across the seam maps onto the raw stored rows
+        let loading_info = provider
+            .loading_info(md_query(RasterQueryRectangle::new(
+                // presented grid indices: −180 is index 0, so lon −10..10 is indices 680..760
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 680], [3, 760]),
+                TimeInterval::new_unchecked(MD_EPOCH_2000, MD_EPOCH_2000 + MD_DAY),
+                BandSelection::first(),
+            )))
+            .await?;
+        assert_eq!(
+            loading_info.files().len(),
+            1,
+            "the seam query must find the raw row"
+        );
+        // the file params round trip unchanged
+        assert_eq!(loading_info.files()[0].params.width, 1440);
 
         Ok(())
     }

@@ -407,6 +407,11 @@ pub enum Error {
         source: crate::source::GdalSourceError,
     },
 
+    #[snafu(display("MultiDimensionalGdalSource error"), context(false))]
+    MultiDimensionalGdalSource {
+        source: crate::source::MultiDimensionalGdalSourceError,
+    },
+
     #[snafu(display("MultiBandGdalSource error: {source}"), context(false))]
     MultiBandGdalSource {
         source: crate::source::MultiBandGdalSourceError,

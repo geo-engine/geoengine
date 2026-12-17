@@ -1,6 +1,6 @@
 --- typescript/src/models/RasterOperator.ts
 +++ typescript/src/models/RasterOperator.ts
-@@ -291,3 +291,6 @@
+@@ -302,3 +302,6 @@
      }
  }
  
@@ -17,6 +17,7 @@ export function instanceOfRasterOperator(value: object): value is RasterOperator
         || instanceOfGdalSource(value)
         || instanceOfInterpolation(value)
         || instanceOfMultiBandGdalSource(value)
+        || instanceOfMultiDimensionalGdalSource(value)
         || instanceOfNeighborhoodAggregate(value)
         || instanceOfOnnx(value)
         || instanceOfPolygonRasterization(value)
