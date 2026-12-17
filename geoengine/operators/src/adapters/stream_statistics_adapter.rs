@@ -110,6 +110,7 @@ impl<S> StreamStatisticsAdapter<S> {
     ///
     /// Production is not affected, since the server sets a global subscriber that all threads
     /// share.
+    #[allow(clippy::too_many_arguments)]
     fn with_metrics(
         stream: S,
         span: Span,
