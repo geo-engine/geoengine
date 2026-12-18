@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(res.status(), 400);
         let error: serde_json::Value = read_body_json_as(res).await;
         assert!(
-            error["message"]
+            error["detail"]
                 .as_str()
                 .unwrap()
                 .contains("do not fit the metadata input shape"),
