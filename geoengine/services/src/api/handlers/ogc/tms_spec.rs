@@ -331,8 +331,7 @@ impl LayerInTileMatrixSet {
     }
 }
 
-/// A grid of one tile over the area of use of `spatial_reference`, or around its origin if the area
-/// of use is unknown, for a layer without data in it
+/// A grid of one tile over the area of use of `spatial_reference`, for a layer without data in it
 fn one_tile_over_area_of_use(
     spatial_reference: SpatialReference,
     tiling_specification: TilingSpecification,
@@ -340,14 +339,10 @@ fn one_tile_over_area_of_use(
 ) -> OgcApiResult<SpatialGridDescriptor> {
     let tile_shape = tiling_specification.grid_shape();
     let tile_size_in_pixels = tile_shape.axis_size_x().max(tile_shape.axis_size_y());
-    // where the area of use is unknown, any tile will do, as all of its tiles have no content
     let area_of_use: SpatialPartition2D = crs_metadata
         .lookup(spatial_reference)
         .and_then(|metadata| metadata.area_of_use_projected())
-        .unwrap_or_else(|_| {
-            let size = tile_size_in_pixels as f64;
-            SpatialPartition2D::new_unchecked((0., size).into(), (size, 0.).into())
-        });
+        .map_err(crate::error::Error::from)?;
     // the larger axis is exactly one tile; float noise at the edges adds no pixel
     let resolution = area_of_use.size_x().max(area_of_use.size_y()) / tile_size_in_pixels as f64;
     let geo_transform = GeoTransform::new(area_of_use.upper_left(), resolution, -resolution)
