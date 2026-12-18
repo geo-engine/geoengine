@@ -5,6 +5,8 @@ mod openapi;
 mod routes;
 mod stac_harvester;
 mod stac_import;
+#[cfg(test)]
+mod test_util;
 mod tile_import;
 
 pub use check_successful_startup::{CheckSuccessfulStartup, check_successful_startup};

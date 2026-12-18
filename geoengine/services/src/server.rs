@@ -22,7 +22,7 @@ use bb8_postgres::tokio_postgres::NoTls;
 use futures::StreamExt;
 use geoengine_datatypes::raster::TilingSpecification;
 use geoengine_operators::{
-    engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
+    engine::ChunkByteSize, machine_learning::inference::InferenceEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
 use snafu::{ResultExt, Snafu};
@@ -495,6 +495,15 @@ async fn start_postgres(
             .await
             .expect("successful compilation process is necessary for expression operators to work");
 
+        let inference_worker = config::get_config_element::<config::InferenceWorker>()?;
+        inference_worker.validate()?;
+        let inference_environment =
+            InferenceEnvironment::new(inference_worker.into()).map_err(|error| {
+                error::Error::MachineLearning {
+                    source: Box::new(error),
+                }
+            })?;
+
         let ctx = PostgresContext::new_with_data(
             db_config.pg_config(),
             NoTls,
@@ -509,7 +518,7 @@ async fn start_postgres(
             cache_config,
             quota_config,
             gdal_process_pool_config,
-            OrtEnvironment::default(),
+            inference_environment,
             expression_environment,
         )
         .await?;
