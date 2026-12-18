@@ -3,10 +3,7 @@ use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
-    engine::ExecutionContext,
-    machine_learning::onnx_util::{
-        check_model_shape, check_onnx_model_matches_metadata, load_onnx_model_from_loading_info,
-    },
+    engine::ExecutionContext, machine_learning::model_checks::check_model_shape,
 };
 
 use crate::{
@@ -68,13 +65,12 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
         &ml_model_metadata.metadata,
         exe_context.tiling_specification().tile_size.grid_shape(),
     )?;
-    // initialize model
-    let session = load_onnx_model_from_loading_info(
-        exe_context.ort_environment().get().await?,
-        &ml_model_metadata,
-    )?;
-    // Check that the model is initializable and that the types are vaild
-    check_onnx_model_matches_metadata(&session, &ml_model_metadata.metadata)?;
+    // pushes the model to the inference worker, which checks that it can run it,
+    // and checks the model's inputs and outputs against the metadata
+    exe_context
+        .inference_environment()
+        .model(&ml_model_metadata)
+        .await?;
 
     let id_and_name = session_context.db().add_model(model).await?;
     let api_name: crate::api::model::datatypes::MlModelName = id_and_name.name.into();
@@ -161,8 +157,50 @@ mod tests {
     };
     use tokio_postgres::NoTls;
 
+    #[tokio::test]
+    async fn it_answers_worker_faults_as_server_errors() {
+        use crate::util::problem::status_of_kind;
+        use geoengine_error::ClassifiedError;
+        use geoengine_operators::machine_learning::MachineLearningError as Error;
+
+        let status = |error: Error| status_of_kind(MachineLearningError::from(error).kind());
+        let answer = |code: u16| Error::WorkerAnswer {
+            status: reqwest::StatusCode::from_u16(code).unwrap(),
+            message: String::new(),
+        };
+
+        assert_eq!(status(answer(503)), axum::http::StatusCode::BAD_GATEWAY);
+        assert!(MachineLearningError::from(answer(503)).is_transient());
+        assert_eq!(status(answer(500)), axum::http::StatusCode::BAD_GATEWAY);
+        assert!(!MachineLearningError::from(answer(500)).is_transient());
+        assert_eq!(status(answer(401)), axum::http::StatusCode::BAD_GATEWAY);
+        assert_eq!(status(answer(400)), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status(Error::ModelLoading {
+                source: std::sync::Arc::new(Error::InvalidWorkerAnswer {
+                    reason: String::new()
+                }),
+            }),
+            axum::http::StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status(Error::MissingTensorOutput),
+            axum::http::StatusCode::BAD_REQUEST
+        );
+    }
+
     #[ge_context::test]
     async fn it_stores_ml_models_for_application(app_ctx: PostgresContext<NoTls>) {
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();

@@ -5,32 +5,49 @@ use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     raster::{GridShape2D, RasterDataType},
 };
-use geoengine_error::classified_error;
+use geoengine_error::{Classification, ErrorLevel, Transience, classified_error};
 pub use metadata::{
     MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
 };
-use ort::value::TensorElementType;
 pub mod db_types;
+pub mod inference;
 mod metadata;
+pub mod model_checks;
 pub mod onnx;
-pub mod onnx_util;
 
 #[classified_error(module = error)]
 pub enum MachineLearningError {
-    #[error(internal, "Error in Onnx model: {}", source)]
-    Ort { source: ort::Error },
+    #[error(
+        external,
+        transience = reqwest_transience,
+        internal_message,
+        "Request to the inference worker failed: {source}"
+    )]
+    WorkerRequest { source: reqwest::Error },
+    #[error(with = worker_answer_classification(status), "The inference worker answered {status}: {message}")]
+    WorkerAnswer {
+        status: reqwest::StatusCode,
+        message: String,
+    },
+    #[error(external, "The answer of the inference worker is invalid: {reason}")]
+    InvalidWorkerAnswer { reason: String },
+    #[error(internal, "The settings of the inference worker are invalid: {reason}")]
+    InvalidWorkerSettings { reason: String },
+    #[error(internal, "Cannot read the model file {}: {source}", path.display())]
+    ModelFile {
+        source: std::io::Error,
+        path: std::path::PathBuf,
+    },
+    #[error(wrapping, "{source}")]
+    ModelLoading {
+        source: std::sync::Arc<MachineLearningError>,
+    },
     #[error(
         invalid_input,
-        "Onnx model may only have one input. Found {}.",
+        "Onnx model must have exactly one tensor input. Found {}.",
         num_inputs
     )]
     MultipleInputsNotSupported { num_inputs: usize },
-    #[error(
-        invalid_input,
-        "Onnx model must have Tensor input. Found {:?}.",
-        input_type
-    )]
-    InvalidInputType { input_type: ort::value::ValueType },
     #[error(
         invalid_input,
         "Onnx model must have two dimensional ([-1, b], b > 0) OR a three/four dimensional ([-1, y, x, b], b > 0) input . Found {:?}.",
@@ -72,26 +89,19 @@ pub enum MachineLearningError {
         "Currently only a single (1) output feature (band) is supported. Found {output_attributes}"
     )]
     UnsupportedNumberOfOutputAttributes { output_attributes: u32 },
+    #[error(invalid_input, "Onnx model must have a tensor output.")]
+    MissingTensorOutput,
     #[error(
         invalid_input,
-        "Onnx model must have Tensor output. Found {:?}.",
-        output_type
+        "Onnx tensor element type {element_type} is not supported."
     )]
-    InvalidOutputType { output_type: ort::value::ValueType },
-    #[error(
-        invalid_input,
-        "Onnx tensor element type {:?} is not supported.",
-        element_type
-    )]
-    UnsupportedTensorElementType {
-        element_type: ort::value::TensorElementType,
-    },
+    UnsupportedTensorElementType { element_type: String },
     #[error(
         invalid_input,
         "The input shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
     )]
     MetadataModelInputShapeMismatch {
-        model_dimensions: ort::value::Shape,
+        model_dimensions: Vec<i64>,
         model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
     },
@@ -100,7 +110,7 @@ pub enum MachineLearningError {
         "The output shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
     )]
     MetadataModelOutputShapeMismatch {
-        model_dimensions: ort::value::Shape,
+        model_dimensions: Vec<i64>,
         model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
     },
@@ -109,7 +119,7 @@ pub enum MachineLearningError {
         "The input type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata input type  ({metadata_type:?})."
     )]
     MetadataModelInputTypeMismatch {
-        model_tensor_type: TensorElementType,
+        model_tensor_type: String,
         model_raster_type: RasterDataType,
         metadata_type: RasterDataType,
     },
@@ -118,7 +128,7 @@ pub enum MachineLearningError {
         "The output type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata output type  ({metadata_type:?})."
     )]
     MetadataModelOutputTypeMismatch {
-        model_tensor_type: TensorElementType,
+        model_tensor_type: String,
         model_raster_type: RasterDataType,
         metadata_type: RasterDataType,
     },
@@ -146,4 +156,30 @@ impl From<MachineLearningError> for crate::error::Error {
             source: Box::new(error),
         }
     }
+}
+
+/// Only timeouts and failed connections to the inference worker may succeed on a retry.
+fn reqwest_transience(error: &reqwest::Error) -> Transience {
+    if error.is_timeout() || error.is_connect() {
+        Transience::Transient
+    } else {
+        Transience::Permanent
+    }
+}
+
+/// Faults of the inference worker or of its connection are external to the request: a worker
+/// that is busy may answer on a retry, and a wrong key is a fault of the server's settings.
+/// Other answers in 4xx reject the model or its input.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "`#[error(with = ...)]` passes the fields by reference"
+)]
+fn worker_answer_classification(status: &reqwest::StatusCode) -> ErrorLevel<'static> {
+    let classification = match status.as_u16() {
+        503 => Classification::external().transient(),
+        401 | 403 => Classification::external(),
+        _ if status.is_server_error() => Classification::external(),
+        _ => Classification::invalid_input(),
+    };
+    classification.into()
 }
