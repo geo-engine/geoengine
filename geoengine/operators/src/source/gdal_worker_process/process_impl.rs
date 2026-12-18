@@ -8,12 +8,12 @@ use super::{
 };
 use crate::util::{
     GdalConfigOptions,
-    safe_lock_mutex,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
     retry::{
         GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
         retry_sync_resumable,
     },
+    safe_lock_mutex,
 };
 use float_cmp::approx_eq;
 use gdal::{
