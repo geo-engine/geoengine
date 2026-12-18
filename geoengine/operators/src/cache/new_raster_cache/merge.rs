@@ -26,6 +26,9 @@ use tokio::task::JoinHandle;
 
 type CachedEntry = Arc<SizeTrackedEntry<TypedCompressedRasterTile2D>>;
 
+/// The set-up of a child query's stream.
+type StreamSetup<'a, T> = BoxFuture<'a, Result<BoxStream<'a, Result<RasterTile2D<T>>>>>;
+
 /// What stays the same for the whole query.
 pub(super) struct CacheQuery<'a, T: Pixel> {
     pub source: &'a BoxRasterQueryProcessor<T>,
@@ -104,10 +107,12 @@ struct OpenBox<'a, T> {
     /// the most it buffers: one row of the box (columns × bands), which is what it produces
     /// while the merge serves the boxes beside it
     read_ahead_limit: usize,
-    /// A stripe beside the box the merge needs reads ahead with one of the query's permits, so
-    /// stripes run in parallel within [`QueryContext::raster_cache_parallelism`]. Other boxes are
-    /// only polled when the merge needs their tile; their child reads ahead itself.
-    permit: Option<ParallelismPermit>,
+    /// The query's permits the box holds: one if it is a stripe beside the box the merge needs,
+    /// and one per piece it computes beside the current one. A box with permits reads ahead while
+    /// the merge serves the others, so boxes run in parallel within
+    /// [`QueryContext::raster_cache_parallelism`]. Other boxes are only polled when the merge needs
+    /// their tile; their child reads ahead itself.
+    permits: Vec<ParallelismPermit>,
 }
 
 impl<'a, T> Merge<'a, T>
@@ -318,15 +323,17 @@ where
             planned.push((stripe, Some(permit)));
         }
 
+        let mut setups = Vec::with_capacity(planned.len());
+        let mut boxes = Vec::with_capacity(planned.len());
+        for (planned, permit) in planned {
+            let (piece_permits, setup) = self.box_stream(query, &planned);
+            setups.push(setup);
+            boxes.push((planned, permit.into_iter().chain(piece_permits).collect()));
+        }
         // the first tile waits for the set-up of every stripe, so they set up at once
-        let streams = futures::future::try_join_all(
-            planned
-                .iter()
-                .map(|(planned, _)| self.box_stream(query, planned)),
-        )
-        .await?;
+        let streams = futures::future::try_join_all(setups).await?;
 
-        for ((planned, permit), stream) in planned.into_iter().zip(streams) {
+        for ((planned, permits), stream) in boxes.into_iter().zip(streams) {
             query.cache.count_box_query();
             let cells = planned.tile_count() * planned.bands.len();
             self.boxes.insert(
@@ -337,7 +344,7 @@ where
                     unread: cells,
                     remaining: cells,
                     read_ahead_limit: planned.cols.len() * planned.bands.len(),
-                    permit,
+                    permits,
                 },
             );
         }
@@ -349,12 +356,12 @@ where
     /// read ahead, cannot be split into stripes. With permits, it is queried in pieces that follow
     /// each other in stream order instead: its rows or, for one tile, chunks of its bands. Up to
     /// one piece per permit computes beside the current one, each collected whole, so at most
-    /// that many pieces are held.
+    /// that many pieces are held. Returns the permits it took, which the box holds.
     fn box_stream(
         &self,
         query: &CacheQuery<'a, T>,
         planned: &PlannedBox,
-    ) -> BoxFuture<'a, Result<BoxStream<'a, Result<RasterTile2D<T>>>>> {
+    ) -> (Vec<ParallelismPermit>, StreamSetup<'a, T>) {
         let (source, ctx) = (query.source, query.ctx);
         // one child query over several steps saves more than pieces would gain
         let pieces =
@@ -371,7 +378,10 @@ where
                 .collect();
         if permits.is_empty() {
             let box_query = self.box_query(query, planned);
-            return Box::pin(async move { source.query(box_query, ctx).await });
+            return (
+                permits,
+                Box::pin(async move { source.query(box_query, ctx).await }),
+            );
         }
 
         let parallel = permits.len() + 1;
@@ -407,16 +417,11 @@ where
             .buffered(parallel)
             .map_ok(|tiles| futures::stream::iter(tiles.into_iter().map(Ok)))
             .try_flatten()
-            .map(move |tile| {
-                // the permits go back when the box is done or dropped
-                let _held_while_the_stream_lives = &permits;
-                tile
-            })
             .boxed();
-        Box::pin(futures::future::ready(Ok(stream)))
+        (permits, Box::pin(futures::future::ready(Ok(stream))))
     }
 
-    /// Hands out the next tile of box `id`. First polls the boxes that read ahead, and box `id`
+    /// Hands out the next tile of box `id`. First polls the boxes that hold permits, and box `id`
     /// in any case, until each is pending or has its buffer full. All streams register the
     /// merge's waker, so a tile that is ready in any of them wakes it.
     fn poll_box(
@@ -425,7 +430,7 @@ where
         id: usize,
     ) -> Poll<Option<Result<RasterTile2D<T>>>> {
         for (&index, open_box) in &mut self.boxes {
-            if index != id && open_box.permit.is_none() {
+            if index != id && open_box.permits.is_empty() {
                 continue;
             }
             while open_box.unread > 0 && open_box.buffer.len() < open_box.read_ahead_limit {
@@ -499,7 +504,7 @@ where
             .expect("a box is open until it delivered its last tile");
         open_box.remaining -= 1;
         if open_box.remaining == 0 {
-            // finished: drop the stream and its permit, so its slot is free for the next box
+            // finished: drop the stream and its permits, so its slot is free for the next box
             self.boxes.remove(&id);
         }
 
@@ -1219,6 +1224,104 @@ mod tests {
             2,
             "all permits, as the current piece needs none"
         );
+    }
+
+    /// A child whose tiles of column 0 below row 0 need more than one poll, and whose tiles of
+    /// column 1 wait until one of those is computed.
+    struct GatedSource {
+        inner: BoxRasterQueryProcessor<u8>,
+        column_0_computed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait]
+    impl QueryProcessor for GatedSource {
+        type Output = RasterTile2D<u8>;
+        type SpatialBounds = GridBoundingBox2D;
+        type Selection = BandSelection;
+        type ResultDescription = RasterResultDescriptor;
+
+        async fn _query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+            let gate = self.column_0_computed.clone();
+            Ok(self
+                .inner
+                .query(query, ctx)
+                .await?
+                .then(move |tile| {
+                    let gate = gate.clone();
+                    async move {
+                        let [row, col] = *tile.as_ref().expect("fixture").tile_position.inner();
+                        if col == 0 && row > 0 {
+                            tokio::task::yield_now().await;
+                            gate.store(true, Ordering::SeqCst);
+                        } else if col == 1 {
+                            while !gate.load(Ordering::SeqCst) {
+                                tokio::task::yield_now().await;
+                            }
+                        }
+                        tile
+                    }
+                })
+                .boxed())
+        }
+
+        fn result_descriptor(&self) -> &RasterResultDescriptor {
+            self.inner.result_descriptor()
+        }
+    }
+
+    #[async_trait]
+    impl RasterQueryProcessor for GatedSource {
+        type RasterType = u8;
+
+        async fn _time_query<'a>(
+            &'a self,
+            query: TimeInterval,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+            self.inner.time_query(query, ctx).await
+        }
+
+        async fn _footprint_query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            _detail: crate::engine::FootprintDetail,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+            let time_steps = self.time_query(query.time_interval(), ctx).await?;
+            Ok(crate::engine::unknown_footprints(time_steps))
+        }
+    }
+
+    #[tokio::test]
+    async fn it_computes_the_pieces_of_a_box_while_the_merge_waits_on_a_stripe() {
+        let Fixture { exe_ctx, source } = fixture().await;
+        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
+            Box::new(GatedSource {
+                inner: source,
+                column_0_computed: Arc::default(),
+            }),
+            operator_name(),
+        );
+        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
+        ctx.new_raster_cache = Some(Arc::new(
+            NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, ROWS * 2)),
+        ));
+        // one permit for the stripe of column 1, two for pieces of column 0
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(3);
+        let query = columns_query(0..2, &[0]);
+
+        let tiles = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            collect(&processor, query.clone(), &ctx),
+        )
+        .await
+        .expect("the pieces of column 0 go on while the merge waits on column 1");
+
+        assert_fixture_tiles(&tiles, &query);
     }
 
     #[tokio::test]
