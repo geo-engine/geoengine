@@ -513,14 +513,15 @@ struct CollectionCrs {
 }
 
 impl CollectionCrs {
-    /// For an EPSG code, the CRS and the extent are in the CRS of the data, and without a spatial
-    /// reference, the extent has no CRS, as before. The OGC CRS register has no URI for other
-    /// authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and gives its extent in
-    /// WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its tilesets and tile matrix
-    /// sets define the CRS of the data as PROJJSON, see `tiles_crs_from_spatial_reference_option`.
-    /// If the extent cannot be reprojected to CRS84, e.g., because it lies outside the area of use of
-    /// its CRS, the collection has no spatial extent, since clients would read one in the CRS of the
-    /// data as longitude/latitude. The cache reprojects each extent only once.
+    /// For an EPSG code, the CRS and the extent are in the CRS of the data. Without a spatial
+    /// reference, the extent is in the coordinates of the data, without a CRS. The OGC CRS register
+    /// has no URI for other authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and
+    /// gives its extent in WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its
+    /// tilesets and tile matrix sets define the CRS of the data as PROJJSON, see
+    /// `tiles_crs_from_spatial_reference_option`. If the extent cannot be reprojected to CRS84,
+    /// e.g., because it lies outside the area of use of its CRS, the collection has no spatial
+    /// extent, since clients would read one in the CRS of the data as longitude/latitude. The cache
+    /// reprojects each extent only once.
     fn new(
         descriptor: &RasterResultDescriptor,
         spatial_reference_cache: &SpatialReferenceCache,
@@ -636,7 +637,7 @@ mod tests {
         let native_bbox = OgcBbox::Bbox2D([-5_000., -5_000., 5_000., 5_000.]);
         let cache = SpatialReferenceCache::default();
 
-        // without a spatial reference, as before: no CRS
+        // without a spatial reference: no CRS, the extent in the coordinates of the data
         let unreferenced =
             CollectionCrs::new(&descriptor(SpatialReferenceOption::Unreferenced), &cache).unwrap();
         assert_eq!(unreferenced.crs, Vec::<Crs>::new());
@@ -644,7 +645,7 @@ mod tests {
         assert_eq!(unreferenced_extent.bbox, vec![native_bbox.clone()]);
         assert_eq!(unreferenced_extent.crs, None);
 
-        // an EPSG code, as before: the CRS of the data
+        // an EPSG code: the CRS and the extent in the CRS of the data
         let epsg = CollectionCrs::new(
             &descriptor(SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857).into()),
             &cache,
