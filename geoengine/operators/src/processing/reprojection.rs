@@ -21,7 +21,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use futures::{StreamExt, stream};
+use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::{
     collections::FeatureCollection,
     operations::reproject::{Reproject, ReprojectClipped, reproject_spatial_query},
@@ -341,7 +341,7 @@ where
             ResultDescription = VectorResultDescriptor,
         >,
     FeatureCollection<G>: Reproject<DefaultCoordinateProjector, Out = FeatureCollection<G>>, // NOTE: this uses the `DefaultCoordinateProjector`, which may change.
-    G: Geometry + ArrowTyped,
+    G: Geometry + ArrowTyped + 'static,
 {
     type Output = FeatureCollection<G>;
     type SpatialBounds = BoundingBox2D;
@@ -353,13 +353,19 @@ where
         query: VectorQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        let rewritten_spatial_query = reproject_spatial_query::<_, DefaultCoordinateProjector>(
-            query.spatial_bounds(),
-            self.from,
-            self.to,
-            false,
-            self.crs_metadata.as_ref(),
-        )?;
+        let (spatial_bounds, from, to) = (query.spatial_bounds(), self.from, self.to);
+        let crs_metadata = self.crs_metadata.clone();
+        // PROJ work, which does not run on the async runtime
+        let rewritten_spatial_query = crate::util::spawn_blocking(move || {
+            reproject_spatial_query::<_, DefaultCoordinateProjector>(
+                spatial_bounds,
+                from,
+                to,
+                false,
+                crs_metadata.as_ref(),
+            )
+        })
+        .await??;
 
         let rewritten_query = rewritten_spatial_query.map(|rwq| query.select_spatial_bounds(rwq));
 
@@ -368,12 +374,20 @@ where
                 .source
                 .query(rewritten_query, ctx)
                 .await?
-                .map(move |collection_result| {
-                    collection_result.and_then(|collection| {
-                        DefaultCoordinateProjector::from_known_srs(self.from, self.to)
-                            .and_then(|projector| collection.reproject(&projector))
-                            .map_err(Into::into)
-                    })
+                .and_then(move |collection| {
+                    let (from, to) = (self.from, self.to);
+                    // PROJ work, which does not run on the async runtime; a thread of the blocking
+                    // pool creates its projector once and reuses it for the next chunks
+                    async move {
+                        Ok::<_, Error>(
+                            crate::util::spawn_blocking(move || {
+                                crate::adapters::with_projector(from, to, |projector| {
+                                    collection.reproject(projector)
+                                })
+                            })
+                            .await???,
+                        )
+                    }
                 })
                 .boxed())
         } else {
