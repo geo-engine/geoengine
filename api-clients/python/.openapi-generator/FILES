@@ -177,6 +177,7 @@ docs/Measurement.md
 docs/MetaDataDefinition.md
 docs/MetaDataSuggestion.md
 docs/MlModel.md
+docs/MlModelInputDimOrder.md
 docs/MlModelInputNoDataHandling.md
 docs/MlModelInputNoDataHandlingVariant.md
 docs/MlModelMetadata.md
@@ -676,6 +677,7 @@ geoengine_api_client/models/measurement.py
 geoengine_api_client/models/meta_data_definition.py
 geoengine_api_client/models/meta_data_suggestion.py
 geoengine_api_client/models/ml_model.py
+geoengine_api_client/models/ml_model_input_dim_order.py
 geoengine_api_client/models/ml_model_input_no_data_handling.py
 geoengine_api_client/models/ml_model_input_no_data_handling_variant.py
 geoengine_api_client/models/ml_model_metadata.py
@@ -1151,6 +1153,7 @@ test/test_meta_data_definition.py
 test/test_meta_data_suggestion.py
 test/test_ml_api.py
 test/test_ml_model.py
+test/test_ml_model_input_dim_order.py
 test/test_ml_model_input_no_data_handling.py
 test/test_ml_model_input_no_data_handling_variant.py
 test/test_ml_model_metadata.py
