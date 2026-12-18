@@ -166,7 +166,7 @@ Furthermore, you need to create a default user `geoengine` with the password `ge
 postgres psql --host=localhost --user=geoengine << EOF
 \set AUTOCOMMIT on
 CREATE USER geoengine WITH PASSWORD 'geoengine' CREATEDB;
-CREATE DATABASE geoengine OWNER geoengine TEMPLATE template0 LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8';
+CREATE DATABASE geoengine OWNER geoengine TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8';
 \c geoengine
 CREATE EXTENSION postgis;
 EOF
