@@ -8,7 +8,7 @@ use crate::engine::{
 };
 use crate::error::Error;
 use crate::machine_learning::MlModelLoadingInfo;
-use crate::machine_learning::onnx_util::OrtEnvironment;
+use crate::machine_learning::inference::InferenceEnvironment;
 use crate::meta::quota::{QuotaChecker, QuotaTracking};
 use crate::meta::wrapper::InitializedOperatorWrapper;
 use crate::mock::MockDatasetDataSourceLoadingInfo;
@@ -19,7 +19,7 @@ use crate::source::gdal_worker_process::{
 use crate::source::{
     GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
-use crate::util::test::{test_expression_environment, test_ort_environment};
+use crate::util::test::{test_expression_environment, test_inference_environment};
 use crate::util::{Result, create_rayon_thread_pool};
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataId, NamedData};
@@ -78,7 +78,7 @@ pub trait ExecutionContext: Send
     }
 
     /// The ONNX Runtime environment for creating ML model sessions.
-    fn ort_environment(&self) -> &OrtEnvironment;
+    fn inference_environment(&self) -> &InferenceEnvironment;
 
     /// The environment for compiling expressions and sharing their libraries.
     fn expression_environment(&self) -> &ExpressionEnvironment;
@@ -140,7 +140,7 @@ pub struct MockExecutionContext {
     pub tiling_specification: TilingSpecification,
     pub default_cache_ttl: CacheTtlSeconds,
     pub gdal_process_pool: Arc<GdalProcessPool>,
-    pub ort_environment: OrtEnvironment,
+    pub inference_environment: InferenceEnvironment,
     pub expression_environment: ExpressionEnvironment,
     /// see [`ExecutionContext::warp_mode_max_memory_per_tile`]
     pub warp_mode_max_memory_per_tile: usize,
@@ -164,7 +164,7 @@ impl TestDefault for MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
@@ -192,7 +192,7 @@ impl MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
@@ -214,7 +214,7 @@ impl MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
@@ -239,7 +239,7 @@ impl MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
@@ -402,8 +402,8 @@ impl ExecutionContext for MockExecutionContext {
             .ok_or_else(|| Error::UnknownMlModelName { name: name.clone() })
     }
 
-    fn ort_environment(&self) -> &OrtEnvironment {
-        &self.ort_environment
+    fn inference_environment(&self) -> &InferenceEnvironment {
+        &self.inference_environment
     }
 
     fn expression_environment(&self) -> &ExpressionEnvironment {
@@ -652,8 +652,8 @@ impl ExecutionContext for StatisticsWrappingMockExecutionContext {
         self.inner.ml_model_loading_info(name).await
     }
 
-    fn ort_environment(&self) -> &OrtEnvironment {
-        self.inner.ort_environment()
+    fn inference_environment(&self) -> &InferenceEnvironment {
+        self.inner.inference_environment()
     }
 
     fn expression_environment(&self) -> &ExpressionEnvironment {
