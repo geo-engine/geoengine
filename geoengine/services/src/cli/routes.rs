@@ -90,6 +90,8 @@ fn format_routes(routes: &[Route]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::test_util::{cargo_bin_str, workspace_dir};
+    use std::process::{Command, Stdio};
 
     #[test]
     fn it_aligns_the_columns() {
@@ -135,8 +137,26 @@ DELETE  /a/{id}/long  delete_a
         assert!(overview.lines().all(|line| line.trim_end() == line));
     }
 
-    #[tokio::test]
-    async fn it_runs_successfully() {
-        output_routes_overview(RoutesOverview).await.unwrap();
+    #[test]
+    fn it_outputs_the_routes() {
+        let cli_result = Command::new(cargo_bin_str("geoengine-cli"))
+            .arg("routes")
+            .current_dir(workspace_dir())
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+
+        assert!(
+            cli_result.status.success(),
+            "failed to run CLI: {cli_result:?}",
+        );
+
+        let overview = String::from_utf8(cli_result.stdout).unwrap();
+        let header = overview.lines().next().unwrap_or_default();
+        assert_eq!(
+            header.split_whitespace().collect::<Vec<_>>(),
+            ["method", "path", "operation"]
+        );
+        assert!(overview.lines().count() > 100, "{overview}");
     }
 }
