@@ -1,4 +1,5 @@
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use super::map_query::MapQueryProcessor;
 use crate::processing::{InitializedWarp, WarpOrigin, WarpParams};
@@ -29,7 +30,9 @@ use geoengine_datatypes::{
         SpatialPartition2D, SpatialResolution, VectorQueryRectangle,
     },
     raster::{GridBoundingBox2D, Pixel, RasterTile2D},
-    spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
+    spatial_reference::{
+        CoordinateProjection, CrsMetadataLookup, DefaultCoordinateProjector, SpatialReference,
+    },
     util::arrow::ArrowTyped,
 };
 use serde::{Deserialize, Serialize};
@@ -74,6 +77,7 @@ pub struct InitializedVectorReprojection {
     source: Box<dyn InitializedVectorOperator>,
     source_srs: SpatialReference,
     target_srs: SpatialReference,
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl InitializedVectorReprojection {
@@ -88,6 +92,7 @@ impl InitializedVectorReprojection {
         path: ProcessingGraphOperatorPath,
         params: ReprojectionParams,
         source_vector_operator: Box<dyn InitializedVectorOperator>,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> Result<Self> {
         let in_desc: VectorResultDescriptor = source_vector_operator.result_descriptor().clone();
 
@@ -100,7 +105,7 @@ impl InitializedVectorReprojection {
                 params.target_spatial_reference,
             )?;
 
-            bbox.reproject_clipped(&projector)? // TODO: if this is none then we could skip the whole reprojection similar to raster?
+            bbox.reproject_clipped(&projector, crs_metadata.as_ref())? // TODO: if this is none then we could skip the whole reprojection similar to raster?
         } else {
             None
         };
@@ -121,6 +126,7 @@ impl InitializedVectorReprojection {
             source: source_vector_operator,
             source_srs: in_srs,
             target_srs: params.target_spatial_reference,
+            crs_metadata,
         })
     }
 }
@@ -130,20 +136,23 @@ pub(crate) fn compute_output_spatial_grid(
     in_spatial_bounds: SpatialPartition2D,
     in_srs: SpatialReference,
     params: ReprojectionParams,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialGridDescriptor> {
     let proj_from_to =
         DefaultCoordinateProjector::from_known_srs(in_srs, params.target_spatial_reference)?;
     let out_spatial_grid = match params.derive_out_spec {
         DeriveOutRasterSpecsSource::DataBounds => {
-            in_spatial_grid_descriptor.reproject_clipped(&proj_from_to)?
+            in_spatial_grid_descriptor.reproject_clipped(&proj_from_to, metadata)?
         }
         DeriveOutRasterSpecsSource::ProjectionBounds => {
-            let in_srs_area: SpatialPartition2D = in_srs.area_of_use_projected()?; // TODO: since we clip in projection anyway, we could use the AOU of the source projection?
+            let in_srs_area: SpatialPartition2D =
+                metadata.lookup(in_srs)?.area_of_use_projected()?; // TODO: since we clip in projection anyway, we could use the AOU of the source projection?
             let target_proj_total_grid = in_spatial_grid_descriptor
                 .spatial_bounds_to_compatible_spatial_grid(in_srs_area)
-                .reproject_clipped(&proj_from_to)?;
+                .reproject_clipped(&proj_from_to, metadata)?;
             // First, move grid to actual dataset grid. Then reproject and then map projected bounds to grid.
-            let spatial_bounds_proj = in_spatial_bounds.reproject_clipped(&proj_from_to)?;
+            let spatial_bounds_proj =
+                in_spatial_bounds.reproject_clipped(&proj_from_to, metadata)?;
             target_proj_total_grid.and_then(|x| {
                 spatial_bounds_proj.map(|spb| x.spatial_bounds_to_compatible_spatial_grid(spb))
             })
@@ -179,6 +188,7 @@ impl VectorOperator for Reprojection {
             path,
             self.params,
             initialized_source.vector,
+            context.crs_metadata().clone(),
         )?;
 
         Ok(initialized_operator.boxed())
@@ -195,6 +205,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         let source_srs = self.source_srs;
         let target_srs = self.target_srs;
+        let crs_metadata = self.crs_metadata.clone();
         match self.source.query_processor()? {
             TypedVectorQueryProcessor::Data(source) => Ok(TypedVectorQueryProcessor::Data(
                 MapQueryProcessor::new(source, move |query: VectorQueryRectangle| {
@@ -203,6 +214,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
                         source_srs,
                         target_srs,
                         false,
+                        crs_metadata.as_ref(),
                     ) // NOTE: this uses the `DefaultCoordinateProjector`, which may change.
                     .map(|sqr| {
                         sqr.map(|x| {
@@ -220,6 +232,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
                         self.result_descriptor.clone(),
                         source_srs,
                         target_srs,
+                        self.crs_metadata.clone(),
                     )
                     .boxed(),
                 ))
@@ -231,6 +244,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
                         self.result_descriptor.clone(),
                         source_srs,
                         target_srs,
+                        self.crs_metadata.clone(),
                     )
                     .boxed(),
                 ))
@@ -242,6 +256,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
                         self.result_descriptor.clone(),
                         source_srs,
                         target_srs,
+                        self.crs_metadata.clone(),
                     )
                     .boxed(),
                 ))
@@ -286,6 +301,7 @@ where
     result_descriptor: VectorResultDescriptor,
     from: SpatialReference,
     to: SpatialReference,
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl<Q, G> VectorReprojectionProcessor<Q, G>
@@ -297,12 +313,14 @@ where
         result_descriptor: VectorResultDescriptor,
         from: SpatialReference,
         to: SpatialReference,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> Self {
         Self {
             source,
             result_descriptor,
             from,
             to,
+            crs_metadata,
         }
     }
 }
@@ -334,6 +352,7 @@ where
             self.from,
             self.to,
             false,
+            self.crs_metadata.as_ref(),
         )?;
 
         let rewritten_query = rewritten_spatial_query.map(|rwq| query.select_spatial_bounds(rwq));
@@ -392,6 +411,7 @@ impl RasterOperator for Reprojection {
             in_descriptor.spatial_bounds(),
             in_srs,
             self.params,
+            context.crs_metadata().as_ref(),
         )?;
 
         // `Warp` with nearest neighbour does the same, onto the grid of `Reprojection`, which may
@@ -434,6 +454,8 @@ where
     state: TileReprojectionSubqueryGridInfo,
     /// see [`TileReprojectionSubQuery::approximation_error`]
     approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// see [`TileReprojectionSubQuery::crs_metadata`]
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
     _phantom_data: PhantomData<P>,
 }
 
@@ -449,6 +471,7 @@ where
         to: SpatialReference,
         state: TileReprojectionSubqueryGridInfo,
         approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> Self {
         Self {
             source,
@@ -457,6 +480,7 @@ where
             to,
             state,
             approximation_error,
+            crs_metadata,
             _phantom_data: PhantomData,
         }
     }
@@ -524,6 +548,7 @@ where
             state: self.state,
             index_cache: Default::default(),
             approximation_error: self.approximation_error,
+            crs_metadata: self.crs_metadata.clone(),
             _phantom_data: PhantomData,
         }
     }
@@ -602,6 +627,8 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridSize, SpatialGridDefinition, TileIdx, TileSize,
         TilesEqualIgnoringCacheHint,
     };
+    use geoengine_datatypes::operations::reproject::suggest_output_spatial_grid_like_gdal;
+    use geoengine_datatypes::spatial_reference::MixedCrsMetadataProvider;
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use geoengine_datatypes::{
         collections::{
@@ -1154,6 +1181,7 @@ mod tests {
             SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857),
             SpatialReference::epsg_4326(),
             true,
+            &MixedCrsMetadataProvider::default(),
         )
         .unwrap()
         .unwrap();
@@ -1647,7 +1675,12 @@ mod tests {
         // NOTE: this uses the `DefaultCoordinateProjector`, which may change.
         let projector = DefaultCoordinateProjector::from_known_srs(in_proj, out_proj).unwrap();
 
-        let out_spatial_grid = spatial_grid.reproject(&projector).unwrap();
+        let out_spatial_grid = suggest_output_spatial_grid_like_gdal(
+            &spatial_grid,
+            &projector,
+            &MixedCrsMetadataProvider::default(),
+        )
+        .unwrap();
 
         assert_approx_eq!(
             Coordinate2D,

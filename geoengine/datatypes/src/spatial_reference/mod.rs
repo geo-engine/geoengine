@@ -1,7 +1,5 @@
 use crate::{
     error::{self},
-    operations::reproject::Reproject,
-    primitives::AxisAlignedRectangle,
     util::Result,
 };
 use gdal::spatial_ref::SpatialRef;
@@ -17,31 +15,30 @@ use snafu::ResultExt;
 use std::str::FromStr;
 use std::{convert::TryFrom, fmt::Formatter};
 
-mod crs_metadata_provider;
-pub use crs_metadata_provider::CrsMetadataProvider;
+mod crs_metadata;
+pub use crs_metadata::{CrsMetadata, CrsMetadataLookup, area_of_use_intersection};
 
 mod proj_projector;
-pub use proj_projector::{ProjCoordinateProjector, ProjMetadataProvider};
+pub use proj_projector::{ProjCoordinateProjector, ProjCrsMetadataProvider, ProjDefinition};
 
 mod geodesy_projector;
 pub use geodesy_projector::{Error as GeodesyProjectorError, GeodesyCoordinateProjector};
 
-mod static_epsg_metadata_provider;
-/// The axis order of an EPSG code in the static registry
-pub use crs_constants::AxisOrder as StaticAxisOrder;
-pub use static_epsg_metadata_provider::StaticEpsgMetadataProvider;
+mod static_crs_metadata_provider;
+/// The order of the axes of a CRS, as defined by its authority
+pub use crs_constants::AxisOrder;
+pub use static_crs_metadata_provider::StaticCrsMetadataProvider;
 
 mod projection_provider;
 pub use projection_provider::CoordinateProjection;
 
-mod mixed_metadata_provider;
-pub use mixed_metadata_provider::MixedMetadataProvider;
+mod mixed_crs_metadata_provider;
+pub use mixed_crs_metadata_provider::MixedCrsMetadataProvider;
 
 mod mixed_projector;
 use mixed_projector::MixedCoordinateProjector;
 
 pub type DefaultCoordinateProjector = MixedCoordinateProjector;
-pub type DefaultMetadataProvider = MixedMetadataProvider;
 
 /// A spatial reference authority that is part of a spatial reference definition
 #[derive(
@@ -113,59 +110,10 @@ impl SpatialReference {
         }
     }
 
-    /// Return the area of use in EPSG:4326 projection
-    pub fn area_of_use<A: AxisAlignedRectangle>(self) -> Result<A> {
-        let provider = DefaultMetadataProvider::new_known_crs(self)?;
-        provider.area_of_use()
-    }
-
-    /// Return the area of use in current projection
-    pub fn area_of_use_projected<A: AxisAlignedRectangle>(self) -> Result<A> {
-        if self == Self::epsg_4326() {
-            return self.area_of_use();
-        }
-        let provider = DefaultMetadataProvider::new_known_crs(self)?;
-        provider.area_of_use_projected()
-    }
-
     /// Return the srs-string "authority:code"
     #[allow(clippy::trivially_copy_pass_by_ref)]
     pub fn srs_string(&self) -> String {
         format!("{}:{}", self.authority, self.code)
-    }
-
-    /// Compute the bounding box of this spatial reference that is also valid in the `other` spatial reference. Might be None.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    pub fn area_of_use_intersection<T>(&self, other: &SpatialReference) -> Result<Option<T>>
-    where
-        T: AxisAlignedRectangle,
-    {
-        // generate a projector which transforms wgs84 into the projection we want to produce.
-        let valid_bounds_proj =
-            DefaultCoordinateProjector::from_known_srs(SpatialReference::epsg_4326(), *self)?;
-
-        // transform the bounds of the input srs (coordinates are in wgs84) into the output projection.
-        // TODO check if  there is a better / smarter way to check if the coordinates are valid.
-        let area_out = self.area_of_use::<T>()?;
-        let area_other = other.area_of_use::<T>()?;
-
-        area_out
-            .intersection(&area_other)
-            .map(|x| x.reproject(&valid_bounds_proj))
-            .transpose()
-    }
-
-    /// Computes the meters per unit for this spatial reference.
-    ///
-    /// Projected CRS: meters per the CRS's linear unit (e.g. 1.0 for meter, 0.3048 for foot).
-    /// Geographic CRS: meters per degree (equatorial arc length).
-    pub fn meters_per_unit(self) -> Result<f64> {
-        DefaultMetadataProvider::new_known_crs(self)?.meters_per_unit()
-    }
-
-    /// Checks if the spatial reference uses meters as its unit of measurement.
-    pub fn uses_meters(self) -> Result<bool> {
-        DefaultMetadataProvider::new_known_crs(self)?.uses_meters()
     }
 }
 
@@ -625,7 +573,10 @@ mod tests {
         ] {
             let spatial_ref = SpatialReference::new(SpatialReferenceAuthority::Epsg, *epsg);
             assert_eq!(
-                spatial_ref.uses_meters().unwrap(),
+                MixedCrsMetadataProvider::default()
+                    .lookup(spatial_ref)
+                    .unwrap()
+                    .uses_meters(),
                 *should_be_in_meters,
                 "EPSG:{epsg} should be in meters: {should_be_in_meters}",
             );
@@ -636,24 +587,22 @@ mod tests {
     fn it_calculates_the_perimeter_in_meters() {
         use float_cmp::assert_approx_eq;
 
-        let wgs84 = SpatialReference::new(SpatialReferenceAuthority::Epsg, 4326);
-        let web_mercator = SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857);
+        let meters_per_unit = |code| {
+            MixedCrsMetadataProvider::default()
+                .lookup(SpatialReference::new(SpatialReferenceAuthority::Epsg, code))
+                .unwrap()
+                .meters_per_unit()
+                .get()
+        };
 
         // cf. <https://docs.ogc.org/is/17-083r4/17-083r4.html#6-1-1-1-%C2%A0-tile-matrix-in-a-two-dimensional-space>
-        assert_approx_eq!(
-            f64,
-            wgs84.meters_per_unit().unwrap(),
-            111_319.490_8,
-            epsilon = 0.000_1
-        );
+        assert_approx_eq!(f64, meters_per_unit(4326), 111_319.490_8, epsilon = 0.000_1);
 
-        assert_approx_eq!(f64, web_mercator.meters_per_unit().unwrap(), 1.0);
+        assert_approx_eq!(f64, meters_per_unit(3857), 1.0);
 
         assert_approx_eq!(
             f64,
-            SpatialReference::new(SpatialReferenceAuthority::Epsg, 4258) // ETRS89
-                .meters_per_unit()
-                .unwrap(),
+            meters_per_unit(4258), // ETRS89
             111_319.490_8,
             epsilon = 0.000_1
         );

@@ -148,6 +148,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
     let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
         &tile_matrix_set_id,
         initialized_operator.result_descriptor(),
+        execution_context.crs_metadata().as_ref(),
     )?;
 
     // Resolve the appropriate TMS provider
