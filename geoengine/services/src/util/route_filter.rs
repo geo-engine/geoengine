@@ -12,7 +12,6 @@ use std::fmt;
 use std::str::FromStr;
 use utoipa::openapi::PathItem;
 use utoipa::openapi::path::{Operation, Paths};
-use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
 /// Routes with this tag cannot be switched off, since every client needs them to get a session.
 pub const ESSENTIAL_TAG: &str = "Session";
@@ -184,46 +183,6 @@ impl RouteFilter {
 
         Ok(())
     }
-}
-
-/// Whether a handler is also served under its path with a trailing slash, which is not part of
-/// the spec. Some OGC clients request paths that way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrailingSlash {
-    NotServed,
-    AlsoServed,
-}
-
-/// Adds the route of a handler to `router` if `filter` lets it through. Used by the `routes!`
-/// macro in `util/server.rs`.
-pub fn add_routes<S>(
-    router: OpenApiRouter<S>,
-    filter: &RouteFilter,
-    routes: UtoipaMethodRouter<S>,
-    trailing_slash: TrailingSlash,
-) -> OpenApiRouter<S>
-where
-    S: Send + Sync + Clone + 'static,
-{
-    let (_, paths, method_router) = &routes;
-    if !routes_of(paths).all(|route| filter.is_active(&route)) {
-        return router;
-    }
-
-    let aliases = match trailing_slash {
-        TrailingSlash::NotServed => vec![],
-        TrailingSlash::AlsoServed => paths
-            .paths
-            .keys()
-            .map(|path| (format!("{path}/"), method_router.clone()))
-            .collect(),
-    };
-
-    aliases
-        .into_iter()
-        .fold(router.routes(routes), |router, (alias, method_router)| {
-            router.route(&alias, method_router)
-        })
 }
 
 /// A route of the API as the OpenAPI spec documents it.
