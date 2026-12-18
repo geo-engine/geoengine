@@ -1,21 +1,18 @@
 //! Switches API routes off per deployment, configured in `[web.routes]`.
 //!
-//! The router always contains every route. [`RouteFilter::disabled_routes`] picks the routes to
-//! switch off from the complete OpenAPI specs, [`reject_disabled_routes`] answers requests to them
-//! with `404`, and [`DisabledRoutes::remove_from`] removes them from the specs the server serves.
+//! The route functions register a handler only if its route is active ([`add_routes`], used by
+//! the `routes!` macro), so switched-off routes are neither in the router nor in the served specs.
+//! [`RouteFilter::check`] checks the configuration against the complete specs at startup.
 
-use axum::extract::{MatchedPath, NestedPath, Request, State};
-use axum::http::{Method, StatusCode};
-use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use crate::api::apidoc::ApiSpecs;
+use axum::http::Method;
 use serde::Deserialize;
 use snafu::Snafu;
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
-use std::sync::Arc;
-use utoipa::openapi::path::Operation;
-use utoipa::openapi::{OpenApi, PathItem};
+use utoipa::openapi::PathItem;
+use utoipa::openapi::path::{Operation, Paths};
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
 /// Routes with this tag cannot be switched off, since every client needs them to get a session.
 pub const ESSENTIAL_TAG: &str = "Session";
@@ -69,6 +66,7 @@ pub enum RoutePattern {
 }
 
 impl RoutePattern {
+    /// Whether this pattern matches `route`, whose path is the full path as in the spec.
     fn matches(&self, route: &ApiRoute) -> bool {
         match self {
             Self::Tag(pattern) => route.tags.iter().any(|tag| pattern.matches(tag)),
@@ -103,6 +101,10 @@ impl fmt::Display for RoutePattern {
 pub struct RouteFilter {
     pub allow: Vec<RoutePattern>,
     pub deny: Vec<RoutePattern>,
+    /// The path the routes being registered are nested at, e.g. `/ogc`, so path patterns see the
+    /// full path of a route.
+    #[serde(skip)]
+    prefix: String,
 }
 
 /// The route filter is invalid for the routes of the API.
@@ -123,20 +125,34 @@ impl RouteFilter {
         Self {
             allow: vec![RoutePattern::Tag(Wildcard::new("*"))],
             deny: vec![],
+            prefix: String::new(),
         }
     }
 
-    pub fn is_active(&self, route: &ApiRoute) -> bool {
-        self.allow.iter().any(|pattern| pattern.matches(route))
-            && !self.deny.iter().any(|pattern| pattern.matches(route))
+    /// The filter for routes that are nested at `prefix`.
+    #[must_use]
+    pub fn nested(&self, prefix: &str) -> Self {
+        let mut filter = self.clone();
+        filter.prefix.push_str(prefix);
+        filter
     }
 
-    /// The routes of `specs` that this filter switches off. Fails if a pattern matches no route or
-    /// if an essential route would be switched off.
-    pub fn disabled_routes(&self, specs: &[&OpenApi]) -> Result<DisabledRoutes, RouteFilterError> {
-        let routes = specs
-            .iter()
-            .flat_map(|spec| api_routes(spec))
+    /// Whether `route` is served. Its path is relative to the prefix of this filter.
+    pub fn is_active(&self, route: &ApiRoute) -> bool {
+        let path = format!("{}{}", self.prefix, route.path);
+        let route = ApiRoute {
+            path: &path,
+            ..*route
+        };
+        self.allow.iter().any(|pattern| pattern.matches(&route))
+            && !self.deny.iter().any(|pattern| pattern.matches(&route))
+    }
+
+    /// Checks the patterns against the complete `specs`: fails if a pattern matches no route or if
+    /// an essential route would be switched off.
+    pub fn check(&self, specs: &ApiSpecs) -> Result<(), RouteFilterError> {
+        let routes = routes_of(&specs.openapi.paths)
+            .chain(routes_of(&specs.ebv.paths))
             .collect::<Vec<_>>();
 
         let unmatched_patterns = self
@@ -153,14 +169,10 @@ impl RouteFilter {
             .fail();
         }
 
-        let disabled_routes = routes
-            .into_iter()
-            .filter(|route| !self.is_active(route))
-            .collect::<Vec<_>>();
-
-        let essential_routes = disabled_routes
+        let essential_routes = routes
             .iter()
             .filter(|route| route.tags.iter().any(|tag| tag == ESSENTIAL_TAG))
+            .filter(|route| !self.is_active(route))
             .map(|route| format!("{} {}", route.method, route.path))
             .collect::<Vec<_>>();
         if !essential_routes.is_empty() {
@@ -170,8 +182,48 @@ impl RouteFilter {
             .fail();
         }
 
-        Ok(DisabledRoutes::from_iter(disabled_routes))
+        Ok(())
     }
+}
+
+/// Whether a handler is also served under its path with a trailing slash, which is not part of
+/// the spec. Some OGC clients request paths that way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrailingSlash {
+    NotServed,
+    AlsoServed,
+}
+
+/// Adds the route of a handler to `router` if `filter` lets it through. Used by the `routes!`
+/// macro in `util/server.rs`.
+pub fn add_routes<S>(
+    router: OpenApiRouter<S>,
+    filter: &RouteFilter,
+    routes: UtoipaMethodRouter<S>,
+    trailing_slash: TrailingSlash,
+) -> OpenApiRouter<S>
+where
+    S: Send + Sync + Clone + 'static,
+{
+    let (_, paths, method_router) = &routes;
+    if !routes_of(paths).all(|route| filter.is_active(&route)) {
+        return router;
+    }
+
+    let aliases = match trailing_slash {
+        TrailingSlash::NotServed => vec![],
+        TrailingSlash::AlsoServed => paths
+            .paths
+            .keys()
+            .map(|path| (format!("{path}/"), method_router.clone()))
+            .collect(),
+    };
+
+    aliases
+        .into_iter()
+        .fold(router.routes(routes), |router, (alias, method_router)| {
+            router.route(&alias, method_router)
+        })
 }
 
 /// A route of the API as the OpenAPI spec documents it.
@@ -183,9 +235,9 @@ pub struct ApiRoute<'a> {
     pub tags: &'a [String],
 }
 
-/// All routes of `spec`.
-pub fn api_routes(spec: &OpenApi) -> impl Iterator<Item = ApiRoute<'_>> {
-    spec.paths.paths.iter().flat_map(|(path, item)| {
+/// All routes of `paths`.
+pub fn routes_of(paths: &Paths) -> impl Iterator<Item = ApiRoute<'_>> {
+    paths.paths.iter().flat_map(|(path, item)| {
         operations(item)
             .into_iter()
             .filter_map(move |(method, operation)| {
@@ -211,124 +263,12 @@ fn operations(item: &PathItem) -> [(&'static Method, &Option<Operation>); 8] {
     ]
 }
 
-fn operation_mut<'a>(item: &'a mut PathItem, method: &Method) -> Option<&'a mut Option<Operation>> {
-    match *method {
-        Method::GET => Some(&mut item.get),
-        Method::PUT => Some(&mut item.put),
-        Method::POST => Some(&mut item.post),
-        Method::DELETE => Some(&mut item.delete),
-        Method::OPTIONS => Some(&mut item.options),
-        Method::HEAD => Some(&mut item.head),
-        Method::PATCH => Some(&mut item.patch),
-        Method::TRACE => Some(&mut item.trace),
-        _ => None,
-    }
-}
-
-/// The routes a [`RouteFilter`] switches off: the methods per path template.
-#[derive(Debug, Default)]
-pub struct DisabledRoutes(HashMap<String, HashSet<Method>>);
-
-impl<'a> FromIterator<ApiRoute<'a>> for DisabledRoutes {
-    fn from_iter<I: IntoIterator<Item = ApiRoute<'a>>>(routes: I) -> Self {
-        let mut disabled = HashMap::<String, HashSet<Method>>::new();
-        for route in routes {
-            disabled
-                .entry(without_trailing_slash(route.path).to_owned())
-                .or_default()
-                .insert(route.method.clone());
-        }
-        Self(disabled)
-    }
-}
-
-impl DisabledRoutes {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Whether the route `method` `path` is disabled, with or without a trailing slash.
-    pub fn contains(&self, method: &Method, path: &str) -> bool {
-        self.0
-            .get(without_trailing_slash(path))
-            .is_some_and(|methods| methods.contains(method))
-    }
-
-    /// Whether `request` goes to a disabled route. The router serves some routes under more
-    /// than one template than the spec documents: with a trailing slash, and `HEAD` with `GET`.
-    fn contains_request(&self, request: &Request) -> bool {
-        let Some(matched_path) = request.extensions().get::<MatchedPath>() else {
-            return false;
-        };
-        // the matched path includes the prefix the API is nested at, e.g. `/api`
-        let prefix = request
-            .extensions()
-            .get::<NestedPath>()
-            .map_or("", NestedPath::as_str);
-        let path = matched_path.as_str();
-        let path = path.strip_prefix(prefix).unwrap_or(path);
-
-        let method = if request.method() == Method::HEAD {
-            &Method::GET
-        } else {
-            request.method()
-        };
-
-        self.contains(method, path)
-    }
-
-    /// Removes the disabled routes from `spec`, and the paths and tags left without a route.
-    pub fn remove_from(&self, spec: &mut OpenApi) {
-        for (path, item) in &mut spec.paths.paths {
-            let Some(methods) = self.0.get(without_trailing_slash(path)) else {
-                continue;
-            };
-            for method in methods {
-                if let Some(operation) = operation_mut(item, method) {
-                    *operation = None;
-                }
-            }
-        }
-        spec.paths.paths.retain(|_, item| {
-            operations(item)
-                .iter()
-                .any(|(_, operation)| operation.is_some())
-        });
-
-        let used_tags = api_routes(spec)
-            .flat_map(|route| route.tags.iter().cloned())
-            .collect::<HashSet<_>>();
-        if let Some(tags) = &mut spec.tags {
-            tags.retain(|tag| used_tags.contains(&tag.name));
-        }
-    }
-}
-
-/// The router serves routes with and without a trailing slash, e.g. the OGC API landing page, whose
-/// path in the spec has one, so routes are compared without it.
-fn without_trailing_slash(path: &str) -> &str {
-    match path.strip_suffix('/') {
-        Some(path) if !path.is_empty() => path,
-        _ => path,
-    }
-}
-
-/// Answers requests to disabled routes with `404`, as if the route did not exist.
-pub async fn reject_disabled_routes(
-    State(disabled_routes): State<Arc<DisabledRoutes>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if disabled_routes.contains_request(&request) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    next.run(request).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::apidoc::api_specs;
+    use crate::contexts::PostgresContext;
+    use tokio_postgres::NoTls;
 
     fn filter(allow: &[&str], deny: &[&str]) -> RouteFilter {
         let parse = |patterns: &[&str]| {
@@ -340,11 +280,23 @@ mod tests {
         RouteFilter {
             allow: parse(allow),
             deny: parse(deny),
+            prefix: String::new(),
         }
     }
 
     fn route<'a>(method: &'static Method, path: &'a str, tags: &'a [String]) -> ApiRoute<'a> {
         ApiRoute { method, path, tags }
+    }
+
+    /// The paths of the main spec the server serves with `filter`.
+    fn served_paths(filter: &RouteFilter) -> Vec<String> {
+        crate::server::api::<PostgresContext<NoTls>>(true, filter)
+            .specs
+            .openapi
+            .paths
+            .paths
+            .into_keys()
+            .collect()
     }
 
     #[test]
@@ -409,60 +361,61 @@ mod tests {
     }
 
     #[test]
+    fn it_matches_path_patterns_on_the_full_path_of_nested_routes() {
+        let ogc = ["OGC API".to_owned()];
+        let collections = route(
+            &Method::GET,
+            "/{dataConnectorId}/{layerId}/collections",
+            &ogc,
+        );
+
+        let deny_ogc = filter(&["*"], &["/ogc/*"]);
+        assert!(deny_ogc.is_active(&collections));
+        assert!(!deny_ogc.nested("/ogc").is_active(&collections));
+    }
+
+    #[test]
     fn it_lets_every_route_through_by_default() {
         let specs = api_specs();
-        let disabled = RouteFilter::all()
-            .disabled_routes(&[&specs.openapi, &specs.ebv])
+        RouteFilter::all()
+            .check(&specs)
             .expect("the default filter is valid");
-        assert!(disabled.is_empty(), "every route needs a tag: {disabled:?}");
+
+        let inactive = routes_of(&specs.openapi.paths)
+            .chain(routes_of(&specs.ebv.paths))
+            .filter(|route| !RouteFilter::all().is_active(route))
+            .map(|route| format!("{} {}", route.method, route.path))
+            .collect::<Vec<_>>();
+        assert!(inactive.is_empty(), "every route needs a tag: {inactive:?}");
     }
 
     #[test]
-    fn it_disables_the_denied_routes() {
-        let specs = api_specs();
-        let disabled = filter(&["*"], &["ML", "/layerDb/*"])
-            .disabled_routes(&[&specs.openapi, &specs.ebv])
-            .expect("the filter is valid");
+    fn it_serves_only_the_active_routes() {
+        let paths = served_paths(&filter(&["*"], &["ML", "/layerDb/*", "OGC API"]));
 
-        assert!(disabled.contains(&Method::GET, "/ml/models"));
-        assert!(disabled.contains(&Method::POST, "/ml/models"));
-        assert!(disabled.contains(&Method::GET, "/layerDb/providers"));
-        assert!(!disabled.contains(&Method::GET, "/layers/collections"));
-        assert!(!disabled.contains(&Method::GET, "/available"));
-    }
-
-    #[test]
-    fn it_disables_routes_with_and_without_a_trailing_slash() {
-        let specs = api_specs();
-        let disabled = filter(&["*"], &["OGC API"])
-            .disabled_routes(&[&specs.openapi])
-            .expect("the filter is valid");
-
-        // the landing page is documented with a trailing slash
-        assert!(disabled.contains(&Method::GET, "/ogc/{dataConnectorId}/{layerId}/"));
-        assert!(disabled.contains(&Method::GET, "/ogc/{dataConnectorId}/{layerId}"));
-        assert!(disabled.contains(
-            &Method::GET,
-            "/ogc/{dataConnectorId}/{layerId}/collections/"
-        ));
-        assert!(!disabled.contains(&Method::GET, "/"));
-
-        let mut openapi = specs.openapi.clone();
-        disabled.remove_from(&mut openapi);
+        assert!(paths.iter().any(|path| path == "/layers/collections"));
+        assert!(paths.iter().any(|path| path == "/available"));
         assert!(
-            !openapi
-                .paths
-                .paths
-                .keys()
-                .any(|path| path.starts_with("/ogc/"))
+            !paths.iter().any(|path| path.starts_with("/ml/")
+                || path.starts_with("/layerDb/")
+                || path.starts_with("/ogc/")),
+            "{paths:?}"
         );
+
+        assert_eq!(
+            served_paths(&RouteFilter::all()),
+            served_paths_of_the_repository()
+        );
+    }
+
+    fn served_paths_of_the_repository() -> Vec<String> {
+        api_specs().openapi.paths.paths.into_keys().collect()
     }
 
     #[test]
     fn it_rejects_patterns_that_match_no_route() {
-        let specs = api_specs();
         let error = filter(&["*"], &["Sesion", "/ml/*", "/nothing/*"])
-            .disabled_routes(&[&specs.openapi, &specs.ebv])
+            .check(&api_specs())
             .expect_err("the typos match no route");
         assert_eq!(
             error.to_string(),
@@ -475,38 +428,18 @@ mod tests {
         let specs = api_specs();
 
         let error = filter(&["*"], &["Session"])
-            .disabled_routes(&[&specs.openapi, &specs.ebv])
+            .check(&specs)
             .expect_err("the session routes are essential");
         assert!(matches!(error, RouteFilterError::EssentialRoutes { .. }));
         assert!(error.to_string().contains("POST /anonymous"), "{error}");
 
         let error = filter(&["ML"], &[])
-            .disabled_routes(&[&specs.openapi, &specs.ebv])
+            .check(&specs)
             .expect_err("allowing only ML switches off the session routes");
         assert!(matches!(error, RouteFilterError::EssentialRoutes { .. }));
-    }
 
-    #[test]
-    fn it_removes_the_disabled_routes_from_the_spec() {
-        let specs = api_specs();
-        let mut openapi = specs.openapi.clone();
         filter(&["*"], &["ML"])
-            .disabled_routes(&[&specs.openapi])
-            .expect("the filter is valid")
-            .remove_from(&mut openapi);
-
-        assert!(
-            !openapi
-                .paths
-                .paths
-                .keys()
-                .any(|path| path.starts_with("/ml/"))
-        );
-        let tags = api_routes(&openapi)
-            .flat_map(|route| route.tags)
-            .collect::<HashSet<_>>();
-        assert!(!tags.iter().any(|tag| *tag == "ML"));
-        assert!(tags.iter().any(|tag| *tag == "Session"));
-        assert!(openapi.paths.paths.contains_key("/anonymous"));
+            .check(&specs)
+            .expect("ML can be switched off");
     }
 }

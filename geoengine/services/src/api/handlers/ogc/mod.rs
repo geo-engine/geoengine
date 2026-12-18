@@ -1,5 +1,6 @@
 use crate::api::handlers::ogc::common::CollectionsResponseFormat;
 use crate::util::middleware::reject_head_requests;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::util::server::{AppState, not_found_handler};
 use crate::{api::handlers::ogc::error::OgcApiError, contexts::ApplicationContext, error::Result};
@@ -24,64 +25,66 @@ pub(crate) mod tms_spec;
 pub(crate) mod util;
 
 /// The OGC API routes, relative to `/ogc`.
-pub(crate) fn init_ogc_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_ogc_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
+    // some OGC clients request paths with a trailing slash
     let get_routes = routes!(
         OpenApiRouter::with_openapi(OgcApiDoc::openapi()),
+        filter,
         common::conformance,
-        common::collections,
-        common::collection,
-        tiles::collection_tilesets,
+        common::collections: also_with_trailing_slash,
+        common::collection: also_with_trailing_slash,
+        tiles::collection_tilesets: also_with_trailing_slash,
         tiles::collection_tileset,
         tiles::tile,
-        tiles::collection_coverage_tilesets,
+        tiles::collection_coverage_tilesets: also_with_trailing_slash,
         tiles::collection_coverage_tileset,
         tiles::coverage_tile,
-        tms::tile_matrix_sets,
+        tms::tile_matrix_sets: also_with_trailing_slash,
         tms::tile_matrix_set,
-    )
-    // aliases with a trailing slash, which some OGC clients request; not part of the spec
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/",
-        get(common::collections::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/{collectionId}/",
-        get(common::collection::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/",
-        get(tiles::collection_tilesets::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/",
-        get(tiles::collection_coverage_tilesets::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/tileMatrixSets/",
-        get(tms::tile_matrix_sets::<C>),
-    )
-    // `HEAD` only on the landing page, which has its own, cheap handler; see `reject_head_requests`
-    .route_layer(middleware::from_fn(reject_head_requests));
+    );
+    // `HEAD` only on the landing page, which has its own, cheap handler; see `reject_head_requests`.
+    // axum refuses a route layer on a router without routes, e.g. if the filter switched all off.
+    let get_routes = if get_routes.get_openapi().paths.paths.is_empty() {
+        get_routes
+    } else {
+        get_routes.route_layer(middleware::from_fn(reject_head_requests))
+    };
 
-    routes!(get_routes, common::landing_page)
-        .route(
-            "/{dataConnectorId}/{layerId}",
-            get(common::landing_page::<C>).head(common::landing_page_head::<C>),
-        )
-        .route(
-            "/{dataConnectorId}/{layerId}/",
-            head(common::landing_page_head::<C>),
-        )
+    let routes = routes!(get_routes, filter, common::landing_page);
+    // the landing page is documented with a trailing slash, and also served without it and with `HEAD`
+    let routes = if is_routed(&routes, "/{dataConnectorId}/{layerId}/") {
+        routes
+            .route(
+                "/{dataConnectorId}/{layerId}",
+                get(common::landing_page::<C>).head(common::landing_page_head::<C>),
+            )
+            .route(
+                "/{dataConnectorId}/{layerId}/",
+                head(common::landing_page_head::<C>),
+            )
+    } else {
+        routes
+    };
+
+    routes
         // so the CORS middleware also covers paths without a route
         .route(
             "/{dataConnectorId}/{layerId}/{*rest}",
             any(not_found_handler),
         )
         .layer(middleware::from_fn(cors::cors_middleware))
+}
+
+/// Whether `router` has a route for `path`, i.e. whether the route filter let it through.
+fn is_routed<S>(router: &OpenApiRouter<S>, path: &str) -> bool
+where
+    S: Send + Sync + Clone + 'static,
+{
+    router.get_openapi().paths.paths.contains_key(path)
 }
 
 #[derive(OpenApi)]

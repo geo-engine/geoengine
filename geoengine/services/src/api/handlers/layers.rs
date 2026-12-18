@@ -1,6 +1,7 @@
 use crate::layers::dispatch::{layer_collection_provider, load_layer};
 use crate::layers::storage::PROJECTS_PROVIDER_ID;
 use crate::projects::layer_provider::ProjectsLayerProvider;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::{
@@ -54,13 +55,14 @@ pub const ROOT_PROVIDER_ID: DataProviderId =
 pub const ROOT_COLLECTION_ID: DataProviderId =
     DataProviderId::from_u128(0xf242_4474_ef24_4c18_ab84_6859_2e12_ce48);
 
-pub(crate) fn init_layer_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_layer_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         autocomplete_handler,
         search_handler,
         list_root_collections_handler,

@@ -89,22 +89,41 @@ pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, reques
 }
 
 /// Registers handlers with their route and OpenAPI path, both taken from their `#[utoipa::path]`
-/// attribute, e.g.
+/// attribute, if the [`RouteFilter`](crate::util::route_filter::RouteFilter) of the deployment
+/// lets their route through, e.g.
 ///
 /// ```ignore
-/// routes!(OpenApiRouter::new(),
+/// routes!(OpenApiRouter::new(), filter,
 ///     list_datasets_handler,
 ///     create_dataset_handler,
+///     list_collections_handler: also_with_trailing_slash,
 /// )
 /// ```
+///
+/// `also_with_trailing_slash` serves a handler under its path with a trailing slash as well, which is
+/// not part of the spec.
 ///
 /// Each handler goes to [`utoipa_axum::routes!`] on its own, since that macro needs all handlers of
 /// one call to share a path. The router merges the methods of the same path into one route.
 /// Generic handlers are listed without `::<C>`; axum infers it from the state of the router.
 macro_rules! routes {
-    ($router:expr, $($handler:path),* $(,)?) => {
-        $router$(.routes(utoipa_axum::routes!($handler)))*
+    (@trailing_slash) => {
+        $crate::util::route_filter::TrailingSlash::NotServed
     };
+    (@trailing_slash also_with_trailing_slash) => {
+        $crate::util::route_filter::TrailingSlash::AlsoServed
+    };
+    ($router:expr, $filter:expr, $($handler:path $(: $option:ident)?),* $(,)?) => {{
+        let filter: &$crate::util::route_filter::RouteFilter = $filter;
+        let router = $router;
+        $(let router = $crate::util::route_filter::add_routes(
+            router,
+            filter,
+            utoipa_axum::routes!($handler),
+            $crate::util::server::routes!(@trailing_slash $($option)?),
+        );)*
+        router
+    }};
 }
 pub(crate) use routes;
 

@@ -3,6 +3,7 @@ use crate::api::model::datatypes::{
 };
 use crate::contexts::ApplicationContext;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{error::Error, error::Result};
@@ -17,13 +18,14 @@ use std::sync::Arc;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_spatial_reference_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_spatial_reference_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         get_spatial_reference_specification_handler,
     )
 }

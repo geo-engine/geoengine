@@ -11,7 +11,7 @@ use crate::{
         apidoc::{CollapseInlinedFieldDescriptions, DeriveDiscriminatorMapping},
         middleware::{finish_write_requests, output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
-        route_filter::{RouteFilter, RouteFilterError, reject_disabled_routes},
+        route_filter::RouteFilter,
         server::{
             AppState, ServerInfo, log_server_info, not_found_handler, render_framework_errors,
             request_span, routes,
@@ -82,9 +82,12 @@ where
         "HTTP runtime"
     );
 
-    let Api { router, specs } = api::<C>(web_config.version_api)
-        .with_routes(&web_config.routes)
+    // checked against the complete specs, so a pattern for a switched-off route is no typo
+    web_config
+        .routes
+        .check(&crate::api::apidoc::api_specs())
         .context(Routes)?;
+    let Api { router, specs } = api::<C>(web_config.version_api, &web_config.routes);
     let mut api = router.merge(api_docs_routes(specs));
     if let Some(static_files_dir) = static_files_dir {
         api = api.nest_service(
@@ -304,71 +307,51 @@ pub struct Api<C> {
     pub specs: ApiSpecs,
 }
 
-impl<C> Api<C>
-where
-    C: Clone + Send + Sync + 'static,
-{
-    /// Switches off the routes `filter` does not let through: they answer `404` and are removed
-    /// from the specs.
-    pub fn with_routes(self, filter: &RouteFilter) -> Result<Self, RouteFilterError> {
-        let Self { router, mut specs } = self;
-
-        let disabled_routes = filter.disabled_routes(&[&specs.openapi, &specs.ebv])?;
-        if disabled_routes.is_empty() {
-            return Ok(Self { router, specs });
-        }
-
-        disabled_routes.remove_from(&mut specs.openapi);
-        disabled_routes.remove_from(&mut specs.ebv);
-
-        Ok(Self {
-            router: router.route_layer(axum::middleware::from_fn_with_state(
-                Arc::new(disabled_routes),
-                reject_disabled_routes,
-            )),
-            specs,
-        })
-    }
-}
-
-/// Builds the [`Api`] with all routes. `version_api` only decides whether `/info` is routed; the spec always has it,
-/// so it does not depend on the configuration.
-pub fn api<C>(version_api: bool) -> Api<C>
+/// Builds the [`Api`] with the routes `filter` lets through. `version_api` only decides whether
+/// `/info` is routed; the spec always has it, so it does not depend on that setting.
+pub fn api<C>(version_api: bool, filter: &RouteFilter) -> Api<C>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
     let (router, mut openapi) = routes!(
         OpenApiRouter::with_openapi(ApiDoc::openapi()),
+        filter,
         crate::util::server::available_handler
     )
-    .merge(handlers::cache::init_cache_routes::<C>())
-    .merge(handlers::wcs::init_wcs_routes::<C>())
-    .merge(handlers::wfs::init_wfs_routes::<C>())
-    .merge(handlers::wms::init_wms_routes::<C>())
-    .merge(handlers::users::init_user_routes::<C>())
-    .merge(handlers::projects::init_project_routes::<C>())
-    .merge(handlers::layers::init_layer_routes::<C>())
-    .merge(handlers::datasets::init_dataset_routes::<C>())
-    .merge(handlers::upload::init_upload_routes::<C>())
-    .merge(handlers::plots::init_plot_routes::<C>())
-    .merge(handlers::machine_learning::init_ml_routes::<C>())
-    .merge(handlers::permissions::init_permissions_routes::<C>())
-    .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
-    .merge(handlers::tasks::init_task_routes::<C>())
-    .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
+    .merge(handlers::cache::init_cache_routes::<C>(filter))
+    .merge(handlers::wcs::init_wcs_routes::<C>(filter))
+    .merge(handlers::wfs::init_wfs_routes::<C>(filter))
+    .merge(handlers::wms::init_wms_routes::<C>(filter))
+    .merge(handlers::users::init_user_routes::<C>(filter))
+    .merge(handlers::projects::init_project_routes::<C>(filter))
+    .merge(handlers::layers::init_layer_routes::<C>(filter))
+    .merge(handlers::datasets::init_dataset_routes::<C>(filter))
+    .merge(handlers::upload::init_upload_routes::<C>(filter))
+    .merge(handlers::plots::init_plot_routes::<C>(filter))
+    .merge(handlers::machine_learning::init_ml_routes::<C>(filter))
+    .merge(handlers::permissions::init_permissions_routes::<C>(filter))
+    .merge(handlers::spatial_references::init_spatial_reference_routes::<C>(filter))
+    .merge(handlers::tasks::init_task_routes::<C>(filter))
+    .merge(handlers::processing_graphs::init_processing_graph_routes::<C>(filter))
     .split_for_parts();
 
     let (info_router, info_openapi) = routes!(
         OpenApiRouter::<AppState<C>>::new(),
+        filter,
         crate::util::server::server_info_handler
     )
     .split_for_parts();
     openapi.merge(info_openapi);
 
-    let (ogc_router, ogc_openapi) = OpenApiRouter::new()
-        .nest("/ogc", handlers::ogc::init_ogc_routes::<C>())
-        .split_for_parts();
+    let ogc_routes = handlers::ogc::init_ogc_routes::<C>(&filter.nested("/ogc"));
+    // without an active OGC route, its catch-all and its CORS handling are left out as well
+    let (ogc_router, ogc_openapi) = if ogc_routes.get_openapi().paths.paths.is_empty() {
+        OpenApiRouter::new()
+    } else {
+        OpenApiRouter::new().nest("/ogc", ogc_routes)
+    }
+    .split_for_parts();
     openapi.merge(ogc_openapi);
 
     // they work on the schemas, which the router only collects from the handlers
@@ -376,7 +359,7 @@ where
     CollapseInlinedFieldDescriptions.modify(&mut openapi);
 
     // EBV is served with the API, but documented separately
-    let (ebv_router, ebv) = handlers::ebv::init_ebv_routes::<C>().split_for_parts();
+    let (ebv_router, ebv) = handlers::ebv::init_ebv_routes::<C>(filter).split_for_parts();
 
     let router = router.merge(ebv_router);
     let router = if version_api {
@@ -585,7 +568,7 @@ mod tests {
 
         // the router must find the disabled routes without and with the prefix the API is nested at
         for prefix in ["", "/api"] {
-            let super::Api { router, specs } = super::api(true).with_routes(&filter).unwrap();
+            let super::Api { router, specs } = super::api(true, &filter);
             let app = super::app(
                 prefix,
                 router.merge(super::api_docs_routes(specs)),
