@@ -550,9 +550,12 @@ pub(crate) fn test_worker_environment() -> InferenceEnvironment {
 mod tests {
     use super::*;
     use crate::machine_learning::{
-        MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
+        MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelMetadata,
+        MlModelOutputNoDataHandling,
     };
-    use geoengine_datatypes::{machine_learning::MlTensorShape3D, test_data};
+    use geoengine_datatypes::{
+        machine_learning::MlTensorShape3D, primitives::Measurement, test_data,
+    };
 
     #[tokio::test]
     async fn it_pushes_a_model_again_when_the_worker_lost_it() {
@@ -566,6 +569,8 @@ mod tests {
                 output_type: RasterDataType::I64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Measurement::Unitless,
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
         let pixels = [0.1f32, 0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.1];
@@ -627,6 +632,8 @@ mod tests {
                 output_type: RasterDataType::I64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Measurement::Unitless,
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
         let model = RemoteModel {
