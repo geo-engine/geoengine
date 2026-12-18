@@ -553,7 +553,8 @@ mod tests {
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
-                input_dim_order: geoengine_operators::machine_learning::MlModelInputDimOrder::BandsLast,
+                input_dim_order:
+                    geoengine_operators::machine_learning::MlModelInputDimOrder::BandsLast,
             },
             name: MlModelName::new_unchecked(None, "myUnrealModel"),
             upload: upload_id,
