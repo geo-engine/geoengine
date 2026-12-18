@@ -1368,12 +1368,12 @@ mod tests {
     }
 
     #[test]
-    fn it_gdal_read_ahead_defaults_are_the_previous_values() {
+    fn it_gdal_read_ahead_defaults_are_the_operator_defaults() {
         let config: QueryContext = default_element();
         assert_eq!(
             config.gdal_read_ahead(),
             geoengine_operators::engine::GdalReadAhead {
-                gdal_source: 8,
+                gdal_source: 4,
                 multi_band_gdal_source: 16,
             }
         );

@@ -38,7 +38,7 @@ pub struct GdalReadAhead {
 impl Default for GdalReadAhead {
     fn default() -> Self {
         Self {
-            gdal_source: 8,
+            gdal_source: 4,
             multi_band_gdal_source: 16,
         }
     }

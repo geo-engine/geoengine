@@ -349,7 +349,7 @@ impl Env {
             Box::new(meta_data),
         );
         let read_ahead = GdalReadAhead {
-            gdal_source: setting(&settings, "query_context.gdal_source_read_ahead", 8),
+            gdal_source: setting(&settings, "query_context.gdal_source_read_ahead", 4),
             multi_band_gdal_source: setting(
                 &settings,
                 "query_context.multi_band_gdal_source_read_ahead",
