@@ -955,6 +955,16 @@ describe('TileLoader', () => {
         expect(revokeObjectUrl).toHaveBeenCalledWith('blob:metadata');
     });
 
+    it('returns no metadata URL for a document that does not exist, without reporting an error', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: false, status: 404, blob: () => Promise.resolve(mockBlob('', ''))}));
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+
+        await expect(loader.jsonUrlIfExists('https://example.com/tms', new AbortController().signal)).resolves.toBeUndefined();
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).rejects.toThrow('404');
+        expect(onError).toHaveBeenCalledOnce();
+    });
+
     describe('cancelUnwanted', () => {
         /** A tile that is in view at `[0, 0, 10, 10]` and of the given zoom level. */
         const visibleTile = (zoom: number): FakeTile => makeTile(undefined, [zoom, 0, 0]);

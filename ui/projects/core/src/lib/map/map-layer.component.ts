@@ -491,6 +491,11 @@ export function tileMatrixSetOfMap(mapSpatialReference: SpatialReference): TMSId
     return srsString === 'EPSG:3857' ? 'CustomWebMercator' : `Custom:${srsString}`;
 }
 
+/** Whether the backend reprojects the layer into the tile matrix set `tms`, which it may not offer for every layer */
+function isReprojectedByBackend(tms: TMSId): boolean {
+    return tms === 'CustomWebMercator' || tms.startsWith('Custom:');
+}
+
 /**
  * The CRS of a tile matrix set, as OGC Two Dimensional Tile Matrix Set 2.0 allows it: a URI, or a definition
  * as PROJJSON (`wkt`), whose `id` names the CRS. The standard also allows an ISO 19115 `referenceSystem`,
@@ -733,18 +738,36 @@ export class OlOgcApiMapTileLayerComponent
     }
 
     /**
-     * The tile matrix set of the requested tile matrix set id, as a URL that the `OGCMapTile`
-     * source can read on its own. OpenLayers reads it without authentication headers, so it has
-     * to be served as an object URL. The same applies to the tiling scheme it links to.
+     * The tileset of the requested tile matrix set id, as a URL that the `OGCMapTile` source can read on its own.
+     * OpenLayers reads it without authentication headers, so it has to be served as an object URL. The same applies to
+     * the tiling scheme it links to.
+     *
+     * The backend does not offer `Custom:{srs}` or `CustomWebMercator` for a layer that it cannot reproject into that
+     * projection, e.g., a layer in or a map in SR-ORG:81. Then the tiles are those of `Custom`, which OpenLayers
+     * reprojects.
      */
     private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
+        if (isReprojectedByBackend(tms)) {
+            const url = await this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrlIfExists);
+            if (url !== undefined) return url;
+            return this.tilesetUrl(loader, abortSignal, 'Custom', loader.jsonUrl);
+        }
+        return this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrl);
+    }
+
+    private async tilesetUrl<Url extends string | undefined>(
+        loader: TileLoader,
+        abortSignal: AbortSignal,
+        tms: TMSId,
+        fetchJsonUrl: (url: string, signal: AbortSignal, transform: (metadata: unknown) => Promise<void>) => Promise<Url>,
+    ): Promise<Url> {
         const dataConnectorId = this.dataConnectorId();
         const layerId = this.layerId();
         const version = this.layerVersion();
 
         const tmsUrl = `${this.config.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`;
 
-        return loader.jsonUrl(tmsUrl, abortSignal, async (metadata) => {
+        return fetchJsonUrl(tmsUrl, abortSignal, async (metadata) => {
             const links = (metadata as {links?: Array<{rel: string; href: string}>}).links ?? [];
             for (const link of links) {
                 if (link.rel === TILING_SCHEME_REL) {

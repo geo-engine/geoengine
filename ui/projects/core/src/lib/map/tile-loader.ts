@@ -346,7 +346,31 @@ export class TileLoader {
      * The URL is freed by {@link abortAll}.
      */
     readonly jsonUrl = async (url: string, signal: AbortSignal, transform?: (metadata: unknown) => Promise<void>): Promise<string> => {
+        const objectUrl = await this.fetchJsonUrl(url, signal, transform, false);
+        // a missing document is an error, so there is always a URL
+        return objectUrl!;
+    };
+
+    /**
+     * Like {@link jsonUrl}, but `undefined` without an error message if the document does not exist (404), so that the
+     * caller can fall back to another one.
+     */
+    readonly jsonUrlIfExists = async (
+        url: string,
+        signal: AbortSignal,
+        transform?: (metadata: unknown) => Promise<void>,
+    ): Promise<string | undefined> => this.fetchJsonUrl(url, signal, transform, true);
+
+    private async fetchJsonUrl(
+        url: string,
+        signal: AbortSignal,
+        transform: ((metadata: unknown) => Promise<void>) | undefined,
+        mayNotExist: boolean,
+    ): Promise<string | undefined> {
         const response = await this.fetch(url, signal);
+        if (mayNotExist && response.status === 404) {
+            return undefined;
+        }
         if (!response.ok) {
             // There is no retry for metadata, so the failure is final from the start.
             this.reportError(await this.readException(await response.blob()));
@@ -362,7 +386,7 @@ export class TileLoader {
         const objectUrl = URL.createObjectURL(new Blob([JSON.stringify(metadata)], {type: 'application/json'}));
         this.objectUrls.add(objectUrl);
         return objectUrl;
-    };
+    }
 
     /**
      * Aborts all pending requests and retries, and frees all object URLs of this loader.
