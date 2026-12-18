@@ -618,6 +618,7 @@ mod tests {
     use geoengine_datatypes::collections::IntoGeometryIterator;
     use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
     use geoengine_datatypes::hashmap;
+    use geoengine_datatypes::operations::reproject::suggest_output_spatial_grid_like_gdal;
     use geoengine_datatypes::primitives::{
         CacheHint, DateTimeParseFormat, SpatialResolution, TimeGranularity, TimeInstance,
     };
@@ -627,7 +628,6 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridSize, SpatialGridDefinition, TileIdx, TileSize,
         TilesEqualIgnoringCacheHint,
     };
-    use geoengine_datatypes::operations::reproject::suggest_output_spatial_grid_like_gdal;
     use geoengine_datatypes::spatial_reference::MixedCrsMetadataProvider;
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use geoengine_datatypes::{
