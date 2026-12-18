@@ -813,7 +813,7 @@ pub struct CacheStats {
     pub inserts_joined: u64,
     /// block reads that waited for a read of the same unit another caller had started
     pub reads_joined: u64,
-    /// child queries for a box of missing tiles
+    /// child queries for missing tiles: one per box, or per piece of a box computed in pieces
     pub box_queries: u64,
 }
 

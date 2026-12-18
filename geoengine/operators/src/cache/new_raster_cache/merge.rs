@@ -334,7 +334,6 @@ where
         let streams = futures::future::try_join_all(setups).await?;
 
         for ((planned, permits), stream) in boxes.into_iter().zip(streams) {
-            query.cache.count_box_query();
             let cells = planned.tile_count() * planned.bands.len();
             self.boxes.insert(
                 planned.id,
@@ -377,6 +376,7 @@ where
                 .take(pieces - 1)
                 .collect();
         if permits.is_empty() {
+            query.cache.count_box_query();
             let box_query = self.box_query(query, planned);
             return (
                 permits,
@@ -407,6 +407,9 @@ where
         };
         // even chunks of bands can be fewer than the permits, e.g. 2 chunks of 2 bands for 3
         permits.truncate(pieces.len() - 1);
+        for _ in &pieces {
+            query.cache.count_box_query();
+        }
         let parallel = permits.len() + 1;
         let stream = futures::stream::iter(pieces)
             .map(move |piece| async move {
@@ -1265,6 +1268,12 @@ mod tests {
             .map(|q| q.attributes().as_vec())
             .collect();
         assert_eq!(chunks, [&[0, 1][..], &[2]].repeat(TIMES));
+        let stats = ctx.new_raster_cache.as_ref().unwrap().stats();
+        assert_eq!(
+            stats.box_queries,
+            chunks.len() as u64,
+            "a child query per chunk"
+        );
     }
 
     #[tokio::test]
