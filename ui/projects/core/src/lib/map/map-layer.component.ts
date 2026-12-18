@@ -491,6 +491,20 @@ export function tileMatrixSetOfMap(mapSpatialReference: SpatialReference): TMSId
     return srsString === 'EPSG:3857' ? 'CustomWebMercator' : `Custom:${srsString}`;
 }
 
+/** A tile matrix set of one layer, in the version of its processing graph */
+interface TileMatrixSetOfLayer {
+    dataConnectorId: UUID;
+    layerId: string;
+    processingGraph?: UUID;
+    tms: TMSId;
+}
+
+function isSameTileMatrixSetOfLayer(a: TileMatrixSetOfLayer | undefined, b: TileMatrixSetOfLayer): boolean {
+    return (
+        a?.dataConnectorId === b.dataConnectorId && a.layerId === b.layerId && a.processingGraph === b.processingGraph && a.tms === b.tms
+    );
+}
+
 /** Whether the backend reprojects the layer into the tile matrix set `tms`, which it may not offer for every layer */
 function isReprojectedByBackend(tms: TMSId): boolean {
     return tms === 'CustomWebMercator' || tms.startsWith('Custom:');
@@ -604,6 +618,12 @@ export class OlOgcApiMapTileLayerComponent
      * source start after its load has finished.
      */
     private sourceController?: AbortController;
+
+    /**
+     * The tile matrix set that the backend did not offer for the layer, with the layer it did not offer it for, so that
+     * the next source of the same layer, e.g., at another time, asks for `Custom` right away.
+     */
+    private notOfferedTileMatrixSet?: TileMatrixSetOfLayer;
 
     readonly tileSource = resource({
         params: () => ({
@@ -747,12 +767,21 @@ export class OlOgcApiMapTileLayerComponent
      * reprojects.
      */
     private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
-        if (isReprojectedByBackend(tms)) {
+        if (!isReprojectedByBackend(tms)) {
+            return this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrl);
+        }
+        const tileMatrixSetOfLayer: TileMatrixSetOfLayer = {
+            dataConnectorId: this.dataConnectorId(),
+            layerId: this.layerId(),
+            processingGraph: this.processingGraph(),
+            tms,
+        };
+        if (!isSameTileMatrixSetOfLayer(this.notOfferedTileMatrixSet, tileMatrixSetOfLayer)) {
             const url = await this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrlIfExists);
             if (url !== undefined) return url;
-            return this.tilesetUrl(loader, abortSignal, 'Custom', loader.jsonUrl);
+            this.notOfferedTileMatrixSet = tileMatrixSetOfLayer;
         }
-        return this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrl);
+        return this.tilesetUrl(loader, abortSignal, 'Custom', loader.jsonUrl);
     }
 
     private async tilesetUrl<Url extends string | undefined>(

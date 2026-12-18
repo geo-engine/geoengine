@@ -866,6 +866,29 @@ describe('OGC map tile projection switching', () => {
         },
     );
 
+    it('asks for the projection of the map only once per layer that the backend does not offer it for', async () => {
+        nativeSrs = 'EPSG:32632';
+        notOffered = ['CustomWebMercator'];
+        const tilesetRequests = (): string[] =>
+            fetchMock.mock.calls.map(([url]) => url as string).filter((url) => /\/map\/tiles\/[^/?]+$/.test(url));
+        await readySource();
+        fetchMock.mockClear();
+
+        fixture.componentRef.setInput('time', new Time(new Date('2026-04-02T00:00:00Z')));
+        await vi.waitFor(() => expect(tilesetRequests()).toEqual([`${baseUrl}/collections/layer/map/tiles/Custom`]));
+        await readySource();
+        fetchMock.mockClear();
+
+        fixture.componentRef.setInput('layerId', 'other');
+        await vi.waitFor(() =>
+            expect(tilesetRequests()).toEqual([
+                'https://example.com/ogc/data/other/collections/other/map/tiles/CustomWebMercator',
+                'https://example.com/ogc/data/other/collections/other/map/tiles/Custom',
+            ]),
+        );
+        expect(notifyError).not.toHaveBeenCalled();
+    });
+
     it('registers the projection of native tiles in an ESRI CRS, which the backend defines as PROJJSON', async () => {
         nativeSrs = 'ESRI:102033';
         const getSpecification = vi
