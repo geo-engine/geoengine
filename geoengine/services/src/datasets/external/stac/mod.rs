@@ -412,7 +412,8 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
             definition,
             db.stac_request_registry().clone(),
             db.gdal_process_pool().clone(),
-        )?;
+        )?
+        .with_raster_io(db.raster_io());
 
         provider.client = provider.client.with_authentication(authentication).await?;
 
@@ -576,6 +577,14 @@ impl StacDataProvider {
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
         })
+    }
+
+    /// Probes assets with the native reader of `raster_io` where it can, and caches probed
+    /// headers in its header cache, where the tiles of the server's queries find them.
+    #[must_use]
+    pub fn with_raster_io(mut self, raster_io: &geoengine_operators::source::RasterIo) -> Self {
+        self.asset_prober = self.asset_prober.with_raster_io(raster_io);
+        self
     }
 
     /// Replace the provider's shared metadata cache with the specified capacity and lifetime.

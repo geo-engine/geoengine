@@ -13,9 +13,7 @@ use geoengine_datatypes::{
     util::Identifier,
 };
 use geoengine_operators::engine::SpatialGridDescriptor;
-use geoengine_operators::source::gdal_worker_process::{
-    DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, WorkerConfig,
-};
+use geoengine_operators::source::gdal_worker_process::{GdalProcessPool, WorkerConfig};
 use geoengine_services::datasets::external::stac::{
     StacAssetBand, StacDataProvider, StacDataProviderDefinition, StacGrid, StacMultiBandMetaData,
     StacProviderDataset, StacProviderDatasetBand,
@@ -454,13 +452,7 @@ pub(super) fn provider(
     };
     // a pool without workers: the synthetic assets have grid metadata, so the provider reads no
     // headers
-    let gdal_process_pool = GdalProcessPool::new(
-        0,
-        0,
-        0,
-        DEFAULT_HEADER_CACHE_ENTRIES,
-        WorkerConfig::default(),
-    );
+    let gdal_process_pool = GdalProcessPool::new(0, 0, 0, WorkerConfig::default());
     let provider = StacDataProvider::from_definition(definition, gdal_process_pool)
         .expect("benchmark provider config is valid");
     // Fresh, local cache for every scenario; cache=0 keeps in-flight coalescing.

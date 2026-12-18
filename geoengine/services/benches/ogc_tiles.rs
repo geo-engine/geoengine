@@ -213,7 +213,7 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
 
     let query = RasterQueryRectangle::new(grid_bounds, time(), BandSelection::first());
     let mut query_ctx = env.new_query_ctx();
-    query_ctx.new_raster_cache = None; // measure computation, not cache hits
+    query_ctx.raster_io.raster_cache = None; // measure computation, not cache hits
     let (png, _) = call_on_generic_raster_processor!(
         initialized.query_processor().unwrap(),
         p => raster_stream_to_png_bytes(

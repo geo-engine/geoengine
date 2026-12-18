@@ -14,6 +14,7 @@ a Rust-based API server that implements the project's geospatial data APIs, data
 - Install Rust (stable toolchain) and `cargo` — see <https://rustup.rs/>
 - GDAL (>= 3.8.4) and its development headers (`libgdal-dev` on Debian/Ubuntu)
 - Proj (>= 9.4) and its development headers (`libproj-dev` on Debian/Ubuntu)
+- OpenJPEG 2 and its development headers (`libopenjp2-7-dev` on Debian/Ubuntu; `libgdal-dev` already depends on it): the server links it to decode JPEG 2000 without GDAL
 - A PostgreSQL database (if using the PostGIS extension for geospatial storage)
 
 You may want to use our [Development Container](https://quay.io/repository/geoengine/devcontainer) for a pre-configured environment with all dependencies.

@@ -45,6 +45,7 @@ use geoengine_operators::{
     },
     mock::MockDatasetDataSourceLoadingInfo,
     processing::ExpressionEnvironment,
+    source::RasterIo,
     source::{
         GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
         gdal_worker_process::{
@@ -171,7 +172,7 @@ pub struct QueryContextImpl {
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
     cache: Option<Arc<SharedCache>>,
-    new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+    raster_io: RasterIo,
     quota_tracking: Option<QuotaTracking>,
     quota_checker: Option<QuotaChecker>,
     abort_registration: QueryAbortRegistration,
@@ -205,7 +206,7 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             cache: None,
-            new_raster_cache: None,
+            raster_io: RasterIo::default(),
             quota_tracking: None,
             quota_checker: None,
             abort_registration,
@@ -225,7 +226,7 @@ impl QueryContextImpl {
         gdal_process_pool: Arc<GdalProcessPool>,
         default_cache_ttl: CacheTtlSeconds,
         cache: Option<Arc<SharedCache>>,
-        new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+        raster_io: RasterIo,
         quota_tracking: Option<QuotaTracking>,
         quota_checker: Option<QuotaChecker>,
         gdal_read_ahead: GdalReadAhead,
@@ -242,7 +243,7 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             cache,
-            new_raster_cache,
+            raster_io,
             quota_checker,
             quota_tracking,
             abort_registration,
@@ -320,8 +321,8 @@ impl QueryContext for QueryContextImpl {
         self.cache.clone()
     }
 
-    fn new_raster_cache(&self) -> Option<Arc<NewRasterCacheEnum>> {
-        self.new_raster_cache.clone()
+    fn raster_io(&self) -> &RasterIo {
+        &self.raster_io
     }
 
     fn processing_runtime(&self) -> tokio::runtime::Handle {

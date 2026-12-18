@@ -3,10 +3,12 @@
 //! and `tile_stream` drives the plans of a query in order with bounded read-ahead.
 
 mod blocks;
+mod level_sources;
 
 pub use blocks::BlockIo;
 pub use blocks::file_id;
 pub use blocks::{UnitRead, UnitResult};
+pub use level_sources::LevelSources;
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
 use crate::engine::{RasterOperator, SingleRasterSource, TypedRasterOperator};
@@ -14,14 +16,13 @@ use crate::error::Error;
 use crate::processing::{
     Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution,
 };
-use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError,
-};
+use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
-    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError, GdalProcessReadResult,
-    GdalReaderMode, GridAndProperties,
+    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
+    GridAndProperties,
 };
+use crate::source::level_source::LevelReadError;
 use crate::util::Result;
 use futures::stream::{BoxStream, FuturesOrdered};
 use futures::{Stream, StreamExt};
@@ -67,14 +68,14 @@ enum ReadPath<'a> {
 }
 
 impl<'a> ReadPath<'a> {
-    /// Blocks, if there is a block reader, the blocks read for the tile stay cached, and the
-    /// reader reads every file of the tile: with `block_reads = "auto"` all are remote. A file
-    /// coarser than the dataset is read through blocks as well, from its own levels (see
-    /// [`BlockIo::read`]).
+    /// Blocks, if there is a block reader, the blocks read for the tile stay cached (or there
+    /// are no GDAL workers for a window read), and the reader reads every file of the tile: with
+    /// `block_reads = "auto"` all are remote. A file coarser than the dataset is read through
+    /// blocks as well, from its own levels (see [`BlockIo::read`]).
     fn of(blocks: Option<&'a BlockIo>, plan: &TilePlan) -> Self {
         match blocks {
             Some(blocks)
-                if blocks.caches(plan.cache_hint)
+                if (blocks.caches(plan.cache_hint) || !blocks.sources.has_workers())
                     && plan.files.iter().all(|file| blocks.reads(file)) =>
             {
                 ReadPath::Blocks(blocks)
@@ -117,7 +118,7 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
     reader_mode: GdalReaderMode,
     gdal_worker: &GdalPoolDispatcher,
     blocks: Option<&BlockIo>,
-) -> Result<RasterTile2D<T>, GdalProcessPoolError> {
+) -> Result<RasterTile2D<T>, LevelReadError> {
     let tile_bounds = plan.tile.global_pixel_bounds();
     let mut raster: GridOrEmpty<GridBoundingBox2D, T> =
         GridOrEmpty::from(EmptyGrid::new(tile_bounds));
@@ -309,7 +310,7 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
     reader: &GdalPoolReader,
     factor: NonZeroUsize,
     cache_hint: CacheHint,
-) -> Result<FileData<T>, GdalProcessPoolError> {
+) -> Result<FileData<T>, LevelReadError> {
     let FileRead {
         params,
         read_advise,
@@ -323,7 +324,11 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
                 .read::<T>(&params, read_advise, factor, file_factor, cache_hint)
                 .await?
         }
-        ReadPath::Gdal => reader.read_tile_data::<T>(params, read_advise).await?,
+        ReadPath::Gdal => {
+            reader
+                .read_tile_data::<T>(params.clone(), read_advise)
+                .await?
+        }
     };
     let read = match read {
         GdalProcessReadResult::Grid(read) if erodes => read,
@@ -337,8 +342,11 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
     let GridAndProperties { grid, properties } = *read;
     let (grid, uncertain) = crate::util::spawn_blocking(move || split_next_to_no_data(grid, area))
         .await
-        .map_err(|source| IpcProcessError::IpcOther {
-            msg: format!("could not split off the pixels next to no data: {source}"),
+        .map_err(|source| {
+            LevelReadError::failed(
+                &params,
+                format!("could not split off the pixels next to no data: {source}"),
+            )
         })?;
     Ok(FileData {
         read: GdalProcessReadResult::Grid(Box::new(GridAndProperties { grid, properties })),
@@ -571,14 +579,14 @@ pub(crate) fn level_read_advise(
 }
 
 /// Assembles the tiles of `plans` in their order, with up to `read_ahead` tiles in flight.
-/// `into_error` tags pool errors with the calling source.
+/// `into_error` tags read errors with the calling source.
 pub fn tile_stream<'a, T>(
     plans: impl Stream<Item = Result<TilePlan>> + Send + 'a,
     reader_mode: GdalReaderMode,
     gdal_worker: GdalPoolDispatcher,
     blocks: Option<BlockIo>,
     read_ahead: usize,
-    into_error: fn(GdalProcessPoolError) -> Error,
+    into_error: fn(LevelReadError) -> Error,
 ) -> BoxStream<'a, Result<RasterTile2D<T>>>
 where
     T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
@@ -602,9 +610,8 @@ mod tests {
     use super::*;
     use crate::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
     use crate::source::gdal_worker_process::{
-        DEFAULT_HEADER_CACHE_ENTRIES, FileNotFoundHandling, GdalDatasetGeoTransform,
-        GdalMetadataMapping, GdalProcessPool, GdalProcessPoolAccess, OverviewReaderState,
-        ReaderState, WorkerConfig,
+        FileNotFoundHandling, GdalDatasetGeoTransform, GdalMetadataMapping, GdalProcessPool,
+        GdalProcessPoolAccess, OverviewReaderState, ReaderState, WorkerConfig,
     };
     use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{
@@ -767,7 +774,9 @@ mod tests {
             file_not_found_handling: FileNotFoundHandling::Error,
             no_data_value: Some(0.),
             properties_mapping: None,
-            gdal_open_options: Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]),
+            gdal_open_options: Some(vec![
+                crate::source::native_read::USE_TILE_AS_BLOCK.to_string(),
+            ]),
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
@@ -834,13 +843,7 @@ mod tests {
         let dataset_grid = below.spatial_grid_definition();
         let is_above = |value: u16| value.abs_diff(5000) <= 250;
 
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -979,13 +982,7 @@ mod tests {
         };
         std::fs::copy(&jp2.file_path, &plain.file_path).unwrap();
         let dataset_grid = jp2.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
 
         for level in [2_usize, 4] {
@@ -1047,13 +1044,7 @@ mod tests {
         .set_geo_transform(&[32., 1., 0., 64., 0., -1.])
         .unwrap();
         b.geo_transform.origin_coordinate = (32., 64.).into();
-        let gpp = GdalProcessPool::new(
-            4,
-            4,
-            4,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(4, 4, 4, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
             dataset_spatial_grid: SpatialGridDefinition::new(
@@ -1114,7 +1105,7 @@ mod tests {
         let blocks = |mode| {
             let mut ctx = crate::engine::MockExecutionContext::test_default()
                 .mock_query_context_test_default();
-            ctx.new_raster_cache = Some(Arc::new(
+            ctx.raster_io.raster_cache = Some(Arc::new(
                 NewRasterCacheEnum::new_lru(1_000_000).with_block_read_mode(mode),
             ));
             BlockIo::from_query_context(&ctx)
@@ -1233,13 +1224,7 @@ mod tests {
             global_geo_transform: GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
         };
 
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
 
         let tile = assemble_tile::<u8>(
             TilePlan {
@@ -1386,13 +1371,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1438,13 +1417,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         // no minimum lifetime and a tile that must not be cached, as in the mock query contexts
@@ -1482,13 +1455,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1515,7 +1482,9 @@ mod tests {
         read().await.unwrap();
         assert_eq!(gpp.request_stats().headers, 1);
 
+        // as the server's cache clear does: the header cache is the context's, not the pool's
         gpp.clear_caches().await.unwrap();
+        blocks.headers().clear();
         read().await.unwrap();
         assert_eq!(gpp.request_stats().headers, 2);
     }
@@ -1527,13 +1496,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff(dir.path(), 64, &[]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
 
         for level in [4_usize, 8] {
@@ -1585,13 +1548,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff(dir.path(), 256, &[]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(20_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1625,13 +1582,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1673,13 +1624,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff(dir.path(), 61, &[4]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1767,13 +1712,7 @@ mod tests {
         // only the level 3, whose 22 px are 2.9 times smaller than the file's 64 px
         let params = tiled_tiff(dir.path(), 64, &[3]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1856,21 +1795,9 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let params = tiled_tiff(dir.path(), 64, &overviews);
             let file_grid = params.spatial_grid_definition();
-            let gpp = GdalProcessPool::new(
-                2,
-                2,
-                2,
-                DEFAULT_HEADER_CACHE_ENTRIES,
-                WorkerConfig::default(),
-            );
+            let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
             let gdal_worker = gpp.get_gdal_worker();
-            let block_pool = GdalProcessPool::new(
-                2,
-                2,
-                2,
-                DEFAULT_HEADER_CACHE_ENTRIES,
-                WorkerConfig::default(),
-            );
+            let block_pool = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
             let block_worker = block_pool.get_gdal_worker();
             let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
             let blocks = BlockIo::new(
@@ -2001,13 +1928,7 @@ mod tests {
             levels
         };
 
-        let block_pool = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let block_pool = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let block_worker = block_pool.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(
@@ -2079,22 +2000,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         // the block reads get their own pool, so that its counters show every read they caused
-        let block_pool = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let block_pool = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let block_worker = block_pool.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(
@@ -2154,13 +2063,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -2215,5 +2118,119 @@ mod tests {
         }
 
         assert!(cache.byte_size() > 0, "the reads went through the blocks");
+    }
+
+    /// A full-resolution tile of 512 px of the `size`² file of `params`, at tile position `at`.
+    fn tile_of(params: &GdalDatasetParameters, at: [isize; 2]) -> (TilePlan, GdalReaderMode) {
+        let plan = TilePlan {
+            tile: TileInformation::new(
+                at.into(),
+                TileSize::new_unchecked(512, 512),
+                GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
+            ),
+            time: TimeInterval::default(),
+            band: 0,
+            files: vec![params.clone()],
+            cache_hint: CacheHint::max_duration(),
+        };
+        let mode = GdalReaderMode::OriginalResolution(ReaderState {
+            dataset_spatial_grid: params.spatial_grid_definition(),
+        });
+        (plan, mode)
+    }
+
+    /// The header of the file of `params` as the workers read it, with blocks of `block` px.
+    async fn header_with_blocks(
+        params: &GdalDatasetParameters,
+        gdal_worker: &GdalPoolDispatcher,
+        block: usize,
+    ) -> crate::source::level_source::ReadHeader {
+        let mut info = GdalPoolReader::from(gdal_worker.clone())
+            .raster_info(params)
+            .await
+            .unwrap()
+            .unwrap();
+        for level in &mut info.levels {
+            level.block_size_x = block;
+            level.block_size_y = block;
+        }
+        crate::source::level_source::ReadHeader {
+            info,
+            reader: crate::source::level_source::HeaderReader::Gdal,
+        }
+    }
+
+    /// Two headers of one file that cut its level into pieces of different sizes, as the native
+    /// reader and the workers may: the pieces cached under the first are not taken for the
+    /// second's, also where a piece of each has the same size.
+    #[tokio::test]
+    async fn it_does_not_mix_pieces_of_two_block_grids_of_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // 1112 px: the second piece is 512 px wide in pieces of 600 px (units of two 300 px
+        // blocks) and of 512 px, but starts at 600 and at 512
+        let params = tiled_tiff(dir.path(), 1112, &[]);
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
+        let gdal_worker = gpp.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let (plan, mode) = tile_of(&params, [1, 1]);
+        let expected = assemble_tile::<u16>(plan.clone(), mode, &gdal_worker, None)
+            .await
+            .unwrap();
+
+        for block in [300, 512] {
+            let info = header_with_blocks(&params, &gdal_worker, block).await;
+            blocks
+                .headers()
+                .put(blocks::file_id(&params), info, CacheHint::max_duration());
+            let read = assemble_tile::<u16>(plan.clone(), mode, &gdal_worker, Some(&blocks))
+                .await
+                .unwrap();
+            assert_eq!(read.grid_array, expected.grid_array, "blocks of {block} px");
+        }
+    }
+
+    /// Two reads at the same time of the unit [0, 0] of a file, under two headers of it with
+    /// units of 1024 and of 2048 px: each reads its own unit, not the other's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_does_not_join_unit_reads_of_two_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = tiled_tiff(dir.path(), 2048, &[]);
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
+        let gdal_worker = gpp.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        // one cache, each with a header cache of its own
+        let block_io = |block: usize| {
+            let (cache, gdal_worker, params) = (cache.clone(), gdal_worker.clone(), params.clone());
+            async move {
+                let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+                let info = header_with_blocks(&params, &gdal_worker, block).await;
+                blocks
+                    .headers()
+                    .put(blocks::file_id(&params), info, CacheHint::max_duration());
+                blocks
+            }
+        };
+        let small = block_io(1024).await;
+        let large = block_io(2048).await;
+        // the first tile of the unit [0, 0] of 1024 px; a tile of the unit [0, 0] of 2048 px
+        // that the unit of 1024 px does not cover
+        let (small_plan, mode) = tile_of(&params, [0, 0]);
+        let (large_plan, _) = tile_of(&params, [2, 2]);
+
+        let (from_small, from_large) = futures::join!(
+            assemble_tile::<u16>(small_plan.clone(), mode, &gdal_worker, Some(&small)),
+            assemble_tile::<u16>(large_plan.clone(), mode, &gdal_worker, Some(&large)),
+        );
+        let expected_small = assemble_tile::<u16>(small_plan, mode, &gdal_worker, None);
+        let expected_large = assemble_tile::<u16>(large_plan, mode, &gdal_worker, None);
+        assert_eq!(
+            from_small.unwrap().grid_array,
+            expected_small.await.unwrap().grid_array
+        );
+        assert_eq!(
+            from_large.unwrap().grid_array,
+            expected_large.await.unwrap().grid_array
+        );
     }
 }

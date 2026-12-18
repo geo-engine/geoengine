@@ -1,0 +1,177 @@
+gcore/data/1bit_2bands.tif	refused	the file: its sample type is not supported
+gcore/data/3376.tif	same	
+gcore/data/arcgis93_geodataxform_gcp.tif	same	
+gcore/data/bigtiff_header_extract.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/bigtiff_one_block_be_long8.tif	same	
+gcore/data/bigtiff_one_block_long8.tif	same	
+gcore/data/bigtiff_two_strip_be_long8.tif	refused	the file: strips is not supported
+gcore/data/block_width_above_32bit.tif	no-gdal	
+gcore/data/byte.tif	refused	the file: strips is not supported
+gcore/data/byte_bigtiff_invalid_slong8_for_stripoffsets.tif	refused	the file is not a TIFF the reader can read: Format error: Expected unsigned integer, SignedBig(496) found.
+gcore/data/cfloat32.tif	refused	the file: its sample type is not supported
+gcore/data/cfloat64.tif	refused	the file: its sample type is not supported
+gcore/data/cint16.tif	refused	the file: its sample type is not supported
+gcore/data/cint32.tif	refused	the file: its sample type is not supported
+gcore/data/cint_sar.tif	refused	the file: its sample type is not supported
+gcore/data/classictiff_one_block_be_long.tif	same	
+gcore/data/classictiff_one_block_byte.tif	same	
+gcore/data/classictiff_one_block_long.tif	same	
+gcore/data/cog/byte_little_endian_blocksize_16_predictor_standard_golden.tif	same	
+gcore/data/cog/byte_little_endian_golden.tif	same	
+gcore/data/cog_sparse_strile_arrays_zeroified_when_possible.tif	refused	the file: a stored block without a byte count is not supported
+gcore/data/cog_strile_arrays_zeroified_when_possible.tif	refused	the file: a stored block without a byte count is not supported
+gcore/data/complex_float32.tif	refused	the file: its sample type is not supported
+gcore/data/complex_int32.tif	refused	the file: its sample type is not supported
+gcore/data/contig_tiled.tif	same	
+gcore/data/corrupted_deflate_singlestrip.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/corrupted_gtiff_tags.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/empty1bit.tif	refused	the file: its sample type is not supported
+gcore/data/excessive-memory-TIFFFillStrip.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/excessive-memory-TIFFFillStrip2.tif	refused	the file: a header of more than 1048576 values, or one that is cut off is not supported
+gcore/data/excessive-memory-TIFFFillTile.tif	refused	band 0 level 0: the file is not a TIFF the reader can read: General error: Internal error: incorrect shape or data length passed to Array::try_new. Got data length 1024, expected 256
+gcore/data/f2r23.tif	same	
+gcore/data/float16.tif	refused	the file: its sample type is not supported
+gcore/data/float24.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/byte_DEFLATE_tiled.tif	same	
+gcore/data/gtiff/byte_JPEG_tiled.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/gtiff/byte_JXL.tif	no-gdal	
+gcore/data/gtiff/byte_JXL_tiled.tif	no-gdal	
+gcore/data/gtiff/byte_LERC_DEFLATE_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/byte_LERC_ZSTD_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/byte_LERC_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/byte_LZMA_tiled.tif	same	
+gcore/data/gtiff/byte_LZW_tiled.tif	same	
+gcore/data/gtiff/byte_NONE_tiled.tif	same	
+gcore/data/gtiff/byte_ZSTD_tiled.tif	same	
+gcore/data/gtiff/byte_jxl_dng_1_7_52546.tif	no-gdal	
+gcore/data/gtiff/cint32_big_endian.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/complex_non_zero_real_zero_imag.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/jxl-rgbi.tif	no-gdal	
+gcore/data/gtiff/miniswhite.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/missing_tilebytecounts_and_offsets.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/gtiff/ossfuzz_470691578.tif	refused	the file: a header of more than 1048576 values, or one that is cut off is not supported
+gcore/data/gtiff/projection_from_esri_xml.tif	same	
+gcore/data/gtiff/rgbsmall_DEFLATE_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_DEFLATE_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_JPEG_tiled.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/gtiff/rgbsmall_JPEG_tiled_separate.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/gtiff/rgbsmall_JXL.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_JXL_separate.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_JXL_tiled.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_JXL_tiled_separate.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_LERC_DEFLATE_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_DEFLATE_tiled_separate.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_ZSTD_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_ZSTD_tiled_separate.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_tiled_separate.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LZMA_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_LZMA_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_LZW_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_LZW_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_NONE_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_NONE_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_WEBP_tiled.tif	refused	the file: WebP compression is not supported
+gcore/data/gtiff/rgbsmall_ZSTD_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_ZSTD_tiled_separate.tif	same	
+gcore/data/gtiff/sparse_tiled_contig.tif	same	
+gcore/data/gtiff/sparse_tiled_separate.tif	same	
+gcore/data/gtiff/unsupported_codec_jp2000.tif	no-gdal	
+gcore/data/gtiff/unsupported_codec_unknown.tif	no-gdal	
+gcore/data/huge-implied-number-strips.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/huge-number-strips.tif	no-gdal	
+gcore/data/hugeblocksize.tif	no-gdal	
+gcore/data/image_width_above_32bit.tif	no-gdal	
+gcore/data/int10.tif	refused	the file: its sample type is not supported
+gcore/data/int12.tif	refused	the file: its sample type is not supported
+gcore/data/int12_ycbcr_contig.tif	no-gdal	
+gcore/data/int24.tif	refused	the file: its sample type is not supported
+gcore/data/irregular_tile_size_jpeg_in_tiff.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/mandrilmini_12bitjpeg.tif	refused	the file: its sample type is not supported
+gcore/data/many_blocks_truncated.tif	refused	the file: a header of more than 1048576 values, or one that is cut off is not supported
+gcore/data/minimum_tiff_tags_no_warning.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/minimum_tiff_tags_with_warning.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/next_default_case.tif	refused	the file: its sample type is not supported
+gcore/data/next_literalrow.tif	refused	the file: its sample type is not supported
+gcore/data/next_literalspan.tif	refused	the file: its sample type is not supported
+gcore/data/oddsize1bit.tif	refused	the file: its sample type is not supported
+gcore/data/oddsize_1bit2b.tif	refused	the file: its sample type is not supported
+gcore/data/packbits-not-enough-data.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/separate_tiled.tif	same	
+gcore/data/seperate_strip.tif	refused	the file: strips is not supported
+gcore/data/slim_g4.tif	refused	the file: its sample type is not supported
+gcore/data/strip_larger_than_2GB_header.tif	refused	the file: strips is not supported
+gcore/data/test_11555.tif	same	
+gcore/data/thunder.tif	refused	the file: its sample type is not supported
+gcore/data/tiff_dos_strip_chop.tif	refused	the file: strips is not supported
+gcore/data/tiff_with_subifds.tif	refused	the file: SubIFDs is not supported
+gcore/data/tiled_bad_offset.tif	refused	band 0 level 0: the file is not a TIFF the reader can read: General error: Internal error: incorrect shape or data length passed to Array::try_new. Got data length 0, expected 768
+gcore/data/toomanyblocks.tif	no-gdal	
+gcore/data/toomanyblocks_separate.tif	no-gdal	
+gcore/data/uint16_sgilog.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/uint33.tif	no-gdal	
+gcore/data/unknown_compression.tif	no-gdal	
+gcore/data/ycbcr_with_mask.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/zackthecat.tif	refused	the file: JPEG compression is not supported
+gcore/data/zackthecat_corrupted.tif	refused	the file: JPEG compression is not supported
+gdrivers/data/PRF/ph/ph_0_0.tif	same	
+gdrivers/data/PRF/ph/ph_0_1.tif	same	
+gdrivers/data/PRF/ph/ph_1_0.tif	same	
+gdrivers/data/PRF/ph/ph_1_1.tif	same	
+gdrivers/data/PRF/ph/ph_2_0.tif	same	
+gdrivers/data/PRF/ph/ph_2_1.tif	same	
+gdrivers/data/jpeg2000/3_13bit_and_1bit.jp2	unreferenced	
+gdrivers/data/jpeg2000/513x513.jp2	same	
+gdrivers/data/jpeg2000/byte.jp2	same	
+gdrivers/data/jpeg2000/byte_2gcps.jp2	same	
+gdrivers/data/jpeg2000/byte_gmljp2_with_nul_car.jp2	same	
+gdrivers/data/jpeg2000/byte_image_origin_not_zero.jp2	refused	JPEG 2000 with an image or tile grid that does not start at 0 (the file) is not supported
+gdrivers/data/jpeg2000/byte_lossless_openjp2_golden.jp2	same	
+gdrivers/data/jpeg2000/byte_nogeoref.jp2	same	
+gdrivers/data/jpeg2000/byte_one_poc.j2k	same	
+gdrivers/data/jpeg2000/byte_point.jp2	same	
+gdrivers/data/jpeg2000/byte_tile_2048.jp2	same	
+gdrivers/data/jpeg2000/byte_tlm_plt.jp2	same	
+gdrivers/data/jpeg2000/byte_with_xmp.jp2	same	
+gdrivers/data/jpeg2000/byte_without_geotransform.jp2	same	
+gdrivers/data/jpeg2000/dimensions_above_31bit.jp2	no-gdal	
+gdrivers/data/jpeg2000/erdas_foo.jp2	same	
+gdrivers/data/jpeg2000/fake_sent2_preview.jp2	same	
+gdrivers/data/jpeg2000/float32_ieee754_split_reversible.jp2	refused	JPEG 2000 with components of different precisions (the file) is not supported
+gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes.jp2	same	
+gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes_alt_offsetVector.jp2	same	
+gdrivers/data/jpeg2000/gmljp2_epsg3035_easting_northing.jp2	unreferenced	
+gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2	same	
+gdrivers/data/jpeg2000/gtsmall_11_int16.jp2	same	
+gdrivers/data/jpeg2000/inconsitant_geojp2_gmljp2.jp2	same	
+gdrivers/data/jpeg2000/int16.jp2	same	
+gdrivers/data/jpeg2000/int16_lossless.jp2	same	
+gdrivers/data/jpeg2000/rgb16_ecwsdk.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
+gdrivers/data/jpeg2000/rgbwcmyk01_YeGeo_kakadu.jp2	same	
+gdrivers/data/jpeg2000/single_block_32769_16385.jp2	refused	JPEG 2000 tiles of 32769 by 16385 pixels (the file) is not supported
+gdrivers/data/jpeg2000/small_200ppcm.jp2	same	
+gdrivers/data/jpeg2000/small_world_truncated.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
+gdrivers/data/jpeg2000/stefan_full_rgba.jp2	same	
+gdrivers/data/jpeg2000/stefan_full_rgba_alpha_1bit.jp2	same	
+gdrivers/data/jpeg2000/tile_size_16.jp2	same	
+gdrivers/data/jpeg2000/truncated.jp2	no-gdal	
+gdrivers/data/jpeg2000/uint32_2x2_lossless_nbits_20.j2k	same	
+gdrivers/data/mrf/tif/byte.ptf	same	
+gdrivers/data/sentinel2/fake_l1b/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_B01.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1b/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_B02.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1b/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_B05.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1b_geoloc/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_1_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_1_B01.jp2	same	
+gdrivers/data/sentinel2/fake_l1b_geoloc/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_1_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_1_B02.jp2	same	
+gdrivers/data/sentinel2/fake_l1b_geoloc/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_1_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_1_B05.jp2	same	
+gdrivers/data/sentinel2/fake_l1c/S2A_OPER_PRD_MSIL1C.SAFE/GRANULE/S2A_OPER_MSI_L1C_T32TQR_N01.03/IMG_DATA/S2A_OPER_MSI_L1C_T32TQR_B01.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1c/S2A_OPER_PRD_MSIL1C.SAFE/GRANULE/S2A_OPER_MSI_L1C_T32TQR_N01.03/QI_DATA/S2A_OPER_PVI_L1C_T32TQR.jp2	same	
+gdrivers/data/sentinel2/fake_l1c_safecompact/S2A_MSIL1C_test.SAFE/GRANULE/FOO/IMG_DATA/BAR_TCI.jp2	same	
+gdrivers/data/sentinel2/fake_l2a/S2A_USER_PRD_MSIL2A.SAFE/GRANULE/S2A_USER_MSI_L2A_T32TQR_N01.03/QI_DATA/S2A_USER_PVI_L2A_T32TQR.jp2	same	
+gdrivers/data/stacta/WorldCRS84Quad/0/0/0.tif	same	
+gdrivers/data/stacta/WorldCRS84Quad/1/0/0.tif	same	
+gdrivers/data/stacta/WorldCRS84Quad/2/0/0.tif	same	
+gdrivers/data/stacta/WorldCRS84Quad/2/0/1.tif	same	
+gdrivers/data/test_validate_jp2/byte.jp2	same	
+gdrivers/data/test_validate_jp2/stefan_full_rgba.jp2	same	
+gdrivers/data/test_validate_jp2/utmsmall_pct.jp2	same	
+gdrivers/data/vrt/geos_vrtwarp.tif	refused	the file: its sample type is not supported
