@@ -39,7 +39,7 @@ use std::{
     ffi::CString,
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
+    sync::{OnceLock, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 use tracing::debug;
@@ -322,6 +322,9 @@ where
 /// How long a started worker may take to connect to the server.
 const WORKER_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Only bounds how late an exit of the child before it connects is noticed; a connect wakes at once.
+const WORKER_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
 /// Waits for `child` to connect to `server` and send its channels. Fails, and kills the child, if
 /// it exits or does not connect within `timeout`, since a blocking `accept` would wait forever.
 fn accept_child_channels<S, R>(
@@ -335,45 +338,53 @@ where
     R: for<'de> Deserialize<'de> + Serialize + Send + 'static,
 {
     let deadline = Instant::now() + timeout;
-    let accept = std::thread::spawn(move || server.accept());
+    let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+    let accept = std::thread::Builder::new()
+        .name("gdal-worker-accept".to_owned())
+        .spawn(move || {
+            let _ = accepted_tx.send(server.accept());
+        })
+        .map_err(IpcProcessError::from)?;
     let failure = loop {
-        if accept.is_finished() {
-            break None;
+        match accepted_rx.recv_timeout(WORKER_EXIT_POLL_INTERVAL) {
+            Ok(accepted) => {
+                let (_rx, channels) = accepted.map_err(IpcProcessError::from)?;
+                return Ok((child, channels.0, channels.1));
+            }
+            Err(RecvTimeoutError::Disconnected) => std::panic::resume_unwind(
+                accept
+                    .join()
+                    .expect_err("the accept thread sends its result unless it panics"),
+            ),
+            Err(RecvTimeoutError::Timeout) => {}
         }
         match child.child.try_wait() {
             Ok(Some(status)) => {
-                break Some(IpcProcessError::WorkerExitedBeforeConnecting {
+                break IpcProcessError::WorkerExitedBeforeConnecting {
                     status: status.to_string(),
-                });
+                };
             }
-            Err(e) => break Some(IpcProcessError::from(e)),
+            Err(e) => break IpcProcessError::from(e),
             Ok(None) if Instant::now() >= deadline => {
-                break Some(IpcProcessError::WorkerConnectTimeout { timeout });
+                break IpcProcessError::WorkerConnectTimeout { timeout };
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {}
         }
     };
 
-    if let Some(error) = failure {
-        drop(child);
-        // the child is gone, so connect ourselves with dummy channels to end the `accept`
-        let unblocked = accept.is_finished()
-            || ipc::channel::<S>()
-                .and_then(|(sender, _)| Ok((sender, ipc::channel::<R>()?.1)))
-                .and_then(|pair| Ok((pair, IpcSender::connect(token.to_owned())?)))
-                .is_ok_and(|(pair, server)| server.send(pair).is_ok());
-        // else leave the blocked thread behind rather than block the caller forever
-        if unblocked {
-            let _ = accept.join();
-        }
-        return Err(error);
+    // ipc-channel calls a second connect to a one-shot server unpredictable, so kill the child first
+    drop(child);
+    // the child is gone, so connect ourselves with dummy channels to end the `accept`
+    let unblocked = accept.is_finished()
+        || ipc::channel::<S>()
+            .and_then(|(sender, _)| Ok((sender, ipc::channel::<R>()?.1)))
+            .and_then(|pair| Ok((pair, IpcSender::connect(token.to_owned())?)))
+            .is_ok_and(|(pair, server)| server.send(pair).is_ok());
+    // else leave the blocked thread behind rather than block the caller forever
+    if unblocked {
+        let _ = accept.join();
     }
-
-    let (_rx, channels) = accept
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        .map_err(IpcProcessError::from)?;
-    Ok((child, channels.0, channels.1))
+    Err(failure)
 }
 
 /// Creates channels and connects to the IPC server with the given token,
