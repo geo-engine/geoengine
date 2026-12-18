@@ -1146,6 +1146,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_does_not_stripe_over_a_type_conversion_of_a_child_that_reads_ahead() {
+        let Fixture { exe_ctx, source } = fixture().await;
+        let log = Arc::new(QueryLog::default());
+        let conversion = crate::processing::RasterTypeConversionQueryProcessor::<_, u8, u8>::new(
+            CountingSource {
+                inner: source,
+                log: log.clone(),
+                delay: std::time::Duration::ZERO,
+                reads_ahead: true,
+                computes_bands_together: false,
+            },
+        );
+        let processor =
+            RasterCacheQueryProcessor::<u8>::boxed_new(Box::new(conversion), operator_name());
+        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
+        ctx.new_raster_cache = Some(Arc::new(
+            NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, STEP)),
+        ));
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
+
+        let tiles = collect(&processor, full_query(&[0, 1]), &ctx).await;
+
+        assert_fixture_tiles(&tiles, &full_query(&[0, 1]));
+        assert_eq!(log.queries.lock().unwrap().len(), TIMES, "one box per step");
+    }
+
+    #[tokio::test]
     async fn it_computes_stripes_in_parallel_within_the_permits() {
         let delay = std::time::Duration::from_millis(2);
         let sequential = run(&|_| false, &[0], planning(16, ROWS * COLS), 1, delay).await;

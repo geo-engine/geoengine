@@ -194,6 +194,10 @@ where
 {
     type RasterType = POut;
 
+    fn reads_ahead(&self) -> bool {
+        self.query_processor.reads_ahead()
+    }
+
     fn computes_bands_together(&self) -> bool {
         self.query_processor.computes_bands_together()
     }

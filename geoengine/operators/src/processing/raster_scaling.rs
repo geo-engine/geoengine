@@ -304,6 +304,10 @@ where
 {
     type RasterType = P;
 
+    fn reads_ahead(&self) -> bool {
+        self.source.reads_ahead()
+    }
+
     fn computes_bands_together(&self) -> bool {
         self.source.computes_bands_together()
     }
