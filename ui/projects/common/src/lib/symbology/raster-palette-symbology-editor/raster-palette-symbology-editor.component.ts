@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, OnChanges, SimpleChanges, input, model, viewChild} from '@angular/core';
+import {Component, ChangeDetectionStrategy, computed, effect, input, model, untracked, viewChild} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatCard, MatCardHeader, MatCardTitleGroup, MatCardTitle, MatCardSubtitle, MatCardContent} from '@angular/material/card';
 import {MatIcon} from '@angular/material/icon';
@@ -31,7 +31,7 @@ import {PaletteColorizer} from '../../colors/colorizer.model';
         ColorTableEditorComponent,
     ],
 })
-export class RasterPaletteSymbologyEditorComponent implements OnChanges {
+export class RasterPaletteSymbologyEditorComponent {
     readonly colorMapSelector = viewChild.required(ColorMapSelectorComponent);
 
     readonly colorPaletteEditor = viewChild.required(ColorTableEditorComponent);
@@ -44,17 +44,21 @@ export class RasterPaletteSymbologyEditorComponent implements OnChanges {
     // The max value used for color table generation
     layerMaxValue: number | undefined = undefined;
 
-    colorTable: Array<ColorBreakpoint> = [];
+    /** The breakpoints of the colorizer, which stay the same object while they are equal, so that the editor keeps its state */
+    readonly colorTable = computed(() => this.colorizer().getBreakpoints(), {equal: sameBreakpoints});
 
-    protected defaultColor?: ColorAttributeInput;
-    protected noDataColor?: ColorAttributeInput;
+    protected readonly defaultColor = computed((): ColorAttributeInput => ({key: 'Default Color', value: this.colorizer().defaultColor}), {
+        equal: sameColorAttribute,
+    });
+    protected readonly noDataColor = computed((): ColorAttributeInput => ({key: 'No Data Color', value: this.colorizer().noDataColor}), {
+        equal: sameColorAttribute,
+    });
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.colorizer) {
-            this.colorTable = this.colorizer().getBreakpoints();
-            this.updateNodataAndDefaultColor();
-            this.updateLayerMinMaxFromColorizer();
-        }
+    constructor() {
+        effect(() => {
+            this.colorizer();
+            untracked(() => this.updateLayerMinMaxFromColorizer());
+        });
     }
 
     updateColorTable(colorTable: Array<ColorBreakpoint>): void {
@@ -100,11 +104,7 @@ export class RasterPaletteSymbologyEditorComponent implements OnChanges {
     }
 
     getDefaultColor(): ColorAttributeInput {
-        if (!this.defaultColor) {
-            throw new Error('uninitialized defaultColor');
-        }
-
-        return this.defaultColor;
+        return this.defaultColor();
     }
 
     updateDefaultColor(defaultColorInput: ColorAttributeInput): void {
@@ -114,11 +114,7 @@ export class RasterPaletteSymbologyEditorComponent implements OnChanges {
     }
 
     getNoDataColor(): ColorAttributeInput {
-        if (!this.noDataColor) {
-            throw new Error('uninitialized noDataColor');
-        }
-
-        return this.noDataColor;
+        return this.noDataColor();
     }
 
     /**
@@ -148,17 +144,6 @@ export class RasterPaletteSymbologyEditorComponent implements OnChanges {
         this.updateLayerMaxValue(breakpoints[breakpoints.length - 1].value);
     }
 
-    private updateNodataAndDefaultColor(): void {
-        this.defaultColor = {
-            key: 'Default Color',
-            value: this.colorizer().defaultColor,
-        };
-        this.noDataColor = {
-            key: 'No Data Color',
-            value: this.colorizer().noDataColor,
-        };
-    }
-
     private colorMapEquals(a: Map<number, Color>, b: Map<number, Color>): boolean {
         if (a.size !== b.size) {
             return false;
@@ -174,4 +159,12 @@ export class RasterPaletteSymbologyEditorComponent implements OnChanges {
 
         return true;
     }
+}
+
+function sameBreakpoints(a: Array<ColorBreakpoint>, b: Array<ColorBreakpoint>): boolean {
+    return a.length === b.length && a.every((breakpoint, i) => breakpoint.equals(b[i]));
+}
+
+function sameColorAttribute(a: ColorAttributeInput, b: ColorAttributeInput): boolean {
+    return a.key === b.key && a.value.equals(b.value);
 }

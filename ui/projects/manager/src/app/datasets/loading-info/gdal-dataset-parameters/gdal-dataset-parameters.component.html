@@ -91,39 +91,37 @@
                             }
                         </mat-select>
                     </mat-form-field>
-                    <button mat-icon-button (click)="removePropertyMapping(i)"><mat-icon>delete</mat-icon></button>
+                    <button type="button" mat-icon-button (click)="removePropertyMapping(i)"><mat-icon>delete</mat-icon></button>
                 </div>
             </div>
         </div>
-    }
-    @if (form().controls.propertiesMapping.controls.length === 0) {
+    } @empty {
         <div class="empty-placeholder">
             <i>No property mappings defined.</i>
         </div>
     }
-    <button class="add-entry" mat-raised-button (click)="addPropertyMapping()">Add Property Mapping</button>
+    <button type="button" class="add-entry" mat-raised-button (click)="addPropertyMapping()">Add Property Mapping</button>
 
-    @for (control of form().controls.gdalOpenOptions.controls; track control; let i = $index) {
+    @for (control of form().controls.gdalOpenOptions.controls; track control) {
         <div formArrayName="gdalOpenOptions">
             <div class="flex-container">
                 <mat-form-field appearance="fill">
                     <mat-label>Open Option</mat-label>
-                    <input matInput type="text" [formControlName]="i" />
+                    <input matInput type="text" [formControlName]="$index" />
                 </mat-form-field>
-                <button mat-icon-button (click)="removeOpenOption(i)"><mat-icon>delete</mat-icon></button>
+                <button type="button" mat-icon-button (click)="removeOpenOption($index)"><mat-icon>delete</mat-icon></button>
             </div>
         </div>
-    }
-    @if (form().controls.gdalOpenOptions.controls.length === 0) {
+    } @empty {
         <div class="empty-placeholder">
             <i>No open options defined.</i>
         </div>
     }
-    <button class="add-entry" mat-raised-button (click)="addOpenOption()">Add Open Option</button>
+    <button type="button" class="add-entry" mat-raised-button (click)="addOpenOption()">Add Open Option</button>
 
-    @for (control of form().controls.gdalConfigOptions.controls; track control; let i = $index) {
+    @for (control of form().controls.gdalConfigOptions.controls; track control) {
         <div formArrayName="gdalConfigOptions">
-            <div [formGroupName]="i">
+            <div [formGroupName]="$index">
                 <div class="flex-container">
                     <mat-form-field appearance="fill">
                         <mat-label>Config Key</mat-label>
@@ -133,20 +131,19 @@
                         <mat-label>Config Value</mat-label>
                         <input matInput type="text" formControlName="1" />
                     </mat-form-field>
-                    <button mat-icon-button (click)="removeConfigOption(i)"><mat-icon>delete</mat-icon></button>
+                    <button type="button" mat-icon-button (click)="removeConfigOption($index)"><mat-icon>delete</mat-icon></button>
                 </div>
             </div>
         </div>
-    }
-    @if (form().controls.gdalConfigOptions.controls.length === 0) {
+    } @empty {
         <div class="empty-placeholder">
             <i>No config option defined.</i>
         </div>
     }
-    <button class="add-entry" mat-raised-button (click)="addConfigOption()">Add Config Option</button>
+    <button type="button" class="add-entry" mat-raised-button (click)="addConfigOption()">Add Config Option</button>
 
     <div>
         <mat-label>Allow Alpha Band As Mask </mat-label>
-        <mat-slide-toggle formControlName="allowAlphabandAsMask"></mat-slide-toggle>
+        <mat-slide-toggle formControlName="allowAlphabandAsMask" />
     </div>
 </form>

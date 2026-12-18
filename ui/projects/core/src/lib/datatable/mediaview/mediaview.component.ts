@@ -105,6 +105,7 @@ export class MediaviewComponent implements OnInit {
         this.mediadialog.open(MediaviewDialogComponent, {
             height: '80vh',
             width: '80vw',
+            maxWidth: '80vw',
             disableClose: true,
             panelClass: 'mediaviewDialogContainer',
             data: {mediaURLs: this.mediaUrls, currentMedia: mediaID, mediaTypes: this.mediaType},

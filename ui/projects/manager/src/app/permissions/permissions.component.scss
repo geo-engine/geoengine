@@ -2,7 +2,7 @@ cdk-virtual-scroll-viewport {
     height: 100%;
 }
 
-:host .cdk-virtual-scroll-content-wrapper {
+:host ::ng-deep .cdk-virtual-scroll-content-wrapper {
     width: 100%;
 }
 
@@ -35,7 +35,7 @@ mat-form-field {
 }
 
 .selected {
-    background-color: var(--geoengine-primary-color);
+    background-color: var(--mat-sys-primary);
 }
 
 .flex-container {

@@ -26,15 +26,15 @@ export interface ListHandlerRequest {
     /**
      *
      */
-    filter: TaskFilter | null;
+    filter?: TaskFilter;
     /**
      *
      */
-    offset: number;
+    offset?: number;
     /**
      *
      */
-    limit: number;
+    limit?: number;
 }
 export interface StatusHandlerRequest {
     /**
@@ -71,7 +71,7 @@ export declare class TasksApi extends runtime.BaseAPI {
     /**
      * Retrieve the status of all tasks.
      */
-    listHandler(requestParameters: ListHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TaskStatusWithId>>;
+    listHandler(requestParameters?: ListHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TaskStatusWithId>>;
     /**
      * Creates request options for statusHandler without sending the request
      */

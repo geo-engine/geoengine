@@ -4,7 +4,7 @@
 }
 
 .error {
-    color: var(--geoengine-warn-color, red);
+    color: var(--mat-sys-error, red);
 }
 
 mat-card {
@@ -21,4 +21,8 @@ mat-card-actions :not(:last-child) {
 
 mat-form-field {
     width: 100%;
+}
+
+h3 {
+    margin: 0 0 16px;
 }

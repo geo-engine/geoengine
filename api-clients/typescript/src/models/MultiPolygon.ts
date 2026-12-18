@@ -50,7 +50,7 @@ export function MultiPolygonFromJSONTyped(json: any, ignoreDiscriminator: boolea
     }
     return {
         
-        'polygons': json['polygons'],
+        'polygons': ((json['polygons'] as Array<any>).map((v0: any) => v0 == null ? v0 : (v0 as Array<any>).map((v1: any) => v1 == null ? v1 : (v1 as Array<any>).map(Coordinate2DFromJSON)))),
     };
 }
 
@@ -65,7 +65,7 @@ export function MultiPolygonToJSONTyped(value?: MultiPolygon | null, ignoreDiscr
 
     return {
         
-        'polygons': value['polygons'],
+        'polygons': ((value['polygons'] as Array<any>).map((v0: any) => v0 == null ? v0 : (v0 as Array<any>).map((v1: any) => v1 == null ? v1 : (v1 as Array<any>).map(Coordinate2DToJSON)))),
     };
 }
 

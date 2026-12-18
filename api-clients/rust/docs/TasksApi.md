@@ -51,9 +51,9 @@ Retrieve the status of all tasks.
 
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
-**filter** | Option<**String**> |  | [required] |
-**offset** | **i32** |  | [required] |
-**limit** | **i32** |  | [required] |
+**filter** | Option<[**TaskFilter**](TaskFilter.md)> |  |  |
+**offset** | Option<**i32**> |  |  |
+**limit** | Option<**i32**> |  |  |
 
 ### Return type
 

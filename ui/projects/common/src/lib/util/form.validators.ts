@@ -1,8 +1,6 @@
 import {AbstractControl, AsyncValidatorFn, FormArray, FormGroup, ValidationErrors, ValidatorFn, Validators} from '@angular/forms';
 import {PathKind, SchemaPath, SchemaPathRules, validate} from '@angular/forms/signals';
 import {Moment} from 'moment';
-import {Observable, Observer} from 'rxjs';
-import {map} from 'rxjs/operators';
 
 const isFiniteNumber = (value: unknown): value is number => value !== null && value !== undefined && isFinite(Number(value));
 
@@ -172,47 +170,6 @@ function keywordSignalValidator<TPathKind extends PathKind = PathKind.Root>(
     });
 }
 
-/**
- * Checks if the project name is unique.
- */
-const uniqueProjectNameValidator =
-    (storageService: {projectExists(_: string): Observable<boolean>}): AsyncValidatorFn =>
-    (control: AbstractControl): Observable<ValidationErrors | null> =>
-        new Observable((observer: Observer<ValidationErrors | null>) => {
-            storageService
-                .projectExists(control.value as string)
-                .pipe(
-                    map((projectExists) => {
-                        const errors: {
-                            nameInUsage?: boolean;
-                        } = {};
-
-                        if (projectExists) {
-                            errors.nameInUsage = true;
-                        }
-
-                        return Object.keys(errors).length > 0 ? errors : null;
-                    }),
-                )
-                .subscribe(
-                    (errors) => {
-                        observer.next(errors);
-                        observer.complete();
-                    },
-                    (error) => {
-                        observer.error(error);
-                    },
-                );
-        });
-
-const notOnlyWhitespace = (control: AbstractControl): {onlyWhitespace: true} | null => {
-    const text = control.value as string;
-    if (!text) {
-        return null;
-    }
-    return text.trim().length <= 0 ? {onlyWhitespace: true} : null;
-};
-
 function notOnlyWhitespaceSignalValidator<TPathKind extends PathKind = PathKind.Root>(
     path: SchemaPath<string, SchemaPathRules.Supported, TPathKind>,
 ): void {
@@ -296,9 +253,15 @@ export function valueRelation(
     };
 }
 
-export const isValidUuid = Validators.pattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+/** The pattern of a UUID, e.g., for `pattern` of signal forms */
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const validRasterMetadataKey = Validators.pattern(/^([a-zA-Z0-9]+\.)?[a-zA-Z0-9]+$/);
+export const isValidUuid = Validators.pattern(UUID_PATTERN);
+
+/** A key of the raster metadata, optionally prefixed with its domain, like `domain.key` */
+export const RASTER_METADATA_KEY_PATTERN = /^([a-zA-Z0-9]+\.)?[a-zA-Z0-9]+$/;
+
+const validRasterMetadataKey = Validators.pattern(RASTER_METADATA_KEY_PATTERN);
 
 /**
  * A vaidator that checks if at least on of the provided validators is valid.
@@ -315,23 +278,23 @@ const oneOrBoth =
     };
 
 /**
- * A validator that checks if values are larger than the given value.
+ * Checks that a number of a signal form is larger than `lowerBound`. An empty value is valid, `required` checks for it.
  */
-const largerThan =
-    (lowerBound: number): ((_: AbstractControl) => ValidationErrors | null) =>
-    (control: AbstractControl): ValidationErrors | null => {
-        const value: unknown = control.value;
-
-        const errors: {
-            valueNotLarger?: boolean;
-        } = {};
-
-        if (isFiniteNumber(value) && value <= lowerBound) {
-            errors.valueNotLarger = true;
+function largerThanSignalValidator<TPathKind extends PathKind = PathKind.Root>(
+    path: SchemaPath<number | null, SchemaPathRules.Supported, TPathKind>,
+    lowerBound: number,
+): void {
+    validate(path, ({value}) => {
+        const number = value();
+        if (isFiniteNumber(number) && number <= lowerBound) {
+            return {
+                kind: 'valueNotLarger',
+                message: `The value must be larger than ${lowerBound}.`,
+            };
         }
-
-        return Object.keys(errors).length > 0 ? errors : null;
-    };
+        return null;
+    });
+}
 
 /**
  * A validator that checks if values are in the given value range.
@@ -458,10 +421,8 @@ export const geoengineValidators = {
     keyword: keywordValidator,
     keyword2: keywordSignalValidator,
     minAndMax,
-    notOnlyWhitespace,
-    notOnlyWhitespace2: notOnlyWhitespaceSignalValidator,
-    uniqueProjectName: uniqueProjectNameValidator,
-    largerThan,
+    notOnlyWhitespace: notOnlyWhitespaceSignalValidator,
+    largerThan: largerThanSignalValidator,
     inRange,
     validRasterMetadataKey,
     oneOrBoth,

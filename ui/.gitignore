@@ -47,4 +47,5 @@ Thumbs.db
 # Playwright
 /test-results/
 /playwright-report/
+/screenshot-comparison/
 /playwright/.cache/

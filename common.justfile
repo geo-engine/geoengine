@@ -1,9 +1,52 @@
 _default:
     @just --list
 
-# Clear the terminal before executing a command. Does not fail in a CI.
+# Clear the terminal once per `just` invocation, even if recipes of several modules depend on it. Never fails, e.g. in a CI.
+# Set `GEOENGINE_JUST_NO_CLEAR` to any value to never clear, e.g. when a recipe calls `just` itself.
+[script("sh")]
 _clear:
-    @-clear
+    [ -z "${GEOENGINE_JUST_NO_CLEAR:-}" ] || exit 0
+    # empty if the process does not exist; it distinguishes a reused PID. `/proc` (Linux) is much faster than `ps` (macOS).
+    start_time() {
+      if [ -r /proc/self/stat ]; then
+        cut -d ' ' -f 22 "/proc/$1/stat" 2>/dev/null
+      else
+        LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -d ' :'
+      fi
+    }
+    # removes the markers of `just` processes that have ended
+    remove_stale_markers() {
+      for stale in "$dir"/*-*; do
+        name="${stale##*/}"
+        [ ! -e "$stale" ] || [ "$(start_time "${name%%-*}")" = "${name#*-}" ] || rm -rf "$stale"
+      done
+    }
+    # succeeds only for the first `_clear` of this `just` process, also among parallel recipes (e.g. `just run`):
+    # `set -C` creates the marker atomically or fails, unlike `mkdir` of uutils, which may succeed if it loses the race
+    claim_clear() { (set -C; : > "$marker") 2>/dev/null; }
+    # waits until the first `_clear` has cleared, so it does not clear the output of this recipe; at most 1 s, in case it was killed
+    wait_until_cleared() {
+      i=0
+      until [ -s "$marker" ] || [ $((i += 1)) -gt 100 ]; do sleep 0.01; done
+    }
+    mark_cleared() { echo cleared > "$marker"; }
+
+    # every module has its own `_clear`, so they share a marker for the `just` process
+    dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/geoengine-just-clear-$(id -u 2>/dev/null)"
+    marker="$dir/{{ just_pid() }}-$(start_time {{ just_pid() }})"
+    # a directory planted by another user (e.g. in `/tmp`) is not used
+    if mkdir -p -m 700 "$dir" 2>/dev/null && [ -O "$dir" ] && [ ! -L "$dir" ]; then
+      remove_stale_markers
+      if claim_clear; then
+        clear 2>/dev/null
+        mark_cleared
+      else
+        wait_until_cleared
+      fi
+    else
+      clear 2>/dev/null
+    fi
+    exit 0
 
 # Check if there are uncommitted changes in the git repository. If there are, print an error message and exit with a non-zero status code. Otherwise, print a success message.
 [group('ci')]

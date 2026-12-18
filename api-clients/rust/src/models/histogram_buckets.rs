@@ -10,18 +10,48 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HistogramBuckets {
-    #[serde(rename="number")]
     Number(Box<models::HistogramBucketsNumber>),
-    #[serde(rename="squareRootChoiceRule")]
     SquareRootChoiceRule(Box<models::HistogramBucketsSquareRootChoiceRule>),
 }
 
 impl Default for HistogramBuckets {
     fn default() -> Self {
         Self::Number(Default::default())
+    }
+}
+
+impl Serialize for HistogramBuckets {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Number(x) => ("number", serde_json::to_value(x)),
+            Self::SquareRootChoiceRule(x) => ("squareRootChoiceRule", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for HistogramBuckets {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("number") => serde_json::from_value(value).map(Self::Number).map_err(serde::de::Error::custom),
+            Some("squareRootChoiceRule") => serde_json::from_value(value).map(Self::SquareRootChoiceRule).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["number", "squareRootChoiceRule"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

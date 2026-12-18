@@ -1,8 +1,8 @@
-<geoengine-sidenav-header>Add Data</geoengine-sidenav-header>
+<geoengine-panel-header>Add Data</geoengine-panel-header>
 
 <mat-nav-list>
     @for (button of buttons(); track button) {
-        <mat-list-item (click)="setComponent(button.sidenavConfig)" [disabled]="!button.sidenavConfig">
+        <mat-list-item (click)="setComponent(button.panelConfig)" [disabled]="!button.panelConfig">
             @if (button.iconSrc) {
                 <img matListItemIcon [src]="button.iconSrc" [alt]="button.name" />
             }

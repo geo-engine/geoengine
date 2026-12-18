@@ -11,26 +11,60 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// Resource : A resource that is affected by a permission.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Resource {
-    #[serde(rename="layer")]
     Layer(Box<models::LayerResource>),
-    #[serde(rename="layerCollection")]
     LayerCollection(Box<models::LayerCollectionResource>),
-    #[serde(rename="project")]
     Project(Box<models::ProjectResource>),
-    #[serde(rename="dataset")]
     Dataset(Box<models::DatasetResource>),
-    #[serde(rename="mlModel")]
     MlModel(Box<models::MlModelResource>),
-    #[serde(rename="provider")]
     Provider(Box<models::DataProviderResource>),
 }
 
 impl Default for Resource {
     fn default() -> Self {
         Self::Layer(Default::default())
+    }
+}
+
+impl Serialize for Resource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Layer(x) => ("layer", serde_json::to_value(x)),
+            Self::LayerCollection(x) => ("layerCollection", serde_json::to_value(x)),
+            Self::Project(x) => ("project", serde_json::to_value(x)),
+            Self::Dataset(x) => ("dataset", serde_json::to_value(x)),
+            Self::MlModel(x) => ("mlModel", serde_json::to_value(x)),
+            Self::Provider(x) => ("provider", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Resource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("layer") => serde_json::from_value(value).map(Self::Layer).map_err(serde::de::Error::custom),
+            Some("layerCollection") => serde_json::from_value(value).map(Self::LayerCollection).map_err(serde::de::Error::custom),
+            Some("project") => serde_json::from_value(value).map(Self::Project).map_err(serde::de::Error::custom),
+            Some("dataset") => serde_json::from_value(value).map(Self::Dataset).map_err(serde::de::Error::custom),
+            Some("mlModel") => serde_json::from_value(value).map(Self::MlModel).map_err(serde::de::Error::custom),
+            Some("provider") => serde_json::from_value(value).map(Self::Provider).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["layer", "layerCollection", "project", "dataset", "mlModel", "provider"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

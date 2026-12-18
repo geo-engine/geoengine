@@ -13,22 +13,19 @@
                 (ngModelChange)="updateNoDataColor($event)"
                 attributePlaceholder=""
                 [readonlyAttribute]="true"
-            >
-            </geoengine-color-attribute-input>
+            />
             <geoengine-color-attribute-input
                 [ngModel]="getUnderColor()"
                 (ngModelChange)="updateUnderColor($event)"
                 attributePlaceholder=""
                 [readonlyAttribute]="true"
-            >
-            </geoengine-color-attribute-input>
+            />
             <geoengine-color-attribute-input
                 [ngModel]="getOverColor()"
                 (ngModelChange)="updateOverColor($event)"
                 attributePlaceholder=""
                 [readonlyAttribute]="true"
-            >
-            </geoengine-color-attribute-input>
+            />
         </div>
     </mat-card-content>
 
@@ -49,19 +46,16 @@
                 @if (queryParams()) {
                     @if (histogramCreated === true) {
                         <div class="histogram">
-                            @if (histogramData | async; as histogramData) {
-                                <geoengine-vega-viewer
-                                    [chartData]="histogramData"
-                                    (interactionChange)="updateBounds($any($event))"
-                                ></geoengine-vega-viewer>
+                            @if (histogramData(); as histogramData) {
+                                <geoengine-vega-viewer [chartData]="histogramData" (interactionChange)="updateBounds($event)" />
                             }
-                            @if (histogramLoading | async) {
-                                <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+                            @if (isHistogramLoading()) {
+                                <mat-progress-bar mode="indeterminate" />
                             }
                         </div>
                     }
                     <div class="histogram-actions">
-                        <button mat-stroked-button (click)="updateHistogram()">
+                        <button type="button" mat-stroked-button (click)="updateHistogram()">
                             @if (histogramCreated) {
                                 <!-- Only displayed before any histogram is created -->
                                 Update Histogram
@@ -73,19 +67,18 @@
                     </div>
                 }
 
-                <mat-divider></mat-divider>
+                <mat-divider />
 
                 <geoengine-color-map-selector
                     (breakpointsChange)="updateBreakpoints($event)"
                     [minValue]="layerMinValue"
                     [maxValue]="layerMaxValue"
                     [scale]="scale"
-                >
-                </geoengine-color-map-selector>
+                />
 
-                <mat-divider></mat-divider>
+                <mat-divider />
 
-                <button mat-stroked-button (click)="createColorTable()">Create color table</button>
+                <button type="button" mat-stroked-button (click)="createColorTable()">Create color table</button>
             </mat-tab>
             @if (queryParams(); as queryParams) {
                 <mat-tab label="Percentiles">
@@ -94,10 +87,10 @@
                         [band]="band()"
                         [workflowId]="workflowId()"
                         [queryParams]="queryParams"
-                    ></geoengine-percentile-breakpoint-selector>
+                    />
 
                     <div>
-                        <button mat-stroked-button (click)="createPercentilesColorTable()">Create color table</button>
+                        <button type="button" mat-stroked-button (click)="createPercentilesColorTable()">Create color table</button>
                     </div>
                 </mat-tab>
             }
@@ -113,9 +106,6 @@
         </mat-card-title-group>
     </mat-card-header>
     <mat-card-content>
-        <geoengine-color-table-editor
-            [colorTable]="colorTable"
-            (colorTableChanged)="updateColorTable($event)"
-        ></geoengine-color-table-editor>
+        <geoengine-color-table-editor [colorTable]="colorTable" (colorTableChanged)="updateColorTable($event)" />
     </mat-card-content>
 </mat-card>

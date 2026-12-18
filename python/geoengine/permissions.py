@@ -4,7 +4,7 @@ A wrapper for the GeoEngine permissions API.
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from uuid import UUID
 
 import geoengine_api_client
@@ -173,7 +173,7 @@ class PermissionListing:
         )
 
 
-class Permission(str, Enum):
+class Permission(StrEnum):
     """A permission"""
 
     READ = "Read"

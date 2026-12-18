@@ -1,7 +1,6 @@
 import {TestBed} from '@angular/core/testing';
 import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, convertToParamMap, Params} from '@angular/router';
-import {of} from 'rxjs';
 import {describe, expect, it, vi} from 'vitest';
 import {LayersService, NotificationService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
@@ -20,7 +19,7 @@ describe('VAT flavor', () => {
 
         TestBed.configureTestingModule({
             providers: [
-                {provide: ActivatedRoute, useValue: {queryParamMap: of(convertToParamMap(queryParams))}},
+                {provide: ActivatedRoute, useValue: {snapshot: {queryParamMap: convertToParamMap(queryParams)}}},
                 {provide: MatDialog, useValue: {open}},
                 {provide: LayersService, useValue: {getLayerCollectionItems}},
                 {provide: UserService, useValue: {getSettingFromLocalStorage: vi.fn().mockReturnValue(splashSetting)}},
@@ -31,6 +30,8 @@ describe('VAT flavor', () => {
         const initializeFlavor = APP_FLAVOR.initialize;
         expect(initializeFlavor).toBeDefined();
         TestBed.runInInjectionContext(() => initializeFlavor?.(config));
+        expect(open).not.toHaveBeenCalled(); // the dialogs wait for the view to be rendered
+        TestBed.tick();
 
         return {open, getLayerCollectionItems, error};
     }
@@ -40,7 +41,7 @@ describe('VAT flavor', () => {
 
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
         expect(getLayerCollectionItems).toHaveBeenCalledWith('f64e2d5b-3b80-476a-83f5-c330956b2909', 'collections/abc');
-        expect(open).toHaveBeenCalledWith(GfBioCollectionDialogComponent, {data: {result: {items: []}}});
+        expect(open).toHaveBeenCalledWith(GfBioCollectionDialogComponent, {data: {result: {items: []}}, maxWidth: '80vw'});
     });
 
     it('opens the GFBio collection from the data connector of the configuration', async () => {
@@ -65,7 +66,7 @@ describe('VAT flavor', () => {
         const {open, getLayerCollectionItems} = initialize({}, null);
 
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
-        expect(open).toHaveBeenCalledWith(SplashDialogComponent, {});
+        expect(open).toHaveBeenCalledWith(SplashDialogComponent, {maxWidth: '80vw'});
         expect(getLayerCollectionItems).not.toHaveBeenCalled();
     });
 

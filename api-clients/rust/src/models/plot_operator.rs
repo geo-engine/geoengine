@@ -11,30 +11,66 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// PlotOperator : An operator that produces plot data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PlotOperator {
-    #[serde(rename="BoxPlot")]
     BoxPlot(Box<models::BoxPlot>),
-    #[serde(rename="ClassHistogram")]
     ClassHistogram(Box<models::ClassHistogram>),
-    #[serde(rename="FeatureAttributeValuesOverTime")]
     FeatureAttributeValuesOverTime(Box<models::FeatureAttributeValuesOverTime>),
-    #[serde(rename="Histogram")]
     Histogram(Box<models::Histogram>),
-    #[serde(rename="MeanRasterPixelValuesOverTime")]
     MeanRasterPixelValuesOverTime(Box<models::MeanRasterPixelValuesOverTime>),
-    #[serde(rename="PieChart")]
     PieChart(Box<models::PieChart>),
-    #[serde(rename="ScatterPlot")]
     ScatterPlot(Box<models::ScatterPlot>),
-    #[serde(rename="Statistics")]
     Statistics(Box<models::Statistics>),
 }
 
 impl Default for PlotOperator {
     fn default() -> Self {
         Self::BoxPlot(Default::default())
+    }
+}
+
+impl Serialize for PlotOperator {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::BoxPlot(x) => ("BoxPlot", serde_json::to_value(x)),
+            Self::ClassHistogram(x) => ("ClassHistogram", serde_json::to_value(x)),
+            Self::FeatureAttributeValuesOverTime(x) => ("FeatureAttributeValuesOverTime", serde_json::to_value(x)),
+            Self::Histogram(x) => ("Histogram", serde_json::to_value(x)),
+            Self::MeanRasterPixelValuesOverTime(x) => ("MeanRasterPixelValuesOverTime", serde_json::to_value(x)),
+            Self::PieChart(x) => ("PieChart", serde_json::to_value(x)),
+            Self::ScatterPlot(x) => ("ScatterPlot", serde_json::to_value(x)),
+            Self::Statistics(x) => ("Statistics", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PlotOperator {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("BoxPlot") => serde_json::from_value(value).map(Self::BoxPlot).map_err(serde::de::Error::custom),
+            Some("ClassHistogram") => serde_json::from_value(value).map(Self::ClassHistogram).map_err(serde::de::Error::custom),
+            Some("FeatureAttributeValuesOverTime") => serde_json::from_value(value).map(Self::FeatureAttributeValuesOverTime).map_err(serde::de::Error::custom),
+            Some("Histogram") => serde_json::from_value(value).map(Self::Histogram).map_err(serde::de::Error::custom),
+            Some("MeanRasterPixelValuesOverTime") => serde_json::from_value(value).map(Self::MeanRasterPixelValuesOverTime).map_err(serde::de::Error::custom),
+            Some("PieChart") => serde_json::from_value(value).map(Self::PieChart).map_err(serde::de::Error::custom),
+            Some("ScatterPlot") => serde_json::from_value(value).map(Self::ScatterPlot).map_err(serde::de::Error::custom),
+            Some("Statistics") => serde_json::from_value(value).map(Self::Statistics).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["BoxPlot", "ClassHistogram", "FeatureAttributeValuesOverTime", "Histogram", "MeanRasterPixelValuesOverTime", "PieChart", "ScatterPlot", "Statistics"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

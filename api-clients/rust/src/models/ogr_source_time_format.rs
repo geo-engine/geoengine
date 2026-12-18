@@ -10,20 +10,51 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "format")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum OgrSourceTimeFormat {
-    #[serde(rename="custom")]
     Custom(Box<models::OgrSourceTimeFormatCustom>),
-    #[serde(rename="unixTimeStamp")]
     UnixTimeStamp(Box<models::OgrSourceTimeFormatUnixTimeStamp>),
-    #[serde(rename="auto")]
     Auto(Box<models::OgrSourceTimeFormatAuto>),
 }
 
 impl Default for OgrSourceTimeFormat {
     fn default() -> Self {
         Self::Custom(Default::default())
+    }
+}
+
+impl Serialize for OgrSourceTimeFormat {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Custom(x) => ("custom", serde_json::to_value(x)),
+            Self::UnixTimeStamp(x) => ("unixTimeStamp", serde_json::to_value(x)),
+            Self::Auto(x) => ("auto", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("format".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for OgrSourceTimeFormat {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("format").and_then(serde_json::Value::as_str) {
+            Some("custom") => serde_json::from_value(value).map(Self::Custom).map_err(serde::de::Error::custom),
+            Some("unixTimeStamp") => serde_json::from_value(value).map(Self::UnixTimeStamp).map_err(serde::de::Error::custom),
+            Some("auto") => serde_json::from_value(value).map(Self::Auto).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["custom", "unixTimeStamp", "auto"])),
+            None => Err(serde::de::Error::missing_field("format")),
+        }
     }
 }
 

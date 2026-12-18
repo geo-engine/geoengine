@@ -10,20 +10,51 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TypedResultDescriptor {
-    #[serde(rename="plot")]
     Plot(Box<models::TypedPlotResultDescriptor>),
-    #[serde(rename="raster")]
     Raster(Box<models::TypedRasterResultDescriptor>),
-    #[serde(rename="vector")]
     Vector(Box<models::TypedVectorResultDescriptor>),
 }
 
 impl Default for TypedResultDescriptor {
     fn default() -> Self {
         Self::Plot(Default::default())
+    }
+}
+
+impl Serialize for TypedResultDescriptor {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Plot(x) => ("plot", serde_json::to_value(x)),
+            Self::Raster(x) => ("raster", serde_json::to_value(x)),
+            Self::Vector(x) => ("vector", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TypedResultDescriptor {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("plot") => serde_json::from_value(value).map(Self::Plot).map_err(serde::de::Error::custom),
+            Some("raster") => serde_json::from_value(value).map(Self::Raster).map_err(serde::de::Error::custom),
+            Some("vector") => serde_json::from_value(value).map(Self::Vector).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["plot", "raster", "vector"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

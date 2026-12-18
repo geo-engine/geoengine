@@ -269,7 +269,7 @@ impl TilingSpatialGridDefinition {
     pub fn generate_data_tiling_strategy(&self) -> TilingStrategy {
         TilingStrategy {
             geo_transform: self.tiling_geo_transform(),
-            tile_size_in_pixels: self.tiling_specification.tile_size_in_pixels,
+            tile_size: self.tiling_specification.tile_size,
         }
     }
 
@@ -590,6 +590,51 @@ mod tests {
                 ), // TODO: 22.3999..9 vs 22.4 vs. 22.40000..01
                 grid_bounds: GridBoundingBox2D::new([112, 737], [623, 1248]).unwrap(),
             })
+        );
+    }
+
+    #[test]
+    fn it_changes_the_resolution_without_an_extra_pixel_at_the_upper_left() {
+        let resolution = 1. / 3600.;
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(5., 0.), resolution, -resolution),
+            GridBoundingBox2D::new([0, -16372], [9, -16363]).unwrap(),
+        );
+        // the upper left is at -8186.000000000001 coarse pixels
+        let coarse = grid.with_changed_resolution(SpatialResolution::new_unchecked(
+            2. * resolution,
+            2. * resolution,
+        ));
+        assert_eq!(coarse.grid_bounds.x_min(), -8186);
+        assert_eq!(coarse.grid_bounds.x_max(), -8182);
+        assert_eq!(coarse.grid_bounds.y_min(), 0);
+
+        // a grid that starts inside a coarse pixel still takes that pixel
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(5., 0.), resolution, -resolution),
+            GridBoundingBox2D::new([1, -16371], [9, -16363]).unwrap(),
+        );
+        let coarse = grid.with_changed_resolution(SpatialResolution::new_unchecked(
+            2. * resolution,
+            2. * resolution,
+        ));
+        assert_eq!(coarse.grid_bounds.x_min(), -8186);
+        assert_eq!(coarse.grid_bounds.y_min(), 0);
+    }
+
+    #[test]
+    fn it_maps_query_bounds_on_a_grid_without_an_extra_pixel_at_the_upper_left() {
+        // the path of WMS and WCS requests
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-179.7, 0.1, 89.7, -0.1),
+            GridBoundingBox2D::new([0, 0], [1793, 3593]).unwrap(),
+        );
+        let query = grid.spatial_bounds_to_compatible_spatial_grid(
+            SpatialPartition2D::new((-10., -50.).into(), (0., -60.).into()).unwrap(),
+        );
+        assert_eq!(
+            query.grid_bounds(),
+            GridBoundingBox2D::new([1397, 1697], [1496, 1796]).unwrap()
         );
     }
 }

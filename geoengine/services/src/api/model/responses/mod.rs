@@ -1,8 +1,6 @@
 pub mod datasets;
 pub mod ml_models;
 
-use actix_http::StatusCode;
-use actix_web::{HttpResponse, dev::ServiceResponse};
 use convert_case::{Converter, Pattern};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -67,10 +65,16 @@ impl ErrorResponse {
     /// # Panics
     /// Panics if `status` or `error` do not match.
     ///
-    pub async fn assert(res: ServiceResponse, status: u16, error: &str, message: &str) {
+    pub async fn assert(
+        res: crate::util::tests::TestResponse,
+        status: u16,
+        error: &str,
+        message: &str,
+    ) {
         assert_eq!(res.status(), status);
 
-        let body: Self = actix_web::test::read_body_json(res).await;
+        let body: Self = serde_json::from_slice(&crate::util::tests::read_body(res).await)
+            .expect("the body should be an ErrorResponse");
         assert_eq!(
             body,
             Self {
@@ -86,14 +90,15 @@ impl ErrorResponse {
     /// Panics if `status` or `error` do not match.
     ///
     pub async fn assert_eq_message_starts_with(
-        res: ServiceResponse,
+        res: crate::util::tests::TestResponse,
         status: u16,
         error: &str,
         message: &str,
     ) {
         assert_eq!(res.status(), status);
 
-        let body: Self = actix_web::test::read_body_json(res).await;
+        let body: Self = serde_json::from_slice(&crate::util::tests::read_body(res).await)
+            .expect("the body should be an ErrorResponse");
         assert_eq!(&body.error, error);
         assert!(&body.message.starts_with(message));
     }
@@ -142,13 +147,13 @@ where
     }
 }
 
-impl actix_web::ResponseError for ErrorResponse {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(self)
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+impl axum::response::IntoResponse for ErrorResponse {
+    fn into_response(self) -> axum::response::Response {
+        crate::util::server::error_response(
+            axum::http::StatusCode::BAD_REQUEST,
+            &self,
+            &crate::util::server::MessageError(&self),
+        )
     }
 }
 

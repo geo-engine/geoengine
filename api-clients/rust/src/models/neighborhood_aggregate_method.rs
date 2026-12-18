@@ -10,18 +10,48 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum NeighborhoodAggregateMethod {
-    #[serde(rename="sum")]
     Sum(Box<models::NeighborhoodAggregateMethodSum>),
-    #[serde(rename="standardDeviation")]
     StandardDeviation(Box<models::NeighborhoodAggregateMethodStandardDeviation>),
 }
 
 impl Default for NeighborhoodAggregateMethod {
     fn default() -> Self {
         Self::Sum(Default::default())
+    }
+}
+
+impl Serialize for NeighborhoodAggregateMethod {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Sum(x) => ("sum", serde_json::to_value(x)),
+            Self::StandardDeviation(x) => ("standardDeviation", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NeighborhoodAggregateMethod {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("sum") => serde_json::from_value(value).map(Self::Sum).map_err(serde::de::Error::custom),
+            Some("standardDeviation") => serde_json::from_value(value).map(Self::StandardDeviation).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["sum", "standardDeviation"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

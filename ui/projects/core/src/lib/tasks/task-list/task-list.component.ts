@@ -1,14 +1,5 @@
 import {JsonPipe, TitleCasePipe} from '@angular/common';
-import {
-    Component,
-    ChangeDetectionStrategy,
-    AfterViewInit,
-    OnDestroy,
-    ChangeDetectorRef,
-    Injectable,
-    inject,
-    viewChild,
-} from '@angular/core';
+import {Component, ChangeDetectionStrategy, Injectable, inject, linkedSignal, resource, signal} from '@angular/core';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatMiniFabButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -29,35 +20,31 @@ import {
     MatRow,
 } from '@angular/material/table';
 import {MatTooltip} from '@angular/material/tooltip';
-import {combineLatest, forkJoin, map, mergeMap, of, startWith, Subject, Subscription, switchMap} from 'rxjs';
-import {NotificationService, UserService, errorMessage} from '@geoengine/common';
-import {TaskStatusDict, TaskStatusType, UUID} from '../../backend/backend.model';
-import {BackendService} from '../../backend/backend.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {TaskFilter, TasksApi, TaskStatusWithId} from '@geoengine/api-client';
+import {NotificationService, UserService, UUID, GeoEngineError} from '@geoengine/common';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 @Injectable()
-export class MyCustomPaginatorIntl implements MatPaginatorIntl {
-    changes = new Subject<void>();
-
+export class MyCustomPaginatorIntl extends MatPaginatorIntl {
     // For internationalization, the `$localize` function from
     // the `@angular/localize` package can be used.
-    firstPageLabel = `First page`;
-    itemsPerPageLabel = `Items per page:`;
-    lastPageLabel = `Last page`;
+    override firstPageLabel = `First page`;
+    override itemsPerPageLabel = `Items per page:`;
+    override lastPageLabel = `Last page`;
 
     // You can set labels to an arbitrary string too, or dynamically compute
     // it through other third-party internationalization libraries.
-    nextPageLabel = 'Next page';
-    previousPageLabel = 'Previous page';
+    override nextPageLabel = 'Next page';
+    override previousPageLabel = 'Previous page';
 
-    getRangeLabel(page: number, pageSize: number, length: number): string {
+    override getRangeLabel = (page: number, pageSize: number, length: number): string => {
         if (length === 0) {
             return `Page 1 of 1`;
         }
         const amountPages = Math.ceil(length / pageSize);
         const plusPages = Number.isInteger(length) ? '' : '+';
         return `Page ${page + 1} of ${amountPages}${plusPages}`;
-    }
+    };
 }
 
 @Component({
@@ -67,7 +54,7 @@ export class MyCustomPaginatorIntl implements MatPaginatorIntl {
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [{provide: MatPaginatorIntl, useClass: MyCustomPaginatorIntl}],
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         MatFormField,
         MatLabel,
         MatSelect,
@@ -92,121 +79,96 @@ export class MyCustomPaginatorIntl implements MatPaginatorIntl {
         TitleCasePipe,
     ],
 })
-export class TaskListComponent implements AfterViewInit, OnDestroy {
+export class TaskListComponent {
     protected readonly userService = inject(UserService);
-    protected readonly backend = inject(BackendService);
-    protected readonly changeDetectorRef = inject(ChangeDetectorRef);
     protected readonly notificationService = inject(NotificationService);
 
-    taskStatusOptions: Array<TaskStatusType> = ['running', 'completed', 'aborted', 'failed'];
-    pageSize = 15; // current backend does not allow > 20 and we need one more for the next page check
+    readonly taskStatusOptions: Array<TaskFilter> = Object.values(TaskFilter);
+    /** The backend does not allow more than 20 and we query one more for the check for a next page. */
+    readonly pageSize = 15;
 
-    displayedColumns: string[] = ['status', 'timeStarted', 'time', 'info', 'cleanUp', 'actions'];
-    tasks: Array<TaskStatusDict> = [];
-    filter?: TaskStatusType = undefined;
+    readonly displayedColumns: string[] = ['status', 'timeStarted', 'time', 'info', 'cleanUp', 'actions'];
 
-    isLoading = true;
+    readonly filter = signal<TaskFilter | undefined>(undefined);
+    readonly pageIndex = signal(0);
+    /** Counts the refreshes, so that a refresh loads the page again. */
+    private readonly refreshes = signal(0);
 
-    readonly paginator = viewChild.required(MatPaginator);
+    private readonly tasksResource = resource({
+        params: () =>
+            this.userService.sessionToken() ? {filter: this.filter(), pageIndex: this.pageIndex(), refresh: this.refreshes()} : undefined,
+        loader: async ({params: {filter, pageIndex}, abortSignal}): Promise<TaskPage> => {
+            const tasksApi = await this.userService.api(TasksApi);
+            const tasks = await tasksApi.listHandler(
+                // we query one more to check if there is a next page
+                {filter, offset: pageIndex * this.pageSize, limit: this.pageSize + 1},
+                {signal: abortSignal},
+            );
+            return {
+                tasks: tasks.slice(0, this.pageSize),
+                estimatedLength: estimateTaskCount(pageIndex, this.pageSize, tasks.length),
+            };
+        },
+    });
 
-    protected taskSubscription?: Subscription;
+    readonly isLoading = this.tasksResource.isLoading;
+    readonly tasks = linkedSignal<TaskPage | undefined, Array<TaskStatusWithId>>({
+        source: () => this.tasksResource.value(),
+        computation: (page, previous) => page?.tasks ?? previous?.value ?? [],
+    });
 
-    ngOnDestroy(): void {
-        this.taskSubscription?.unsubscribe();
+    /** The paginator keeps the largest known length, until the filter changes. */
+    readonly length = linkedSignal<{filter?: TaskFilter; page?: TaskPage}, number>({
+        source: () => ({filter: this.filter(), page: this.tasksResource.value()}),
+        computation: ({filter, page}, previous) => {
+            const known = previous && previous.source.filter === filter ? previous.value : 0;
+            return Math.max(known, page?.estimatedLength ?? 0);
+        },
+    });
+
+    setFilter(taskStatus?: TaskFilter): void {
+        this.filter.set(taskStatus);
+        this.pageIndex.set(0);
     }
 
-    ngAfterViewInit(): void {
-        this.taskSubscription = combineLatest({
-            sessionToken: this.userService.getSessionTokenStream(),
-            pageEvent: this.paginator().page.pipe(
-                startWith({
-                    pageIndex: this.paginator().pageIndex,
-                    pageSize: this.paginator().pageSize,
-                    length: this.paginator().length,
-                } as PageEvent),
-            ),
-        })
-            .pipe(
-                switchMap(({sessionToken, pageEvent}) => {
-                    this.isLoading = true;
-
-                    return forkJoin({
-                        pageEvent: of(pageEvent),
-                        tasks: this.backend.getTasksList(
-                            sessionToken,
-                            this.filter,
-                            pageEvent.pageIndex * pageEvent.pageSize,
-                            // we query one more to check if there is a next page
-                            pageEvent.pageSize + 1,
-                        ),
-                    });
-                }),
-                map(({pageEvent, tasks}) => {
-                    // Flip flag to show that loading has finished.
-                    this.isLoading = false;
-
-                    let newTotalResults = pageEvent.pageSize * pageEvent.pageIndex + tasks.length;
-                    if (tasks.length > pageEvent.pageSize) {
-                        // indicate that there is a next page
-                        newTotalResults -= 0.5;
-                    }
-                    this.paginator().length = Math.max(this.paginator().length, newTotalResults);
-
-                    // shrink to page since, since we queried one more
-                    return tasks.slice(0, pageEvent.pageSize);
-                }),
-            )
-            .subscribe({
-                next: (tasks) => {
-                    this.tasks = tasks;
-                    this.changeDetectorRef.markForCheck();
-                },
-            });
-    }
-
-    setFilter(taskStatus?: TaskStatusType): void {
-        this.filter = taskStatus;
-
-        // reset paginator and trigger reload
-        const paginator = this.paginator();
-
-        paginator.pageIndex = 0;
-        paginator.length = 0;
-
-        paginator.page.emit({
-            pageIndex: paginator.pageIndex,
-            pageSize: paginator.pageSize,
-            length: paginator.length,
-        });
+    changePage(event: PageEvent): void {
+        this.pageIndex.set(event.pageIndex);
     }
 
     refreshPage(): void {
-        this.paginator().page.emit({
-            pageIndex: this.paginator().pageIndex,
-            pageSize: this.paginator().pageSize,
-            length: this.paginator().length,
-        });
+        this.refreshes.update((count) => count + 1);
     }
 
-    abortTask(taskId: UUID): void {
-        this.userService
-            .getSessionTokenForRequest()
-            .pipe(mergeMap((sessionToken) => this.backend.abortTask(sessionToken, taskId)))
-            .subscribe({
-                next: () => {
-                    this.refreshPage();
-                },
-                error: (error) => {
-                    const message = errorMessage(error, '');
-                    if (message) {
-                        this.notificationService.error(message);
-                    }
-                    this.refreshPage();
-                },
-            });
+    async abortTask(taskId: UUID): Promise<void> {
+        try {
+            const tasksApi = await this.userService.api(TasksApi);
+            await tasksApi.abortHandler({id: taskId});
+        } catch (error) {
+            const message = await GeoEngineError.toText(error, '');
+            if (message) {
+                this.notificationService.error(message);
+            }
+        }
+        this.refreshPage();
     }
 
     localTime(time: string): string {
         return new Date(time).toLocaleString();
     }
+}
+
+interface TaskPage {
+    tasks: Array<TaskStatusWithId>;
+    /** The length for the paginator, see `estimateTaskCount`. */
+    estimatedLength: number;
+}
+
+/**
+ * Estimates the number of tasks for the paginator from a page that was queried with one more task than the page size.
+ *
+ * If there is a next page, it subtracts a half, so that the paginator shows a `+` and allows to go on.
+ */
+export function estimateTaskCount(pageIndex: number, pageSize: number, fetched: number): number {
+    const count = pageSize * pageIndex + fetched;
+    return fetched > pageSize ? count - 0.5 : count;
 }

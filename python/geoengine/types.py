@@ -7,8 +7,8 @@ Different type mappings of geo engine types
 from __future__ import annotations
 
 from abc import abstractmethod
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import Enum, StrEnum
 from typing import Any, Literal, TypedDict, cast
 from uuid import UUID
 
@@ -163,7 +163,7 @@ class TimeInterval:
         elif isinstance(start, datetime):
             # We assume that a datetime without a timezone means UTC
             if start.tzinfo is not None:
-                start = start.astimezone(tz=timezone.utc).replace(tzinfo=None)
+                start = start.astimezone(tz=UTC).replace(tzinfo=None)
             self.start = np.datetime64(start)
         else:
             raise InputException("`start` must be of type `datetime.datetime` or `numpy.datetime64`")
@@ -175,7 +175,7 @@ class TimeInterval:
         elif isinstance(end, datetime):
             # We assume that a datetime without a timezone means UTC
             if end.tzinfo is not None:
-                end = end.astimezone(tz=timezone.utc).replace(tzinfo=None)
+                end = end.astimezone(tz=UTC).replace(tzinfo=None)
             self.end = np.datetime64(end)
         else:
             raise InputException("`end` must be of type `datetime.datetime` or `numpy.datetime64`")
@@ -630,7 +630,7 @@ class VectorResultDescriptor(ResultDescriptor):
         )
 
 
-class FeatureDataType(str, Enum):
+class FeatureDataType(StrEnum):
     """Vector column data type"""
 
     CATEGORY = "category"
@@ -829,7 +829,7 @@ class SpatialGridDescriptor:
         return r
 
 
-class RasterDataType(str, Enum):
+class RasterDataType(StrEnum):
     """Raster data type enum"""
 
     U8 = "U8"
@@ -1195,7 +1195,7 @@ class PlotResultDescriptor(ResultDescriptor):
         )
 
 
-class VectorDataType(str, Enum):
+class VectorDataType(StrEnum):
     """An enum of vector data types"""
 
     DATA = "Data"

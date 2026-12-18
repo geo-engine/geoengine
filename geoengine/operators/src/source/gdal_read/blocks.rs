@@ -43,7 +43,7 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, EmptyGrid, GeoTransform, Grid, GridBlit, GridBoundingBox2D, GridBounds,
     GridIdx2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize, MaskedGrid, Pixel,
-    RasterTile2D,
+    RasterTile2D, TileIdx,
 };
 use num::FromPrimitive;
 use std::num::NonZeroUsize;
@@ -233,8 +233,7 @@ impl BlockIo {
         // A file without the level reads its coarsest finer one, at last the full resolution,
         // and resamples it, as GDAL does. Only a header without any level has none. The levels
         // of a coarser file are counted in its own pixels.
-        let own_factor =
-            NonZeroUsize::new(factor.get() / file_factor.get()).unwrap_or(NonZeroUsize::MIN);
+        let own_factor = NonZeroUsize::new(factor.get() / file_factor).unwrap_or(NonZeroUsize::MIN);
         let Some(file_level) = info
             .level_of_factor(own_factor)
             .map(|index| FileLevel {
@@ -405,9 +404,7 @@ impl BlockIo {
 
         Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
             grid,
-            properties: properties
-                .map(|(_, properties)| properties)
-                .unwrap_or_default(),
+            properties: properties.map_or_default(|(_, properties)| properties),
         })))
     }
 
@@ -498,7 +495,7 @@ impl BlockIo {
         let inserts = level_window.pieces_in(unit_bounds).map(|other| {
             let tile = RasterTile2D::new_with_properties(
                 TimeInterval::default(),
-                GridIdx2D::new([0, 0]),
+                TileIdx::new_y_x(0, 0),
                 0,
                 GeoTransform::new_unchecked((0., 0.).into(), 1., -1.),
                 compose(level_window.piece_bounds(other), units).unbounded(),

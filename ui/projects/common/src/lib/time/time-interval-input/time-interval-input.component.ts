@@ -1,41 +1,19 @@
-import {AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, forwardRef, inject, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, effect, forwardRef, input, signal, untracked} from '@angular/core';
 import {
     AbstractControl,
     ControlValueAccessor,
     FormControl,
-    FormGroup,
     NG_VALIDATORS,
     NG_VALUE_ACCESSOR,
-    NonNullableFormBuilder,
-    UntypedFormGroup,
     ValidationErrors,
     Validator,
-    Validators,
-    FormsModule,
-    ReactiveFormsModule,
 } from '@angular/forms';
+import {form, FormField, validate} from '@angular/forms/signals';
 import {MatSlideToggle} from '@angular/material/slide-toggle';
 import moment, {Moment} from 'moment';
-import {Subscription} from 'rxjs';
 import {FxLayoutDirective, FxLayoutAlignDirective} from '../../util/directives/flexbox-legacy.directive';
 import {TimeInputComponent} from '../time-input/time-input.component';
-import {Time, TimeStepDuration} from '../time.model';
-
-const startBeforeEndValidator = (control: AbstractControl): ValidationErrors | null => {
-    if (!(control instanceof UntypedFormGroup)) {
-        return null;
-    }
-
-    const start = control.controls.start.value as Moment;
-    const end = control.controls.end.value as Moment;
-    const timeAsPoint = control.controls.timeAsPoint.value as boolean;
-
-    if (start && end && (timeAsPoint || start.isSameOrBefore(end))) {
-        return null;
-    } else {
-        return {valid: false};
-    }
-};
+import {TimeStepDuration} from '../time.model';
 
 export interface TimeIntervalForm {
     start: FormControl<Moment>;
@@ -62,41 +40,42 @@ export interface TimeInterval {
             useExisting: TimeIntervalInputComponent,
         },
     ],
-    imports: [FormsModule, ReactiveFormsModule, TimeInputComponent, FxLayoutDirective, FxLayoutAlignDirective, MatSlideToggle],
+    imports: [FormField, TimeInputComponent, FxLayoutDirective, FxLayoutAlignDirective, MatSlideToggle],
 })
-export class TimeIntervalInputComponent implements ControlValueAccessor, Validator, AfterViewInit {
-    private changeDetectorRef = inject(ChangeDetectorRef);
-    private formBuilder = inject(NonNullableFormBuilder);
-
+export class TimeIntervalInputComponent implements ControlValueAccessor, Validator {
     readonly allowRanges = input(true);
 
+    // initialize with the current time to have a defined value
+    readonly model = signal<TimeInterval>({start: moment.utc(), timeAsPoint: true, end: moment.utc()});
+    readonly form = form(this.model, (path) => {
+        validate(path.end, (ctx) => {
+            const {start, end, timeAsPoint} = ctx.valueOf(path);
+            return start && end && (timeAsPoint || start.isSameOrBefore(end))
+                ? null
+                : {kind: 'startAfterEnd', message: 'Start must be before End.'};
+        });
+    });
+
     onTouched?: () => void;
-    onChange?: (_: Moment) => void = undefined;
-
-    form: FormGroup<TimeIntervalForm>;
-
-    onChangeSub?: Subscription = undefined;
+    // a signal, so that the effect emits changes once the callback is registered
+    private readonly onChange = signal<((_: TimeInterval) => void) | undefined>(undefined);
+    /** The value that was written or emitted last, which must not be emitted again; the initial one is no change of the user */
+    private lastValue: TimeInterval = this.model();
 
     constructor() {
-        // initialize with the current time to have a defined value
-        const time = new Time(moment.utc(), moment.utc());
-
-        this.form = this.formBuilder.group({
-            start: [time.start, [Validators.required]],
-            timeAsPoint: [this.allowRanges(), Validators.required],
-            end: [time.end, [Validators.required]],
+        effect(() => {
+            const value = this.model();
+            const onChange = this.onChange();
+            if (!onChange || value === this.lastValue) return;
+            this.lastValue = value;
+            untracked(() => onChange(value));
         });
-        this.form.setValidators(startBeforeEndValidator);
     }
 
     timeStepComparator(option: TimeStepDuration, selectedElement: TimeStepDuration): boolean {
         const equalAmount = option.durationAmount === selectedElement.durationAmount;
         const equalUnit = option.durationUnit === selectedElement.durationUnit;
         return equalAmount && equalUnit;
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => this.changeDetectorRef.markForCheck());
     }
 
     // Set touched on blur
@@ -106,25 +85,15 @@ export class TimeIntervalInputComponent implements ControlValueAccessor, Validat
         }
     }
 
-    writeValue(value: TimeInterval): void {
+    writeValue(value: TimeInterval | null): void {
         if (value) {
-            this.form.setValue(value);
+            this.lastValue = value;
+            this.model.set(value);
         }
     }
 
-    registerOnChange(
-        onChange: (
-            _: Partial<{
-                start: moment.Moment;
-                timeAsPoint: boolean;
-                end: moment.Moment;
-            }>,
-        ) => void,
-    ): void {
-        if (this.onChangeSub) {
-            this.onChangeSub.unsubscribe();
-        }
-        this.onChangeSub = this.form.valueChanges.subscribe((a) => onChange(a));
+    registerOnChange(onChange: (_: TimeInterval) => void): void {
+        this.onChange.set(onChange);
     }
 
     registerOnTouched(fn: () => void): void {
@@ -132,6 +101,6 @@ export class TimeIntervalInputComponent implements ControlValueAccessor, Validat
     }
 
     validate(_control: AbstractControl): ValidationErrors | null {
-        return this.form.valid ? null : {valid: false};
+        return this.form().invalid() ? {valid: false} : null;
     }
 }

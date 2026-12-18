@@ -43,15 +43,15 @@ export interface ListHandlerRequest {
     /**
      * 
      */
-    filter: TaskFilter | null;
+    filter?: TaskFilter;
     /**
      * 
      */
-    offset: number;
+    offset?: number;
     /**
      * 
      */
-    limit: number;
+    limit?: number;
 }
 
 export interface StatusHandlerRequest {
@@ -128,28 +128,19 @@ export class TasksApi extends runtime.BaseAPI {
      * Creates request options for listHandler without sending the request
      */
     async listHandlerRequestOpts(requestParameters: ListHandlerRequest): Promise<runtime.RequestOpts> {
-        if (requestParameters['filter'] == null) {
-            throw new runtime.RequiredError(
-                'filter',
-                'Required parameter "filter" was null or undefined when calling listHandler().'
-            );
-        }
-
-        if (requestParameters['offset'] == null) {
-            throw new runtime.RequiredError(
-                'offset',
-                'Required parameter "offset" was null or undefined when calling listHandler().'
-            );
-        }
-
-        if (requestParameters['limit'] == null) {
-            throw new runtime.RequiredError(
-                'limit',
-                'Required parameter "limit" was null or undefined when calling listHandler().'
-            );
-        }
-
         const queryParameters: any = {};
+
+        if (requestParameters['filter'] != null) {
+            queryParameters['filter'] = requestParameters['filter'];
+        }
+
+        if (requestParameters['offset'] != null) {
+            queryParameters['offset'] = requestParameters['offset'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
 
         const headerParameters: runtime.HTTPHeaders = {};
 
@@ -163,9 +154,6 @@ export class TasksApi extends runtime.BaseAPI {
         }
 
         let urlPath = `/tasks/list`;
-        urlPath = urlPath.replace('{filter}', encodeURIComponent(String(requestParameters['filter'])));
-        urlPath = urlPath.replace('{offset}', encodeURIComponent(String(requestParameters['offset'])));
-        urlPath = urlPath.replace('{limit}', encodeURIComponent(String(requestParameters['limit'])));
 
         return {
             path: urlPath,
@@ -188,7 +176,7 @@ export class TasksApi extends runtime.BaseAPI {
     /**
      * Retrieve the status of all tasks.
      */
-    async listHandler(requestParameters: ListHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TaskStatusWithId>> {
+    async listHandler(requestParameters: ListHandlerRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TaskStatusWithId>> {
         const response = await this.listHandlerRaw(requestParameters, initOverrides);
         return await response.value();
     }

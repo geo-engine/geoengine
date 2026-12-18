@@ -6,9 +6,7 @@ import {MatCard, MatCardContent, MatCardActions} from '@angular/material/card';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {Router} from '@angular/router';
-import {first} from 'rxjs/operators';
-import {UserService, FxLayoutDirective, FxLayoutAlignDirective, FxLayoutGapDirective, FxFlexDirective} from '@geoengine/common';
-import {UUID} from '../../backend/backend.model';
+import {UserService, FxLayoutDirective, FxLayoutAlignDirective, FxLayoutGapDirective, FxFlexDirective, UUID} from '@geoengine/common';
 
 enum FormStatus {
     LoggedOut,
@@ -59,14 +57,15 @@ export class TokenLoginComponent implements OnInit {
     readonly invalidCredentials = signal<boolean>(false);
 
     ngOnInit(): void {
-        this.userService
-            .getSessionOrUndefinedStream()
-            .pipe(first())
-            .subscribe((session) => {
-                if (session) {
-                    this.redirectRoute();
-                }
-            });
+        void this.redirectIfLoggedIn();
+    }
+
+    /** Leaves the login if the user already has a session */
+    private async redirectIfLoggedIn(): Promise<void> {
+        const session = await this.userService.waitForSessionCheck();
+        if (!session) return;
+
+        this.redirectRoute();
     }
 
     async login(): Promise<void> {

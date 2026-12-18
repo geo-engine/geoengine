@@ -1,7 +1,7 @@
 import {SpatialGridDescriptor as SpatialGridDescriptorDict, SpatialGridDescriptorState} from '@geoengine/api-client';
-import {SpatialGridDefinition} from './spatial-grid-definition.model';
 import {BoundingBox2D} from '../spatial-bounds/bounding-box';
 import {ToDict} from '../time/time.model';
+import {SpatialGridDefinition} from './spatial-grid-definition.model';
 
 export class SpatialGridDescriptor implements ToDict<SpatialGridDescriptorDict> {
     readonly spatialGrid: SpatialGridDefinition;

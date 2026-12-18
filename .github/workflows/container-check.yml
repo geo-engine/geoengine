@@ -1,0 +1,79 @@
+# Builds and tests the backend container daily, without publishing it, so changes that break the container build
+# (e.g., the build directory layout of a new Rust version) are noticed before the next release.
+
+name: Container Check
+
+on:
+  # run every day at 5:00 AM, after the weekly dev container build (Monday 4:00 AM)
+  schedule:
+    - cron: "0 5 * * *"
+
+  # schedule manually, e.g., to test a branch of the container repository
+  workflow_dispatch:
+    inputs:
+      container_repository_branch:
+        description: "Branch of the container repository"
+        required: true
+        default: "main"
+
+permissions:
+  contents: read
+
+env:
+  CONTAINER_REPOSITORY_BRANCH: ${{ github.event.inputs.container_repository_branch || 'main' }}
+  # retry transient network failures when downloading dependencies
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  backend-container:
+    # the container repository is private, so forks cannot check it out
+    if: github.repository_owner == 'geo-engine'
+
+    runs-on: ubuntu-26.04
+
+    services:
+      postgres:
+        image: postgis/postgis
+        env:
+          POSTGRES_USER: geoengine
+          POSTGRES_PASSWORD: geoengine
+          POSTGRES_DB: geoengine
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          path: geoengine
+
+      - name: Build and test the container
+        uses: ./geoengine/.github/actions/build-backend-container
+        with:
+          image: geoengine:check
+          container-repository-branch: ${{ env.CONTAINER_REPOSITORY_BRANCH }}
+          ssh-key: ${{ secrets.CONTAINER_GITHUB_TOKEN }}
+
+      - name: Post to a Slack channel in case of failure
+        if: failure()
+        uses: slackapi/slack-github-action@v4.1.0
+        with:
+          method: chat.postMessage
+          errors: true
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          payload: |
+            channel: "geoengine-dev-core"
+            text: "⚠️ The workflow ${{ github.workflow }} in the repository ${{ github.event.repository.name }} FAILED! ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

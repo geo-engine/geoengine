@@ -534,9 +534,9 @@ where
         let band = query.bands[band_position];
         // The merge relies on the child's stream order: a tile at another position or band
         // means the order is broken, and it would be cached under another tile's key.
-        if delivered.tile_position != tile_info.global_tile_position || delivered.band != band {
+        if delivered.tile_position != tile_info.tile_position || delivered.band != band {
             return Err(CacheError::UnexpectedTileFromSource {
-                expected: format!("{time} {:?} band {band}", tile_info.global_tile_position),
+                expected: format!("{time} {:?} band {band}", tile_info.tile_position),
                 found: format!(
                     "{} {:?} band {}",
                     delivered.time, delivered.tile_position, delivered.band
@@ -613,7 +613,7 @@ mod tests {
     use geoengine_datatypes::primitives::{CacheHint, Coordinate2D, Measurement, TimeInstance};
     use geoengine_datatypes::raster::TilesEqualIgnoringCacheHint;
     use geoengine_datatypes::raster::{
-        GeoTransform, Grid2D, GridBounds, GridIdx2D, GridShape2D, RasterDataType,
+        GeoTransform, Grid2D, GridBounds, GridShape2D, RasterDataType, TileIdx, TileSize,
         TilingSpecification,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
@@ -759,7 +759,7 @@ mod tests {
     }
 
     fn tiling() -> TilingSpecification {
-        TilingSpecification::new(GridShape2D::new_2d(TILE, TILE))
+        TilingSpecification::new(TileSize::new_unchecked(TILE, TILE))
     }
 
     /// Every tile of the fixture has its own value, so a tile in the wrong place shows.
@@ -771,8 +771,8 @@ mod tests {
             time_step(t),
             TileInformation {
                 global_geo_transform: geo_transform(),
-                global_tile_position: GridIdx2D::new([r as isize, c as isize]),
-                tile_size_in_pixels: GridShape2D::new_2d(TILE, TILE),
+                tile_position: TileIdx::new_y_x(r as isize, c as isize),
+                tile_size: TileSize::new_unchecked(TILE, TILE),
             },
             b,
             Grid2D::new_filled(GridShape2D::new_2d(TILE, TILE), value).into(),
@@ -1392,7 +1392,12 @@ mod tests {
                 .then(move |tile| {
                     let gate = gate.clone();
                     async move {
-                        let [row, col] = *tile.as_ref().expect("fixture").tile_position.inner();
+                        let [row, col] = *tile
+                            .as_ref()
+                            .expect("fixture")
+                            .tile_position
+                            .grid_idx()
+                            .inner();
                         if col == 0 && row > 0 {
                             tokio::task::yield_now().await;
                             gate.store(true, Ordering::SeqCst);
@@ -1472,7 +1477,7 @@ mod tests {
                     .into_iter()
                     .map(|tile| {
                         tile.and_then(|tile| {
-                            if tile.tile_position.inner()[0] == 3 {
+                            if tile.tile_position.grid_idx().inner()[0] == 3 {
                                 Err(crate::error::Error::NotYetImplemented)
                             } else {
                                 Ok(tile)

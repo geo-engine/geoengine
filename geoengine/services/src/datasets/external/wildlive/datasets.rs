@@ -191,7 +191,7 @@ pub(super) async fn projects_dataset(
                     .filter_map(|layout| station_coordinates.get(layout))
                     .flat_map(|coordinates| coordinates.iter().map(Coordinate2D::from)),
             ) else {
-                error!(
+                tracing::error!(
                     "{:?}",
                     WildliveError::EmptyProjectBounds {
                         project: project.id,

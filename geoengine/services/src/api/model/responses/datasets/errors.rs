@@ -1,8 +1,8 @@
 use crate::api::model::responses::ErrorResponse;
 use crate::error;
-use actix_web::http::StatusCode;
-use actix_web::{HttpResponse, ResponseError};
-use geoengine_datatypes::util::helpers::ge_report;
+use crate::util::server::error_response;
+use axum::http::StatusCode;
+use geoengine_datatypes::error::ErrorReport;
 use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
@@ -35,12 +35,9 @@ pub enum CreateDatasetError {
     UnknownVolume,
 }
 
-impl ResponseError for CreateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
+impl CreateDatasetError {
+    /// The HTTP status code of the error response.
+    pub fn status_code(&self) -> StatusCode {
         match self {
             Self::DatabaseAccessError { .. } | Self::CannotAccessConfig { .. } => {
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -50,9 +47,15 @@ impl ResponseError for CreateDatasetError {
     }
 }
 
+impl axum::response::IntoResponse for CreateDatasetError {
+    fn into_response(self) -> axum::response::Response {
+        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
+    }
+}
+
 impl fmt::Debug for CreateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -63,19 +66,15 @@ pub enum GetDatasetError {
     CannotLoadDataset { source: error::Error },
 }
 
-impl ResponseError for GetDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+impl axum::response::IntoResponse for GetDatasetError {
+    fn into_response(self) -> axum::response::Response {
+        error_response(StatusCode::BAD_REQUEST, &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for GetDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -89,19 +88,15 @@ pub enum UpdateDatasetError {
     CannotUpdateDataset { source: error::Error },
 }
 
-impl ResponseError for UpdateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+impl axum::response::IntoResponse for UpdateDatasetError {
+    fn into_response(self) -> axum::response::Response {
+        error_response(StatusCode::BAD_REQUEST, &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for UpdateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -164,18 +159,14 @@ pub enum AddDatasetTilesError {
     },
 }
 
-impl ResponseError for AddDatasetTilesError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+impl axum::response::IntoResponse for AddDatasetTilesError {
+    fn into_response(self) -> axum::response::Response {
+        error_response(StatusCode::BAD_REQUEST, &ErrorResponse::from(&self), &self)
     }
 }
 
 impl fmt::Debug for AddDatasetTilesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }

@@ -10,20 +10,51 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SlopeOffsetSelection {
-    #[serde(rename="auto")]
     Auto(Box<models::SlopeOffsetSelectionAuto>),
-    #[serde(rename="metadataKey")]
     MetadataKey(Box<models::SlopeOffsetSelectionMetadataKey>),
-    #[serde(rename="constant")]
     Constant(Box<models::SlopeOffsetSelectionConstant>),
 }
 
 impl Default for SlopeOffsetSelection {
     fn default() -> Self {
         Self::Auto(Default::default())
+    }
+}
+
+impl Serialize for SlopeOffsetSelection {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Auto(x) => ("auto", serde_json::to_value(x)),
+            Self::MetadataKey(x) => ("metadataKey", serde_json::to_value(x)),
+            Self::Constant(x) => ("constant", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SlopeOffsetSelection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("auto") => serde_json::from_value(value).map(Self::Auto).map_err(serde::de::Error::custom),
+            Some("metadataKey") => serde_json::from_value(value).map(Self::MetadataKey).map_err(serde::de::Error::custom),
+            Some("constant") => serde_json::from_value(value).map(Self::Constant).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["auto", "metadataKey", "constant"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

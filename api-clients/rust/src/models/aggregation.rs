@@ -11,30 +11,66 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// Aggregation : Aggregation methods for `TemporalRasterAggregation`.  Available variants are `min`, `max`, `first`, `last`, `mean`, `sum`, `count`, and `percentileEstimate`. Encountering NO DATA makes the aggregation result NO DATA unless `ignoreNoData` is `true`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Aggregation {
-    #[serde(rename="min")]
     Min(Box<models::AggregationMin>),
-    #[serde(rename="max")]
     Max(Box<models::AggregationMax>),
-    #[serde(rename="first")]
     First(Box<models::AggregationFirst>),
-    #[serde(rename="last")]
     Last(Box<models::AggregationLast>),
-    #[serde(rename="mean")]
     Mean(Box<models::AggregationMean>),
-    #[serde(rename="sum")]
     Sum(Box<models::AggregationSum>),
-    #[serde(rename="count")]
     Count(Box<models::AggregationCount>),
-    #[serde(rename="percentileEstimate")]
     PercentileEstimate(Box<models::AggregationPercentileEstimate>),
 }
 
 impl Default for Aggregation {
     fn default() -> Self {
         Self::Min(Default::default())
+    }
+}
+
+impl Serialize for Aggregation {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Min(x) => ("min", serde_json::to_value(x)),
+            Self::Max(x) => ("max", serde_json::to_value(x)),
+            Self::First(x) => ("first", serde_json::to_value(x)),
+            Self::Last(x) => ("last", serde_json::to_value(x)),
+            Self::Mean(x) => ("mean", serde_json::to_value(x)),
+            Self::Sum(x) => ("sum", serde_json::to_value(x)),
+            Self::Count(x) => ("count", serde_json::to_value(x)),
+            Self::PercentileEstimate(x) => ("percentileEstimate", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Aggregation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("min") => serde_json::from_value(value).map(Self::Min).map_err(serde::de::Error::custom),
+            Some("max") => serde_json::from_value(value).map(Self::Max).map_err(serde::de::Error::custom),
+            Some("first") => serde_json::from_value(value).map(Self::First).map_err(serde::de::Error::custom),
+            Some("last") => serde_json::from_value(value).map(Self::Last).map_err(serde::de::Error::custom),
+            Some("mean") => serde_json::from_value(value).map(Self::Mean).map_err(serde::de::Error::custom),
+            Some("sum") => serde_json::from_value(value).map(Self::Sum).map_err(serde::de::Error::custom),
+            Some("count") => serde_json::from_value(value).map(Self::Count).map_err(serde::de::Error::custom),
+            Some("percentileEstimate") => serde_json::from_value(value).map(Self::PercentileEstimate).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["min", "max", "first", "last", "mean", "sum", "count", "percentileEstimate"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

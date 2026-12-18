@@ -1,4 +1,5 @@
 import {Project as ProjectDict, ProjectVersion} from '@geoengine/api-client';
+import {STRectangle, BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {
     Layer,
     Plot,
@@ -7,8 +8,9 @@ import {
     TimeStepDuration,
     timeStepDictTotimeStepDuration,
     timeStepDurationToTimeStepDict,
+    UUID,
+    ToDict,
 } from '@geoengine/common';
-import {UUID, ToDict, STRectangleDict, BBoxDict} from '../backend/backend.model';
 
 export class Project implements ToDict<ProjectDict> {
     readonly id: UUID;
@@ -125,7 +127,7 @@ export class Project implements ToDict<ProjectDict> {
         };
     }
 
-    toBoundsDict(): STRectangleDict {
+    toBoundsDict(): STRectangle {
         return {
             spatialReference: this._spatialReference.srsString,
             timeInterval: this._time.toDict(),

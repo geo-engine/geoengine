@@ -1,7 +1,6 @@
 import {OnInit, ViewContainerRef, inject, ChangeDetectionStrategy} from '@angular/core';
 import {Component} from '@angular/core';
 import {Router, RouterOutlet} from '@angular/router';
-import {firstValueFrom} from 'rxjs';
 import {UserService} from '@geoengine/common';
 
 @Component({
@@ -16,10 +15,13 @@ export class AppComponent implements OnInit {
     private readonly router = inject(Router);
     private readonly userService = inject(UserService);
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnInit(): Promise<void> {
+    ngOnInit(): void {
+        void this.initialNavigation();
+    }
+
+    private async initialNavigation(): Promise<void> {
         // wait for login to be completed before initializing the router
-        await firstValueFrom(this.userService.getSessionOrUndefinedStream());
+        await this.userService.waitForSessionCheck();
 
         this.router.initialNavigation();
     }

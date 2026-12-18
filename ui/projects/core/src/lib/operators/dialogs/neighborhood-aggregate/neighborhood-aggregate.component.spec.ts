@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {increaseMatrix, decreaseMatrix, rotateMatrixClockwise} from './neighborhood-aggregate.component';
+import {increaseMatrix, decreaseMatrix, neighborhoodError, rotateMatrixClockwise} from './neighborhood-aggregate.component';
 
 describe('RasterKernel', () => {
     it('increases a matrix', () => {
@@ -64,5 +64,23 @@ describe('RasterKernel', () => {
         ]);
 
         expect(rotateMatrixClockwise([[1]])).toEqual([[1]]);
+    });
+});
+
+describe('neighborhoodError', () => {
+    const dimensions = {x: 3, y: 3};
+
+    it('accepts an odd matrix with values', () => {
+        expect(neighborhoodError('weightsMatrix', [[1, 2, 3]], dimensions)).toBeUndefined();
+        expect(neighborhoodError('rectangle', [], dimensions)).toBeUndefined();
+    });
+
+    it('rejects empty, even and incomplete neighborhoods', () => {
+        expect(neighborhoodError('weightsMatrix', [], dimensions)).toBe('Dimensions must not be empty');
+        expect(neighborhoodError('rectangle', [], {x: null, y: 3})).toBe('Dimensions must not be empty');
+        expect(neighborhoodError('rectangle', [], {x: -3, y: 3})).toBe('Dimensions must be positive');
+        expect(neighborhoodError('rectangle', [], {x: 2.5, y: 3})).toBe('Dimensions must be integer values');
+        expect(neighborhoodError('weightsMatrix', [[1, 2]], dimensions)).toBe('Dimensions must be odd');
+        expect(neighborhoodError('weightsMatrix', [[1, null, 3]], dimensions)).toBe('Some values are missing or no numbers');
     });
 });

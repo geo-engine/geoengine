@@ -177,6 +177,14 @@ fn create_async_http_client() -> Result<reqwest::Client> {
         .context(HttpClient)
 }
 
+impl std::fmt::Debug for OidcManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OidcManager")
+            .field("enabled", &self.oidc_request_db.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for OidcManager {
     fn default() -> Self {
         OidcManager {

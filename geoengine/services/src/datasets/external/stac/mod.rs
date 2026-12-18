@@ -629,6 +629,7 @@ mod tests {
             Arc::new(crate::layers::provider_registry::DataConnectorRegistry::default()),
             request_registry.clone(),
             crate::util::tests::gdal_process_pool_without_workers(),
+            crate::users::OidcManager::default(),
         );
         let mut definition: StacDataProviderDefinition =
             serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(

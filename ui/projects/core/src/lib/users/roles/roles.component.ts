@@ -1,47 +1,35 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, inject, viewChild} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, inject, viewChild} from '@angular/core';
 import {MatPaginator} from '@angular/material/paginator';
 import {MatTableDataSource, MatTable, MatColumnDef, MatCellDef, MatCell, MatRowDef, MatRow} from '@angular/material/table';
-import {BehaviorSubject, Subscription} from 'rxjs';
 import {UserService} from '@geoengine/common';
 
+/** The roles of the user, without the individual role of the user itself */
 @Component({
     selector: 'geoengine-roles',
     templateUrl: './roles.component.html',
     styleUrls: ['./roles.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatTable, MatColumnDef, MatCellDef, MatCell, MatRowDef, MatRow, MatPaginator, AsyncPipe],
+    imports: [MatTable, MatColumnDef, MatCellDef, MatCell, MatRowDef, MatRow, MatPaginator],
 })
-export class RolesComponent implements AfterViewInit, OnDestroy {
-    protected readonly userService = inject(UserService);
-    protected readonly changeDetectorRef = inject(ChangeDetectorRef);
+export class RolesComponent {
+    private readonly userService = inject(UserService);
 
-    roleNames: Array<string> | undefined;
-    displayedColumns: string[] = ['roleName'];
-    roleTable: MatTableDataSource<string> | undefined;
-    numberOfRoles = new BehaviorSubject<number>(0);
+    protected readonly displayedColumns: string[] = ['roleName'];
 
-    readonly paginator = viewChild.required(MatPaginator);
+    private readonly paginator = viewChild.required(MatPaginator);
 
-    private roleNamesSubscription: Subscription | undefined;
+    protected readonly roleNames = computed(() =>
+        this.userService
+            .roleDescriptions()
+            ?.filter((roleDescription) => !roleDescription.individual)
+            .map((roleDescription) => roleDescription.role.name),
+    );
 
-    ngAfterViewInit(): void {
-        this.roleNamesSubscription = this.userService.getRoleDescriptions().subscribe((roleNames) => {
-            if (roleNames) {
-                this.roleNames = roleNames.filter((x) => !x.individual).map((x) => x.role.name);
-                this.numberOfRoles.next(this.roleNames.length);
-                this.roleTable = new MatTableDataSource(this.roleNames);
-                this.roleTable.paginator = this.paginator();
-            } else {
-                this.roleNames = undefined;
-                this.numberOfRoles.next(0);
-                this.roleTable = undefined;
-            }
-            this.changeDetectorRef.detectChanges();
-        });
-    }
+    protected readonly roleTable = computed(() => {
+        const roleTable = new MatTableDataSource(this.roleNames() ?? []);
+        roleTable.paginator = this.paginator();
+        return roleTable;
+    });
 
-    ngOnDestroy(): void {
-        this.roleNamesSubscription?.unsubscribe();
-    }
+    protected readonly numberOfRoles = computed(() => this.roleNames()?.length ?? 0);
 }

@@ -26,7 +26,8 @@ export interface AppFlavor<FlavorConfig extends object = Record<string, never>> 
     readonly additionalNavigationButtons: ReadonlyArray<NavigationButton>;
 
     /**
-     * Runs once the map view is initialized, in its injection context, e.g. to open dialogs depending on query parameters.
+     * Runs when the main view is created, in its injection context, e.g. to open dialogs depending on query parameters.
+     * Anything that needs the rendered view, e.g., a dialog, waits for it with `afterNextRender`.
      * It gets the section `FLAVOR` of the loaded configuration.
      */
     readonly initialize?: (flavorConfig: FlavorConfig) => void;

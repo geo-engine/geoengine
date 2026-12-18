@@ -46,7 +46,7 @@ class TaskTests(unittest.TestCase):
             )
 
             m.get(
-                "http://mock-instance/tasks/list",
+                "http://mock-instance/tasks/list?offset=0&limit=10",
                 json=[
                     {
                         "taskId": "e07aec1e-387a-4d24-8041-fbfba37eae2b",
@@ -133,7 +133,7 @@ class TaskTests(unittest.TestCase):
             )
 
             m.get(
-                "http://mock-instance/tasks/list",
+                "http://mock-instance/tasks/list?offset=0&limit=10",
                 json=[
                     {
                         "taskId": "e07aec1e-387a-4d24-8041-fbfba37eae2b",
@@ -167,7 +167,7 @@ class TaskTests(unittest.TestCase):
             )
 
             m.get(
-                "http://mock-instance/tasks/list",
+                "http://mock-instance/tasks/list?offset=0&limit=10",
                 json=[
                     {
                         "taskId": "e07aec1e-387a-4d24-8041-fbfba37eae2b",

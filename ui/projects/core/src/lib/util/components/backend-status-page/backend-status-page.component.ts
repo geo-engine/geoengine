@@ -1,16 +1,13 @@
-import {ChangeDetectorRef, Component, inject, ChangeDetectionStrategy} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, inject} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent, MatCardActions} from '@angular/material/card';
 import {MatLine} from '@angular/material/grid-list';
 import {MatIcon} from '@angular/material/icon';
 import {MatListItem} from '@angular/material/list';
 import {Router} from '@angular/router';
-import {first, skipWhile, Subscription} from 'rxjs';
 import {UserService, FxLayoutDirective, FxLayoutAlignDirective} from '@geoengine/common';
-import {BackendInfoDict} from '../../../backend/backend.model';
-import {BackendService} from '../../../backend/backend.service';
-import {BackendStatus} from '../../../users/user.model';
 
+/** The status of the backend, which the app shows while the backend is not available */
 @Component({
     selector: 'geoengine-backend-status-page',
     templateUrl: './backend-status-page.component.html',
@@ -31,66 +28,22 @@ import {BackendStatus} from '../../../users/user.model';
     ],
 })
 export class BackendStatusPageComponent {
-    private userService = inject(UserService);
-    private backendService = inject(BackendService);
-    private changeDetectorRef = inject(ChangeDetectorRef);
-    private router = inject(Router);
+    private readonly userService = inject(UserService);
+    private readonly router = inject(Router);
 
-    public backendStatus: BackendStatus | undefined = undefined;
-    public backendInfo: BackendInfoDict | undefined = undefined;
-    public goToMapSubscription: Subscription | undefined = undefined;
-
-    constructor() {
-        this.fetchBackendState();
-    }
-
-    fetchBackendState(): void {
-        this.userService.getBackendStatus().subscribe({
-            next: (status) => {
-                this.backendStatus = status;
-
-                if (status.available) {
-                    this.refreshBackendInfo();
-                } else {
-                    this.backendInfo = undefined;
-                }
-
-                setTimeout(() => this.changeDetectorRef.markForCheck());
-            },
-        });
-    }
-
-    refreshBackendInfo(): void {
-        this.backendService.getBackendInfo().subscribe({
-            next: (backendInfo) => {
-                this.backendInfo = backendInfo;
-                setTimeout(() => this.changeDetectorRef.markForCheck());
-            },
-            error: (_err) => {
-                this.backendInfo = undefined;
-                setTimeout(() => this.changeDetectorRef.markForCheck());
-            },
-        });
-    }
+    protected readonly backendStatus = this.userService.backendStatus;
+    protected readonly backendInfo = computed(() => (this.backendStatus().available ? this.userService.backendInfo() : undefined));
 
     async refresh(): Promise<void> {
-        this.goToMapSubscription?.unsubscribe();
         await this.userService.triggerBackendStatusUpdate();
     }
 
+    /** Goes to the map, once the backend is available */
     async goBack(): Promise<void> {
-        this.goToMapSubscription?.unsubscribe();
-        this.goToMapSubscription = this.userService
-            .getBackendStatus()
-            .pipe(
-                skipWhile((status) => status.available === false),
-                first(),
-            )
-            .subscribe((_status) => {
-                // eslint-disable-next-line @typescript-eslint/no-misused-promises
-                setTimeout(() => this.router.navigate(['/map']));
-            });
-
         await this.userService.triggerBackendStatusUpdate();
+
+        if (this.backendStatus().available) {
+            await this.router.navigate(['/map']);
+        }
     }
 }

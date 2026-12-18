@@ -5,22 +5,22 @@
                 <mat-card-title-group>
                     <mat-card-title>Operator input</mat-card-title>
                     <mat-card-subtitle>Specify the input sources of the operator</mat-card-subtitle>
-                    <ng-content mat-card-sm-image select="[operatorInputIcon]"></ng-content>
+                    <ng-content mat-card-sm-image select="[operatorInputIcon]" />
                 </mat-card-title-group>
             </mat-card-header>
-            <mat-card-content><ng-content select="[operatorInput]"></ng-content></mat-card-content>
+            <mat-card-content><ng-content select="[operatorInput]" /></mat-card-content>
         </mat-card>
         <mat-card>
             <mat-card-header>
                 <mat-card-title-group>
                     <mat-card-title>Parameters</mat-card-title>
                     <mat-card-subtitle>Set the parameters of the operator</mat-card-subtitle>
-                    <ng-content mat-card-sm-image select="[operatorParametersIcon]"></ng-content>
+                    <ng-content mat-card-sm-image select="[operatorParametersIcon]" />
                 </mat-card-title-group>
             </mat-card-header>
             <mat-card-content>
                 <div #parametersContent class="parameters-content">
-                    <ng-content select="[operatorParameters]"></ng-content>
+                    <ng-content select="[operatorParameters]" />
                 </div>
                 <em class="parameters-empty">No parameters</em>
             </mat-card-content>
@@ -30,18 +30,18 @@
                 <mat-card-title-group>
                     <mat-card-title>Layer specification</mat-card-title>
                     <mat-card-subtitle>Define layer-specific settings</mat-card-subtitle>
-                    <ng-content mat-card-sm-image select="[layerSpecificationIcon]"></ng-content>
+                    <ng-content mat-card-sm-image select="[layerSpecificationIcon]" />
                 </mat-card-title-group>
             </mat-card-header>
-            <mat-card-content><ng-content select="[layerSpecification]"></ng-content></mat-card-content>
+            <mat-card-content><ng-content select="[layerSpecification]" /></mat-card-content>
         </mat-card>
     </div>
 
     <div class="actions">
-        <ng-content select="[actions]"></ng-content>
+        <ng-content select="[actions]" />
     </div>
 
     @if (loading()) {
-        <mat-progress-bar mode="query"></mat-progress-bar>
+        <mat-progress-bar mode="query" />
     }
 </div>

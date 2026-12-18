@@ -2,7 +2,12 @@ import {Component, Inject, inject} from '@angular/core';
 import {FormArray, FormControl} from '@angular/forms';
 import {MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
 import {LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, CommonModule} from '@geoengine/common';
+import {
+    CollectionNavigation,
+    LAYER_DB_PROVIDER_ID,
+    LAYER_DB_ROOT_COLLECTION_ID,
+    LayerCollectionNavigationComponent,
+} from '@geoengine/common';
 import {ItemType} from '../layers.component';
 
 export interface CollectionForm {
@@ -15,7 +20,7 @@ export interface CollectionForm {
     selector: 'geoengine-manager-layer-collection-child-selection',
     templateUrl: './layer-collection-child-selection.component.html',
     styleUrl: './layer-collection-child-selection.component.scss',
-    imports: [MatDialogTitle, CommonModule],
+    imports: [MatDialogTitle, LayerCollectionNavigationComponent],
 })
 export class LayerCollectionChildSelectionComponent {
     private dialogRef = inject<MatDialogRef<LayerCollectionChildSelectionComponent>>(MatDialogRef);

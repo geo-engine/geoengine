@@ -15,7 +15,7 @@ mat-card {
 p {
     margin: 1rem 0.5rem;
     &.disabled {
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 }
 

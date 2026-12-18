@@ -1,6 +1,6 @@
 [project]
 name = "geoengine_api_client"
-version = "0.10.0"
+version = "0.11.0"
 description = "Geo Engine API"
 authors = [
   {name = "Geo Engine Developers",email = "dev@geoengine.de"},
@@ -8,7 +8,7 @@ authors = [
 license = { text = "Apache-2.0" }
 readme = "README.md"
 keywords = ["OpenAPI", "OpenAPI-Generator", "Geo Engine API"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 dependencies = [
   "urllib3 (>=2.7.0,<3.0.0)",

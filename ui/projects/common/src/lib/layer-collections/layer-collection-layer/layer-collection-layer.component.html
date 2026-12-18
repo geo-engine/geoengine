@@ -11,7 +11,7 @@
         </div>
 
         @if (showLayerToggle()) {
-            <button class="header-button" mat-icon-button (click)="toggleExpand()">
+            <button type="button" class="header-button" mat-icon-button (click)="toggleExpand()">
                 @if (!expanded) {
                     <mat-icon>expand_more</mat-icon>
                 }
@@ -25,13 +25,10 @@
 
 <ng-container>
     @if (loading) {
-        <mat-progress-bar mode="query"></mat-progress-bar>
+        <mat-progress-bar mode="query" />
     }
 </ng-container>
 
 @if (expanded) {
-    <geoengine-layer-collection-layer-details
-        [description]="description"
-        [layerMetadata]="layerMetadata"
-    ></geoengine-layer-collection-layer-details>
+    <geoengine-layer-collection-layer-details [description]="description" [layerMetadata]="layerMetadata" />
 }

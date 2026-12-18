@@ -1,75 +1,53 @@
-mat-sidenav-container {
-    top: 4rem !important;
+@use '../../../../core/styles/card';
+@use '../../../../core/styles/motion';
 
-    z-index: 0; // put the map behind the toolbar
-}
-
-mat-toolbar.navbar {
-    padding: 0;
-    position: relative;
-    z-index: 1;
-
-    height: 4rem;
-
-    img.logo {
-        height: 2rem;
-        width: auto;
-        margin: 0 1rem;
-    }
-
-    geoengine-layer-list-menu {
-        width: 3rem;
-    }
-
-    .space {
-        flex: 1;
-    }
-
-    .divider {
-        height: 2rem;
-        border-right: 1px solid var(--geoengine-divider-color);
-    }
-}
-
-.homepage-button {
-    margin: 0 1rem;
-
-    mat-icon {
-        color: inherit; // use color from button
-    }
-
-    img {
-        height: 1.5rem;
-        vertical-align: middle;
-    }
-}
-
-geoengine-layer-list {
-    position: absolute;
-    z-index: 2;
-    left: 0.5rem;
-    top: 0.5rem;
-    border-bottom-right-radius: 2px;
-
-    ::ng-deep svg {
-        border: none;
-        border-radius: unset;
-    }
-}
-
-:host ::ng-deep .mat-sidenav-content {
+:host {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
 }
 
-.mat-sidenav {
-    border: none;
-}
-
-.top-container {
-    z-index: 1;
-}
-
-.mid-container {
-    z-index: 0;
+.map-area {
     position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+
+    geoengine-map-container {
+        position: absolute;
+        inset: 0;
+    }
+}
+
+// as high as a panel, since its components fill the height, e.g., with lists that scroll
+.panel-card {
+    @include card.card;
+    overflow: hidden;
+
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: clamp(20rem, 28vw, 26rem);
+    max-width: 100%;
+
+    // it slides in from the right edge of the map, next to the map controls, which make room for it at the same time
+    @include motion.hidden-transition(calc(100% + var(--overlay-gap, 0px)) 0, 0 0 auto auto);
+
+    // as wide as before while it leaves, even though the area at the top end no longer counts it
+    &[hidden] {
+        max-width: none;
+    }
+}
+
+// the sheet bar rises
+@keyframes rise-in {
+    from {
+        opacity: 0;
+        translate: 0 1rem;
+    }
+}
+
+.rise-in {
+    @include motion.enter-animation(rise-in);
 }

@@ -10,6 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 /**
  * Check if a given object implements the MultiPolygon interface.
  */
@@ -26,7 +27,7 @@ export function MultiPolygonFromJSONTyped(json, ignoreDiscriminator) {
         return json;
     }
     return {
-        'polygons': json['polygons'],
+        'polygons': (json['polygons'].map((v0) => v0 == null ? v0 : v0.map((v1) => v1 == null ? v1 : v1.map(Coordinate2DFromJSON)))),
     };
 }
 export function MultiPolygonToJSON(json) {
@@ -37,6 +38,6 @@ export function MultiPolygonToJSONTyped(value, ignoreDiscriminator = false) {
         return value;
     }
     return {
-        'polygons': value['polygons'],
+        'polygons': (value['polygons'].map((v0) => v0 == null ? v0 : v0.map((v1) => v1 == null ? v1 : v1.map(Coordinate2DToJSON)))),
     };
 }

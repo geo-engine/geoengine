@@ -3,9 +3,8 @@ import {FormArray, FormControl} from '@angular/forms';
 import {MatButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
-import {firstValueFrom} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, ConfirmationComponent, LayerCollectionListComponent, LayersService, CommonModule} from '@geoengine/common';
+import {CollectionNavigation, ConfirmationService, LayerCollectionListComponent, LayersService, dialogClosed} from '@geoengine/common';
 import {AddLayerItemComponent} from '../add-layer-item/add-layer-item.component';
 import {ItemId} from '../layers.component';
 
@@ -20,11 +19,12 @@ export interface CollectionForm {
     templateUrl: './layer-collection-child-list.component.html',
     styleUrl: './layer-collection-child-list.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [CommonModule, MatButton, MatIcon],
+    imports: [MatButton, MatIcon, LayerCollectionListComponent],
 })
 export class LayerCollectionChildListComponent {
     private readonly layersService = inject(LayersService);
     private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
 
     readonly CollectionNavigation = CollectionNavigation;
 
@@ -37,11 +37,7 @@ export class LayerCollectionChildListComponent {
     selectedCollection?: LayerCollectionListing;
 
     async removeChild(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the child from this collection.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'remove', subject: 'child', from: 'collection'});
 
         if (!confirm) {
             return;
@@ -73,6 +69,7 @@ export class LayerCollectionChildListComponent {
     async createChild(): Promise<void> {
         const dialogRef = this.dialog.open<AddLayerItemComponent, unknown, ItemId>(AddLayerItemComponent, {
             width: '50%',
+            maxWidth: '80vw',
             height: 'calc(60%)',
             autoFocus: false,
             disableClose: true,
@@ -81,7 +78,7 @@ export class LayerCollectionChildListComponent {
             },
         });
 
-        const itemId = await firstValueFrom(dialogRef.afterClosed());
+        const itemId = await dialogClosed(dialogRef);
 
         if (!itemId) {
             return;

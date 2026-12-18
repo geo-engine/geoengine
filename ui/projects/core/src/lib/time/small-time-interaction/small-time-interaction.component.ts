@@ -1,55 +1,69 @@
-import {Component, ChangeDetectionStrategy, Signal, computed, inject} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
+import {Component, ChangeDetectionStrategy, Signal, computed, inject, input} from '@angular/core';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Time, TimeStepDuration} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
+import {PANELS} from '../../panel/panels';
 import {ProjectService} from '../../project/project.service';
-import {SafeHtmlPipe} from '../../util/pipes/safe-html.pipe';
-import {TimeConfigComponent} from '../time-config/time-config.component';
+import {compactTimeString} from './compact-time';
 
 @Component({
     selector: 'geoengine-small-time-interaction',
     templateUrl: './small-time-interaction.component.html',
     styleUrls: ['./small-time-interaction.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon, MatButton, SafeHtmlPipe],
+    imports: [MatIconButton, MatTooltip, MatIcon, MatButton],
 })
 export class SmallTimeInteractionComponent {
     private readonly projectService = inject(ProjectService);
     private readonly layoutService = inject(LayoutService);
 
-    private readonly time: Signal<Time | undefined> = toSignal(this.projectService.getTimeStream());
+    /** Whether it shows the buttons that step the time, which the time configuration also offers, e.g., not on phones */
+    readonly showSteps = input(true);
 
+    private readonly time: Signal<Time | undefined> = this.projectService.time;
+
+    /** The time as short as possible, in the format of the browser's locale */
     readonly timeRepresentation: Signal<string> = computed(() => {
         const time = this.time();
-        if (time === undefined) {
-            return '';
-        }
-        return time.toString();
+        return time ? compactTimeString(time) : '';
     });
-    readonly hasTimeRepresentation: Signal<boolean> = computed(() => !!this.timeRepresentation());
+    /** The exact time */
+    readonly timeTooltip: Signal<string> = computed(() => this.time()?.toString() ?? '');
 
-    readonly timeStepDuration: Signal<TimeStepDuration> = toSignal(this.projectService.getTimeStepDurationStream(), {
-        initialValue: {durationAmount: 1, durationUnit: 'months'}, // TODO: get from DEFAULTS?
+    readonly timeStepDuration: Signal<TimeStepDuration | undefined> = this.projectService.timeStepDuration;
+    /** The step of the buttons, e.g., `1 month` */
+    readonly timeStepLabel: Signal<string> = computed(() => {
+        const timeStepDuration = this.timeStepDuration();
+        return timeStepDuration ? `${timeStepDuration.durationAmount} ${timeStepDuration.durationUnit}` : '';
     });
+
+    /** Whether the panel shows the time configuration */
+    readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visiblePanel()?.component === PANELS.timeConfig);
 
     async timeForward(): Promise<void> {
-        const time = await this.projectService.getTimeOnce();
+        const time = this.time();
+        const timeStepDuration = this.timeStepDuration();
+        if (!time || !timeStepDuration) {
+            return;
+        }
 
-        const updatedTime = time.add(this.timeStepDuration().durationAmount, this.timeStepDuration().durationUnit);
-        void this.projectService.setTime(updatedTime);
+        await this.projectService.setTime(time.add(timeStepDuration.durationAmount, timeStepDuration.durationUnit));
     }
 
     async timeBackwards(): Promise<void> {
-        const time = await this.projectService.getTimeOnce();
+        const time = this.time();
+        const timeStepDuration = this.timeStepDuration();
+        if (!time || !timeStepDuration) {
+            return;
+        }
 
-        const updatedTime = time.subtract(this.timeStepDuration().durationAmount, this.timeStepDuration().durationUnit);
-        void this.projectService.setTime(updatedTime);
+        await this.projectService.setTime(time.subtract(timeStepDuration.durationAmount, timeStepDuration.durationUnit));
     }
 
-    openTimeConfig(): void {
-        this.layoutService.setSidenavContentComponent({component: TimeConfigComponent});
+    /** Opens the time configuration, or closes it if it is open, like the buttons of the navigation */
+    toggleTimeConfig(): void {
+        this.layoutService.setPanel(this.isTimeConfigOpen() ? undefined : {component: PANELS.timeConfig});
     }
 }

@@ -1,0 +1,27 @@
+// The cards, chips and controls that float over the map share the corners, the surface and the shadow.
+@mixin card {
+    border-radius: var(--mat-sys-corner-large);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level2);
+}
+
+// The header of a card: 56px high like a one-line list item of M3, which has no system token for it. The title and the
+// icons are 16px from the edges: the icon buttons of 36px have 6px around their icon, so 10px are left on the right.
+@mixin card-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 56px;
+    padding: 0 10px 0 1rem;
+
+    h2 {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font: var(--mat-sys-title-medium);
+    }
+}

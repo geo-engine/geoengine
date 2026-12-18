@@ -1,14 +1,4 @@
-import {
-    Component,
-    ChangeDetectionStrategy,
-    ChangeDetectorRef,
-    forwardRef,
-    OnChanges,
-    SimpleChanges,
-    ViewEncapsulation,
-    inject,
-    input,
-} from '@angular/core';
+import {Component, ChangeDetectionStrategy, ChangeDetectorRef, forwardRef, ViewEncapsulation, inject, input} from '@angular/core';
 import {ControlValueAccessor, NG_VALUE_ACCESSOR, FormsModule} from '@angular/forms';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {ColorPickerDirective} from 'ngx-color-picker';
@@ -48,7 +38,7 @@ export interface ColorAttributeInputHinter {
         ColorPickerDirective,
     ],
 })
-export class ColorAttributeInputComponent implements ControlValueAccessor, OnChanges {
+export class ColorAttributeInputComponent implements ControlValueAccessor {
     private changeDetectorRef = inject(ChangeDetectorRef);
 
     readonly readonlyAttribute = input(false);
@@ -103,12 +93,6 @@ export class ColorAttributeInputComponent implements ControlValueAccessor, OnCha
         this.cssString = color.rgbaCssString();
 
         this.propagateChange();
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.inputType || changes.attributePlaceholder || changes.colorPlaceholder) {
-            this.changeDetectorRef.markForCheck();
-        }
     }
 
     // Set touched on blur

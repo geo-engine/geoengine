@@ -1,7 +1,7 @@
 import {Injectable, inject} from '@angular/core';
-import {ReplaySubject, firstValueFrom} from 'rxjs';
-import {UploadFileLayersResponse, UploadFilesResponse, UploadsApi} from '@geoengine/api-client';
-import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
+import {IdResponse, UploadFileLayersResponse, UploadFilesResponse, UploadsApi} from '@geoengine/api-client';
+import {apiConfigurationWithAccessKey, UserService} from '../user/user.service';
+import {UploadProgress, xhrFetch} from './xhr-fetch';
 
 @Injectable({
     providedIn: 'root',
@@ -9,22 +9,26 @@ import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
 export class UploadsService {
     private sessionService = inject(UserService);
 
-    uploadsApi = new ReplaySubject<UploadsApi>(1);
+    /**
+     * Uploads files and returns the id of the upload.
+     *
+     * `onProgress` gets the progress of the upload, which is why the request goes through `xhrFetch`.
+     */
+    async upload(files: Array<File>, onProgress: (progress: UploadProgress) => void = (): void => undefined): Promise<IdResponse> {
+        const sessionToken = await this.sessionService.getSessionToken();
+        const uploadsApi = new UploadsApi(apiConfigurationWithAccessKey(sessionToken, xhrFetch(onProgress)));
 
-    constructor() {
-        this.sessionService.getSessionStream().subscribe({
-            next: (session) => this.uploadsApi.next(new UploadsApi(apiConfigurationWithAccessKey(session.sessionToken))),
-        });
+        return uploadsApi.uploadHandler({files});
     }
 
     async getUploadFiles(uploadId: string): Promise<UploadFilesResponse> {
-        const uploadsApi = await firstValueFrom(this.uploadsApi);
+        const uploadsApi = await this.sessionService.api(UploadsApi);
 
         return uploadsApi.listUploadFilesHandler({uploadId});
     }
 
     async getUploadFileLayers(uploadId: string, fileName: string): Promise<UploadFileLayersResponse> {
-        const uploadsApi = await firstValueFrom(this.uploadsApi);
+        const uploadsApi = await this.sessionService.api(UploadsApi);
 
         return uploadsApi.listUploadFileLayersHandler({uploadId, fileName});
     }

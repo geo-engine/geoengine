@@ -8,7 +8,7 @@
     </mat-card-header>
     @if (isLoading()) {
         <mat-card-content>
-            <mat-spinner></mat-spinner>
+            <mat-spinner />
         </mat-card-content>
     }
     @if (isOk()) {
@@ -21,7 +21,7 @@
                     <pre>{{ plotData()?.data | json }}</pre>
                 }
                 @case ('JsonVega') {
-                    <geoengine-vega-viewer [chartData]="plotData()?.data" [width]="width()"></geoengine-vega-viewer>
+                    <geoengine-vega-viewer [chartData]="vegaChartData()" [width]="width()" />
                 }
                 @default {
                     <pre>{{ plotData()?.data }}</pre>
@@ -31,21 +31,27 @@
     }
     @if (isOk()) {
         <mat-card-actions fxLayout="row">
-            <button mat-icon-button (click)="showFullscreen()">
+            <button type="button" mat-icon-button (click)="showFullscreen()">
                 <mat-icon>fullscreen</mat-icon>
             </button>
             @if (canExportData()) {
-                <button mat-icon-button [matMenuTriggerFor]="copyMenu" title="Copy data to clipboard" aria-label="Copy data to clipboard">
+                <button
+                    type="button"
+                    mat-icon-button
+                    [matMenuTriggerFor]="copyMenu"
+                    title="Copy data to clipboard"
+                    aria-label="Copy data to clipboard"
+                >
                     <mat-icon>content_copy</mat-icon>
                 </button>
                 <mat-menu #copyMenu="matMenu">
-                    <button mat-menu-item (click)="copyData('csv')">Copy as CSV</button>
-                    <button mat-menu-item (click)="copyData('tsv')">Copy as TSV</button>
-                    <button mat-menu-item (click)="copyData('json')">Copy as JSON</button>
+                    <button type="button" mat-menu-item (click)="copyData('csv')">Copy as CSV</button>
+                    <button type="button" mat-menu-item (click)="copyData('tsv')">Copy as TSV</button>
+                    <button type="button" mat-menu-item (click)="copyData('json')">Copy as JSON</button>
                 </mat-menu>
             }
             <span fxFlex></span>
-            <button mat-icon-button (click)="removePlot()">
+            <button type="button" mat-icon-button (click)="removePlot()">
                 <mat-icon>delete</mat-icon>
             </button>
         </mat-card-actions>
@@ -57,11 +63,11 @@
     }
     @if (isError()) {
         <mat-card-actions fxLayout="row">
-            <button mat-icon-button (click)="reloadPlot()" class="error">
+            <button type="button" mat-icon-button (click)="reloadPlot()" class="error">
                 <mat-icon>replay</mat-icon>
             </button>
             <span fxFlex></span>
-            <button mat-icon-button (click)="removePlot()">
+            <button type="button" mat-icon-button (click)="removePlot()">
                 <mat-icon>delete</mat-icon>
             </button>
         </mat-card-actions>

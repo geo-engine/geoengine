@@ -1440,7 +1440,7 @@ mod time_step_tests {
     use crate::engine::{MockExecutionContext, TimeDescriptor, TypedRasterOperator};
     use futures::TryStreamExt;
     use geoengine_datatypes::primitives::{BandSelection, TimeStep};
-    use geoengine_datatypes::raster::{GridShape2D, TilesEqualIgnoringCacheHint};
+    use geoengine_datatypes::raster::{TileSize, TilesEqualIgnoringCacheHint};
     use geoengine_datatypes::util::test::TestDefault;
 
     /// Two tiles in a row, in steps of 5 from 0 to 25.
@@ -1478,7 +1478,7 @@ mod time_step_tests {
         cached: bool,
     ) -> (Vec<TimeInterval>, Vec<RasterTile2D<u8>>) {
         let mut exe_ctx = MockExecutionContext::test_default();
-        exe_ctx.tiling_specification.tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
         let query_ctx = exe_ctx.mock_query_context_test_default();
 
         let shift = RasterOperator::typed(TimeShift {

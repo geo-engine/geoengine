@@ -1,7 +1,7 @@
 use crate::{contexts::SessionContext, error::Result};
-use actix_http::ws::{CloseCode, CloseReason};
-use actix_ws::Item;
-use futures::{FutureExt, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
+use futures::stream::SplitSink;
+use futures::{FutureExt, SinkExt, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
     collections::FeatureCollectionIpc,
     primitives::{RasterQueryRectangle, VectorQueryRectangle},
@@ -148,84 +148,74 @@ impl WebsocketStreamTask {
     }
 }
 
-/// Sends the result of a stream to the websocket session.
-///
-/// Return `Some` if the tile was sent successfully, `None` if the stream ended,
-///
-pub async fn send_websocket_message(
-    tile: Option<StreamResult>,
-    mut ctx: actix_ws::Session,
-) -> Option<()> {
-    match tile {
-        Some(Ok(bytes)) => {
-            const MESSAGE_MAX_SIZE: usize = 16 * 1024 * 1024; // 16 MB
+/// Streams the results of `stream_task` to `socket`: one result for each `NEXT` message, until the
+/// stream ends, the client closes the connection or it vanishes.
+pub async fn stream_to_websocket(socket: WebSocket, mut stream_task: WebsocketStreamTask) {
+    let (mut sender, mut receiver) = socket.split();
 
-            // we can send the whole message at once if it is small enough, i.e. <= `MESSAGE_MAX_SIZE`
-            if bytes.len() <= MESSAGE_MAX_SIZE {
-                ctx.binary(bytes).await.ok()?;
-                return Some(());
-            }
+    loop {
+        let next = tokio::select! {
+            msg = receiver.next() => match msg {
+                None | Some(Err(_)) => None,
+                Some(Ok(msg)) => handle_websocket_message(msg, &mut stream_task),
+            },
+            tile = stream_task.receive_tile() => send_websocket_message(tile, &mut sender).await,
+        };
 
-            // limit message chunks to `MESSAGE_MAX_SIZE`
-            let mut chunks = bytes.chunks(MESSAGE_MAX_SIZE).enumerate();
+        if next.is_none() {
+            break;
+        }
+    }
 
-            while let Some((i, chunk)) = chunks.next() {
-                let chunk_bytes = chunk.to_vec().into();
-                if i == 0 {
-                    // first chunk
-                    ctx.continuation(Item::FirstBinary(chunk_bytes))
-                        .await
-                        .ok()?;
-                } else if chunks.len() == 0 {
-                    // last chunk
-                    ctx.continuation(Item::Last(chunk_bytes)).await.ok()?;
-                } else {
-                    ctx.continuation(Item::Continue(chunk_bytes)).await.ok()?;
-                }
-            }
-        }
-        Some(Err(e)) => {
-            // on error, send the error and close the connection
-            ctx.close(Some(CloseReason {
-                code: CloseCode::Error,
-                description: Some(e.to_string()),
-            }))
-            .await
-            .ok()?;
-            return None;
-        }
-        None => {
-            // stream ended
-            ctx.close(Some(CloseReason {
-                code: CloseCode::Normal,
-                description: None,
-            }))
-            .await
-            .ok()?;
-            return None;
-        }
+    stream_task.abort_processing();
+    let _ = sender.close().await;
+}
+
+/// Returns `None` if the client closed the connection. axum answers pings itself.
+fn handle_websocket_message(msg: Message, stream_task: &mut WebsocketStreamTask) -> Option<()> {
+    match msg {
+        Message::Text(text) if text.as_str() == "NEXT" => stream_task.compute_next_tile(),
+        Message::Close(_) => return None,
+        _ => { /* ignore other messages */ }
     }
 
     Some(())
 }
 
-pub async fn handle_websocket_message(
-    msg: actix_ws::Message,
-    stream_task: &mut WebsocketStreamTask,
-    session: &mut actix_ws::Session,
+/// Sends the result of a stream to the websocket.
+///
+/// Returns `Some` if the result was sent, `None` if the stream ended or failed.
+///
+/// A result goes out as one frame. Clients that limit frames to 16 MiB fail on larger tiles, e.g.
+/// 2048×2048 `f64`.
+async fn send_websocket_message(
+    tile: Option<StreamResult>,
+    sender: &mut SplitSink<WebSocket, Message>,
 ) -> Option<()> {
-    match msg {
-        actix_ws::Message::Ping(bytes) => {
-            session.pong(&bytes).await.ok()?;
+    match tile {
+        Some(Ok(bytes)) => {
+            sender.send(Message::Binary(bytes.into())).await.ok()?;
+            Some(())
         }
-        actix_ws::Message::Text(msg) if &msg == "NEXT" => {
-            stream_task.compute_next_tile();
+        Some(Err(e)) => {
+            // on error, send the error and close the connection
+            let _ = sender
+                .send(Message::Close(Some(CloseFrame {
+                    code: close_code::ERROR,
+                    reason: e.to_string().into(),
+                })))
+                .await;
+            None
         }
-        actix_ws::Message::Close(_) => {
-            return None; // close the session
+        None => {
+            // stream ended
+            let _ = sender
+                .send(Message::Close(Some(CloseFrame {
+                    code: close_code::NORMAL,
+                    reason: "".into(),
+                })))
+                .await;
+            None
         }
-        _ => { /* ignore other messages */ }
     }
-
-    Some(())
 }

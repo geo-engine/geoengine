@@ -1,6 +1,10 @@
 use assert_cmd::cargo_bin;
+use geoengine_services::config::{Postgres, SETTINGS_FILE_ENV_VAR};
 use geoengine_services::test_data;
 use std::process::{ChildStderr, Command, Stdio};
+
+/// The test settings instead of a local `Settings.toml`, which could change how the server starts.
+const TEST_SETTINGS_FILE: &str = "Settings-test.toml";
 
 struct DroppingServer {
     process: std::process::Child,
@@ -15,6 +19,7 @@ impl Drop for DroppingServer {
 impl DroppingServer {
     fn new(schema_name: &str) -> Self {
         let process = Command::new(cargo_bin!("geoengine-server"))
+            .env(SETTINGS_FILE_ENV_VAR, TEST_SETTINGS_FILE)
             .env("GEOENGINE__POSTGRES__SCHEMA", schema_name)
             // the startup check only reads a limited number of lines
             .env("GEOENGINE__LOGGING__LOG_SPEC", "info")
@@ -30,10 +35,22 @@ impl DroppingServer {
     }
 }
 
+/// The Postgres settings the server gets, read like the server does with [`TEST_SETTINGS_FILE`].
+///
+/// `get_config_element` cannot do this: the services library is not built with `cfg(test)` for
+/// integration tests, so it reads `Settings.toml`.
+fn postgres_test_settings() -> Postgres {
+    config::Config::builder()
+        .add_source(config::File::with_name("Settings-default.toml"))
+        .add_source(config::File::with_name(TEST_SETTINGS_FILE))
+        .add_source(config::Environment::with_prefix("geoengine").separator("__"))
+        .build()
+        .and_then(|settings| settings.get("postgres"))
+        .expect("the Postgres test settings should be valid")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn it_starts_without_warnings_and_accepts_connections() {
-    use geoengine_services::config::get_config_element;
-
     const SCHEMA_NAME: &str = "it_starts_without_warnings_and_accepts_connections";
 
     fn run_server_and_check_warnings() {
@@ -72,7 +89,7 @@ async fn it_starts_without_warnings_and_accepts_connections() {
     std::env::set_current_dir(test_data!("..")).expect("failed to set current directory");
 
     // create a fresh schema for this test
-    let config = get_config_element::<geoengine_services::config::Postgres>().unwrap();
+    let config = postgres_test_settings();
     let (client, connection) = tokio_postgres::connect(
         &format!(
             "host={host} port={port} user={user} password={password} dbname={database}",

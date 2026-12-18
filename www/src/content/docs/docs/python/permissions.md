@@ -135,7 +135,7 @@ Checks if two listings are equal
 ## Permission Objects
 
 ```python
-class Permission(str, Enum)
+class Permission(StrEnum)
 ```
 
 A permission

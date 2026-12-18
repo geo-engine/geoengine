@@ -1,5 +1,4 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, ElementRef, AfterViewInit, inject, viewChild} from '@angular/core';
+import {Component, ChangeDetectionStrategy, ElementRef, afterNextRender, computed, inject, signal, viewChild} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {MatLine} from '@angular/material/grid-list';
 import {MatList, MatListItem, MatListSubheaderCssMatStyler, MatDivider} from '@angular/material/list';
@@ -7,11 +6,8 @@ import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
 import * as d3 from 'd3';
 import * as dagreD3 from 'dagre-d3';
-import {BehaviorSubject, Observable, ReplaySubject, from} from 'rxjs';
-import {map} from 'rxjs/operators';
-import {TypedOperator} from '@geoengine/api-client';
-import {createIconDataUrl, Layer, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
-import {OperatorParams} from '../../backend/backend.model';
+import {ProcessingGraph, TypedOperator} from '@geoengine/api-client';
+import {createIconDataUrl, Layer, FxLayoutDirective, FxFlexDirective, NotificationService, GeoEngineError} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {DialogSectionHeadingComponent} from '../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {LayoutService} from '../../layout.service';
@@ -70,10 +66,9 @@ type SvgSelection = d3.Selection<SVGElement, unknown, null, undefined>;
         MatListSubheaderCssMatStyler,
         MatTooltip,
         MatDivider,
-        AsyncPipe,
     ],
 })
-export class LineageGraphComponent implements AfterViewInit {
+export class LineageGraphComponent {
     private elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
     private projectService = inject(ProjectService);
     private layoutService = inject(LayoutService);
@@ -85,54 +80,63 @@ export class LineageGraphComponent implements AfterViewInit {
     readonly svg = viewChild.required<ElementRef<SVGSVGElement>>('svg');
     readonly g = viewChild.required<ElementRef<SVGGElement>>('g');
 
-    svgWidth$: Observable<number>;
-    svgHeight$: Observable<number>;
+    private readonly notificationService = inject(NotificationService);
 
-    loaderDiameter$: Observable<number>;
-    loaderLeft$: Observable<string>;
+    private readonly svgRatio = 0.7;
+    /** The size the dialog allows, `undefined` until it is measured */
+    private readonly maxWidth = signal<number | undefined>(undefined);
+    private readonly maxHeight = signal<number | undefined>(undefined);
 
-    loading$ = new BehaviorSubject(true);
+    readonly svgWidth = computed(() => {
+        const maxWidth = this.maxWidth();
+        return maxWidth === undefined ? undefined : Math.ceil(this.svgRatio * maxWidth);
+    });
+    readonly svgHeight = this.maxHeight.asReadonly();
+
+    /** The size of the spinner, `undefined` for its default size while the dialog is not measured */
+    readonly loaderDiameter = computed(() => {
+        const svgWidth = this.svgWidth();
+        return svgWidth === undefined ? undefined : svgWidth / 6;
+    });
+    readonly loaderLeft = computed(() => {
+        const diameter = this.loaderDiameter();
+        return diameter === undefined ? undefined : `calc(50% - ${diameter}px / 2)`;
+    });
+
+    readonly isLoading = signal(true);
 
     title = 'Layer Lineage';
     layer: Layer;
 
-    selectedOperator$ = new ReplaySubject<GraphOperator>(1);
-    selectedOperatorIcon$ = new ReplaySubject<string>(1);
-    parameters$ = new ReplaySubject<Array<{key: string; value: string}>>(1);
-
-    private maxWidth$ = new BehaviorSubject<number>(1);
-    private maxHeight$ = new BehaviorSubject<number>(1);
-
-    private svgRatio = 0.7;
+    readonly selectedOperator = signal<GraphOperator | undefined>(undefined);
+    readonly selectedOperatorIcon = computed(() => {
+        const operator = this.selectedOperator();
+        return operator ? createIconDataUrl(operator.type) : undefined;
+    });
+    readonly parameters = computed(() => {
+        const operator = this.selectedOperator();
+        return operator ? LineageGraphComponent.parametersDisplayList(operator) : [];
+    });
 
     constructor() {
-        this.svgWidth$ = this.maxWidth$.pipe(map((width) => Math.ceil(this.svgRatio * width)));
-        this.svgHeight$ = this.maxHeight$;
-
-        this.loaderDiameter$ = this.svgWidth$.pipe(map((width) => width / 6));
-        this.loaderLeft$ = this.loaderDiameter$.pipe(map((diameter) => `calc(50% - ${diameter}px / 2)`));
-
         this.layer = this.config.layer;
         this.title = `Lineage for ${this.layer.name}`;
-    }
 
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.calculateDialogBounds();
-
+        // the graph fills the dialog, so it waits until the dialog has its size
+        afterNextRender(() => {
             setTimeout(() => {
-                this.drawGraph();
+                this.calculateDialogBounds();
+
+                setTimeout(() => {
+                    void this.drawGraph();
+                });
             });
         });
     }
 
     private calculateDialogBounds(): void {
-        let dialogContainer: Element | null = null;
-        let parent = this.elementRef.nativeElement.parentElement;
-        while (!dialogContainer && parent) {
-            dialogContainer = parent.querySelector('.cdk-overlay-pane');
-            parent = parent.parentElement;
-        }
+        // the pane of this dialog, not the first one of the overlay container, which may be a closing menu
+        const dialogContainer = this.elementRef.nativeElement.closest('.cdk-overlay-pane');
         if (!dialogContainer) {
             return;
         }
@@ -140,41 +144,48 @@ export class LineageGraphComponent implements AfterViewInit {
         const width = parseInt(getComputedStyle(dialogContainer).maxWidth, 10) - 2 * LayoutService.remInPx;
         const maxHeight = window.innerHeight * 0.8;
 
-        this.maxWidth$.next(width);
-        this.maxHeight$.next(maxHeight);
+        this.maxWidth.set(width);
+        this.maxHeight.set(maxHeight);
     }
 
-    private drawGraph(): void {
-        void from(this.projectService.getProcessingGraph(this.layer.workflowId)).subscribe((workflow) => {
-            const graph = new dagreD3.graphlib.Graph().setGraph({}).setDefaultEdgeLabel(() => ({label: ''}));
+    private async drawGraph(): Promise<void> {
+        let workflow: ProcessingGraph;
+        try {
+            workflow = await this.projectService.getProcessingGraph(this.layer.workflowId);
+        } catch (error) {
+            this.isLoading.set(false);
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the lineage'));
+            return;
+        }
 
-            LineageGraphComponent.addOperatorsToGraph(graph, workflow.operator);
+        const graph = new dagreD3.graphlib.Graph().setGraph({}).setDefaultEdgeLabel(() => ({label: ''}));
 
-            LineageGraphComponent.addLayerToGraph(graph, this.layer, 0);
+        LineageGraphComponent.addOperatorsToGraph(graph, workflow.operator);
 
-            // create the renderer
-            const render = new dagreD3.render();
+        LineageGraphComponent.addLayerToGraph(graph, this.layer, 0);
 
-            // Set up an SVG group so that we can translate the final graph.
-            // console.log(this.graphContainer.nativeElement);
-            const svg = d3.select<SVGElement, unknown>(this.svg().nativeElement);
-            const svgGroup = d3.select<SVGElement, unknown>(this.g().nativeElement);
+        // create the renderer
+        const render = new dagreD3.render();
 
-            // Run the renderer. This is what draws the final graph.
-            // The dagre-d3 typings are based on d3 v5 and the `dagre` graph type, so the d3 v7 selection
-            // and the `graphlib` graph (the same at runtime) have to be cast to its parameter types.
-            render(svgGroup as unknown as Parameters<typeof render>[0], graph as unknown as Parameters<typeof render>[1]);
+        // Set up an SVG group so that we can translate the final graph.
+        // console.log(this.graphContainer.nativeElement);
+        const svg = d3.select<SVGElement, unknown>(this.svg().nativeElement);
+        const svgGroup = d3.select<SVGElement, unknown>(this.g().nativeElement);
 
-            LineageGraphComponent.fixLabelPosition(svg);
+        // Run the renderer. This is what draws the final graph.
+        // The dagre-d3 typings are based on d3 v5 and the `dagre` graph type, so the d3 v7 selection
+        // and the `graphlib` graph (the same at runtime) have to be cast to its parameter types.
+        render(svgGroup as unknown as Parameters<typeof render>[0], graph as unknown as Parameters<typeof render>[1]);
 
-            this.loading$.next(false);
+        LineageGraphComponent.fixLabelPosition(svg);
 
-            // do this asynchronously to start a new cycle of change detection
-            setTimeout(() => {
-                const sizes = this.setupWidthObservables(graph);
-                this.addZoomSupport(svg, svgGroup, graph, sizes.width, sizes.height);
-                this.addClickHandler(svg, graph);
-            });
+        this.isLoading.set(false);
+
+        // do this asynchronously to start a new cycle of change detection
+        setTimeout(() => {
+            const sizes = this.graphBounds(graph);
+            this.addZoomSupport(svg, svgGroup, graph, sizes.width, sizes.height);
+            this.addClickHandler(svg, graph);
         });
     }
 
@@ -324,11 +335,9 @@ export class LineageGraphComponent implements AfterViewInit {
                 const operator = node.operator;
 
                 // update operator type
-                this.selectedOperator$.next(operator);
-                this.selectedOperatorIcon$.next(createIconDataUrl(operator.type));
+                this.selectedOperator.set(operator);
 
                 // update parameter view
-                this.parameters$.next(LineageGraphComponent.parametersDisplayList(operator));
 
                 // de-select all
                 svg.selectAll('.operator').classed('highlight', false);
@@ -341,7 +350,7 @@ export class LineageGraphComponent implements AfterViewInit {
     private static parametersDisplayList(operator: GraphOperator): Array<{key: string; value: string}> {
         const list: Array<{key: string; value: string}> = [];
 
-        const params = (operator as {params?: OperatorParams | null}).params ?? null;
+        const params = (operator as {params?: Record<string, unknown> | null}).params ?? null;
 
         if (!params) {
             return list;
@@ -379,7 +388,7 @@ export class LineageGraphComponent implements AfterViewInit {
         svg.selectAll('.label > g').attr('transform', null);
     }
 
-    private setupWidthObservables(graph: dagreD3.graphlib.Graph): {width: number; height: number} {
+    private graphBounds(graph: dagreD3.graphlib.Graph): {width: number; height: number} {
         const widthBound = (maxWidth: number, graphWidth: number): number =>
             Math.min(maxWidth - GRAPH_STYLE.surrounding.detailComponentWidth - GRAPH_STYLE.surrounding.margin, graphWidth);
         const heightBound = (maxWidth: number, _graphWidth: number): number =>
@@ -392,9 +401,10 @@ export class LineageGraphComponent implements AfterViewInit {
         const grapWidth = graphLabel.width ?? 1;
         const grapHeight = graphLabel.height ?? 1;
 
+        // the graph is drawn after the dialog is measured
         return {
-            width: widthBound(this.maxWidth$.getValue(), grapWidth),
-            height: heightBound(this.maxHeight$.getValue(), grapHeight),
+            width: widthBound(this.maxWidth() ?? grapWidth, grapWidth),
+            height: heightBound(this.maxHeight() ?? grapHeight, grapHeight),
         };
     }
 }

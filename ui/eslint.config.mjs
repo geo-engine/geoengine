@@ -6,6 +6,37 @@ import eslintConfigPrettier from 'eslint-config-prettier/flat';
 import {importX} from 'eslint-plugin-import-x';
 import {createTypeScriptImportResolver} from 'eslint-import-resolver-typescript';
 
+/** The backend is reached through the generated API client, and templates read signals instead of observables */
+const RESTRICTED_IMPORT_PATHS = [
+    {
+        name: '@angular/common/http',
+        importNames: ['HttpClient', 'HttpErrorResponse', 'HttpHeaders', 'HttpParams'],
+        message: 'Use the generated API client (`@geoengine/api-client`) instead.',
+    },
+    {
+        name: '@angular/common',
+        importNames: ['AsyncPipe'],
+        message: 'Use signals instead of the async pipe.',
+    },
+];
+
+/** The apps and libraries use signals and promises; only specs may use RxJS, e.g., for mocks of Angular APIs */
+const COMMON_IMPORT_PATHS = [
+    ...RESTRICTED_IMPORT_PATHS,
+    {name: '@angular/core/rxjs-interop', message: 'The common library uses signals and promises instead of RxJS.'},
+];
+
+const EODYSSEY_IMPORT_PATHS = [
+    ...RESTRICTED_IMPORT_PATHS,
+    {
+        name: '@geoengine/core',
+        importNames: ['ProjectService'],
+        message: 'EOdyssey has no project: it keeps its state in `MapStateService`.',
+    },
+];
+
+const RXJS_PATTERNS = [{group: ['rxjs', 'rxjs/*'], message: 'Use signals and promises instead of RxJS.'}];
+
 const config = defineConfig([
     {
         files: ['**/*.ts'],
@@ -57,6 +88,24 @@ const config = defineConfig([
             ],
             '@angular-eslint/prefer-signals': 'error',
             '@angular-eslint/use-lifecycle-interface': 'error',
+            '@angular-eslint/computed-must-return': 'error',
+            '@angular-eslint/reactive-context-must-read-signal': 'error',
+            '@angular-eslint/prefer-output-emitter-ref': 'error',
+            '@angular-eslint/prefer-output-readonly': 'error',
+            '@angular-eslint/no-implicit-take-until-destroyed': 'error',
+            '@angular-eslint/no-uncalled-signals': 'error',
+            '@angular-eslint/no-async-lifecycle-method': 'error',
+
+            'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS, patterns: RXJS_PATTERNS}],
+            'no-restricted-syntax': [
+                'error',
+                {
+                    selector:
+                        'MethodDefinition[key.name=/^ng(OnChanges|DoCheck|AfterContentInit|AfterContentChecked|AfterViewInit|AfterViewChecked)$/]',
+                    message:
+                        'Only ngOnInit and ngOnDestroy: react to inputs with computed or effect, and to the rendered view with afterNextRender, afterEveryRender or afterRenderEffect.',
+                },
+            ],
 
             'import-x/order': [
                 'error',
@@ -145,11 +194,65 @@ const config = defineConfig([
         },
     },
     {
+        files: ['projects/common/**/*.ts'],
+
+        rules: {
+            'no-restricted-imports': [
+                'error',
+                {
+                    paths: COMMON_IMPORT_PATHS,
+                    patterns: RXJS_PATTERNS,
+                },
+            ],
+        },
+    },
+    {
+        files: ['projects/eodyssey/**/*.ts'],
+
+        rules: {
+            'no-restricted-imports': [
+                'error',
+                {
+                    paths: EODYSSEY_IMPORT_PATHS,
+                    patterns: RXJS_PATTERNS,
+                },
+            ],
+        },
+    },
+    {
+        files: ['**/*.spec.ts'],
+
+        rules: {
+            // specs may use RxJS, e.g., to mock the observables of Angular APIs
+            'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS}],
+        },
+    },
+    {
+        files: ['projects/common/**/*.spec.ts'],
+
+        rules: {
+            'no-restricted-imports': ['error', {paths: COMMON_IMPORT_PATHS}],
+        },
+    },
+    {
+        files: ['projects/eodyssey/**/*.spec.ts'],
+
+        rules: {
+            'no-restricted-imports': ['error', {paths: EODYSSEY_IMPORT_PATHS}],
+        },
+    },
+    {
         files: ['**/*.html'],
 
         extends: [angular.configs.templateRecommended, eslintConfigPrettier],
 
-        rules: {},
+        rules: {
+            '@angular-eslint/template/button-has-type': 'error',
+            '@angular-eslint/template/no-any': 'error',
+            '@angular-eslint/template/prefer-at-empty': 'error',
+            '@angular-eslint/template/prefer-contextual-for-variables': 'error',
+            '@angular-eslint/template/prefer-self-closing-tags': 'error',
+        },
     },
 ]);
 

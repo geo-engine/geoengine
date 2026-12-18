@@ -1,0 +1,114 @@
+{
+    "add-data": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has-text(\"add a first layer\")"]
+    },
+    "data-catalog": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has-text(\"add a first layer\")", "text=Data Catalog", "text=A test collection"]
+    },
+    "layer-menu": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – RGB",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")"
+        ]
+    },
+    "symbology": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – RGB",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
+            "text=Edit Symbology"
+        ]
+    },
+    "rename-dialog": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Ports in Germany",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
+            "text=Rename"
+        ]
+    },
+    "datatable": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Ports in Germany",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
+            "text=Show Datatable"
+        ]
+    },
+    "operators": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")"]
+    },
+    "operator-dialog": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – R",
+            "button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")",
+            "text=Expression"
+        ]
+    },
+    "plots": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has-text(\"equalizer\")"]
+    },
+    "user": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has-text(\"person_outline\")"]
+    },
+    "time": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has-text(\"access_time\"), button.time-button"]
+    },
+    "workspace-settings": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["button:has-text(\"settings\")"]
+    },
+    "layer-list-menu": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": ["geoengine-layer-list-menu button"]
+    }
+}

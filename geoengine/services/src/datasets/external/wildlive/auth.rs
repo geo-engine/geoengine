@@ -25,7 +25,6 @@ use url::Url;
 pub(super) struct TokenResponse {
     pub(super) user: Option<String>,
     pub(super) access_token: AccessToken,
-    #[allow(dead_code)]
     pub(super) expires_in: u64,
     pub(super) refresh_token: RefreshToken,
     pub(super) refresh_expires_in: u64,
@@ -186,12 +185,6 @@ pub async fn retrieve_wildlive_tokens(
         join_base_url_and_path(&local_config.issuer, "protocol/openid-connect/token")
             .map_err(|source| WildliveError::InvalidUrl { source })?,
     );
-    let broker_url = join_base_url_and_path(
-        &local_config.issuer,
-        &format!("broker/{broker_provider}/token"),
-    )
-    .map_err(|source| WildliveError::InvalidUrl { source })?;
-
     // Step 1: Exchange code for tokens at local OIDC provider
 
     let jwks = retrieve_jwks(http_client, &local_config.issuer).await?;
@@ -222,20 +215,54 @@ pub async fn retrieve_wildlive_tokens(
 
     // Step 2: Access tokens for wildlive OIDC provider using the access token from step 1
 
-    let broker_request = http_client
-        .get(broker_url)
-        .bearer_auth(token_response.access_token().secret())
-        .header("Accept", "application/json");
+    retrieve_brokered_wildlive_tokens(
+        http_client,
+        &local_config.issuer,
+        broker_provider,
+        token_response.access_token(),
+    )
+    .await
+}
 
-    broker_request
+/// Retrieves the `WildLIVE!` tokens that the local identity provider stored when the user logged
+/// in through the `WildLIVE!` portal (Keycloak identity brokering).
+///
+/// The access token may already be expired, so use the refresh token to get a fresh one.
+pub async fn retrieve_brokered_wildlive_tokens(
+    http_client: &reqwest::Client,
+    local_issuer: &Url,
+    broker_provider: &str,
+    local_access_token: &AccessToken,
+) -> Result<TokenResponse> {
+    let broker_url =
+        join_base_url_and_path(local_issuer, &format!("broker/{broker_provider}/token"))
+            .map_err(|source| WildliveError::InvalidUrl { source })?;
+
+    http_client
+        .get(broker_url)
+        .bearer_auth(local_access_token.secret())
+        .header("Accept", "application/json")
         .send()
         .await
         .boxed_context(error::Oidc {
             info: "request to broker failed",
         })?
+        .error_for_status()
+        .boxed_context(error::Oidc {
+            info: "broker refused to hand out the tokens",
+        })?
         .json::<TokenResponse>()
         .await
         .boxed_context(error::AuthKeyInvalid)
+}
+
+/// A HTTP client for the token requests.
+pub fn http_client() -> Result<reqwest::Client> {
+    reqwest::ClientBuilder::new()
+        // Following redirects opens the client up to SSRF vulnerabilities.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .boxed_context(error::UnexpectedExecution)
 }
 
 pub async fn retrieve_refresh_token_from_local_code(
@@ -245,11 +272,7 @@ pub async fn retrieve_refresh_token_from_local_code(
     pkce_verifier: &str,
     redirect_uri: Url,
 ) -> Result<TokenResponse> {
-    let http_client = reqwest::ClientBuilder::new()
-        // Following redirects opens the client up to SSRF vulnerabilities.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .boxed_context(error::UnexpectedExecution)?;
+    let http_client = http_client()?;
 
     let tokens = retrieve_wildlive_tokens(
         &http_client,

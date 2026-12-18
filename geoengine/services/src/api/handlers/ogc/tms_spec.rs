@@ -10,7 +10,7 @@ use float_cmp::approx_eq;
 use geoengine_datatypes::{
     primitives::{Coordinate2D, SpatialResolution},
     raster::{
-        GridBoundingBox2D, GridBounds, GridIdx2D, GridShape2D, GridShapeAccess, GridSize,
+        GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess, GridSize,
         TilingSpatialGridDefinition, TilingSpecification,
     },
     spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
@@ -729,8 +729,8 @@ pub fn calculate_number_of_zoom_levels(
     let grid_shape = result_descriptor.spatial_grid_descriptor().grid_shape();
     let [x_size, y_size] = [grid_shape.x(), grid_shape.y()];
     let [tile_size_x, tile_size_y] = [
-        tile_size.tile_size_in_pixels.x(),
-        tile_size.tile_size_in_pixels.y(),
+        tile_size.tile_size.axis_size_x(),
+        tile_size.tile_size.axis_size_y(),
     ];
 
     // we stop when one level is 1
@@ -780,7 +780,7 @@ pub fn calculate_tiles_for_zoom_level(
     let tiling_geo_transform = tiling_def.tiling_geo_transform();
     let tiling_strategy = tiling_def.generate_data_tiling_strategy();
     let tile_bounds = tiling_strategy.global_pixel_grid_bounds_to_tile_grid_bounds(grid_bounds);
-    let grid_shape = GridShape2D::new(tile_bounds.axis_size());
+    let grid_shape = GridShape2D::new(tile_bounds.grid_bounds().axis_size());
 
     // Calculate the origin coordinate of the first tile
     let min_pixel_index = tiling_strategy.tile_idx_to_global_pixel_idx(tile_bounds.min_index());
@@ -825,7 +825,7 @@ fn calculate_tiles_for_zoom_levels(
         let tiling_geo_transform = tiling_def.tiling_geo_transform();
         let tiling_strategy = tiling_def.generate_data_tiling_strategy();
         let tile_bounds = tiling_strategy.global_pixel_grid_bounds_to_tile_grid_bounds(grid_bounds);
-        let actual_tiles = GridShape2D::new(tile_bounds.axis_size());
+        let actual_tiles = GridShape2D::new(tile_bounds.grid_bounds().axis_size());
 
         // Calculate the origin coordinate of the first tile
         let min_pixel_index = tiling_strategy.tile_idx_to_global_pixel_idx(tile_bounds.min_index());
@@ -853,6 +853,7 @@ mod tests {
         ge_context,
         layers::{layer::Layer, listing::LayerCollectionProvider},
     };
+    use geoengine_datatypes::raster::GridBounds;
     use geoengine_operators::engine::{ExecutionContext, RasterOperator};
     use tokio_postgres::NoTls;
 
@@ -1399,7 +1400,8 @@ mod tests {
             let resampled_tiling_strategy = resampled_tiling_def.generate_data_tiling_strategy();
             let resampled_tile_bounds = resampled_tiling_strategy
                 .global_pixel_grid_bounds_to_tile_grid_bounds(resampled_grid_bounds);
-            let actual_from_operator = GridShape2D::new(resampled_tile_bounds.axis_size());
+            let actual_from_operator =
+                GridShape2D::new(resampled_tile_bounds.grid_bounds().axis_size());
 
             // Compare: tiles from method should match tiles from initialized operator
             assert_eq!(

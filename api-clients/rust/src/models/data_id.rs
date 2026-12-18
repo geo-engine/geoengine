@@ -11,18 +11,48 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// DataId : The identifier for loadable data. It is used in the source operators to get the loading info (aka parametrization) for accessing the data. Internal data is loaded from datasets, external from `DataProvider`s.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DataId {
-    #[serde(rename="internal")]
     Internal(Box<models::InternalDataId>),
-    #[serde(rename="external")]
     External(Box<models::ExternalDataId>),
 }
 
 impl Default for DataId {
     fn default() -> Self {
         Self::Internal(Default::default())
+    }
+}
+
+impl Serialize for DataId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Internal(x) => ("internal", serde_json::to_value(x)),
+            Self::External(x) => ("external", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DataId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("internal") => serde_json::from_value(value).map(Self::Internal).map_err(serde::de::Error::custom),
+            Some("external") => serde_json::from_value(value).map(Self::External).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["internal", "external"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

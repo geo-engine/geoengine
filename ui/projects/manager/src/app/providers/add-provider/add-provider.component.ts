@@ -7,7 +7,7 @@ import {MatLabel} from '@angular/material/input';
 import {MatOption, MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
 import {TypedDataProviderDefinition} from '@geoengine/api-client';
-import {errorToText, LayersService} from '@geoengine/common';
+import {LayersService, GeoEngineError} from '@geoengine/common';
 import {ProviderType} from '../provider-editor/provider-editor.component';
 import {ProviderInputComponent} from '../provider-input/provider-input.component';
 
@@ -34,7 +34,7 @@ export class AddProviderComponent {
             const id = await this.layersService.addProvider(this.provider!);
             this.dialogRef.close(id);
         } catch (e) {
-            const error = await errorToText(e, 'Unknown error while creating provider');
+            const error = await GeoEngineError.toText(e, 'Unknown error while creating provider');
             this.matSnackBar.open(error, 'Close');
         }
     }

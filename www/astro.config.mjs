@@ -34,6 +34,11 @@ export default defineConfig({
         mermaid({
             theme: 'default',
             autoTheme: true,
+            // the font of the site instead of the system fonts of Mermaid, so that diagrams look the same on every system
+            mermaidConfig: {
+                fontFamily: "'Poppins', sans-serif",
+                themeVariables: {fontFamily: "'Poppins', sans-serif"},
+            },
         }),
         icon(),
         openApiOperatorsPlugin({
@@ -53,6 +58,7 @@ export default defineConfig({
                 src: './src/images/GeoEngine_Bildmarke.svg',
             },
             favicon: './src/images/GeoEngine_Bildmarke.svg',
+            customCss: ['./src/styles/docs.css'],
             components: {
                 SiteTitle: './src/components/TitleOverride.astro',
             },

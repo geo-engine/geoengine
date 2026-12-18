@@ -1,9 +1,9 @@
-import {ChangeDetectorRef, Component, OnDestroy, OnInit, inject, ChangeDetectionStrategy} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, inject} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
-import {Subscription, timer} from 'rxjs';
-import {Quota, UserService} from '@geoengine/common';
+import {UserService} from '@geoengine/common';
 
+/** The credits of the session, which it loads again regularly */
 @Component({
     selector: 'geoengine-quota-info',
     templateUrl: './quota-info.component.html',
@@ -11,33 +11,18 @@ import {Quota, UserService} from '@geoengine/common';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatIconButton, MatIcon],
 })
-export class QuotaInfoComponent implements OnDestroy, OnInit {
-    protected readonly userService = inject(UserService);
-    protected readonly changeDetectorRef = inject(ChangeDetectorRef);
-
-    sessionQuota: Quota | undefined;
-    sessionQuotaSubscription: Subscription | undefined;
-    timerSubscription: Subscription | undefined;
+export class QuotaInfoComponent {
+    private readonly userService = inject(UserService);
 
     static readonly refreshTime: number = 30000;
 
-    ngOnInit(): void {
-        this.sessionQuotaSubscription = this.userService.getSessionQuotaStream().subscribe((quota) => {
-            this.sessionQuota = quota;
-            this.changeDetectorRef.detectChanges();
-        });
-        this.timerSubscription = timer(0, QuotaInfoComponent.refreshTime).subscribe(() => {
-            this.refreshQuota();
-        });
-    }
+    protected readonly sessionQuota = this.userService.sessionQuota;
 
-    ngOnDestroy(): void {
-        this.timerSubscription?.unsubscribe();
-        this.sessionQuotaSubscription?.unsubscribe();
-    }
+    constructor() {
+        this.refreshQuota();
 
-    protected hasQuota(): boolean {
-        return !!this.sessionQuota;
+        const refreshInterval = setInterval(() => this.refreshQuota(), QuotaInfoComponent.refreshTime);
+        inject(DestroyRef).onDestroy(() => clearInterval(refreshInterval));
     }
 
     protected refreshQuota(): void {

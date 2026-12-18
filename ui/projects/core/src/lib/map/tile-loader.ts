@@ -5,7 +5,6 @@ import {equivalent, transformExtent, type Projection} from 'ol/proj';
 import Tile from 'ol/Tile';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import TileState from 'ol/TileState';
-import {Observable, Subscription} from 'rxjs';
 import {olExtentToTuple} from '@geoengine/common';
 import {Extent} from './map.service';
 
@@ -44,6 +43,12 @@ interface Failure {
     readonly exception?: ServiceException;
 }
 
+/** The listener that gives up on the requests of a tile once its signal aborts */
+interface ObsolescenceWatch {
+    readonly signal: AbortSignal;
+    readonly onObsolete: () => void;
+}
+
 /** A tile is done, waiting for its retry, or given up on. */
 type LoadOutcome = 'ok' | 'retry' | 'failed';
 
@@ -71,17 +76,14 @@ interface TileLoaderOptions {
     /** Checks live visibility before a queued request or retry starts, including during animations. */
     readonly canLoad?: () => boolean;
 
-    /** Permanently excludes source tiles, including fallback and preload tiles, before fetching. */
-    readonly acceptsTile?: (tile: ImageTile) => boolean;
-
     /** Aborts all pending requests and frees all object URLs. Aborted when the source is replaced or the layer is destroyed. */
     readonly signal?: AbortSignal;
 
     /** Headers of every request, e.g. `{Authorization: 'Bearer …'}`. Read per request, so a new session applies to pending loads. */
     readonly authHeaders: () => Record<string, string>;
 
-    /** Emits, with the condition that made the tile obsolete, when a request should be given up on. */
-    readonly abortWhen?: (tile: ImageTile) => Observable<string>;
+    /** Aborts, with the condition that made the tile obsolete as its reason, when a request should be given up on. */
+    readonly abortWhen?: (tile: ImageTile) => AbortSignal;
 
     /**
      * Called before a tile is put into `ERROR` and before a retry or reset follows an error, so
@@ -142,7 +144,7 @@ export const transformExtentBetweenProjections = (extent: Extent, sourceProjecti
 
 /**
  * The extent of a tile in the projection the viewport is in, which is what
- * {@link ProjectService.createQueryAbortStream} compares against.
+ * {@link TileLoader.cancelUnwanted} compares against.
  *
  * The tile coordinate has to be read from the grid of the source projection. Asking for the grid of
  * the view projection silently hands out a default grid whenever the two differ, and the coordinate
@@ -245,7 +247,7 @@ export class TileLoader {
      * The obsolescence watch of a tile, kept alive across the retries of one visit. Without it a
      * tile that leaves the viewport while it waits for its retry would still be requested.
      */
-    private readonly abortSubscriptions = new Map<ImageTile, Subscription>();
+    private readonly obsolescenceWatches = new Map<ImageTile, ObsolescenceWatch>();
 
     /** Tiles with a request in flight or a retry waiting, which is what makes the loader `loading`. */
     private readonly outstanding = new Set<ImageTile>();
@@ -277,14 +279,6 @@ export class TileLoader {
             return;
         }
 
-        // Admission covers both queued tiles and retries. Keep state transitions and cleanup
-        // together so a rejected retry cannot retain loading state or an abort subscription.
-        if (this.options.acceptsTile?.(tile) === false) {
-            this.cancelRetry(tile);
-            tile.setState(TileState.EMPTY);
-            if (this.outstanding.has(tile)) this.settle(tile, false);
-            return;
-        }
         if (!this.enabled || this.options.canLoad?.() === false) {
             this.cancelRetry(tile);
             this.options.onTileError?.(tile);
@@ -311,20 +305,24 @@ export class TileLoader {
             this.state('loading');
         }
 
-        const abortSubscription = this.options.abortWhen?.(tile).subscribe((reason) => {
-            this.diagnostic({event: 'aborted', tile: tile.getKey(), reason});
-            // A tile that waits for its retry is not in flight anymore, but it must still be
-            // given up on: its request is over and nothing else would stop the retry.
-            this.cancelRetry(tile);
-            controller.abort();
-        });
-
-        // The subscription outlives the attempt it was created for, so that a tile which becomes
-        // obsolete while it waits for its retry is not requested again. Each attempt replaces it,
-        // which also keeps the handler pointed at the controller of the running request.
-        if (abortSubscription) {
-            this.abortSubscriptions.get(tile)?.unsubscribe();
-            this.abortSubscriptions.set(tile, abortSubscription);
+        // The watch outlives the attempt it was created for, so that a tile which becomes obsolete
+        // while it waits for its retry is not requested again. Each attempt replaces it, which also
+        // keeps the handler pointed at the controller of the running request.
+        const obsolescence = this.options.abortWhen?.(tile);
+        if (obsolescence) {
+            const onObsolete = (): void => {
+                this.diagnostic({event: 'aborted', tile: tile.getKey(), reason: String(obsolescence.reason)});
+                // A tile that waits for its retry is not in flight anymore, but it must still be
+                // given up on: its request is over and nothing else would stop the retry.
+                this.cancelRetry(tile);
+                controller.abort();
+            };
+            this.unwatchObsolescence(tile);
+            obsolescence.addEventListener('abort', onObsolete, {once: true});
+            this.obsolescenceWatches.set(tile, {signal: obsolescence, onObsolete});
+            if (obsolescence.aborted) {
+                onObsolete();
+            }
         }
 
         void this.request(tile, src, controller.signal).then((outcome) => {
@@ -372,10 +370,9 @@ export class TileLoader {
         }
         this.inFlight.clear();
 
-        for (const subscription of this.abortSubscriptions.values()) {
-            subscription.unsubscribe();
+        for (const tile of [...this.obsolescenceWatches.keys()]) {
+            this.unwatchObsolescence(tile);
         }
-        this.abortSubscriptions.clear();
 
         for (const timer of this.retries.values()) {
             clearTimeout(timer);
@@ -616,6 +613,13 @@ export class TileLoader {
         this.options.onStateChange?.(state);
     }
 
+    /** Stops watching whether the requests of a tile are obsolete */
+    private unwatchObsolescence(tile: ImageTile): void {
+        const watch = this.obsolescenceWatches.get(tile);
+        watch?.signal.removeEventListener('abort', watch.onObsolete);
+        this.obsolescenceWatches.delete(tile);
+    }
+
     /**
      * Records that a tile is done, counts a final failure, and reports the aggregate state once no
      * tile is left. A tile waiting for its retry is still outstanding, so the loader stays
@@ -624,8 +628,7 @@ export class TileLoader {
     private settle(tile: ImageTile, failed: boolean): void {
         this.failures += failed ? 1 : 0;
         this.outstanding.delete(tile);
-        this.abortSubscriptions.get(tile)?.unsubscribe();
-        this.abortSubscriptions.delete(tile);
+        this.unwatchObsolescence(tile);
 
         if (this.outstanding.size === 0) {
             const state = this.failures > 0 ? 'error' : 'idle';

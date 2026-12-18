@@ -1,0 +1,22 @@
+@use '../../../../../core/styles/card';
+
+:host {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+
+.map-controls {
+    @include card.card;
+    overflow: hidden;
+
+    display: block;
+
+    // the main controls for touch, as large as their touch target
+    --mat-icon-button-state-layer-size: 44px;
+
+    mat-spinner {
+        margin: auto;
+    }
+}
