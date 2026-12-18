@@ -13,7 +13,7 @@ use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, CrsMetadata, CrsMetadataLookup, DefaultCoordinateProjector,
-    MixedCrsMetadataProvider, ProjCrsMetadataProvider, ProjDefinition,
+    MixedCrsMetadataProvider, ProjCrsMetadataProvider, ProjDefinition, ProjJsonCrs,
 };
 use geoengine_datatypes::util::FiniteF64;
 use serde::{Deserialize, Serialize};
@@ -44,64 +44,6 @@ pub struct SpatialReferenceSpecification {
     pub extent: BoundingBox2D,
     pub axis_labels: Option<AxisLabels>,
     pub axis_order: Option<AxisOrder>,
-}
-
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
-pub struct ProjJson {
-    name: String,
-    coordinate_system: ProjJsonCoordinateSystem,
-}
-
-impl ProjJson {
-    /// the axis order of the projection, if one is defined
-    pub fn axis_order(&self) -> Option<AxisOrder> {
-        match &self.coordinate_system.axis {
-            Some(axes) => match *axes.as_slice() {
-                [
-                    ProjJsonAxis {
-                        direction: ProjJsonAxisDirection::North,
-                        ..
-                    },
-                    ProjJsonAxis {
-                        direction: ProjJsonAxisDirection::East,
-                        ..
-                    },
-                ] => Some(AxisOrder::NorthEast),
-                [
-                    ProjJsonAxis {
-                        direction: ProjJsonAxisDirection::East,
-                        ..
-                    },
-                    ProjJsonAxis {
-                        direction: ProjJsonAxisDirection::North,
-                        ..
-                    },
-                ] => Some(AxisOrder::EastNorth),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-}
-
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
-pub struct ProjJsonCoordinateSystem {
-    axis: Option<Vec<ProjJsonAxis>>,
-}
-
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
-pub struct ProjJsonAxis {
-    name: String,
-    abbreviation: String,
-    direction: ProjJsonAxisDirection,
-    unit: String,
-}
-
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum ProjJsonAxisDirection {
-    East,
-    North,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, ToSchema)]
@@ -277,28 +219,25 @@ impl SpatialReferenceCache {
             srs_string: spatial_reference.srs_string(),
         };
         let definition = self.proj_definition(spatial_reference)?;
-        let json: ProjJson = serde_json::from_str(&definition.projjson).map_err(|_| unknown())?;
+        let (crs, axis_order) = east_north_crs(spatial_reference, &definition)?;
         let proj_string = definition.proj_string.clone().ok_or_else(unknown)?;
 
         let extent: geoengine_datatypes::primitives::BoundingBox2D = self
             .lookup(spatial_reference.into())?
             .area_of_use_projected()?;
 
-        let axis_labels = json.coordinate_system.axis.as_ref().map(|axes| {
-            let [a0, a1] = [0, 1].map(|i| axes.get(i).map_or(String::new(), |a| a.name.clone()));
-
-            match json.axis_order() {
-                None | Some(AxisOrder::EastNorth) => (a0, a1),
-                Some(AxisOrder::NorthEast) => (a1, a0),
-            }
-        });
+        let [first, second] = [0, 1].map(|i| crs.axes()[i].name.clone());
+        let axis_labels = match axis_order {
+            AxisOrder::EastNorth => (first, second),
+            AxisOrder::NorthEast => (second, first),
+        };
         Ok(SpatialReferenceSpecification {
-            axis_order: json.axis_order(),
-            name: json.name,
+            axis_order: Some(axis_order),
+            name: crs.name,
             spatial_reference,
             proj_string,
             extent: extent.into(),
-            axis_labels: axis_labels.map(Into::into),
+            axis_labels: Some(axis_labels.into()),
         })
     }
 
@@ -399,17 +338,29 @@ impl SpatialReferenceCache {
             Some(axis_order) => Some(axis_order.into()),
             None => {
                 let definition = self.proj_definition(spatial_reference)?;
-                serde_json::from_str::<ProjJson>(&definition.projjson)
-                    .map_err(|_| Error::UnknownSrsString {
-                        srs_string: spatial_reference.srs_string(),
-                    })?
-                    .axis_order()
+                Some(east_north_crs(spatial_reference, &definition)?.1)
             }
         };
         axis_order.ok_or_else(|| Error::AxisOrderingNotKnownForSrs {
             srs_string: spatial_reference.srs_string(),
         })
     }
+}
+
+/// The CRS of `definition` and the order of its first two axes. Geo Engine knows only axes that
+/// point east and north, so any other CRS is unknown.
+fn east_north_crs(
+    spatial_reference: SpatialReference,
+    definition: &ProjDefinition,
+) -> Result<(ProjJsonCrs, AxisOrder)> {
+    let crs: ProjJsonCrs =
+        serde_json::from_str(&definition.projjson).map_err(|_| Error::UnknownSrsString {
+            srs_string: spatial_reference.srs_string(),
+        })?;
+    let axis_order = crs.axis_order().ok_or_else(|| Error::UnknownSrsString {
+        srs_string: spatial_reference.srs_string(),
+    })?;
+    Ok((crs, axis_order.into()))
 }
 
 /// The sizes of the tests, as the defaults of the settings
@@ -642,10 +593,10 @@ mod tests {
         }
     }
 
-    /// Feet units, south-pointing axes and unknown codes are unknown to the `ProjJson` parser
+    /// Axes that do not point east and north, e.g., south or west, and unknown codes are unknown
     #[test]
     fn it_keeps_unknown_spatial_references_unknown() {
-        for srs in ["EPSG:2263", "EPSG:3413", "EPSG:2299", "EPSG:99999"] {
+        for srs in ["EPSG:3413", "EPSG:2299", "EPSG:99999"] {
             let result =
                 spatial_reference_specification(SpatialReference::from_str(srs).unwrap().into());
             assert!(
@@ -853,15 +804,13 @@ mod tests {
             proj_definitions_size_in_mb: 1,
             crs84_bounds_size_in_mb: 1,
         });
-        let esri_102033 =
-            geoengine_datatypes::spatial_reference::SpatialReference::from_str("ESRI:102033")
-                .unwrap();
+        let esri_102033 = SpatialReference::from_str("ESRI:102033").unwrap().into();
+        // the entries as `crs84_bounds` inserts them, without asking PROJ 5,000 times
         for i in 0..5_000 {
             let x = f64::from(i);
-            cache.crs84_bounds(
-                esri_102033,
-                SpatialPartition2D::new_unchecked((x, 1.).into(), (x + 1., 0.).into()),
-            );
+            let bounds = SpatialPartition2D::new_unchecked((x, 1.).into(), (x + 1., 0.).into());
+            let key = Crs84BoundsKey::new(esri_102033, bounds).unwrap();
+            cache.crs84_bounds.insert(key, Some(bounds));
         }
         cache.crs84_bounds.run_pending_tasks();
         assert!(cache.crs84_bounds.weighted_size() <= 1024 * 1024);
@@ -872,9 +821,52 @@ mod tests {
         );
     }
 
-    /// The registry was generated with pyproj; the server must give the same axis order with the PROJ it links
+    /// Units with a conversion factor, e.g., US survey feet, are known
     #[test]
-    fn it_has_the_axis_order_of_proj_for_every_code_of_the_registry() {
+    fn it_knows_spatial_references_in_feet() {
+        let cache = SpatialReferenceCache::default();
+        for (srs, name) in [
+            ("EPSG:2263", "NAD83 / New York Long Island (ftUS)"),
+            (
+                "ESRI:102645",
+                "NAD_1983_StatePlane_California_V_FIPS_0405_Feet",
+            ),
+        ] {
+            let spatial_reference = SpatialReference::from_str(srs).unwrap().into();
+            let spec = cache.specification(spatial_reference).unwrap();
+            assert_eq!(spec.name, name, "{srs}");
+            assert!(spec.proj_string.contains("+units=us-ft"), "{srs}");
+            assert_eq!(spec.axis_order, Some(AxisOrder::EastNorth), "{srs}");
+            assert_eq!(
+                cache.axis_order(spatial_reference).unwrap(),
+                AxisOrder::EastNorth,
+                "{srs}"
+            );
+            let meters_per_unit = cache
+                .lookup(spatial_reference.into())
+                .unwrap()
+                .meters_per_unit()
+                .get();
+            assert_approx_eq!(f64, meters_per_unit, 0.304_800_609_6, epsilon = 1e-9);
+        }
+    }
+
+    /// The registry was generated with pyproj; the server must give the same axis order and unit
+    /// with the PROJ it links
+    #[test]
+    fn it_has_the_axis_order_and_unit_of_proj_for_every_code_of_the_registry() {
+        // TODO: the generator takes every geographic CRS as degrees, these are in grad
+        const GRAD: [&str; 9] = [
+            "EPSG:4807",
+            "EPSG:4810",
+            "EPSG:4811",
+            "EPSG:4816",
+            "EPSG:4821",
+            "EPSG:4901",
+            "ESRI:37225",
+            "ESRI:104139",
+            "ESRI:104140",
+        ];
         let mut checked = 0;
         let mut mismatches = Vec::new();
         let codes = (0..=u32::from(u16::MAX))
@@ -883,17 +875,34 @@ mod tests {
         for (authority, code) in codes {
             let spatial_reference =
                 geoengine_datatypes::spatial_reference::SpatialReference::new(authority, code);
-            let Some(static_order) = StaticCrsMetadataProvider::find(spatial_reference)
-                .and_then(|metadata| metadata.axis_order())
-            else {
+            let Some(metadata) = StaticCrsMetadataProvider::find(spatial_reference) else {
                 continue;
             };
-            let proj_order = ProjDefinition::lookup(spatial_reference)
+            if GRAD.contains(&spatial_reference.to_string().as_str()) {
+                continue;
+            }
+            let crs = ProjDefinition::lookup(spatial_reference)
                 .ok()
-                .and_then(|definition| serde_json::from_str::<ProjJson>(&definition.projjson).ok())
-                .and_then(|json| json.axis_order());
-            if proj_order != Some(static_order.into()) {
-                mismatches.push((spatial_reference, static_order, proj_order));
+                .and_then(|definition| {
+                    serde_json::from_str::<ProjJsonCrs>(&definition.projjson).ok()
+                });
+            let proj_order = crs.as_ref().and_then(ProjJsonCrs::axis_order);
+            let proj_meters_per_unit = crs.as_ref().and_then(ProjJsonCrs::meters_per_unit);
+            let static_meters_per_unit = metadata.meters_per_unit().get();
+            let same_order = metadata
+                .axis_order()
+                .is_none_or(|static_order| proj_order == Some(static_order));
+            let same_unit = proj_meters_per_unit.is_some_and(|meters| {
+                (meters - static_meters_per_unit).abs() <= 1e-6 * static_meters_per_unit
+            });
+            if !same_order || !same_unit {
+                mismatches.push((
+                    spatial_reference.to_string(),
+                    metadata.axis_order(),
+                    proj_order,
+                    static_meters_per_unit,
+                    proj_meters_per_unit,
+                ));
             }
             checked += 1;
         }

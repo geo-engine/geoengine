@@ -1,22 +1,18 @@
 use proj::Proj;
 use proj_sys::{
-    PJ, PJ_CONTEXT, PJ_COORDINATE_SYSTEM_TYPE_PJ_CS_TYPE_ELLIPSOIDAL,
-    PJ_PROJ_STRING_TYPE_PJ_PROJ_4, PJ_TYPE_PJ_TYPE_BOUND_CRS, PJ_TYPE_PJ_TYPE_COMPOUND_CRS,
-    proj_as_proj_string, proj_as_projjson, proj_context_create, proj_context_destroy, proj_create,
-    proj_crs_get_coordinate_system, proj_crs_get_sub_crs, proj_cs_get_axis_info, proj_cs_get_type,
-    proj_destroy, proj_ellipsoid_get_parameters, proj_get_ellipsoid, proj_get_source_crs,
-    proj_get_type,
+    PJ_PROJ_STRING_TYPE_PJ_PROJ_4, proj_as_proj_string, proj_as_projjson, proj_context_create,
+    proj_context_destroy, proj_create, proj_destroy,
 };
 use std::ffi::CString;
-use std::ptr::null_mut;
 use tracing::instrument;
 
 use crate::{
-    error::{self, BoxedResultExt},
+    error,
     operations::reproject::Reproject,
     primitives::{AxisAlignedRectangle, BoundingBox2D, Coordinate2D},
     spatial_reference::{
-        AxisOrder, CoordinateProjection, CrsMetadata, CrsMetadataLookup, SpatialReference,
+        CoordinateProjection, CrsMetadata, CrsMetadataLookup, ProjJsonCrs, ProjJsonUnitKind,
+        SpatialReference,
     },
     util::{PositiveFiniteF64, Result},
 };
@@ -174,182 +170,23 @@ impl CrsMetadataLookup for ProjCrsMetadataProvider {
             None => None,
         };
 
-        let axes = ProjAxes::of(def)?;
+        let unresolvable = || error::Error::ProjStringUnresolvable { spatial_ref: def };
+        let crs: ProjJsonCrs = serde_json::from_str(&ProjDefinition::lookup(def)?.projjson)
+            .map_err(|_| unresolvable())?;
+        let meters_per_unit = crs
+            .meters_per_unit()
+            .and_then(|meters| PositiveFiniteF64::new(meters).ok())
+            .ok_or_else(unresolvable)?;
+        let uses_meters = matches!(crs.unit(), Some(ProjJsonUnitKind::Linear(meters)) if float_cmp::approx_eq!(f64, meters, 1.0));
 
         Ok(CrsMetadata::new(
             def,
             area_of_use,
             area_of_use_projected,
-            axes.meters_per_unit,
-            axes.uses_meters,
-            axes.axis_order,
+            meters_per_unit,
+            uses_meters,
+            crs.axis_order(),
         ))
-    }
-}
-
-/// The single CRS inside a CRS whose coordinate system describes the axes, with the objects that
-/// PROJ created on the way, which the caller destroys
-struct SingleCrs {
-    /// The horizontal CRS of a compound CRS, or null
-    horizontal: *mut PJ,
-    /// The source CRS of a bound CRS, or null
-    source: *mut PJ,
-    /// `crs`, `horizontal` or `source`
-    single: *mut PJ,
-}
-
-impl SingleCrs {
-    /// # Safety
-    /// `ctx` must be a valid context and `crs` an object of it, or null.
-    unsafe fn of(ctx: *mut PJ_CONTEXT, crs: *mut PJ) -> Self {
-        // SAFETY: see above; every object is checked for null before it is used
-        unsafe {
-            // a compound CRS (e.g. with heights) has no coordinate system, its horizontal CRS has
-            let horizontal = if !crs.is_null() && proj_get_type(crs) == PJ_TYPE_PJ_TYPE_COMPOUND_CRS
-            {
-                proj_crs_get_sub_crs(ctx, crs, 0)
-            } else {
-                null_mut()
-            };
-            let outer = if horizontal.is_null() {
-                crs
-            } else {
-                horizontal
-            };
-            // a CRS with a transformation to WGS 84 (`+towgs84`) is a bound CRS around the actual one
-            let source = if !outer.is_null() && proj_get_type(outer) == PJ_TYPE_PJ_TYPE_BOUND_CRS {
-                proj_get_source_crs(ctx, outer)
-            } else {
-                null_mut()
-            };
-            Self {
-                horizontal,
-                source,
-                single: if source.is_null() { outer } else { source },
-            }
-        }
-    }
-}
-
-/// What PROJ knows about the axes of a CRS
-struct ProjAxes {
-    /// How many meters one unit of the CRS's first axis is. Geographic CRSs measure angles, so
-    /// their meters per unit are taken along the equator.
-    meters_per_unit: PositiveFiniteF64,
-    /// Whether the unit is linear and the meter
-    uses_meters: bool,
-    /// The order of the first two axes, if they point east and north
-    axis_order: Option<AxisOrder>,
-}
-
-impl ProjAxes {
-    fn of(def: SpatialReference) -> Result<Self> {
-        let srs = CString::new(def.proj_string()?).boxed_context(error::ProjInternal2)?;
-
-        // SAFETY: every object is checked for null before it is used and destroyed exactly once;
-        // PROJ accepts null for the out parameters and in `proj_destroy`, and the direction
-        // strings are copied before their objects are destroyed
-        let (factor, angular, semi_major, directions) = unsafe {
-            let ctx = proj_context_create();
-            let crs = proj_create(ctx, srs.as_ptr());
-            let SingleCrs {
-                horizontal,
-                source,
-                single,
-            } = SingleCrs::of(ctx, crs);
-            let cs = if single.is_null() {
-                null_mut()
-            } else {
-                proj_crs_get_coordinate_system(ctx, single)
-            };
-
-            // the unit's factor to SI, i.e. meters or radians, and the direction of each axis
-            let mut factor = 0.0;
-            let mut directions: [Option<String>; 2] = [None, None];
-            let mut has_axis = false;
-            if !cs.is_null() {
-                for (index, direction) in directions.iter_mut().enumerate() {
-                    let mut c_direction: *const std::ffi::c_char = std::ptr::null();
-                    let mut axis_factor = 0.0;
-                    let found = proj_cs_get_axis_info(
-                        ctx,
-                        cs,
-                        index as i32,
-                        null_mut(),
-                        null_mut(),
-                        &raw mut c_direction,
-                        &raw mut axis_factor,
-                        null_mut(),
-                        null_mut(),
-                        null_mut(),
-                    ) == 1;
-                    if found && index == 0 {
-                        has_axis = true;
-                        factor = axis_factor;
-                    }
-                    if found && !c_direction.is_null() {
-                        *direction = std::ffi::CStr::from_ptr(c_direction)
-                            .to_str()
-                            .ok()
-                            .map(str::to_lowercase);
-                    }
-                }
-            }
-            let angular = !cs.is_null()
-                && proj_cs_get_type(ctx, cs) == PJ_COORDINATE_SYSTEM_TYPE_PJ_CS_TYPE_ELLIPSOIDAL;
-
-            let ellipsoid = if angular {
-                proj_get_ellipsoid(ctx, single)
-            } else {
-                null_mut()
-            };
-            let mut semi_major = 0.0;
-            let has_ellipsoid = !ellipsoid.is_null()
-                && proj_ellipsoid_get_parameters(
-                    ctx,
-                    ellipsoid,
-                    &raw mut semi_major,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                ) == 1;
-
-            for object in [ellipsoid, cs, source, horizontal, crs] {
-                proj_destroy(object);
-            }
-            proj_context_destroy(ctx);
-
-            (
-                has_axis.then_some(factor),
-                angular,
-                has_ellipsoid.then_some(semi_major),
-                directions,
-            )
-        };
-
-        let unresolvable = || error::Error::ProjStringUnresolvable { spatial_ref: def };
-        let factor = factor.ok_or_else(unresolvable)?;
-        let (meters_per_unit, linear) = if angular {
-            // radians per unit times the equatorial radius in meters
-            (semi_major.ok_or_else(unresolvable)? * factor, false)
-        } else {
-            (factor, true)
-        };
-
-        let axis_order = match directions {
-            [Some(first), Some(second)] => match (first.as_str(), second.as_str()) {
-                ("east", "north") => Some(AxisOrder::EastNorth),
-                ("north", "east") => Some(AxisOrder::NorthEast),
-                _ => None,
-            },
-            _ => None,
-        };
-
-        Ok(Self {
-            meters_per_unit: PositiveFiniteF64::new(meters_per_unit).map_err(|_| unresolvable())?,
-            uses_meters: linear && float_cmp::approx_eq!(f64, meters_per_unit, 1.0),
-            axis_order,
-        })
     }
 }
 
@@ -414,6 +251,7 @@ impl ProjDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spatial_reference::AxisOrder;
     use std::str::FromStr;
 
     #[test]

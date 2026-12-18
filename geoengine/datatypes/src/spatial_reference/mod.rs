@@ -21,6 +21,9 @@ pub use crs_metadata::{CrsMetadata, CrsMetadataLookup, area_of_use_intersection}
 mod proj_projector;
 pub use proj_projector::{ProjCoordinateProjector, ProjCrsMetadataProvider, ProjDefinition};
 
+mod projjson;
+pub use projjson::{ProjJsonAxis, ProjJsonCrs, ProjJsonUnitKind};
+
 mod geodesy_projector;
 pub use geodesy_projector::{Error as GeodesyProjectorError, GeodesyCoordinateProjector};
 
