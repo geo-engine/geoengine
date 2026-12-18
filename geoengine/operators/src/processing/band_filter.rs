@@ -281,6 +281,10 @@ where
         self.source.reads_ahead()
     }
 
+    fn computes_bands_together(&self) -> bool {
+        self.source.computes_bands_together()
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,

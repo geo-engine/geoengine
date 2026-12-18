@@ -620,6 +620,10 @@ where
         self.processor.reads_ahead()
     }
 
+    fn computes_bands_together(&self) -> bool {
+        self.processor.computes_bands_together()
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: TimeInterval,

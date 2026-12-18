@@ -152,6 +152,12 @@ pub trait RasterQueryProcessor:
         false
     }
 
+    /// Whether it computes all bands of a tile at once, whichever it is asked for. A cache then
+    /// does not query it in chunks of bands, which would repeat the computation per chunk.
+    fn computes_bands_together(&self) -> bool {
+        false
+    }
+
     async fn time_query<'a>(
         &'a self,
         query: TimeInterval,
@@ -342,6 +348,10 @@ impl<T: Pixel> RasterQueryProcessor for BoxRasterQueryProcessor<T> {
 
     fn reads_ahead(&self) -> bool {
         self.as_ref().reads_ahead()
+    }
+
+    fn computes_bands_together(&self) -> bool {
+        self.as_ref().computes_bands_together()
     }
 
     async fn _time_query<'a>(

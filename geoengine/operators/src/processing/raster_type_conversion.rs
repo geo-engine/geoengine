@@ -194,6 +194,10 @@ where
 {
     type RasterType = POut;
 
+    fn computes_bands_together(&self) -> bool {
+        self.query_processor.computes_bands_together()
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,

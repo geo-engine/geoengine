@@ -1437,6 +1437,10 @@ where
 {
     type RasterType = POut;
 
+    fn computes_bands_together(&self) -> bool {
+        self.source.computes_bands_together()
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: TimeInterval,

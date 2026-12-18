@@ -353,7 +353,8 @@ where
 
     /// The child stream of `planned`. A box one tile wide and one step long, whose child does not
     /// read ahead, cannot be split into stripes. With permits, it is queried in pieces that follow
-    /// each other in stream order instead: its rows or, for one tile, chunks of its bands. Up to
+    /// each other in stream order instead: its rows or, for one tile of a child that does not
+    /// compute its bands together, chunks of its bands. Up to
     /// one piece per permit computes beside the current one, each collected whole, so at most
     /// that many pieces are held. Returns the permits it took, which the box holds.
     fn box_stream(
@@ -368,6 +369,8 @@ where
                 1
             } else if planned.rows.len() > 1 {
                 planned.rows.len()
+            } else if query.source.computes_bands_together() {
+                1
             } else {
                 planned.bands.len()
             };
@@ -660,6 +663,7 @@ mod tests {
         /// time each tile takes, so that tiles of parallel streams overlap
         delay: std::time::Duration,
         reads_ahead: bool,
+        computes_bands_together: bool,
     }
 
     #[async_trait]
@@ -717,6 +721,10 @@ mod tests {
 
         fn reads_ahead(&self) -> bool {
             self.reads_ahead
+        }
+
+        fn computes_bands_together(&self) -> bool {
+            self.computes_bands_together
         }
 
         async fn _time_query<'a>(
@@ -877,6 +885,7 @@ mod tests {
                 log: log.clone(),
                 delay,
                 reads_ahead,
+                computes_bands_together: false,
             }),
             operator_name(),
         );
@@ -1220,6 +1229,7 @@ mod tests {
     async fn setup_band_chunks(
         bands: u32,
         permits: usize,
+        computes_bands_together: bool,
     ) -> (
         BoxRasterQueryProcessor<u8>,
         crate::engine::MockQueryContext,
@@ -1234,6 +1244,7 @@ mod tests {
                 log: log.clone(),
                 delay: std::time::Duration::ZERO,
                 reads_ahead: false,
+                computes_bands_together,
             }),
             operator_name(),
         );
@@ -1254,7 +1265,7 @@ mod tests {
     #[tokio::test]
     async fn it_computes_uneven_chunks_of_bands() {
         // one permit beside the current piece: chunks of bands 0 and 1, and of band 2
-        let (processor, ctx, log, query) = setup_band_chunks(3, 2).await;
+        let (processor, ctx, log, query) = setup_band_chunks(3, 2, false).await;
 
         let tiles = collect(&processor, query.clone(), &ctx).await;
 
@@ -1279,7 +1290,7 @@ mod tests {
     #[tokio::test]
     async fn it_gives_back_the_permits_that_chunks_of_bands_do_not_use() {
         // two permits beside the current piece: two chunks of two bands, which need one
-        let (processor, ctx, _, query) = setup_band_chunks(4, 3).await;
+        let (processor, ctx, _, query) = setup_band_chunks(4, 3, false).await;
 
         let mut stream = processor.query(query, &ctx).await.unwrap();
         stream.next().await.unwrap().unwrap();
@@ -1288,6 +1299,19 @@ mod tests {
             .collect::<Vec<_>>()
             .len();
         assert_eq!(available, 1);
+    }
+
+    #[tokio::test]
+    async fn it_does_not_chunk_the_bands_of_a_child_that_computes_them_together() {
+        let (processor, ctx, log, query) = setup_band_chunks(3, 3, true).await;
+
+        let tiles = collect(&processor, query.clone(), &ctx).await;
+
+        let uncached = collect(&fixture_with_bands(3).await.source, query.clone(), &ctx).await;
+        assert!(tiles.tiles_equal_ignoring_cache_hint(&uncached));
+        let queries = log.queries.lock().unwrap();
+        assert_eq!(queries.len(), TIMES, "one query per step");
+        assert!(queries.iter().all(|q| q.attributes() == query.attributes()));
     }
 
     #[tokio::test]

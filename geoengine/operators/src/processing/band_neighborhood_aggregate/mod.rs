@@ -296,9 +296,7 @@ impl QueryProcessor for BandNeighborhoodAggregateProcessor {
 impl RasterQueryProcessor for BandNeighborhoodAggregateProcessor {
     type RasterType = f64;
 
-    /// It computes all bands of a tile at once, so a cache that queried chunks of the bands
-    /// would repeat the whole computation per chunk.
-    fn reads_ahead(&self) -> bool {
+    fn computes_bands_together(&self) -> bool {
         true
     }
 
