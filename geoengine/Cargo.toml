@@ -140,7 +140,7 @@ libloading = "0.9"
 lru = "0.19"
 lz4_flex = "0.14"
 mime = "0.3"
-moka = { version = "0.12.16", features = ["future"] }
+moka = { version = "0.12.16", features = ["future", "sync"] }
 num = "0.4"
 num-traits = "0.2"
 oauth2 = "5.0"
