@@ -25,6 +25,28 @@ def register_ml_model(onnx_model: ModelProto,
 
 Uploads an onnx file and registers it as an ml model
 
+#### dims\_to\_list
+
+```python
+def dims_to_list(model_dims) -> list[int]
+```
+
+The sizes of ONNX dimensions, -1 for dynamic ones
+
+#### model\_dims\_fit
+
+```python
+def model_dims_fit(model_dims,
+                   shape: MlTensorShape3D,
+                   bands_first: bool = False) -> bool
+```
+
+Whether the dimensions of an ONNX tensor accept the shape that Geo Engine sends or expects.
+
+A dynamic dimension fits any size, e.g. the height and width of models that run on tiles of any size.
+A leading batch dimension is optional; for models of single pixels, it holds the pixels of a tile.
+`bands_first` is the order `[bands, y, x]`, instead of `[y, x, bands]`.
+
 #### model\_dim\_to\_tensorshape
 
 ```python
@@ -46,11 +68,13 @@ Checks that the shapes match the constraintsof the backend
 #### validate\_model\_config
 
 ```python
-def validate_model_config(onnx_model: ModelProto, *,
+def validate_model_config(onnx_model: ModelProto,
+                          *,
                           input_type: RasterDataType,
                           output_type: RasterDataType,
                           input_shape: MlTensorShape3D,
-                          out_shape: MlTensorShape3D)
+                          out_shape: MlTensorShape3D,
+                          bands_first: bool = False)
 ```
 
 Validates the model config. Raises an exception if the model config is invalid

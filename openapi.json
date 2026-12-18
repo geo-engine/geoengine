@@ -10797,6 +10797,14 @@
           }
         }
       },
+      "MlModelInputDimOrder": {
+        "type": "string",
+        "description": "The order of the dimensions of a model's input and output tensors, after an optional batch dimension:\n`[y, x, bands]` (`bandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`bandsFirst`, e.g. `PyTorch`).\nModels of single pixels always get `[pixels, bands]`.\n\nThe height and width of a model may be dynamic; the input and output shapes of the metadata then\ngive the tile size.",
+        "enum": [
+          "bandsLast",
+          "bandsFirst"
+        ]
+      },
       "MlModelInputNoDataHandling": {
         "type": "object",
         "required": [
@@ -10830,7 +10838,9 @@
           "inputShape",
           "outputShape",
           "inputNoDataHandling",
-          "outputNoDataHandling"
+          "outputNoDataHandling",
+          "outputMeasurement",
+          "inputDimOrder"
         ],
         "properties": {
           "inputType": {
@@ -10850,6 +10860,14 @@
           },
           "outputNoDataHandling": {
             "$ref": "#/components/schemas/MlModelOutputNoDataHandling"
+          },
+          "outputMeasurement": {
+            "$ref": "#/components/schemas/Measurement",
+            "description": "The measurement of the output band, e.g. the class names of a classification"
+          },
+          "inputDimOrder": {
+            "$ref": "#/components/schemas/MlModelInputDimOrder",
+            "description": "The order of the model's tensor dimensions"
           }
         }
       },
