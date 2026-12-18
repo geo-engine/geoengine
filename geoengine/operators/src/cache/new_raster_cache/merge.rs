@@ -372,7 +372,7 @@ where
             } else {
                 planned.bands.len()
             };
-        let permits: Vec<ParallelismPermit> =
+        let mut permits: Vec<ParallelismPermit> =
             std::iter::from_fn(|| query.ctx.raster_cache_parallelism().try_acquire())
                 .take(pieces - 1)
                 .collect();
@@ -384,7 +384,6 @@ where
             );
         }
 
-        let parallel = permits.len() + 1;
         let pieces: Vec<RasterQueryRectangle> = if planned.rows.len() > 1 {
             planned
                 .rows
@@ -398,7 +397,7 @@ where
         } else {
             planned
                 .bands
-                .chunks(planned.bands.len().div_ceil(parallel))
+                .chunks(planned.bands.len().div_ceil(permits.len() + 1))
                 .map(|bands| PlannedBox {
                     bands: bands.to_vec(),
                     ..planned.clone()
@@ -406,6 +405,9 @@ where
                 .map(|piece| self.box_query(query, &piece))
                 .collect()
         };
+        // even chunks of bands can be fewer than the permits, e.g. 2 chunks of 2 bands for 3
+        permits.truncate(pieces.len() - 1);
+        let parallel = permits.len() + 1;
         let stream = futures::stream::iter(pieces)
             .map(move |piece| async move {
                 source
@@ -768,9 +770,13 @@ mod tests {
     }
 
     fn all_cells() -> impl Iterator<Item = Cell> {
-        (0..TIMES).flat_map(|t| {
+        cells_with_bands(BANDS)
+    }
+
+    fn cells_with_bands(bands: u32) -> impl Iterator<Item = Cell> {
+        (0..TIMES).flat_map(move |t| {
             (0..ROWS).flat_map(move |r| {
-                (0..COLS).flat_map(move |c| (0..BANDS).map(move |b| (t, r, c, b)))
+                (0..COLS).flat_map(move |c| (0..bands).map(move |b| (t, r, c, b)))
             })
         })
     }
@@ -781,6 +787,10 @@ mod tests {
     }
 
     async fn fixture() -> Fixture {
+        fixture_with_bands(BANDS).await
+    }
+
+    async fn fixture_with_bands(bands: u32) -> Fixture {
         let bounds = GridBoundingBox2D::new(
             [0, 0],
             [(ROWS * TILE) as isize - 1, (COLS * TILE) as isize - 1],
@@ -795,7 +805,7 @@ mod tests {
             ))),
             spatial_grid: SpatialGridDescriptor::source_from_parts(geo_transform(), bounds),
             bands: RasterBandDescriptors::new(
-                (0..BANDS)
+                (0..bands)
                     .map(|b| RasterBandDescriptor::new(format!("band {b}"), Measurement::Unitless))
                     .collect(),
             )
@@ -804,7 +814,7 @@ mod tests {
         let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling());
         let source = MockRasterSource {
             params: MockRasterSourceParams {
-                data: all_cells().map(fixture_tile).collect(),
+                data: cells_with_bands(bands).map(fixture_tile).collect(),
                 result_descriptor,
             },
         }
@@ -1200,6 +1210,75 @@ mod tests {
             "a piece per band"
         );
         assert_eq!(log.peak_computing.load(Ordering::SeqCst), 2);
+    }
+
+    /// The cache over a fixture with `bands`, with `permits` and windows of one tile of a step,
+    /// so that its boxes are one tile of `bands` and computed in chunks of bands.
+    async fn setup_band_chunks(
+        bands: u32,
+        permits: usize,
+    ) -> (
+        BoxRasterQueryProcessor<u8>,
+        crate::engine::MockQueryContext,
+        Arc<QueryLog>,
+        RasterQueryRectangle,
+    ) {
+        let Fixture { exe_ctx, source } = fixture_with_bands(bands).await;
+        let log = Arc::new(QueryLog::default());
+        let processor = RasterCacheQueryProcessor::<u8>::boxed_new(
+            Box::new(CountingSource {
+                inner: source,
+                log: log.clone(),
+                delay: std::time::Duration::ZERO,
+                reads_ahead: false,
+            }),
+            operator_name(),
+        );
+        let mut ctx = exe_ctx.mock_query_context(crate::engine::ChunkByteSize::test_default());
+        ctx.new_raster_cache = Some(Arc::new(
+            NewRasterCacheEnum::test_default()
+                .with_child_query_planning(planning(16, bands as usize)),
+        ));
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(permits);
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([0, 0], [TILE as isize - 1, TILE as isize - 1]).unwrap(),
+            full_query(&[0]).time_interval(),
+            BandSelection::new((0..bands).collect()).unwrap(),
+        );
+        (processor, ctx, log, query)
+    }
+
+    #[tokio::test]
+    async fn it_computes_uneven_chunks_of_bands() {
+        // one permit beside the current piece: chunks of bands 0 and 1, and of band 2
+        let (processor, ctx, log, query) = setup_band_chunks(3, 2).await;
+
+        let tiles = collect(&processor, query.clone(), &ctx).await;
+
+        let uncached = collect(&fixture_with_bands(3).await.source, query, &ctx).await;
+        assert!(tiles.tiles_equal_ignoring_cache_hint(&uncached));
+        let chunks: Vec<Vec<u32>> = log
+            .queries
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|q| q.attributes().as_vec())
+            .collect();
+        assert_eq!(chunks, [&[0, 1][..], &[2]].repeat(TIMES));
+    }
+
+    #[tokio::test]
+    async fn it_gives_back_the_permits_that_chunks_of_bands_do_not_use() {
+        // two permits beside the current piece: two chunks of two bands, which need one
+        let (processor, ctx, _, query) = setup_band_chunks(4, 3).await;
+
+        let mut stream = processor.query(query, &ctx).await.unwrap();
+        stream.next().await.unwrap().unwrap();
+
+        let available = std::iter::from_fn(|| ctx.raster_cache_parallelism().try_acquire())
+            .collect::<Vec<_>>()
+            .len();
+        assert_eq!(available, 1);
     }
 
     #[tokio::test]
