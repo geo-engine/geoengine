@@ -49,9 +49,9 @@ export interface MlModelMetadata {
      */
     outputMeasurement: Measurement;
     /**
-     * The order of the model's tensor dimensions. Defaults to the bands last.
+     * The order of the model's tensor dimensions
      */
-    inputDimOrder?: MlModelInputDimOrder;
+    inputDimOrder: MlModelInputDimOrder;
 }
 /**
  * Check if a given object implements the MlModelMetadata interface.

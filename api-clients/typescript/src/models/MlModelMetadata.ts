@@ -90,9 +90,9 @@ export interface MlModelMetadata {
      */
     outputMeasurement: Measurement;
     /**
-     * The order of the model's tensor dimensions. Defaults to the bands last.
+     * The order of the model's tensor dimensions
      */
-    inputDimOrder?: MlModelInputDimOrder;
+    inputDimOrder: MlModelInputDimOrder;
 }
 
 
@@ -108,6 +108,7 @@ export function instanceOfMlModelMetadata(value: object): value is MlModelMetada
     if (!('inputNoDataHandling' in value) || value['inputNoDataHandling'] === undefined) return false;
     if (!('outputNoDataHandling' in value) || value['outputNoDataHandling'] === undefined) return false;
     if (!('outputMeasurement' in value) || value['outputMeasurement'] === undefined) return false;
+    if (!('inputDimOrder' in value) || value['inputDimOrder'] === undefined) return false;
     return true;
 }
 
@@ -128,7 +129,7 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
         'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
-        'inputDimOrder': json['inputDimOrder'] == null ? undefined : MlModelInputDimOrderFromJSON(json['inputDimOrder']),
+        'inputDimOrder': MlModelInputDimOrderFromJSON(json['inputDimOrder']),
     };
 }
 

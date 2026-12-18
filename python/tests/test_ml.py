@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 from geoengine_api_client.models import (
     Measurement,
+    MlModelInputDimOrder,
     MlModelInputNoDataHandling,
     MlModelInputNoDataHandlingVariant,
     MlModelMetadata,
@@ -138,6 +139,7 @@ class MlModelTests(unittest.TestCase):
                             variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                         ),
                         output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                        input_dim_order=MlModelInputDimOrder.BANDSLAST,
                     ),
                     display_name="Decision Tree",
                     description="A simple decision tree model",
@@ -181,6 +183,7 @@ class MlModelTests(unittest.TestCase):
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
                             output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                            input_dim_order=MlModelInputDimOrder.BANDSLAST,
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
@@ -208,6 +211,7 @@ class MlModelTests(unittest.TestCase):
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
                             output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                            input_dim_order=MlModelInputDimOrder.BANDSLAST,
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
@@ -236,6 +240,7 @@ class MlModelTests(unittest.TestCase):
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
                             output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                            input_dim_order=MlModelInputDimOrder.BANDSLAST,
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",

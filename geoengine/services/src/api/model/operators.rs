@@ -1690,8 +1690,7 @@ pub struct MlModelMetadata {
     pub output_no_data_handling: MlModelOutputNoDataHandling,
     /// The measurement of the output band, e.g. the class names of a classification
     pub output_measurement: Measurement,
-    /// The order of the model's tensor dimensions. Defaults to the bands last.
-    #[serde(default)]
+    /// The order of the model's tensor dimensions
     pub input_dim_order: MlModelInputDimOrder,
 }
 
@@ -1701,10 +1700,9 @@ pub struct MlModelMetadata {
 ///
 /// The height and width of a model may be dynamic; the input and output shapes of the metadata then
 /// give the tile size.
-#[derive(PartialEq, Eq, Debug, Serialize, Deserialize, Copy, Clone, Default, ToSchema)]
+#[derive(PartialEq, Eq, Debug, Serialize, Deserialize, Copy, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum MlModelInputDimOrder {
-    #[default]
     BandsLast,
     BandsFirst,
 }
@@ -1768,7 +1766,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ml_model_requires_the_output_measurement_and_defaults_the_dim_order() {
+    fn ml_model_requires_the_output_measurement_and_the_dim_order() {
         let mut metadata = json!({
             "inputType": "F32",
             "outputType": "I64",
@@ -1780,8 +1778,11 @@ mod tests {
         assert!(serde_json::from_value::<MlModelMetadata>(metadata.clone()).is_err());
 
         metadata["outputMeasurement"] = json!({"type": "unitless"});
+        assert!(serde_json::from_value::<MlModelMetadata>(metadata.clone()).is_err());
+
+        metadata["inputDimOrder"] = json!("bandsFirst");
         let metadata: MlModelMetadata = serde_json::from_value(metadata).unwrap();
-        assert_eq!(metadata.input_dim_order, MlModelInputDimOrder::BandsLast);
+        assert_eq!(metadata.input_dim_order, MlModelInputDimOrder::BandsFirst);
     }
 
     #[test]

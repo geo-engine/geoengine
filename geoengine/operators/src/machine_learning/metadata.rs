@@ -71,9 +71,8 @@ pub struct MlModelMetadata {
 /// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:
 /// `[y, x, bands]` (`BandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`BandsFirst`, e.g. `PyTorch`).
 /// Models of single pixels always get `[pixels, bands]`.
-#[derive(PartialEq, Eq, Debug, Copy, Clone, Default, ToSql, FromSql)]
+#[derive(PartialEq, Eq, Debug, Copy, Clone, ToSql, FromSql)]
 pub enum MlModelInputDimOrder {
-    #[default]
     BandsLast,
     BandsFirst,
 }

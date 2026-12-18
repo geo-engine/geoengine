@@ -27,13 +27,13 @@ pub struct MlModelMetadata {
     /// The measurement of the output band, e.g. the class names of a classification
     #[serde(rename = "outputMeasurement")]
     pub output_measurement: Box<models::Measurement>,
-    /// The order of the model's tensor dimensions. Defaults to the bands last.
-    #[serde(rename = "inputDimOrder", skip_serializing_if = "Option::is_none")]
-    pub input_dim_order: Option<models::MlModelInputDimOrder>,
+    /// The order of the model's tensor dimensions
+    #[serde(rename = "inputDimOrder")]
+    pub input_dim_order: models::MlModelInputDimOrder,
 }
 
 impl MlModelMetadata {
-    pub fn new(input_type: models::RasterDataType, output_type: models::RasterDataType, input_shape: models::MlTensorShape3D, output_shape: models::MlTensorShape3D, input_no_data_handling: models::MlModelInputNoDataHandling, output_no_data_handling: models::MlModelOutputNoDataHandling, output_measurement: models::Measurement) -> MlModelMetadata {
+    pub fn new(input_type: models::RasterDataType, output_type: models::RasterDataType, input_shape: models::MlTensorShape3D, output_shape: models::MlTensorShape3D, input_no_data_handling: models::MlModelInputNoDataHandling, output_no_data_handling: models::MlModelOutputNoDataHandling, output_measurement: models::Measurement, input_dim_order: models::MlModelInputDimOrder) -> MlModelMetadata {
         MlModelMetadata {
             input_type,
             output_type,
@@ -42,7 +42,7 @@ impl MlModelMetadata {
             input_no_data_handling: Box::new(input_no_data_handling),
             output_no_data_handling: Box::new(output_no_data_handling),
             output_measurement: Box::new(output_measurement),
-            input_dim_order: None,
+            input_dim_order,
         }
     }
 }

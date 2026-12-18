@@ -18,7 +18,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List
 from geoengine_api_client.models.measurement import Measurement
 from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling
@@ -40,7 +40,7 @@ class MlModelMetadata(BaseModel):
     input_no_data_handling: MlModelInputNoDataHandling = Field(alias="inputNoDataHandling")
     output_no_data_handling: MlModelOutputNoDataHandling = Field(alias="outputNoDataHandling")
     output_measurement: Measurement = Field(description="The measurement of the output band, e.g. the class names of a classification", alias="outputMeasurement")
-    input_dim_order: Optional[MlModelInputDimOrder] = Field(default=None, description="The order of the model's tensor dimensions. Defaults to the bands last.", alias="inputDimOrder")
+    input_dim_order: MlModelInputDimOrder = Field(description="The order of the model's tensor dimensions", alias="inputDimOrder")
     __properties: ClassVar[List[str]] = ["inputType", "outputType", "inputShape", "outputShape", "inputNoDataHandling", "outputNoDataHandling", "outputMeasurement", "inputDimOrder"]
 
     model_config = ConfigDict(

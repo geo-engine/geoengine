@@ -10833,7 +10833,8 @@
           "outputShape",
           "inputNoDataHandling",
           "outputNoDataHandling",
-          "outputMeasurement"
+          "outputMeasurement",
+          "inputDimOrder"
         ],
         "properties": {
           "inputType": {
@@ -10860,7 +10861,7 @@
           },
           "inputDimOrder": {
             "$ref": "#/components/schemas/MlModelInputDimOrder",
-            "description": "The order of the model's tensor dimensions. Defaults to the bands last."
+            "description": "The order of the model's tensor dimensions"
           }
         }
       },

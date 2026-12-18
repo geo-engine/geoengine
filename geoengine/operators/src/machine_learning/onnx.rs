@@ -782,7 +782,7 @@ mod tests {
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: output_measurement.clone(),
-                input_dim_order: Default::default(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
@@ -1018,7 +1018,7 @@ mod tests {
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
-                input_dim_order: Default::default(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
@@ -1281,7 +1281,7 @@ mod tests {
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
-                input_dim_order: Default::default(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
