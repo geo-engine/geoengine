@@ -7,7 +7,8 @@ use geoengine_datatypes::{
 };
 use geoengine_error::{Classification, ErrorLevel, Transience, classified_error};
 pub use metadata::{
-    MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
+    MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
+    MlModelOutputNoDataHandling,
 };
 pub mod db_types;
 pub mod inference;
@@ -98,21 +99,21 @@ pub enum MachineLearningError {
     UnsupportedTensorElementType { element_type: String },
     #[error(
         invalid_input,
-        "The input shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
+        "The model input dimensions {model_dimensions:?} do not fit the metadata input shape {metadata_shape:?} with the dimension order {dim_order:?}."
     )]
     MetadataModelInputShapeMismatch {
         model_dimensions: Vec<i64>,
-        model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
+        dim_order: MlModelInputDimOrder,
     },
     #[error(
         invalid_input,
-        "The output shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
+        "The model output dimensions {model_dimensions:?} do not fit the metadata output shape {metadata_shape:?} with the dimension order {dim_order:?}."
     )]
     MetadataModelOutputShapeMismatch {
         model_dimensions: Vec<i64>,
-        model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
+        dim_order: MlModelInputDimOrder,
     },
     #[error(
         invalid_input,

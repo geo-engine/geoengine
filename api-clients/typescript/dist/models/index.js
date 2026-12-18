@@ -184,6 +184,7 @@ __exportStar(require("./Measurement"), exports);
 __exportStar(require("./MetaDataDefinition"), exports);
 __exportStar(require("./MetaDataSuggestion"), exports);
 __exportStar(require("./MlModel"), exports);
+__exportStar(require("./MlModelInputDimOrder"), exports);
 __exportStar(require("./MlModelInputNoDataHandling"), exports);
 __exportStar(require("./MlModelInputNoDataHandlingVariant"), exports);
 __exportStar(require("./MlModelMetadata"), exports);

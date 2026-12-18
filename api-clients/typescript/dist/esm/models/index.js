@@ -168,6 +168,7 @@ export * from './Measurement';
 export * from './MetaDataDefinition';
 export * from './MetaDataSuggestion';
 export * from './MlModel';
+export * from './MlModelInputDimOrder';
 export * from './MlModelInputNoDataHandling';
 export * from './MlModelInputNoDataHandlingVariant';
 export * from './MlModelMetadata';

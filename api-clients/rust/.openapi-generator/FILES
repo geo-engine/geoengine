@@ -175,6 +175,7 @@ docs/MetaDataDefinition.md
 docs/MetaDataSuggestion.md
 docs/MlApi.md
 docs/MlModel.md
+docs/MlModelInputDimOrder.md
 docs/MlModelInputNoDataHandling.md
 docs/MlModelInputNoDataHandlingVariant.md
 docs/MlModelMetadata.md
@@ -669,6 +670,7 @@ src/models/measurement.rs
 src/models/meta_data_definition.rs
 src/models/meta_data_suggestion.rs
 src/models/ml_model.rs
+src/models/ml_model_input_dim_order.rs
 src/models/ml_model_input_no_data_handling.rs
 src/models/ml_model_input_no_data_handling_variant.rs
 src/models/ml_model_metadata.rs

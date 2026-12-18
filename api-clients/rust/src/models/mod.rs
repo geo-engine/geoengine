@@ -334,6 +334,8 @@ pub mod meta_data_suggestion;
 pub use self::meta_data_suggestion::MetaDataSuggestion;
 pub mod ml_model;
 pub use self::ml_model::MlModel;
+pub mod ml_model_input_dim_order;
+pub use self::ml_model_input_dim_order::MlModelInputDimOrder;
 pub mod ml_model_input_no_data_handling;
 pub use self::ml_model_input_no_data_handling::MlModelInputNoDataHandling;
 pub mod ml_model_input_no_data_handling_variant;
