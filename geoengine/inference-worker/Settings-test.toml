@@ -1,0 +1,16 @@
+# The settings of the worker in tests, on top of `Settings-default.toml`: small limits, so that tests reach them.
+
+[web]
+api_key = "test-key"
+http_workers = 2
+max_in_flight = 16
+queue_timeout_ms = 10_000
+max_model_mb = 64
+max_infer_mb = 64
+
+[onnx]
+intra_threads = 2
+sessions_per_model = 2
+# 4 pixels run in blocks of 3 and 1
+rows_per_run = 3
+max_models_mb = 1024
