@@ -236,6 +236,7 @@ pub(super) async fn discover_mapping(params: StacDiscoverMapping) -> Result<(), 
         time_bounds: None,
         item_time: None,
         max_concurrent_asset_probes: None,
+        cloud_cover_property: None,
     };
 
     write_discovered_mapping(provider_def, params.output.as_ref())?;

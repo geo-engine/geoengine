@@ -36,14 +36,16 @@ class TestMultiBandGdalSource(unittest.TestCase):
         if include_optional:
             return MultiBandGdalSource(
                 type = 'MultiBandGdalSource',
-                params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
-                    data = '', )
+                params = geoengine_api_client.models.multi_band_gdal_source_parameters.MultiBandGdalSourceParameters(
+                    data = '', 
+                    item_filter = null, )
             )
         else:
             return MultiBandGdalSource(
                 type = 'MultiBandGdalSource',
-                params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
-                    data = '', ),
+                params = geoengine_api_client.models.multi_band_gdal_source_parameters.MultiBandGdalSourceParameters(
+                    data = '', 
+                    item_filter = null, ),
         )
         """
 

@@ -10123,6 +10123,25 @@
           }
         }
       },
+      "ItemFilter": {
+        "type": "object",
+        "description": "Which items, like the scenes of a STAC collection, the [`MultiBandGdalSource`] reads.",
+        "properties": {
+          "maxCloudCover": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The maximum cloud cover of an item in percent, from 0 to 100, which may have decimals.\nItems above it and items without a cloud cover are not read. 100 reads all items.",
+            "examples": [
+              20.0
+            ],
+            "maximum": 100,
+            "minimum": 0
+          }
+        }
+      },
       "LandingPage": {
         "type": "object",
         "description": "The Landing page is the entry point of a OGC API.\n\nThe Landing page provides links to:\n* the API definition (link relations `service-desc` and `service-doc`),\n* the Conformance declaration (path `/conformance`, link relation `conformance`), and\n* the Collections (path `/collections`, link relation `data`).",
@@ -11029,7 +11048,7 @@
       "MultiBandGdalSource": {
         "type": "object",
         "title": "Multi Band GDAL Source",
-        "description": "The [`MultiBandGdalSource`] is a source operator that reads multi-band raster data using GDAL.",
+        "description": "The [`MultiBandGdalSource`] is a source operator that reads multi-band raster data using GDAL.\n\n## Item filter\n\nData that consists of items, like the scenes of a STAC collection, can be restricted to the\nitems that pass `itemFilter`. With `maxCloudCover`, only items whose cloud cover in percent is\nat most this value are read; items without a cloud cover are left out. A value of 100 reads all\nitems, as if no filter were given.\n\n## Errors\n\nIf the given dataset does not exist or is not readable, an error is thrown.\nIf an item filter that leaves out items is given for data that cannot filter its items, like\ninternal datasets or a STAC provider without a `cloudCoverProperty`, an error is thrown.",
         "required": [
           "type",
           "params"
@@ -11042,7 +11061,7 @@
             ]
           },
           "params": {
-            "$ref": "#/components/schemas/GdalSourceParameters"
+            "$ref": "#/components/schemas/MultiBandGdalSourceParameters"
           }
         },
         "examples": [
@@ -11051,8 +11070,44 @@
             "params": {
               "data": "sentinel-2-l2a_EPSG32632_U16_10"
             }
+          },
+          {
+            "type": "MultiBandGdalSource",
+            "params": {
+              "data": "sentinel-2-l2a_EPSG32632_U16_10",
+              "itemFilter": {
+                "maxCloudCover": 20.0
+              }
+            }
           }
         ]
+      },
+      "MultiBandGdalSourceParameters": {
+        "type": "object",
+        "description": "Parameters for the [`MultiBandGdalSource`] operator.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "Dataset name or identifier to be loaded.",
+            "examples": [
+              "sentinel-2-l2a_EPSG32632_U16_10"
+            ]
+          },
+          "itemFilter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemFilter",
+                "description": "Which items of the data to read. Omitted, all items are read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "MultiBandRasterColorizer": {
         "type": "object",
@@ -15384,6 +15439,16 @@
             "description": "Asset file headers one STAC search reads in parallel to complete grid metadata the STAC\nitems lack, as for `NetCDF` assets; omitted values use 8.",
             "maximum": 65535,
             "minimum": 1
+          },
+          "cloudCoverProperty": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start\nwith an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a\n`MultiBandGdalSource` of the provider can filter items by their maximum cloud cover\n(`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server\nneeds the filter extension for `GET` item searches. Omitted, a cloud cover filter is an\nerror.\n\nWith `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`.\nItem searches are checked again by Geo Engine, but aggregations are not: a server that\nignores the filter there makes the calendar offer days that the source then leaves empty.",
+            "examples": [
+              "eo:cloud_cover"
+            ]
           }
         }
       },

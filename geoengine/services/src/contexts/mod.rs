@@ -46,7 +46,8 @@ use geoengine_operators::{
     mock::MockDatasetDataSourceLoadingInfo,
     processing::ExpressionEnvironment,
     source::{
-        GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
+        GdalLoadingInfo, ItemFilter, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
+        OgrSourceDataset,
         gdal_worker_process::{
             GdalProcessPool, GdalProcessPoolAccess, ReadStatusListener, noop_read_status_listener,
         },
@@ -697,11 +698,12 @@ where
     async fn multi_band_gdal_meta_data(
         &self,
         data_id: &DataId,
+        item_filter: ItemFilter,
     ) -> Result<Box<dyn MultiBandGdalMetaData>, geoengine_operators::error::Error> {
         match data_id {
             DataId::Internal { dataset_id: _ } => self
                 .db
-                .multi_band_gdal_meta_data(data_id)
+                .multi_band_gdal_meta_data(data_id, item_filter)
                 .await
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
                     source: Box::new(e),
@@ -713,7 +715,7 @@ where
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
                         source: Box::new(e),
                     })?
-                    .multi_band_gdal_meta_data(data_id)
+                    .multi_band_gdal_meta_data(data_id, item_filter)
                     .await
             }
         }

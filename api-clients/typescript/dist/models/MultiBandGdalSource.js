@@ -18,7 +18,7 @@ exports.MultiBandGdalSourceFromJSON = MultiBandGdalSourceFromJSON;
 exports.MultiBandGdalSourceFromJSONTyped = MultiBandGdalSourceFromJSONTyped;
 exports.MultiBandGdalSourceToJSON = MultiBandGdalSourceToJSON;
 exports.MultiBandGdalSourceToJSONTyped = MultiBandGdalSourceToJSONTyped;
-const GdalSourceParameters_1 = require("./GdalSourceParameters");
+const MultiBandGdalSourceParameters_1 = require("./MultiBandGdalSourceParameters");
 /**
  * @export
  */
@@ -46,7 +46,7 @@ function MultiBandGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'type': json['type'],
-        'params': (0, GdalSourceParameters_1.GdalSourceParametersFromJSON)(json['params']),
+        'params': (0, MultiBandGdalSourceParameters_1.MultiBandGdalSourceParametersFromJSON)(json['params']),
     };
 }
 function MultiBandGdalSourceToJSON(json) {
@@ -58,6 +58,6 @@ function MultiBandGdalSourceToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'type': value['type'],
-        'params': (0, GdalSourceParameters_1.GdalSourceParametersToJSON)(value['params']),
+        'params': (0, MultiBandGdalSourceParameters_1.MultiBandGdalSourceParametersToJSON)(value['params']),
     };
 }

@@ -37,9 +37,10 @@ use geoengine_operators::engine::{
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalDatasetParameters, GdalLoadingInfo, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
-    MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
-    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
+    GdalDatasetParameters, GdalLoadingInfo, ItemFilter, MultiBandGdalFootprints,
+    MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
+    MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint,
+    TileFile,
 };
 use postgres_types::{FromSql, ToSql};
 use tokio_postgres::Transaction;
@@ -681,10 +682,19 @@ where
     async fn multi_band_gdal_meta_data(
         &self,
         data_id: &DataId,
+        item_filter: ItemFilter,
     ) -> geoengine_operators::util::Result<Box<dyn MultiBandGdalMetaData>> {
         let id = data_id
             .internal()
             .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
+
+        // the files of an internal dataset have no item properties to filter by
+        if item_filter.filters() {
+            return Err(geoengine_operators::error::Error::ItemFilterNotSupported {
+                data: data_id.clone(),
+                reason: "internal datasets have no item properties".to_owned(),
+            });
+        }
 
         let mut conn = self.conn_pool.get().await.map_err(|e| {
             geoengine_operators::error::Error::MetaData {

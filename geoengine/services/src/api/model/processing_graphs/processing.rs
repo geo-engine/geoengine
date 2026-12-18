@@ -3537,7 +3537,7 @@ mod tests {
             parameters::{ClassificationMeasurement, ContinuousMeasurement, SpatialBoundsDerive},
             source::{
                 GdalSource, GdalSourceParameters, MockPointSource, MockPointSourceParameters,
-                MultiBandGdalSource,
+                MultiBandGdalSource, MultiBandGdalSourceParameters,
             },
         },
     };
@@ -3812,8 +3812,9 @@ mod tests {
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
                     r#type: Default::default(),
-                    params: GdalSourceParameters {
+                    params: MultiBandGdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
+                        item_filter: None,
                     },
                 }),
             }),
@@ -3856,8 +3857,9 @@ mod tests {
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
                     r#type: Default::default(),
-                    params: GdalSourceParameters {
+                    params: MultiBandGdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
+                        item_filter: None,
                     },
                 }),
             }),
@@ -3946,8 +3948,9 @@ mod tests {
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
                     r#type: Default::default(),
-                    params: GdalSourceParameters {
+                    params: MultiBandGdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
+                        item_filter: None,
                     },
                 }),
             }),
@@ -3978,8 +3981,9 @@ mod tests {
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
                     r#type: Default::default(),
-                    params: GdalSourceParameters {
+                    params: MultiBandGdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
+                        item_filter: None,
                     },
                 }),
             }),

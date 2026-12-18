@@ -151,6 +151,7 @@ docs/InterpolationResolution.md
 docs/InterpolationResolutionFraction.md
 docs/InterpolationResolutionResolution.md
 docs/Irregular.md
+docs/ItemFilter.md
 docs/LandingPage.md
 docs/Layer.md
 docs/LayerCollection.md
@@ -190,6 +191,7 @@ docs/MockMetaData.md
 docs/MockPointSource.md
 docs/MockPointSourceParameters.md
 docs/MultiBandGdalSource.md
+docs/MultiBandGdalSourceParameters.md
 docs/MultiBandRasterColorizer.md
 docs/MultiLineString.md
 docs/MultiPoint.md
@@ -650,6 +652,7 @@ geoengine_api_client/models/interpolation_resolution.py
 geoengine_api_client/models/interpolation_resolution_fraction.py
 geoengine_api_client/models/interpolation_resolution_resolution.py
 geoengine_api_client/models/irregular.py
+geoengine_api_client/models/item_filter.py
 geoengine_api_client/models/landing_page.py
 geoengine_api_client/models/layer.py
 geoengine_api_client/models/layer_collection.py
@@ -687,6 +690,7 @@ geoengine_api_client/models/mock_meta_data.py
 geoengine_api_client/models/mock_point_source.py
 geoengine_api_client/models/mock_point_source_parameters.py
 geoengine_api_client/models/multi_band_gdal_source.py
+geoengine_api_client/models/multi_band_gdal_source_parameters.py
 geoengine_api_client/models/multi_band_raster_colorizer.py
 geoengine_api_client/models/multi_line_string.py
 geoengine_api_client/models/multi_point.py
@@ -1121,6 +1125,7 @@ test/test_interpolation_resolution.py
 test/test_interpolation_resolution_fraction.py
 test/test_interpolation_resolution_resolution.py
 test/test_irregular.py
+test/test_item_filter.py
 test/test_landing_page.py
 test/test_layer.py
 test/test_layer_collection.py
@@ -1160,6 +1165,7 @@ test/test_mock_meta_data.py
 test/test_mock_point_source.py
 test/test_mock_point_source_parameters.py
 test/test_multi_band_gdal_source.py
+test/test_multi_band_gdal_source_parameters.py
 test/test_multi_band_raster_colorizer.py
 test/test_multi_line_string.py
 test/test_multi_point.py

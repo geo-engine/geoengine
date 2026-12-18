@@ -158,6 +158,7 @@ from geoengine_api_client.models.interpolation_resolution import InterpolationRe
 from geoengine_api_client.models.interpolation_resolution_fraction import InterpolationResolutionFraction
 from geoengine_api_client.models.interpolation_resolution_resolution import InterpolationResolutionResolution
 from geoengine_api_client.models.irregular import Irregular
+from geoengine_api_client.models.item_filter import ItemFilter
 from geoengine_api_client.models.landing_page import LandingPage
 from geoengine_api_client.models.layer import Layer
 from geoengine_api_client.models.layer_collection import LayerCollection
@@ -195,6 +196,7 @@ from geoengine_api_client.models.mock_meta_data import MockMetaData
 from geoengine_api_client.models.mock_point_source import MockPointSource
 from geoengine_api_client.models.mock_point_source_parameters import MockPointSourceParameters
 from geoengine_api_client.models.multi_band_gdal_source import MultiBandGdalSource
+from geoengine_api_client.models.multi_band_gdal_source_parameters import MultiBandGdalSourceParameters
 from geoengine_api_client.models.multi_band_raster_colorizer import MultiBandRasterColorizer
 from geoengine_api_client.models.multi_line_string import MultiLineString
 from geoengine_api_client.models.multi_point import MultiPoint

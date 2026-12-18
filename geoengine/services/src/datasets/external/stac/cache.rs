@@ -9,7 +9,10 @@ use geoengine_datatypes::primitives::{AxisAlignedRectangle, TimeInterval};
 use geoengine_datatypes::raster::GridIdx2D;
 use geoengine_operators::{
     error::Error,
-    source::gdal_worker_process::{GdalMetadataMapping, ReadStatusListener},
+    source::{
+        Percent,
+        gdal_worker_process::{GdalMetadataMapping, ReadStatusListener},
+    },
 };
 use moka::{Expiry, future::Cache};
 use std::{
@@ -131,9 +134,19 @@ fn collection_time_cache(known: Duration, failed: Duration) -> Cache<(), Collect
         .build()
 }
 
+/// The dataset part of a cache key: the dataset of the provider and the maximum cloud cover of
+/// its items, so that searches with different item filters never share results. See
+/// [`StacQueryCache::dataset_key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DatasetKey {
+    id: u64,
+    /// The maximum cloud cover that drops items, none for no filter (and 100 %)
+    max_cloud_cover: Option<Percent>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct AggregationKey {
-    dataset_id: u64,
+    dataset: DatasetKey,
     bbox: [u64; 4],
     time_start: i64,
     time_end: i64,
@@ -210,16 +223,16 @@ impl Drop for InFlightHandle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
-    dataset_id: u64,
+    dataset: DatasetKey,
     cell: GridIdx2D,
     time_start: i64,
     time_end: i64,
 }
 
 impl Key {
-    fn new(dataset_id: u64, cell: GridIdx2D, time: TimeInterval) -> Self {
+    fn new(dataset: DatasetKey, cell: GridIdx2D, time: TimeInterval) -> Self {
         Self {
-            dataset_id,
+            dataset,
             cell,
             time_start: time.start().inner(),
             time_end: time.end().inner(),
@@ -368,14 +381,14 @@ impl StacQueryCache {
     /// concurrent callers and kept while the server tells something.
     pub(crate) async fn get_or_aggregate(
         self: &Arc<Self>,
-        dataset_id: u64,
+        dataset: DatasetKey,
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         range: TimeInterval,
         aggregate: impl Future<Output = Option<Vec<TimeInterval>>> + Send + 'static,
     ) -> Option<Arc<Vec<TimeInterval>>> {
         let (ll, ur) = (bbox.lower_left(), bbox.upper_right());
         let key = AggregationKey {
-            dataset_id,
+            dataset,
             bbox: [
                 ll.x.to_bits(),
                 ll.y.to_bits(),
@@ -413,26 +426,29 @@ impl StacQueryCache {
     }
 
     /// `true` if a completed search for this cell and time step is cached. Makes no request.
-    pub(crate) fn contains(&self, dataset_id: u64, cell: GridIdx2D, time: TimeInterval) -> bool {
-        self.cache.contains_key(&Key::new(dataset_id, cell, time))
+    pub(crate) fn contains(
+        &self,
+        dataset: DatasetKey,
+        cell: GridIdx2D,
+        time: TimeInterval,
+    ) -> bool {
+        self.cache.contains_key(&Key::new(dataset, cell, time))
     }
 
     /// The files of a completed search for this cell and time step, if it is cached. Makes no
     /// request.
     pub(crate) async fn get(
         &self,
-        dataset_id: u64,
+        dataset: DatasetKey,
         cell: GridIdx2D,
         time: TimeInterval,
     ) -> Option<Arc<Vec<StacTileFile>>> {
-        self.cache.get(&Key::new(dataset_id, cell, time)).await
+        self.cache.get(&Key::new(dataset, cell, time)).await
     }
 
     /// Removes one entry, e.g. the marker of a finished window search.
-    pub(crate) async fn remove(&self, dataset_id: u64, cell: GridIdx2D, time: TimeInterval) {
-        self.cache
-            .invalidate(&Key::new(dataset_id, cell, time))
-            .await;
+    pub(crate) async fn remove(&self, dataset: DatasetKey, cell: GridIdx2D, time: TimeInterval) {
+        self.cache.invalidate(&Key::new(dataset, cell, time)).await;
     }
 
     /// Whether the cache keeps results at all. A search done only to fill it is wasted otherwise.
@@ -443,7 +459,7 @@ impl StacQueryCache {
     /// Stores what a wider search found for one cell and time step, so that step needs no search.
     pub(crate) async fn insert(
         &self,
-        dataset: StacProviderDataset,
+        dataset: DatasetKey,
         cell: GridIdx2D,
         time: TimeInterval,
         files: Vec<StacTileFile>,
@@ -453,7 +469,7 @@ impl StacQueryCache {
             return;
         }
 
-        let key = Key::new(self.dataset_id(dataset), cell, time);
+        let key = Key::new(dataset, cell, time);
         self.cache.insert(key, Arc::new(files)).await;
     }
 
@@ -468,7 +484,7 @@ impl StacQueryCache {
     /// every caller that waits for the search, also if the caller that started it stopped waiting.
     pub(crate) async fn get_or_fetch<F, Fut>(
         self: &Arc<Self>,
-        dataset: StacProviderDataset,
+        dataset: DatasetKey,
         cell: GridIdx2D,
         time: TimeInterval,
         listener: Arc<dyn ReadStatusListener>,
@@ -478,13 +494,13 @@ impl StacQueryCache {
         F: FnOnce(Arc<dyn ReadStatusListener>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
-        let key = Key::new(self.dataset_id(dataset), cell, time);
+        let key = Key::new(dataset, cell, time);
 
         // Keep warm hits off the task-spawn and try_get_with paths.
         if let Some(result) = self.cache.get(&key).await {
             trace!(
                 event = "cache_hit",
-                dataset_id = key.dataset_id,
+                dataset_id = key.dataset.id,
                 cell_y = key.cell.0[0],
                 cell_x = key.cell.0[1],
                 time_start = key.time_start,
@@ -526,7 +542,7 @@ impl StacQueryCache {
         name = "stac_cell_lookup",
         level = "trace",
         skip_all,
-        fields(dataset_id = key.dataset_id, cell_y = key.cell.0[0], cell_x = key.cell.0[1],
+        fields(dataset_id = key.dataset.id, cell_y = key.cell.0[0], cell_x = key.cell.0[1],
             time_start = key.time_start, time_end = key.time_end)
     )]
     async fn get_or_initialize<F, Fut>(&self, key: Key, fetch: F) -> StacQueryCacheResult
@@ -598,7 +614,20 @@ impl StacQueryCache {
         output
     }
 
-    pub(crate) fn dataset_id(&self, dataset: StacProviderDataset) -> u64 {
+    /// The key of `dataset` whose items are filtered by `max_cloud_cover`. Give the maximum that
+    /// drops items, i.e. none for 100 %, so that it shares the results of no filter.
+    pub(crate) fn dataset_key(
+        &self,
+        dataset: StacProviderDataset,
+        max_cloud_cover: Option<Percent>,
+    ) -> DatasetKey {
+        DatasetKey {
+            id: self.dataset_id(dataset),
+            max_cloud_cover,
+        }
+    }
+
+    fn dataset_id(&self, dataset: StacProviderDataset) -> u64 {
         let mut datasets = self
             .datasets
             .lock()
@@ -618,7 +647,8 @@ impl StacQueryCache {
 #[cfg(test)]
 mod tests {
     use super::{
-        InFlightHandle, Key, StacQueryCache, StacQueryCacheResult, StacTileFile, result_bytes,
+        DatasetKey, InFlightHandle, Key, StacQueryCache, StacQueryCacheResult, StacTileFile,
+        result_bytes,
     };
 
     #[tokio::test]
@@ -749,7 +779,7 @@ mod tests {
     {
         cache
             .get_or_fetch(
-                dataset,
+                cache.dataset_key(dataset, None),
                 GridIdx2D::new_y_x(0, x),
                 time,
                 noop_read_status_listener(),
@@ -991,7 +1021,7 @@ mod tests {
             async move {
                 cache
                     .get_or_fetch(
-                        dataset("same"),
+                        cache.dataset_key(dataset("same"), None),
                         GridIdx2D::new_y_x(0, 0),
                         time,
                         listener,
@@ -1025,7 +1055,7 @@ mod tests {
             async move {
                 cache
                     .get_or_fetch(
-                        dataset("same"),
+                        cache.dataset_key(dataset("same"), None),
                         GridIdx2D::new_y_x(0, 0),
                         time,
                         listener,
@@ -1054,7 +1084,7 @@ mod tests {
         // results are not cached, so the next caller of the key starts a new search
         let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
         let key = Key {
-            dataset_id: cache.dataset_id(dataset("same")),
+            dataset: cache.dataset_key(dataset("same"), None),
             cell: GridIdx2D::new_y_x(0, 0),
             time_start: 0,
             time_end: 10,
@@ -1074,7 +1104,7 @@ mod tests {
         let read = ReadId::next();
         cache
             .get_or_fetch(
-                dataset("same"),
+                cache.dataset_key(dataset("same"), None),
                 key.cell,
                 time,
                 noop_read_status_listener(),
@@ -1102,7 +1132,10 @@ mod tests {
     fn it_removes_the_entry_of_a_key_when_its_holders_drop_concurrently() {
         let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
         let key = Key {
-            dataset_id: 0,
+            dataset: DatasetKey {
+                id: 0,
+                max_cloud_cover: None,
+            },
             cell: GridIdx2D::new_y_x(0, 0),
             time_start: 0,
             time_end: 10,

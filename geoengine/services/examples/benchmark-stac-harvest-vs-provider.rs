@@ -547,7 +547,8 @@ async fn anonymous_token(api: &Configuration) -> Result<Uuid> {
 }
 
 async fn register_harvest_processing_graph(api: &Configuration) -> Result<Uuid> {
-    let params = models::GdalSourceParameters::new("sentinel-2-l2a_EPSG32632_U16_60".to_owned());
+    let params =
+        models::MultiBandGdalSourceParameters::new("sentinel-2-l2a_EPSG32632_U16_60".to_owned());
     let source = models::MultiBandGdalSource::new(
         models::multi_band_gdal_source::Type::MultiBandGdalSource,
         params,

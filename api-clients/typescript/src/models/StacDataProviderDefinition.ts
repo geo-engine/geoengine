@@ -166,6 +166,19 @@ export interface StacDataProviderDefinition {
      * items lack, as for `NetCDF` assets; omitted values use 8.
      */
     maxConcurrentAssetProbes?: number | null;
+    /**
+     * The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start
+     * with an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a
+     * `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover
+     * (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server
+     * needs the filter extension for `GET` item searches. Omitted, a cloud cover filter is an
+     * error.
+     * 
+     * With `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`.
+     * Item searches are checked again by Geo Engine, but aggregations are not: a server that
+     * ignores the filter there makes the calendar offer days that the source then leaves empty.
+     */
+    cloudCoverProperty?: string | null;
 }
 
 
@@ -225,6 +238,7 @@ export function StacDataProviderDefinitionFromJSONTyped(json: any, ignoreDiscrim
         'timeBounds': json['timeBounds'] === undefined ? undefined : json['timeBounds'] === null ? null : TimeIntervalFromJSON(json['timeBounds']),
         'itemTime': json['itemTime'] === undefined ? undefined : json['itemTime'] === null ? null : StacItemTimeFromJSON(json['itemTime']),
         'maxConcurrentAssetProbes': json['maxConcurrentAssetProbes'] === undefined ? undefined : json['maxConcurrentAssetProbes'] === null ? null : json['maxConcurrentAssetProbes'],
+        'cloudCoverProperty': json['cloudCoverProperty'] === undefined ? undefined : json['cloudCoverProperty'] === null ? null : json['cloudCoverProperty'],
     };
 }
 
@@ -259,6 +273,7 @@ export function StacDataProviderDefinitionToJSONTyped(value?: StacDataProviderDe
         'timeBounds': TimeIntervalToJSON(value['timeBounds']),
         'itemTime': StacItemTimeToJSON(value['itemTime']),
         'maxConcurrentAssetProbes': value['maxConcurrentAssetProbes'],
+        'cloudCoverProperty': value['cloudCoverProperty'],
     };
 }
 
