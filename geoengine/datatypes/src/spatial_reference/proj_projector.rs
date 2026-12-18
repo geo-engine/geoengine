@@ -1,10 +1,11 @@
 use proj::Proj;
 use proj_sys::{
-    PJ_COORDINATE_SYSTEM_TYPE_PJ_CS_TYPE_ELLIPSOIDAL, PJ_PROJ_STRING_TYPE_PJ_PROJ_4,
-    PJ_TYPE_PJ_TYPE_BOUND_CRS, proj_as_proj_string, proj_as_projjson, proj_context_create,
-    proj_context_destroy, proj_create, proj_crs_get_coordinate_system, proj_cs_get_axis_info,
-    proj_cs_get_type, proj_destroy, proj_ellipsoid_get_parameters, proj_get_ellipsoid,
-    proj_get_source_crs, proj_get_type,
+    PJ, PJ_CONTEXT, PJ_COORDINATE_SYSTEM_TYPE_PJ_CS_TYPE_ELLIPSOIDAL,
+    PJ_PROJ_STRING_TYPE_PJ_PROJ_4, PJ_TYPE_PJ_TYPE_BOUND_CRS, PJ_TYPE_PJ_TYPE_COMPOUND_CRS,
+    proj_as_proj_string, proj_as_projjson, proj_context_create, proj_context_destroy, proj_create,
+    proj_crs_get_coordinate_system, proj_crs_get_sub_crs, proj_cs_get_axis_info, proj_cs_get_type,
+    proj_destroy, proj_ellipsoid_get_parameters, proj_get_ellipsoid, proj_get_source_crs,
+    proj_get_type,
 };
 use std::ffi::CString;
 use std::ptr::null_mut;
@@ -186,6 +187,50 @@ impl CrsMetadataLookup for ProjCrsMetadataProvider {
     }
 }
 
+/// The single CRS inside a CRS whose coordinate system describes the axes, with the objects that
+/// PROJ created on the way, which the caller destroys
+struct SingleCrs {
+    /// The horizontal CRS of a compound CRS, or null
+    horizontal: *mut PJ,
+    /// The source CRS of a bound CRS, or null
+    source: *mut PJ,
+    /// `crs`, `horizontal` or `source`
+    single: *mut PJ,
+}
+
+impl SingleCrs {
+    /// # Safety
+    /// `ctx` must be a valid context and `crs` an object of it, or null.
+    unsafe fn of(ctx: *mut PJ_CONTEXT, crs: *mut PJ) -> Self {
+        // SAFETY: see above; every object is checked for null before it is used
+        unsafe {
+            // a compound CRS (e.g. with heights) has no coordinate system, its horizontal CRS has
+            let horizontal = if !crs.is_null() && proj_get_type(crs) == PJ_TYPE_PJ_TYPE_COMPOUND_CRS
+            {
+                proj_crs_get_sub_crs(ctx, crs, 0)
+            } else {
+                null_mut()
+            };
+            let outer = if horizontal.is_null() {
+                crs
+            } else {
+                horizontal
+            };
+            // a CRS with a transformation to WGS 84 (`+towgs84`) is a bound CRS around the actual one
+            let source = if !outer.is_null() && proj_get_type(outer) == PJ_TYPE_PJ_TYPE_BOUND_CRS {
+                proj_get_source_crs(ctx, outer)
+            } else {
+                null_mut()
+            };
+            Self {
+                horizontal,
+                source,
+                single: if source.is_null() { outer } else { source },
+            }
+        }
+    }
+}
+
 /// What PROJ knows about the axes of a CRS
 struct ProjAxes {
     /// How many meters one unit of the CRS's first axis is. Geographic CRSs measure angles, so
@@ -207,13 +252,11 @@ impl ProjAxes {
         let (factor, angular, semi_major, directions) = unsafe {
             let ctx = proj_context_create();
             let crs = proj_create(ctx, srs.as_ptr());
-            // a CRS with a transformation to WGS 84 (`+towgs84`) is a bound CRS around the actual one
-            let source = if !crs.is_null() && proj_get_type(crs) == PJ_TYPE_PJ_TYPE_BOUND_CRS {
-                proj_get_source_crs(ctx, crs)
-            } else {
-                null_mut()
-            };
-            let single = if source.is_null() { crs } else { source };
+            let SingleCrs {
+                horizontal,
+                source,
+                single,
+            } = SingleCrs::of(ctx, crs);
             let cs = if single.is_null() {
                 null_mut()
             } else {
@@ -271,7 +314,7 @@ impl ProjAxes {
                     null_mut(),
                 ) == 1;
 
-            for object in [ellipsoid, cs, source, crs] {
+            for object in [ellipsoid, cs, source, horizontal, crs] {
                 proj_destroy(object);
             }
             proj_context_destroy(ctx);
@@ -455,6 +498,22 @@ mod tests {
         );
         assert!(metadata.uses_meters());
         assert_eq!(metadata.axis_order(), Some(AxisOrder::EastNorth));
+    }
+
+    /// A compound CRS has no coordinate system of its own, the axes are those of its horizontal CRS
+    #[test]
+    fn it_reads_the_axes_of_a_compound_crs() {
+        // ETRS89 / UTM zone 32N + DHHN92 height
+        let metadata = ProjCrsMetadataProvider
+            .lookup(SpatialReference::from_str("EPSG:5972").unwrap())
+            .unwrap();
+        assert!(metadata.uses_meters());
+        assert_eq!(metadata.axis_order(), Some(AxisOrder::EastNorth));
+        assert!(
+            metadata
+                .area_of_use::<crate::primitives::BoundingBox2D>()
+                .is_ok()
+        );
     }
 
     #[test]

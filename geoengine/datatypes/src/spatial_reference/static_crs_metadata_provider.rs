@@ -35,10 +35,15 @@ impl StaticCrsMetadataProvider {
             BoundingBox2D::new(Coordinate2D { x: x1, y: y1 }, Coordinate2D { x: x2, y: y2 }).ok()
         };
 
+        // an area of use across the antimeridian is no valid box, and the generator densified its
+        // native bounds the wrong way around the globe, so neither is known, as with PROJ
+        let area_of_use = bounds([*x1, *y1, *x2, *y2]);
+        let area_of_use_projected = area_of_use.and(native_bounds.and_then(bounds));
+
         Some(CrsMetadata::new(
             spatial_reference,
-            bounds([*x1, *y1, *x2, *y2]),
-            native_bounds.and_then(bounds),
+            area_of_use,
+            area_of_use_projected,
             PositiveFiniteF64::new(*meters_per_unit).ok()?,
             float_cmp::approx_eq!(f64, *meters_per_unit, 1.0),
             *axis_order,
@@ -58,6 +63,7 @@ impl CrsMetadataLookup for StaticCrsMetadataProvider {
 mod tests {
     use super::*;
     use crate::spatial_reference::AxisOrder;
+    use std::str::FromStr;
 
     #[test]
     fn it_returns_the_static_axis_order() {
@@ -83,6 +89,26 @@ mod tests {
             axis_order(SpatialReferenceAuthority::Esri, 102_033),
             Some(AxisOrder::EastNorth)
         );
+    }
+
+    /// The registry has an area of use across the antimeridian for EPSG:3338 (Alaska Albers), and
+    /// native bounds that go around the other side of the globe
+    #[test]
+    fn it_knows_no_area_of_use_across_the_antimeridian() {
+        let metadata =
+            StaticCrsMetadataProvider::find(SpatialReference::from_str("EPSG:3338").unwrap())
+                .unwrap();
+        assert!(
+            metadata
+                .area_of_use::<crate::primitives::BoundingBox2D>()
+                .is_err()
+        );
+        assert!(
+            metadata
+                .area_of_use_projected::<crate::primitives::BoundingBox2D>()
+                .is_err()
+        );
+        assert!(metadata.uses_meters());
     }
 
     #[test]
