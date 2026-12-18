@@ -8,15 +8,14 @@ use crate::util::server::routes;
 use crate::{error::Error, error::Result};
 use axum::extract::{FromRequestParts, State};
 use axum::{Json, Router};
-use dashmap::DashMap;
 use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
 use geoengine_datatypes::spatial_reference::{
-    CoordinateProjection, DefaultCoordinateProjector, StaticAxisOrder, StaticEpsgMetadataProvider,
+    CoordinateProjection, CrsMetadata, CrsMetadataLookup, DefaultCoordinateProjector,
+    MixedCrsMetadataProvider, ProjCrsMetadataProvider, ProjDefinition,
 };
 use geoengine_datatypes::util::FiniteF64;
-use proj_sys::PJ_PROJ_STRING_TYPE_PJ_PROJ_4;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -121,86 +120,6 @@ impl AxisOrder {
     }
 }
 
-fn count_proj_context(srs_string: &str) {
-    tracing::debug!(srs_string, "resolving a spatial reference with PROJ");
-}
-
-/// Get the proj json information for the given `srs_string` if it is known.
-fn proj_json(srs_string: &str) -> Option<ProjJson> {
-    proj_json_string(srs_string).and_then(|s| serde_json::from_str(&s).ok())
-}
-
-/// The PROJJSON of the CRS that `definition` (an SRS or PROJ string) defines, if PROJ knows it.
-// TODO: expose method in proj crate instead
-fn proj_json_string(definition: &str) -> Option<String> {
-    unsafe {
-        let c_definition = std::ffi::CString::new(definition).ok()?;
-
-        count_proj_context(definition);
-        let ctx = proj_sys::proj_context_create();
-        let c_proj = proj_sys::proj_create(ctx, c_definition.as_ptr());
-
-        let string = if c_proj.is_null() {
-            None
-        } else {
-            let c_buf = proj_sys::proj_as_projjson(ctx, c_proj, std::ptr::null());
-
-            // null if PROJ cannot export the CRS
-            (!c_buf.is_null())
-                .then(|| {
-                    std::ffi::CStr::from_ptr(c_buf)
-                        .to_str()
-                        .map(ToOwned::to_owned)
-                        .ok()
-                })
-                .flatten()
-        };
-
-        proj_sys::proj_destroy(c_proj);
-        proj_sys::proj_context_destroy(ctx);
-
-        string
-    }
-}
-
-/// Get the proj json information for the given `srs_string` if it is known.
-// TODO: expose method in proj crate instead
-fn proj_proj_string(srs_string: &str) -> Option<String> {
-    unsafe {
-        let c_definition = std::ffi::CString::new(srs_string).ok()?;
-
-        count_proj_context(srs_string);
-        let ctx = proj_sys::proj_context_create();
-        let c_proj = proj_sys::proj_create(ctx, c_definition.as_ptr());
-
-        let string = if c_proj.is_null() {
-            None
-        } else {
-            let c_buf = proj_sys::proj_as_proj_string(
-                ctx,
-                c_proj,
-                PJ_PROJ_STRING_TYPE_PJ_PROJ_4,
-                std::ptr::null(),
-            );
-
-            // null if the CRS has no PROJ string, e.g. EPSG:32600, the UTM grid system
-            (!c_buf.is_null())
-                .then(|| {
-                    std::ffi::CStr::from_ptr(c_buf)
-                        .to_str()
-                        .map(ToOwned::to_owned)
-                        .ok()
-                })
-                .flatten()
-        };
-
-        proj_sys::proj_destroy(c_proj);
-        proj_sys::proj_context_destroy(ctx);
-
-        string
-    }
-}
-
 /// Returns the name, PROJ string, extent and axis order of a spatial reference.
 #[allow(
     clippy::unused_async, // the function signature of request handlers requires it
@@ -254,18 +173,43 @@ pub(crate) async fn get_spatial_reference_specification_handler<C: ApplicationCo
         .map(Json)
 }
 
-/// The spatial reference specifications that PROJ resolved, kept for the lifetime of the
-/// application context, so that requests do not ask PROJ again.
+/// What PROJ resolved about spatial references, kept for the lifetime of the application
+/// context and shared with the execution contexts, so that requests and operators do not ask PROJ
+/// and its SQLite database again.
 ///
-/// It keeps successes only, so that an unknown spatial reference gives the same error every time.
-/// It needs no eviction: it holds at most one entry per CRS in PROJ's database, and one small
-/// entry per CRS and bounds of data in CRS84.
-#[derive(Clone, Debug, Default)]
+/// - `crs_metadata`: the metadata, e.g., the area of use, of spatial references outside the static
+///   registry of `crs-constants`, which knows those of EPSG and ESRI without PROJ
+///   (see [`MixedCrsMetadataProvider`]),
+/// - `proj_definitions`: the definitions as PROJJSON and PROJ string, which only PROJ knows,
+/// - `crs84_bounds`: the bounds of data in CRS84, which PROJ reprojects.
+///
+/// The first two keep successes only, so that an unknown spatial reference gives the same error
+/// every time and requests with arbitrary codes do not fill them. Each is bounded by its capacity
+/// in the settings (`[spatial_reference_cache]`).
+#[derive(Clone, Debug)]
 pub struct SpatialReferenceCache {
-    specifications: Arc<DashMap<SpatialReference, SpatialReferenceSpecification>>,
-    axis_orders: Arc<DashMap<SpatialReference, Option<AxisOrder>>>,
-    projjsons: Arc<DashMap<SpatialReference, ProjJsonObject>>,
-    crs84_bounds: Arc<DashMap<Crs84BoundsKey, Option<SpatialPartition2D>>>,
+    crs_metadata: moka::sync::Cache<SpatialReference, CrsMetadata>,
+    /// The PROJJSON as text: parsed, it takes about seven times the memory
+    proj_definitions: moka::sync::Cache<SpatialReference, Arc<ProjDefinition>>,
+    crs84_bounds: moka::sync::Cache<Crs84BoundsKey, Option<SpatialPartition2D>>,
+}
+
+/// The memory that moka needs per entry besides its key and value, measured as 210–300 bytes
+const CACHE_ENTRY_OVERHEAD_BYTES: usize = 256;
+
+/// A cache that holds entries of at most `size_in_mb` megabytes, by the bytes that `weigh` estimates
+fn cache_in_mb<K, V>(size_in_mb: u64, weigh: fn(&V) -> usize) -> moka::sync::Cache<K, V>
+where
+    K: std::hash::Hash + Eq + Send + Sync + 'static,
+    V: Clone + Send + Sync + 'static,
+{
+    moka::sync::Cache::builder()
+        .max_capacity(size_in_mb.saturating_mul(1024 * 1024))
+        .weigher(move |_key: &K, value: &V| {
+            let bytes = std::mem::size_of::<K>() + weigh(value) + CACHE_ENTRY_OVERHEAD_BYTES;
+            u32::try_from(bytes).unwrap_or(u32::MAX)
+        })
+        .build()
 }
 
 /// Bounds in a spatial reference, as key of their bounds in CRS84.
@@ -308,22 +252,54 @@ impl FiniteCoordinate2D {
 pub type ProjJsonObject = serde_json::Map<String, serde_json::Value>;
 
 impl SpatialReferenceCache {
+    pub fn new(sizes: crate::config::SpatialReferenceCache) -> Self {
+        Self {
+            crs_metadata: cache_in_mb(sizes.crs_metadata_size_in_mb, std::mem::size_of_val),
+            proj_definitions: cache_in_mb(sizes.proj_definitions_size_in_mb, |definition| {
+                std::mem::size_of_val(definition.as_ref())
+                    + definition.projjson.len()
+                    + definition.proj_string.as_ref().map_or(0, String::len)
+            }),
+            crs84_bounds: cache_in_mb(sizes.crs84_bounds_size_in_mb, std::mem::size_of_val),
+        }
+    }
+
     /// Returns the name, PROJ string, extent and axis order of a spatial reference.
     pub fn specification(
         &self,
         spatial_reference: SpatialReference,
     ) -> Result<SpatialReferenceSpecification> {
-        // clone before resolving, so that no shard lock is held while PROJ runs and during the insert
-        let cached = self
-            .specifications
-            .get(&spatial_reference)
-            .map(|spec| spec.clone());
-        if let Some(spec) = cached {
-            return Ok(spec);
+        if let Some(sref) = custom_spatial_reference_specification(spatial_reference) {
+            return Ok(sref);
         }
-        let spec = spatial_reference_specification(spatial_reference)?;
-        self.specifications.insert(spatial_reference, spec.clone());
-        Ok(spec)
+
+        let unknown = || Error::UnknownSrsString {
+            srs_string: spatial_reference.srs_string(),
+        };
+        let definition = self.proj_definition(spatial_reference)?;
+        let json: ProjJson = serde_json::from_str(&definition.projjson).map_err(|_| unknown())?;
+        let proj_string = definition.proj_string.clone().ok_or_else(unknown)?;
+
+        let extent: geoengine_datatypes::primitives::BoundingBox2D = self
+            .lookup(spatial_reference.into())?
+            .area_of_use_projected()?;
+
+        let axis_labels = json.coordinate_system.axis.as_ref().map(|axes| {
+            let [a0, a1] = [0, 1].map(|i| axes.get(i).map_or(String::new(), |a| a.name.clone()));
+
+            match json.axis_order() {
+                None | Some(AxisOrder::EastNorth) => (a0, a1),
+                Some(AxisOrder::NorthEast) => (a1, a0),
+            }
+        });
+        Ok(SpatialReferenceSpecification {
+            axis_order: json.axis_order(),
+            name: json.name,
+            spatial_reference,
+            proj_string,
+            extent: extent.into(),
+            axis_labels: axis_labels.map(Into::into),
+        })
     }
 
     /// Returns the definition of a spatial reference as PROJJSON, as PROJ exports it.
@@ -332,26 +308,28 @@ impl SpatialReferenceCache {
     /// [`geoengine_datatypes::spatial_reference::SpatialReference::proj_string`], e.g.,
     /// `ESRI:102033` from its database, once per reference.
     pub fn projjson(&self, spatial_reference: SpatialReference) -> Result<ProjJsonObject> {
-        // clone before resolving, so that no shard lock is held while PROJ runs and during the insert
-        let cached = self
-            .projjsons
-            .get(&spatial_reference)
-            .map(|projjson| projjson.clone());
-        if let Some(projjson) = cached {
-            return Ok(projjson);
+        serde_json::from_str(&self.proj_definition(spatial_reference)?.projjson).map_err(|_| {
+            Error::UnknownSrsString {
+                srs_string: spatial_reference.srs_string(),
+            }
+        })
+    }
+
+    /// The definition of `spatial_reference` that PROJ exports, asked once per reference.
+    fn proj_definition(&self, spatial_reference: SpatialReference) -> Result<Arc<ProjDefinition>> {
+        if let Some(definition) = self.proj_definitions.get(&spatial_reference) {
+            return Ok(definition);
         }
 
-        let definition =
-            geoengine_datatypes::spatial_reference::SpatialReference::from(spatial_reference)
-                .proj_string()?;
-        let projjson: ProjJsonObject = proj_json_string(&definition)
-            .and_then(|projjson| serde_json::from_str(&projjson).ok())
-            .ok_or_else(|| Error::UnknownSrsString {
+        let definition = Arc::new(ProjDefinition::lookup(spatial_reference.into()).map_err(
+            |_| Error::UnknownSrsString {
                 srs_string: spatial_reference.srs_string(),
-            })?;
+            },
+        )?);
 
-        self.projjsons.insert(spatial_reference, projjson.clone());
-        Ok(projjson)
+        self.proj_definitions
+            .insert(spatial_reference, definition.clone());
+        Ok(definition)
     }
 
     /// Returns `bounds` in `spatial_reference`, reprojected to WGS 84 longitude/latitude (CRS84),
@@ -359,15 +337,15 @@ impl SpatialReferenceCache {
     ///
     /// It is `None` if the bounds lie outside the area of use, or if they cannot be reprojected,
     /// e.g., because they are not finite.
-    /// PROJ reprojects each spatial reference and bounds once. Since the result does not change,
-    /// failures are kept too, and logged only once.
+    /// PROJ reprojects each spatial reference and bounds once, as long as they stay in the cache.
+    /// Since the result does not change, failures are kept too, and logged only once.
     pub fn crs84_bounds(
         &self,
         spatial_reference: geoengine_datatypes::spatial_reference::SpatialReference,
         bounds: SpatialPartition2D,
     ) -> Option<SpatialPartition2D> {
         let key = Crs84BoundsKey::new(spatial_reference.into(), bounds)?;
-        if let Some(crs84_bounds) = self.crs84_bounds.get(&key).map(|bounds| *bounds) {
+        if let Some(crs84_bounds) = self.crs84_bounds.get(&key) {
             return crs84_bounds;
         }
 
@@ -375,7 +353,7 @@ impl SpatialReferenceCache {
             spatial_reference,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326(),
         )
-        .and_then(|projector| bounds.reproject_clipped(&projector))
+        .and_then(|projector| bounds.reproject_clipped(&projector, self))
         {
             Ok(Some(crs84_bounds)) => Some(crs84_bounds),
             Ok(None) => {
@@ -402,42 +380,85 @@ impl SpatialReferenceCache {
     /// Returns the axis order of a spatial reference, the same as its specification has, but
     /// without building its name, PROJ string and extent.
     ///
-    /// Custom references come first, then EPSG codes of the static registry, which needs no
-    /// PROJ, then PROJ, asked once per reference.
+    /// Custom references come first, then the metadata, which the static registry knows for EPSG
+    /// and ESRI codes without PROJ, then the PROJJSON from PROJ.
     pub fn axis_order(&self, spatial_reference: SpatialReference) -> Result<AxisOrder> {
-        let axis_order =
-            if let Some(spec) = custom_spatial_reference_specification(spatial_reference) {
-                spec.axis_order
-            } else if let Some(axis_order) =
-                StaticEpsgMetadataProvider::axis_order(spatial_reference.into())
-            {
-                Some(axis_order.into())
-            } else {
-                self.proj_axis_order(spatial_reference)?
-            };
+        if let Some(spec) = custom_spatial_reference_specification(spatial_reference) {
+            return spec
+                .axis_order
+                .ok_or_else(|| Error::AxisOrderingNotKnownForSrs {
+                    srs_string: spatial_reference.srs_string(),
+                });
+        }
+
+        let metadata_axis_order = self
+            .lookup(spatial_reference.into())
+            .ok()
+            .and_then(|metadata| metadata.axis_order());
+        let axis_order = match metadata_axis_order {
+            Some(axis_order) => Some(axis_order.into()),
+            None => {
+                let definition = self.proj_definition(spatial_reference)?;
+                serde_json::from_str::<ProjJson>(&definition.projjson)
+                    .map_err(|_| Error::UnknownSrsString {
+                        srs_string: spatial_reference.srs_string(),
+                    })?
+                    .axis_order()
+            }
+        };
         axis_order.ok_or_else(|| Error::AxisOrderingNotKnownForSrs {
             srs_string: spatial_reference.srs_string(),
         })
     }
+}
 
-    fn proj_axis_order(&self, spatial_reference: SpatialReference) -> Result<Option<AxisOrder>> {
-        if let Some(axis_order) = self.axis_orders.get(&spatial_reference).map(|order| *order) {
-            return Ok(axis_order);
-        }
-        let srs_string = spatial_reference.srs_string();
-        let axis_order = proj_json(&srs_string)
-            .ok_or(Error::UnknownSrsString { srs_string })?
-            .axis_order();
-        self.axis_orders.insert(spatial_reference, axis_order);
-        Ok(axis_order)
+/// The sizes of the tests, as the defaults of the settings
+#[cfg(test)]
+impl Default for SpatialReferenceCache {
+    fn default() -> Self {
+        Self::new(crate::config::SpatialReferenceCache {
+            crs_metadata_size_in_mb: 1,
+            proj_definitions_size_in_mb: 4,
+            crs84_bounds_size_in_mb: 1,
+        })
     }
 }
 
-impl From<StaticAxisOrder> for AxisOrder {
-    fn from(axis_order: StaticAxisOrder) -> Self {
+/// The metadata from the static registry, else from PROJ via `crs_metadata`
+impl CrsMetadataLookup for SpatialReferenceCache {
+    fn lookup(
+        &self,
+        spatial_reference: geoengine_datatypes::spatial_reference::SpatialReference,
+    ) -> geoengine_datatypes::util::Result<CrsMetadata> {
+        MixedCrsMetadataProvider::new(CachedProjCrsMetadataProvider(&self.crs_metadata))
+            .lookup(spatial_reference)
+    }
+}
+
+/// Asks PROJ once per spatial reference and keeps what it resolved
+#[derive(Debug)]
+struct CachedProjCrsMetadataProvider<'c>(&'c moka::sync::Cache<SpatialReference, CrsMetadata>);
+
+impl CrsMetadataLookup for CachedProjCrsMetadataProvider<'_> {
+    fn lookup(
+        &self,
+        spatial_reference: geoengine_datatypes::spatial_reference::SpatialReference,
+    ) -> geoengine_datatypes::util::Result<CrsMetadata> {
+        if let Some(metadata) = self.0.get(&SpatialReference::from(spatial_reference)) {
+            return Ok(metadata);
+        }
+        let metadata = ProjCrsMetadataProvider.lookup(spatial_reference)?;
+        self.0
+            .insert(SpatialReference::from(spatial_reference), metadata);
+        Ok(metadata)
+    }
+}
+
+impl From<geoengine_datatypes::spatial_reference::AxisOrder> for AxisOrder {
+    fn from(axis_order: geoengine_datatypes::spatial_reference::AxisOrder) -> Self {
         match axis_order {
-            StaticAxisOrder::EastNorth => AxisOrder::EastNorth,
-            StaticAxisOrder::NorthEast => AxisOrder::NorthEast,
+            geoengine_datatypes::spatial_reference::AxisOrder::EastNorth => AxisOrder::EastNorth,
+            geoengine_datatypes::spatial_reference::AxisOrder::NorthEast => AxisOrder::NorthEast,
         }
     }
 }
@@ -474,47 +495,6 @@ fn custom_spatial_reference_specification(
     }
 }
 
-/// Resolves the specification with PROJ; use [`SpatialReferenceCache::specification`] instead.
-fn spatial_reference_specification(
-    spatial_reference: SpatialReference,
-) -> Result<SpatialReferenceSpecification> {
-    if let Some(sref) = custom_spatial_reference_specification(spatial_reference) {
-        return Ok(sref);
-    }
-
-    let spatial_reference: geoengine_datatypes::spatial_reference::SpatialReference =
-        spatial_reference.into();
-    let srs_string = spatial_reference.srs_string();
-
-    let json = proj_json(&srs_string).ok_or_else(|| Error::UnknownSrsString {
-        srs_string: srs_string.clone(),
-    })?;
-    let proj_string = proj_proj_string(&srs_string).ok_or_else(|| Error::UnknownSrsString {
-        srs_string: srs_string.clone(),
-    })?;
-
-    let extent: geoengine_datatypes::primitives::BoundingBox2D =
-        spatial_reference.area_of_use_projected()?;
-
-    let axis_labels = json.coordinate_system.axis.as_ref().map(|axes| {
-        let [a0, a1] = [0, 1].map(|i| axes.get(i).map_or(String::new(), |a| a.name.clone()));
-
-        match json.axis_order() {
-            None | Some(AxisOrder::EastNorth) => (a0, a1),
-            Some(AxisOrder::NorthEast) => (a1, a0),
-        }
-    });
-    let spec = SpatialReferenceSpecification {
-        axis_order: json.axis_order(),
-        name: json.name,
-        spatial_reference: spatial_reference.into(),
-        proj_string,
-        extent: extent.into(),
-        axis_labels: axis_labels.map(Into::into),
-    };
-    Ok(spec)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,8 +507,25 @@ mod tests {
     use axum::http::header;
     use float_cmp::assert_approx_eq;
     use geoengine_datatypes::primitives::BoundingBox2D;
+    use geoengine_datatypes::spatial_reference::StaticCrsMetadataProvider;
     use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
     use tokio_postgres::NoTls;
+
+    fn spatial_reference_specification(
+        spatial_reference: crate::api::model::datatypes::SpatialReference,
+    ) -> Result<SpatialReferenceSpecification> {
+        SpatialReferenceCache::default().specification(spatial_reference)
+    }
+
+    /// The number of entries, after the cache has applied all pending inserts
+    fn entries<K, V>(cache: &moka::sync::Cache<K, V>) -> u64
+    where
+        K: std::hash::Hash + Eq + Send + Sync + 'static,
+        V: Clone + Send + Sync + 'static,
+    {
+        cache.run_pending_tasks();
+        cache.entry_count()
+    }
 
     /// What `spatial_reference_specification` returned before it was cached; the regression baseline
     /// for the axis order lookups. Extents are compared to 0.001, like the static `crs-constants`.
@@ -665,7 +662,12 @@ mod tests {
         let first = cache.specification(known).unwrap();
         assert_eq!(cache.specification(known).unwrap(), first);
         assert_eq!(first, spatial_reference_specification(known).unwrap());
-        assert_eq!(cache.specifications.len(), 1);
+        assert_eq!(entries(&cache.proj_definitions), 1);
+        assert_eq!(
+            entries(&cache.crs_metadata),
+            0,
+            "the static registry knows the metadata of ESRI:54009"
+        );
 
         let unknown = SpatialReference::from_str("EPSG:99999").unwrap().into();
         for _ in 0..2 {
@@ -674,7 +676,7 @@ mod tests {
                 Err(Error::UnknownSrsString { .. })
             ));
         }
-        assert_eq!(cache.specifications.len(), 1);
+        assert_eq!(entries(&cache.proj_definitions), 1);
     }
 
     #[test]
@@ -686,7 +688,7 @@ mod tests {
             assert_eq!(first["type"], "ProjectedCRS", "{srs}");
             assert_eq!(cache.projjson(spatial_reference).unwrap(), first, "{srs}");
         }
-        assert_eq!(cache.projjsons.len(), 2);
+        assert_eq!(entries(&cache.proj_definitions), 2);
 
         let unknown = SpatialReference::from_str("IAU2000:49900").unwrap().into();
         for _ in 0..2 {
@@ -695,7 +697,7 @@ mod tests {
                 Err(Error::UnknownSrsString { .. })
             ));
         }
-        assert_eq!(cache.projjsons.len(), 2);
+        assert_eq!(entries(&cache.proj_definitions), 2);
     }
 
     #[test]
@@ -715,11 +717,11 @@ mod tests {
         let crs84 = cache.crs84_bounds(esri_102033, inside).unwrap();
         assert!(crs84.contains_coordinate(&(-60., -32.).into()), "{crs84:?}");
         assert!(cache.crs84_bounds(esri_102033, outside).is_none());
-        assert_eq!(cache.crs84_bounds.len(), 2);
+        assert_eq!(entries(&cache.crs84_bounds), 2);
 
         assert_eq!(cache.crs84_bounds(esri_102033, inside), Some(crs84));
         assert!(cache.crs84_bounds(esri_102033, outside).is_none());
-        assert_eq!(cache.crs84_bounds.len(), 2);
+        assert_eq!(entries(&cache.crs84_bounds), 2);
     }
 
     /// The spatial references of the regression tests above, known and unknown
@@ -759,9 +761,15 @@ mod tests {
 
     #[test]
     fn it_asks_proj_only_for_spatial_references_outside_the_registry() {
-        // every axis order that PROJ resolves ends up in `axis_orders`
+        // every metadata and definition that PROJ resolves ends up in the cache
         let cache = SpatialReferenceCache::default();
-        for srs in ["EPSG:3857", "EPSG:4326", "EPSG:31467"] {
+        for srs in [
+            "EPSG:3857",
+            "EPSG:4326",
+            "EPSG:31467",
+            "ESRI:54009",
+            "ESRI:102033",
+        ] {
             let spatial_reference = SpatialReference::from_str(srs).unwrap().into();
             for _ in 0..10 {
                 let _: BoundingBox2D = crate::api::ogc::util::OgcBoundingBox::new(1., 2., 3., 4.)
@@ -769,19 +777,98 @@ mod tests {
                     .unwrap();
             }
         }
-        assert!(
-            cache.axis_orders.is_empty(),
-            "EPSG codes of the registry need no PROJ"
+        assert_eq!(
+            entries(&cache.crs_metadata) + entries(&cache.proj_definitions),
+            0,
+            "EPSG and ESRI codes of the registry need no PROJ"
         );
 
-        let esri = SpatialReference::from_str("ESRI:54009").unwrap().into();
+        // deprecated, so the registry does not know it
+        let outside = SpatialReference::from_str("EPSG:2037").unwrap().into();
         for _ in 0..10 {
-            cache.axis_order(esri).unwrap();
+            assert_eq!(cache.axis_order(outside).unwrap(), AxisOrder::EastNorth);
         }
         assert_eq!(
-            cache.axis_orders.len(),
+            entries(&cache.crs_metadata),
             1,
             "PROJ is asked once per reference"
+        );
+    }
+
+    #[test]
+    fn it_keeps_failed_lookups_out_of_the_crs_metadata() {
+        let cache = SpatialReferenceCache::default();
+        let unknown =
+            geoengine_datatypes::spatial_reference::SpatialReference::from_str("EPSG:99999")
+                .unwrap();
+        for _ in 0..2 {
+            assert!(cache.lookup(unknown).is_err());
+        }
+        assert_eq!(entries(&cache.crs_metadata), 0);
+    }
+
+    /// The settings say how many entries a megabyte holds; the weights must stay close to that
+    #[test]
+    fn it_weighs_the_entries_as_the_settings_document() {
+        let cache = SpatialReferenceCache::default();
+        let weight = |weighted_size: u64, entries: u64| weighted_size / entries;
+
+        let outside =
+            geoengine_datatypes::spatial_reference::SpatialReference::from_str("EPSG:2037")
+                .unwrap();
+        cache.lookup(outside).unwrap();
+        cache.crs_metadata.run_pending_tasks();
+        let crs_metadata = weight(cache.crs_metadata.weighted_size(), 1);
+        assert!((300..450).contains(&crs_metadata), "{crs_metadata} bytes");
+
+        for srs in ["EPSG:4326", "EPSG:3035", "ESRI:102033", "ESRI:54009"] {
+            cache
+                .projjson(SpatialReference::from_str(srs).unwrap().into())
+                .unwrap();
+        }
+        let proj_definitions = weight(
+            {
+                cache.proj_definitions.run_pending_tasks();
+                cache.proj_definitions.weighted_size()
+            },
+            4,
+        );
+        assert!(
+            (3_000..6_000).contains(&proj_definitions),
+            "{proj_definitions} bytes"
+        );
+
+        let bounds =
+            SpatialPartition2D::new_unchecked((-5_000., 5_000.).into(), (5_000., -5_000.).into());
+        cache.crs84_bounds(outside, bounds);
+        cache.crs84_bounds.run_pending_tasks();
+        let crs84_bounds = weight(cache.crs84_bounds.weighted_size(), 1);
+        assert!((300..400).contains(&crs84_bounds), "{crs84_bounds} bytes");
+    }
+
+    #[test]
+    fn it_evicts_entries_beyond_its_size() {
+        let cache = SpatialReferenceCache::new(crate::config::SpatialReferenceCache {
+            crs_metadata_size_in_mb: 1,
+            proj_definitions_size_in_mb: 1,
+            crs84_bounds_size_in_mb: 1,
+        });
+        let esri_102033 =
+            geoengine_datatypes::spatial_reference::SpatialReference::from_str("ESRI:102033")
+                .unwrap();
+        for i in 0..5_000 {
+            let x = f64::from(i);
+            cache.crs84_bounds(
+                esri_102033,
+                SpatialPartition2D::new_unchecked((x, 1.).into(), (x + 1., 0.).into()),
+            );
+        }
+        cache.crs84_bounds.run_pending_tasks();
+        assert!(cache.crs84_bounds.weighted_size() <= 1024 * 1024);
+        assert!(
+            (2_500..4_000).contains(&cache.crs84_bounds.entry_count()),
+            "{} entries",
+            cache.crs84_bounds.entry_count()
         );
     }
 
@@ -790,22 +877,29 @@ mod tests {
     fn it_has_the_axis_order_of_proj_for_every_code_of_the_registry() {
         let mut checked = 0;
         let mut mismatches = Vec::new();
-        for code in 0..=u32::from(u16::MAX) {
-            let spatial_reference = SpatialReference::new(SpatialReferenceAuthority::Epsg, code);
-            let Some(static_order) = StaticEpsgMetadataProvider::axis_order(spatial_reference)
+        let codes = (0..=u32::from(u16::MAX))
+            .map(|code| (SpatialReferenceAuthority::Epsg, code))
+            .chain((0..=200_000).map(|code| (SpatialReferenceAuthority::Esri, code)));
+        for (authority, code) in codes {
+            let spatial_reference =
+                geoengine_datatypes::spatial_reference::SpatialReference::new(authority, code);
+            let Some(static_order) = StaticCrsMetadataProvider::find(spatial_reference)
+                .and_then(|metadata| metadata.axis_order())
             else {
                 continue;
             };
-            let proj_order =
-                proj_json(&spatial_reference.srs_string()).and_then(|json| json.axis_order());
+            let proj_order = ProjDefinition::lookup(spatial_reference)
+                .ok()
+                .and_then(|definition| serde_json::from_str::<ProjJson>(&definition.projjson).ok())
+                .and_then(|json| json.axis_order());
             if proj_order != Some(static_order.into()) {
-                mismatches.push((code, static_order, proj_order));
+                mismatches.push((spatial_reference, static_order, proj_order));
             }
             checked += 1;
         }
         assert!(
-            checked > 4000,
-            "the registry should know most EPSG codes, got {checked}"
+            checked > 5000,
+            "the registry should know most EPSG and ESRI codes, got {checked}"
         );
         assert!(
             mismatches.is_empty(),
