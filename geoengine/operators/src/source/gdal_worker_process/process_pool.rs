@@ -40,10 +40,6 @@ const CLEAR_CACHES_TIMEOUT: Duration = Duration::from_secs(60);
 /// Prevents an incoming flood of requests from starving the dispatch execution logic.
 const BATCH_RECEIVE_LIMIT: usize = 256;
 
-/// Staggers process forks in milliseconds so the kernel handles initial
-/// page-table allocations cleanly without thrashing.
-const INITIAL_SPAWN_DELAY_MS: u64 = 15;
-
 /// Latency budget warning threshold in milliseconds. If an update cycle inside the broker loop
 /// blocks the execution context past this point, a performance warning trace is issued.
 const THROTTLING_THRESHOLD_MS: u64 = 2;
@@ -598,7 +594,6 @@ impl GdalProcessPool {
                         pending_clears: 0,
                         throttled: None,
                     });
-                    std::thread::sleep(Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
                 }
                 w
             })
@@ -859,8 +854,6 @@ impl GdalProcessPool {
         let b_tx = broker_tx.clone();
         let wc = worker_config.clone();
         tokio::task::spawn_blocking(move || {
-            std::thread::sleep(std::time::Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
-
             match Self::create_worker_with_id(worker_id, b_tx.clone(), &wc) {
                 Ok((child_guard, _join_handle, job_tx)) => {
                     tracing::info!("Successfully respawned GDAL Worker {}", worker_id);

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::util::{
     GdalConfigOptions,
+    safe_lock_mutex,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
     retry::{
         GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
@@ -39,7 +40,7 @@ use std::{
     ffi::CString,
     path::{Path, PathBuf},
     process::Command,
-    sync::{OnceLock, mpsc::RecvTimeoutError},
+    sync::{Mutex, OnceLock, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 use tracing::debug;
@@ -313,10 +314,28 @@ where
     }
 
     let child = ChildProcessGuard {
-        child: cmd.spawn().map_err(IpcProcessError::from)?,
+        child: spawn_gated(|| cmd.spawn()).map_err(IpcProcessError::from)?,
     };
 
     accept_child_channels(server, &token, child, WORKER_CONNECT_TIMEOUT)
+}
+
+/// Staggers process forks so the kernel handles initial page-table allocations cleanly without
+/// thrashing.
+const SPAWN_INTERVAL: Duration = Duration::from_millis(15);
+
+/// When the last worker was forked, by any pool of this process.
+static LAST_SPAWN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Runs `spawn` no sooner than [`SPAWN_INTERVAL`] after the previous call ran its `spawn`.
+fn spawn_gated<T>(spawn: impl FnOnce() -> T) -> T {
+    let mut last_spawn = safe_lock_mutex(&LAST_SPAWN);
+    if let Some(last_spawn) = *last_spawn {
+        std::thread::sleep((last_spawn + SPAWN_INTERVAL).saturating_duration_since(Instant::now()));
+    }
+    let spawned = spawn();
+    *last_spawn = Some(Instant::now());
+    spawned
 }
 
 /// How long a started worker may take to connect to the server.
@@ -1428,6 +1447,14 @@ mod tests {
         let recv = receiver.recv().unwrap();
 
         assert_eq!(msg, recv);
+    }
+
+    #[test]
+    fn it_spawns_no_sooner_than_the_interval_after_the_last_spawn() {
+        let first = spawn_gated(Instant::now);
+        let second = spawn_gated(Instant::now);
+
+        assert!(second - first >= SPAWN_INTERVAL);
     }
 
     #[test]
