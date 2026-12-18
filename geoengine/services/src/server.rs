@@ -88,6 +88,7 @@ where
         .check(&crate::api::apidoc::api_specs())
         .context(Routes)?;
     let Api { router, specs } = api::<C>(web_config.version_api, &web_config.routes);
+    web_config.routes.check_served(&specs).context(Routes)?;
     let mut api = router.merge(api_docs_routes(specs));
     if let Some(static_files_dir) = static_files_dir {
         api = api.nest_service(

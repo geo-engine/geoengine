@@ -116,6 +116,9 @@ pub enum RouteFilterError {
     /// The filter would switch off routes every client needs.
     #[snafu(display("The {ESSENTIAL_TAG} routes {routes} cannot be switched off"))]
     EssentialRoutes { routes: String },
+    /// Routes were registered without the filter, e.g. past the `routes!` macro.
+    #[snafu(display("The routes {routes} are served although they are switched off"))]
+    UnfilteredRoutes { routes: String },
 }
 
 impl RouteFilter {
@@ -177,6 +180,25 @@ impl RouteFilter {
         if !essential_routes.is_empty() {
             return EssentialRoutes {
                 routes: essential_routes.join(", "),
+            }
+            .fail();
+        }
+
+        Ok(())
+    }
+
+    /// Checks the `served` specs of the built API: fails if one of their routes is switched off,
+    /// i.e. was registered past the filter. It sees the API as it is built for this deployment,
+    /// including routes that depend on other settings.
+    pub fn check_served(&self, served: &ApiSpecs) -> Result<(), RouteFilterError> {
+        let unfiltered_routes = routes_of(&served.openapi.paths)
+            .chain(routes_of(&served.ebv.paths))
+            .filter(|route| !self.is_active(route))
+            .map(|route| format!("{} {}", route.method, route.path))
+            .collect::<Vec<_>>();
+        if !unfiltered_routes.is_empty() {
+            return UnfilteredRoutes {
+                routes: unfiltered_routes.join(", "),
             }
             .fail();
         }
@@ -365,6 +387,40 @@ mod tests {
             served_paths(&RouteFilter::all()),
             served_paths_of_the_repository()
         );
+    }
+
+    #[test]
+    fn it_serves_only_the_session_routes_if_only_they_are_allowed() {
+        let only_session = filter(&[ESSENTIAL_TAG], &[]);
+        for version_api in [true, false] {
+            let served =
+                crate::server::api::<PostgresContext<NoTls>>(version_api, &only_session).specs;
+
+            only_session
+                .check_served(&served)
+                .expect("every route goes through the filter");
+            let routes = routes_of(&served.openapi.paths)
+                .chain(routes_of(&served.ebv.paths))
+                .collect::<Vec<_>>();
+            assert!(!routes.is_empty());
+            assert!(
+                routes
+                    .iter()
+                    .all(|route| route.tags.iter().any(|tag| tag == ESSENTIAL_TAG)),
+                "{routes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_finds_served_routes_that_are_switched_off() {
+        let served = crate::server::api::<PostgresContext<NoTls>>(true, &RouteFilter::all()).specs;
+
+        let error = filter(&["*"], &["ML"])
+            .check_served(&served)
+            .expect_err("the ML routes were registered without the filter");
+        assert!(matches!(error, RouteFilterError::UnfilteredRoutes { .. }));
+        assert!(error.to_string().contains("GET /ml/models"), "{error}");
     }
 
     fn served_paths_of_the_repository() -> Vec<String> {
