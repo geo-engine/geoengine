@@ -771,6 +771,35 @@ def __init__(source: RasterOperator, model: str)
 
 Creates a new Onnx operator.
 
+## OnnxObjectDetection Objects
+
+```python
+class OnnxObjectDetection(VectorOperator)
+```
+
+Runs an object-detection ONNX model on a raster and outputs the boxes as polygons.
+
+#### \_\_init\_\_
+
+```python
+def __init__(source: RasterOperator,
+             model: str,
+             expected_resolution: float,
+             num_classes: int,
+             resolution_epsilon: float = 0.01,
+             objectness: bool = False,
+             conf_threshold: float = 0.5,
+             iou_threshold: float = 0.5,
+             overlap: tuple[int, int] = (0, 0))
+```
+
+Creates a new OnnxObjectDetection operator.
+
+The model outputs raw YOLO boxes `[4 (+1) + classes, candidates]`; `objectness` is `True` for
+YOLOv5/v6/v7 and `False` for YOLOv8/v9/11. Exports with built-in NMS (e.g. the end-to-end
+export of YOLOv10) are not supported. `overlap` `(rows, columns)` is how far each model window reaches beyond
+its core on each side; neighbouring windows share twice as many pixels.
+
 ## PolygonRasterizationValue Objects
 
 ```python

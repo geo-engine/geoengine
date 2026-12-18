@@ -18,7 +18,14 @@ use crate::api::model::{
 use geoengine_datatypes::util::{FiniteF64, NonNegativeFiniteF64, PositiveFiniteF64};
 use geoengine_macros::{api_operator, type_tag};
 use geoengine_operators::{
-    machine_learning::{onnx::Onnx as OperatorsOnnx, onnx::OnnxParams as OperatorsOnnxParameters},
+    machine_learning::{
+        onnx::Onnx as OperatorsOnnx,
+        onnx::OnnxParams as OperatorsOnnxParameters,
+        onnx_object_detection::{
+            OnnxObjectDetection as OperatorsOnnxObjectDetection,
+            OnnxObjectDetectionParams as OperatorsOnnxObjectDetectionParams,
+        },
+    },
     processing::{
         Aggregation as OperatorsAggregation,
         AttributeAggregateType as OperatorsAttributeAggregateType,
@@ -2033,6 +2040,110 @@ impl TryFrom<Onnx> for OperatorsOnnx {
         Ok(OperatorsOnnx {
             params: OperatorsOnnxParameters {
                 model: value.params.model.into(),
+            },
+            sources: (*value.sources).try_into()?,
+        })
+    }
+}
+
+/// The `OnnxObjectDetection` operator runs an object-detection model on a raster
+/// and emits the detections as polygons with a `class` and a `score` column.
+///
+/// The model runs on windows of its input size. Each window reaches `overlap` pixels beyond its
+/// core on each side, so neighbouring windows share 2 × `overlap` pixels; the cores tile the raster. A
+/// detection is kept only by the window whose core contains the centre of its box (after clipping
+/// the box to the window), so an object in an overlap is usually reported once: two windows see
+/// different surroundings and may place its box differently, and there is no non-maximum
+/// suppression across windows.
+/// Choose `overlap` at least half the size of the largest object, so that the window that keeps
+/// an object sees all of it. Only boxes that intersect the query are returned.
+///
+/// ## Inputs
+///
+/// The `OnnxObjectDetection` operator expects exactly one _raster_ input of data type `F32`, with
+/// as many bands as the model reads. It may have any tile size. The model gets all bands as one
+/// NHWC `float32` tensor `[1, rows, columns, bands]` and must output `float32`; its input may have
+/// at most 4096 rows and columns. No-data pixels, also those of a window outside the input's data,
+/// get the model's no-data value, or 0 if it has none.
+///
+/// The input's spatial resolution must match the resolution the model was trained at; it is not
+/// resampled, also not when zoomed out.
+///
+/// ## Outputs
+///
+/// The output features carry the columns `class` (category) and `score` (float),
+/// and the time interval of the time step that produced them.
+#[api_operator(
+    title = "OnnxObjectDetection",
+    examples(json!({
+        "type": "OnnxObjectDetection",
+        "params": {
+            "model": "my-detection-model",
+            "expectedResolution": 0.1,
+            "resolutionEpsilon": 0.01,
+            "objectness": false,
+            "numClasses": 80,
+            "confThreshold": 0.5,
+            "iouThreshold": 0.5,
+            "overlap": [32, 32]
+        },
+        "sources": {
+            "raster": {
+                "type": "GdalSource",
+                "params": { "data": "example" }
+            }
+        }
+    }))
+)]
+pub struct OnnxObjectDetection {
+    pub params: OnnxObjectDetectionParameters,
+    pub sources: Box<SingleRasterSource>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OnnxObjectDetectionParameters {
+    /// The object-detection model to run.
+    pub model: crate::api::model::datatypes::MlModelName,
+    /// The spatial resolution (in linear units per pixel) the model was trained at, positive.
+    pub expected_resolution: f64,
+    /// Relative tolerance for the resolution check, not negative. A source is accepted when
+    /// `|actual - expected| / expected <= resolution_epsilon`.
+    pub resolution_epsilon: f64,
+    /// Whether the model's raw YOLO output, channel-major `[4 (+1) + classes, candidates]`, has an
+    /// objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there
+    /// (YOLOv8/v9/11). Exports with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not
+    /// supported.
+    pub objectness: bool,
+    /// Number of object classes the model can predict, 1 to 256.
+    #[schema(examples(json!(80)))]
+    pub num_classes: u32,
+    /// Confidence threshold applied to decoded detections, in [0, 1].
+    pub conf_threshold: f32,
+    /// `IoU` threshold for non-maximum suppression, in [0, 1].
+    pub iou_threshold: f32,
+    /// How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;
+    /// neighbouring windows share twice as many.
+    /// Less than half the model input per axis.
+    #[serde(default)]
+    #[schema(examples(json!([32, 32])))]
+    pub overlap: [u32; 2],
+}
+
+impl TryFrom<OnnxObjectDetection> for OperatorsOnnxObjectDetection {
+    type Error = anyhow::Error;
+
+    fn try_from(value: OnnxObjectDetection) -> Result<Self, Self::Error> {
+        Ok(OperatorsOnnxObjectDetection {
+            params: OperatorsOnnxObjectDetectionParams {
+                model: value.params.model.into(),
+                expected_resolution: value.params.expected_resolution,
+                resolution_epsilon: value.params.resolution_epsilon,
+                objectness: value.params.objectness,
+                num_classes: value.params.num_classes,
+                conf_threshold: value.params.conf_threshold,
+                iou_threshold: value.params.iou_threshold,
+                overlap: value.params.overlap,
             },
             sources: (*value.sources).try_into()?,
         })

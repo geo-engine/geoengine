@@ -1,7 +1,9 @@
+use crate::engine::RasterResultDescriptor;
 use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata, ensure_at_most_max_tile_size,
     error::{
-        InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
+        InputTypeMismatch, InvalidInputTensorShape, InvalidOutputType,
+        MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
         MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort,
     },
 };
@@ -230,7 +232,7 @@ pub fn check_onnx_model_matches_metadata(
     session: &Session,
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
-    // the output shape depends on the parameters of the operator, which checks it
+    // the output of a detection model is a list of candidates, not a raster: the operators check it
     ensure_at_most_max_tile_size(model_metadata.input_shape)?;
     check_onnx_model_input_matches_metadata(
         session,
@@ -328,27 +330,55 @@ pub(crate) fn model_input<T: Pixel>(
     Ok(input)
 }
 
-/// Runs the model on `input` off the async runtime and returns its first output, flattened, and
-/// the session for the next run.
-pub(crate) async fn run_model_blocking<TIn, TOut>(
+/// Checks that the source has the bands and the data type of the model input.
+pub(crate) fn check_model_input(
+    metadata: &MlModelMetadata,
+    source: &RasterResultDescriptor,
+) -> Result<()> {
+    ensure!(
+        metadata.num_input_bands() == source.bands.count(),
+        InvalidInputTensorShape {
+            model_shape: metadata.input_shape,
+            input_shape: MlTensorShape3D::new_y_x_bands(
+                metadata.input_shape.y,
+                metadata.input_shape.x,
+                source.bands.count()
+            ),
+        }
+    );
+    ensure!(
+        metadata.input_type == source.data_type,
+        InputTypeMismatch {
+            model_input_type: metadata.input_type,
+            source_type: source.data_type,
+        }
+    );
+    Ok(())
+}
+
+/// Runs the model on `input` off the async runtime and passes the values of its first output to
+/// `decode`. Returns the session for the next run.
+pub(crate) async fn run_model_blocking<TIn, TOut, R>(
     mut session: Session,
     input: ArrayD<TIn>,
-) -> Result<(Vec<TOut>, Session)>
+    decode: impl FnOnce(&[TOut]) -> Result<R> + Send + 'static,
+) -> Result<(R, Session)>
 where
     TIn: PrimitiveTensorElementType + std::fmt::Debug + Clone + Send + 'static,
-    TOut: PrimitiveTensorElementType + Clone + Send + 'static,
+    TOut: PrimitiveTensorElementType + Send + 'static,
+    R: Send + 'static,
 {
     crate::util::spawn_blocking(move || {
         // the first output is the prediction, its name varies, e.g. "output_label" vs "variable"
         let input_name = session.inputs()[0].name().to_string();
-        let output = {
+        let result = {
             let outputs = session
                 .run(ort::inputs![input_name => TensorRef::from_array_view(&input).context(Ort)?])
                 .context(Ort)?;
             let (_, values) = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
-            values.to_vec()
+            decode(values)?
         };
-        Ok((output, session))
+        Ok((result, session))
     })
     .await?
 }

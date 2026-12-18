@@ -3,12 +3,12 @@ use crate::api::model::{
     processing_graphs::{
         AttributeFilter, ColumnRangeFilter, ColumnRangeFilterParameters, LineSimplification,
         LineSimplificationAlgorithm, LineSimplificationParameters, MockPointSource,
-        MockPointSourceParameters, OgrSource, OgrSourceParameters, PointInPolygonFilter,
-        PointInPolygonFilterParameters, PointInPolygonFilterSource, RasterVectorJoin,
-        RasterVectorJoinParameters, Reprojection, ReprojectionParameters, TimeProjection,
-        TimeProjectionParameters, VectorExpression, VectorExpressionParameters, VectorJoin,
-        VectorJoinParameters, VectorJoinSources, VectorOperator, VisualPointClustering,
-        VisualPointClusteringParameters,
+        MockPointSourceParameters, OgrSource, OgrSourceParameters, OnnxObjectDetection,
+        OnnxObjectDetectionParameters, PointInPolygonFilter, PointInPolygonFilterParameters,
+        PointInPolygonFilterSource, RasterVectorJoin, RasterVectorJoinParameters, Reprojection,
+        ReprojectionParameters, TimeProjection, TimeProjectionParameters, VectorExpression,
+        VectorExpressionParameters, VectorJoin, VectorJoinParameters, VectorJoinSources,
+        VectorOperator, VisualPointClustering, VisualPointClusteringParameters,
         parameters::OutputColumn as ApiOutputColumn,
         processing::{
             AttributeAggregateDef, AttributeAggregateType, VectorJoinType,
@@ -22,6 +22,7 @@ use geoengine_operators::{
         TypedRasterOperator as OperatorsTypedRasterOperator,
         TypedVectorOperator as OperatorsTypedVectorOperator,
     },
+    machine_learning::onnx_object_detection::OnnxObjectDetection as OperatorsOnnxObjectDetection,
     mock::MockPointSource as OperatorsMockPointSource,
     processing::{
         AttributeAggregateType as OperatorsAttributeAggregateType,
@@ -52,6 +53,31 @@ fn raster_operator_from_runtime(
     crate::api::model::processing_graphs::back_conversion::raster::raster_operator_from_runtime(
         operator,
     )
+}
+
+impl TryFrom<&OperatorsOnnxObjectDetection> for OnnxObjectDetection {
+    type Error = anyhow::Error;
+
+    fn try_from(value: &OperatorsOnnxObjectDetection) -> Result<Self, Self::Error> {
+        let params = &value.params;
+        Ok(Self {
+            r#type: Default::default(),
+            params: OnnxObjectDetectionParameters {
+                model: params.model.clone().into(),
+                expected_resolution: params.expected_resolution,
+                resolution_epsilon: params.resolution_epsilon,
+                objectness: params.objectness,
+                num_classes: params.num_classes,
+                conf_threshold: params.conf_threshold,
+                iou_threshold: params.iou_threshold,
+                overlap: params.overlap,
+            },
+            sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
+                raster: raster_operator_from_runtime(&value.sources.raster)?,
+            }
+            .into(),
+        })
+    }
 }
 
 impl TryFrom<&OperatorsColumnRangeFilter> for ColumnRangeFilter {
@@ -394,6 +420,32 @@ mod tests {
                 spatial_bounds: SpatialBoundsDerive::None,
             },
         })
+    }
+
+    #[test]
+    fn it_converts_onnx_object_detection_both_ways() {
+        let operator = TypedVectorOperator::from(OperatorsOnnxObjectDetection {
+            params: geoengine_operators::machine_learning::onnx_object_detection::OnnxObjectDetectionParams {
+                model: geoengine_datatypes::machine_learning::MlModelName::new_unchecked(None, "yolo"),
+                expected_resolution: 0.1,
+                resolution_epsilon: 0.02,
+                objectness: true,
+                num_classes: 80,
+                conf_threshold: 0.25,
+                iou_threshold: 0.45,
+                overlap: [32, 16],
+            },
+            sources: geoengine_operators::engine::SingleRasterSource {
+                raster: raster_source(),
+            },
+        });
+
+        let api = vector_operator_from_runtime(&operator).unwrap();
+        let back = OperatorsTypedVectorOperator::try_from(api).unwrap();
+        assert_eq!(
+            serde_json::to_value(&back).unwrap(),
+            serde_json::to_value(&operator).unwrap()
+        );
     }
 
     #[test]
