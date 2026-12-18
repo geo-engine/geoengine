@@ -187,7 +187,7 @@ pub fn reproject_tile_bounds(
 
 /// Runs `f` with this thread's projector from `from` to `to`, which is only created when the
 /// thread has not used the pair recently.
-pub(super) fn with_projector<R>(
+pub(crate) fn with_projector<R>(
     from: SpatialReference,
     to: SpatialReference,
     f: impl FnOnce(&DefaultCoordinateProjector) -> R,
