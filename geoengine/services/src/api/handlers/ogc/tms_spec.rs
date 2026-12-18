@@ -331,9 +331,6 @@ impl LayerInTileMatrixSet {
     }
 }
 
-/// How far a pixel count may exceed an integer from rounding, see [`one_tile_over_area_of_use`]
-const PIXEL_ROUNDING_TOLERANCE: f64 = 1e-6;
-
 /// A grid of one tile over the area of use of `spatial_reference`, or around its origin if the area
 /// of use is unknown, for a layer without data in it
 fn one_tile_over_area_of_use(
@@ -351,23 +348,11 @@ fn one_tile_over_area_of_use(
             let size = tile_size_in_pixels as f64;
             SpatialPartition2D::new_unchecked((0., size).into(), (size, 0.).into())
         });
+    // the larger axis is exactly one tile; float noise at the edges adds no pixel
     let resolution = area_of_use.size_x().max(area_of_use.size_y()) / tile_size_in_pixels as f64;
-    // the larger axis is exactly one tile, and rounding must not add a pixel to the other one
-    let pixels = |size: f64| {
-        let pixels = (size / resolution - PIXEL_ROUNDING_TOLERANCE).ceil() as isize;
-        pixels.clamp(1, tile_size_in_pixels as isize)
-    };
-
     let geo_transform = GeoTransform::new(area_of_use.upper_left(), resolution, -resolution)
         .map_err(crate::error::Error::from)?;
-    let grid_bounds = GridBoundingBox2D::new(
-        [0, 0],
-        [
-            pixels(area_of_use.size_y()) - 1,
-            pixels(area_of_use.size_x()) - 1,
-        ],
-    )
-    .map_err(crate::error::Error::from)?;
+    let grid_bounds = geo_transform.spatial_to_grid_bounds(&area_of_use);
 
     Ok(SpatialGridDescriptor::source_from_parts(geo_transform, grid_bounds).as_derived())
 }
