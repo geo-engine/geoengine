@@ -351,10 +351,7 @@ where
     };
 
     Api {
-        router: router
-            // `HEAD` only where a route has its own, cheap handler for it, see `reject_head_requests`
-            .route_layer(axum::middleware::from_fn(reject_head_requests))
-            .merge(ogc_router),
+        router: router.merge(ogc_router),
         specs: ApiSpecs { openapi, ebv },
     }
 }

@@ -1,11 +1,10 @@
 use crate::api::handlers::ogc::common::CollectionsResponseFormat;
-use crate::util::middleware::reject_head_requests;
 use crate::util::server::routes;
 use crate::util::server::{AppState, not_found_handler};
 use crate::{api::handlers::ogc::error::OgcApiError, contexts::ApplicationContext, error::Result};
 use axum::extract::FromRequestParts;
 use axum::middleware;
-use axum::routing::{any, get, head};
+use axum::routing::any;
 use ogcapi_types::{
     common::{Collection, Collections, Conformance, LandingPage},
     tiles::{TileMatrixSet, TileMatrixSetItem, TileMatrixSets, TileSet, TileSetItem, TileSets},
@@ -29,59 +28,28 @@ where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    let get_routes = routes!(
+    routes!(
         OpenApiRouter::with_openapi(OgcApiDoc::openapi()),
+        // some OGC clients request paths with or without a trailing slash
+        common::landing_page: also_without_trailing_slash + head(common::landing_page_head),
         common::conformance,
-        common::collections,
-        common::collection,
-        tiles::collection_tilesets,
+        common::collections: also_with_trailing_slash,
+        common::collection: also_with_trailing_slash,
+        tiles::collection_tilesets: also_with_trailing_slash,
         tiles::collection_tileset,
         tiles::tile,
-        tiles::collection_coverage_tilesets,
+        tiles::collection_coverage_tilesets: also_with_trailing_slash,
         tiles::collection_coverage_tileset,
         tiles::coverage_tile,
-        tms::tile_matrix_sets,
+        tms::tile_matrix_sets: also_with_trailing_slash,
         tms::tile_matrix_set,
     )
-    // aliases with a trailing slash, which some OGC clients request; not part of the spec
+    // so the CORS middleware also covers paths without a route
     .route(
-        "/{dataConnectorId}/{layerId}/collections/",
-        get(common::collections::<C>),
+        "/{dataConnectorId}/{layerId}/{*rest}",
+        any(not_found_handler),
     )
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/{collectionId}/",
-        get(common::collection::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/",
-        get(tiles::collection_tilesets::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/",
-        get(tiles::collection_coverage_tilesets::<C>),
-    )
-    .route(
-        "/{dataConnectorId}/{layerId}/tileMatrixSets/",
-        get(tms::tile_matrix_sets::<C>),
-    )
-    // `HEAD` only on the landing page, which has its own, cheap handler; see `reject_head_requests`
-    .route_layer(middleware::from_fn(reject_head_requests));
-
-    routes!(get_routes, common::landing_page)
-        .route(
-            "/{dataConnectorId}/{layerId}",
-            get(common::landing_page::<C>).head(common::landing_page_head::<C>),
-        )
-        .route(
-            "/{dataConnectorId}/{layerId}/",
-            head(common::landing_page_head::<C>),
-        )
-        // so the CORS middleware also covers paths without a route
-        .route(
-            "/{dataConnectorId}/{layerId}/{*rest}",
-            any(not_found_handler),
-        )
-        .layer(middleware::from_fn(cors::cors_middleware))
+    .layer(middleware::from_fn(cors::cors_middleware))
 }
 
 #[derive(OpenApi)]
