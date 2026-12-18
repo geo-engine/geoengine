@@ -74,8 +74,10 @@ mod tests {
         let epsg = SpatialReferenceAuthority::Epsg;
         assert_eq!(axis_order(epsg, 4326), Some(AxisOrder::NorthEast));
         assert_eq!(axis_order(epsg, 3857), Some(AxisOrder::EastNorth));
-        // feet, left to PROJ
-        assert_eq!(axis_order(epsg, 2263), None);
+        // feet
+        assert_eq!(axis_order(epsg, 2263), Some(AxisOrder::EastNorth));
+        // south-pointing axes
+        assert_eq!(axis_order(epsg, 3413), None);
         // 4326 + 2^16 must not wrap around onto 4326
         assert!(StaticCrsMetadataProvider::find(SpatialReference::new(epsg, 69_862)).is_none());
         assert!(
@@ -122,5 +124,25 @@ mod tests {
         assert!(area.contains_coordinate(&(-60., -32.).into()), "{area:?}");
         assert!(metadata.uses_meters());
         assert!(metadata.area_of_use_projected::<BoundingBox2D>().is_ok());
+    }
+
+    /// EPSG:4807 (NTF Paris) counts in grad from the Paris meridian, so its native bounds are not
+    /// its area of use in WGS 84 degrees
+    #[test]
+    fn it_knows_the_native_bounds_of_geographic_crs_in_grad() {
+        let metadata =
+            StaticCrsMetadataProvider::find(SpatialReference::from_str("EPSG:4807").unwrap())
+                .unwrap();
+        let area = metadata.area_of_use::<BoundingBox2D>().unwrap();
+        assert!(area.contains_coordinate(&(9., 41.5).into()), "{area:?}");
+        let native = metadata.area_of_use_projected::<BoundingBox2D>().unwrap();
+        assert!(
+            native.contains_coordinate(&(-8., 56.8).into()),
+            "{native:?}"
+        );
+        assert!(
+            !native.contains_coordinate(&(9., 41.5).into()),
+            "{native:?}"
+        );
     }
 }
