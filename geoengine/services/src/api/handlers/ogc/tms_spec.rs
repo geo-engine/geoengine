@@ -259,7 +259,10 @@ impl TypedTileMatrixSetProvider {
     /// layer's own, as `WebMercatorQuad` has fixed tile matrices.
     ///
     /// A layer outside of the area of use of that spatial reference has no grid in it, so it gets
-    /// [`LayerInTileMatrixSet::OutsideOfSpatialReference`].
+    /// [`LayerInTileMatrixSet::OutsideOfSpatialReference`]. If PROJ cannot reproject between the
+    /// layer's and the tile matrix set's spatial reference, or one of them has no area of use,
+    /// e.g., SR-ORG:81, the tile matrix set is not offered for the layer, so that a client can
+    /// request the tiles in the layer's spatial reference.
     pub async fn layer_descriptor(
         tile_matrix_set: &KnownTileMatrixSet,
         result_descriptor: &RasterResultDescriptor,
@@ -270,23 +273,40 @@ impl TypedTileMatrixSetProvider {
             .spatial_reference()
             .as_option()
             .context(error::MissingSpatialReference)?;
-        let target = match tile_matrix_set {
+        let (tile_matrix_set_id, target) = match tile_matrix_set {
             KnownTileMatrixSet::InSpatialReference {
+                id,
                 spatial_reference: target,
                 ..
-            } if *target != spatial_reference => *target,
+            } if *target != spatial_reference => (id.clone(), *target),
             _ => return Ok(LayerInTileMatrixSet::Data(result_descriptor.clone())),
         };
 
         let result_descriptor = result_descriptor.clone();
         // PROJ work, which does not run on the async runtime
         crate::util::spawn_blocking(move || {
-            let projector = DefaultCoordinateProjector::from_known_srs(spatial_reference, target)
-                .map_err(crate::error::Error::from)?;
-            let reprojected_grid = result_descriptor
+            let not_offered = || OgcApiError::TileMatrixSetNotFound {
+                tile_matrix_set_id: tile_matrix_set_id.to_string(),
+            };
+            let projector =
+                match DefaultCoordinateProjector::from_known_srs(spatial_reference, target) {
+                    Ok(projector) => projector,
+                    // e.g. PROJ knows SR-ORG:81 only by its PROJ string
+                    Err(geoengine_datatypes::error::Error::NoCoordinateProjector { .. }) => {
+                        return Err(not_offered());
+                    }
+                    Err(error) => return Err(crate::error::Error::from(error).into()),
+                };
+            let reprojected_grid = match result_descriptor
                 .spatial_grid_descriptor()
                 .reproject_clipped(&projector, crs_metadata.as_ref())
-                .map_err(crate::error::Error::from)?;
+            {
+                Ok(reprojected_grid) => reprojected_grid,
+                Err(geoengine_operators::error::Error::DataType {
+                    source: geoengine_datatypes::error::Error::NoAreaOfUseDefined { .. },
+                }) => return Err(not_offered()),
+                Err(error) => return Err(crate::error::Error::from(error).into()),
+            };
             Ok(match reprojected_grid {
                 Some(spatial_grid) => LayerInTileMatrixSet::Data(RasterResultDescriptor {
                     spatial_reference: target.into(),
@@ -1813,6 +1833,49 @@ mod tests {
                 && approx_eq!(f64, upper_left.y, origin.y, epsilon = 1e-6),
             "Tile 0/0/0 should start at the origin of tile matrix 0, starts at {upper_left:?}"
         );
+    }
+
+    /// PROJ cannot reproject SR-ORG:81, which also has no area of use, so a layer in it has no
+    /// grid in another spatial reference, nor a layer in another spatial reference in it: the tile
+    /// matrix set is not offered, and clients request `Custom` instead
+    #[tokio::test]
+    async fn it_does_not_offer_tile_matrix_sets_without_an_area_of_use() {
+        let descriptor = |spatial_reference: SpatialReference| RasterResultDescriptor {
+            spatial_reference: spatial_reference.into(),
+            ..RasterResultDescriptor::with_datatype_and_num_bands(
+                geoengine_datatypes::raster::RasterDataType::U8,
+                1,
+                GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+                GeoTransform::new((0., 10.).into(), 1., -1.).unwrap(),
+                geoengine_operators::engine::TimeDescriptor::new_irregular(None),
+            )
+        };
+        let geos = SpatialReference::from_str("SR-ORG:81").unwrap();
+        for (layer, tile_matrix_set_id) in [
+            (geos, "Custom:EPSG:4326"),
+            (SpatialReference::epsg_4326(), "Custom:SR-ORG:81"),
+        ] {
+            let tile_matrix_set =
+                KnownTileMatrixSet::parse(&TileMatrixSetId::Custom(tile_matrix_set_id.to_owned()))
+                    .unwrap();
+            let result = TypedTileMatrixSetProvider::layer_descriptor(
+                &tile_matrix_set,
+                &descriptor(layer),
+                TilingSpecification::new(geoengine_datatypes::raster::TileSize::new_unchecked(
+                    512, 512,
+                )),
+                Arc::new(SpatialReferenceCache::default()),
+            )
+            .await;
+            assert!(
+                matches!(
+                    &result,
+                    Err(OgcApiError::TileMatrixSetNotFound { tile_matrix_set_id: id })
+                        if id == tile_matrix_set_id
+                ),
+                "{layer} in {tile_matrix_set_id}: {result:?}"
+            );
+        }
     }
 
     #[test]
