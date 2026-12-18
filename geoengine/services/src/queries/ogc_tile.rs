@@ -36,10 +36,12 @@ use geoengine_operators::{
         raster_stream_to_png::{default_raster_colorizer, raster_stream_to_png_bytes},
     },
 };
-use ogcapi_types::tiles::TileMatrixSetId;
 use serde::Serialize;
 use std::collections::HashSet;
 use tracing::{Instrument, debug_span};
+
+/// The tile matrix set of a [`TileQuery`], which it parses its id into
+pub use crate::api::handlers::ogc::tms_spec::KnownTileMatrixSet;
 
 /// A tile of an OGC API tile matrix set
 pub struct TileQuery {
@@ -48,7 +50,7 @@ pub struct TileQuery {
 
     pub time_interval: TimeInterval,
 
-    pub tile_matrix_set_id: TileMatrixSetId,
+    pub tile_matrix_set: KnownTileMatrixSet,
     pub tile_matrix: u8,
     pub tile_row: u32,
     pub tile_col: u32,
@@ -210,7 +212,7 @@ pub fn tile_etag(layer: &Layer, query: &TileQuery) -> String {
     let fingerprint = TileFingerprint {
         processing_graph: ProcessingGraphId::from_hash(&layer.processing_graph),
         symbology: &layer.symbology,
-        tile_matrix_set: format!("{:?}", query.tile_matrix_set_id),
+        tile_matrix_set: format!("{:?}", query.tile_matrix_set.id()),
         tile_matrix: query.tile_matrix,
         tile_row: query.tile_row,
         tile_col: query.tile_col,
@@ -337,7 +339,7 @@ pub async fn tile_on_grid<T>(
     let (methods, chosen) = choose_methods(initialized_operator.result_descriptor())?;
 
     let layer_in_tile_matrix_set = TypedTileMatrixSetProvider::layer_descriptor(
-        &query.tile_matrix_set_id,
+        &query.tile_matrix_set,
         initialized_operator.result_descriptor(),
         tiling_specification,
         execution_context.crs_metadata().clone(),
@@ -345,7 +347,7 @@ pub async fn tile_on_grid<T>(
     .await?;
     let layer_descriptor = layer_in_tile_matrix_set.descriptor();
     let tms_spec = TypedTileMatrixSetProvider::resolve(
-        &query.tile_matrix_set_id,
+        &query.tile_matrix_set,
         layer_descriptor,
         tiling_specification,
     )?;
@@ -366,14 +368,13 @@ pub async fn tile_on_grid<T>(
         .operator
         .get_raster()
         .map_err(crate::error::Error::from)?;
-    let spatial_reference =
-        match TypedTileMatrixSetProvider::required_srs(&query.tile_matrix_set_id) {
-            Some(spatial_reference) => spatial_reference,
-            None => layer_descriptor
-                .spatial_reference
-                .as_option()
-                .ok_or(OgcApiError::MissingSpatialReference)?,
-        };
+    let spatial_reference = match query.tile_matrix_set.spatial_reference() {
+        Some(spatial_reference) => spatial_reference,
+        None => layer_descriptor
+            .spatial_reference
+            .as_option()
+            .ok_or(OgcApiError::MissingSpatialReference)?,
+    };
     let wrapped = AdaptToGrid::new_create_result_descriptor(operator, initialized_operator)
         .adapt_to_grid(
             TargetGrid {
@@ -512,6 +513,7 @@ mod tests {
         source::{GdalSource, GdalSourceParameters},
         util::gdal::add_ndvi_dataset,
     };
+    use ogcapi_types::tiles::TileMatrixSetId;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -587,12 +589,13 @@ mod tests {
         ] {
             count.store(0, Ordering::Relaxed);
             let name = format!("{tile_matrix_set_id}/{tile_matrix}/{tile_row}/{tile_col}");
+            let tile_matrix_set = KnownTileMatrixSet::parse(&tile_matrix_set_id).unwrap();
             let query = TileQuery {
                 data_connector_id: DataProviderId::from_u128(0),
                 layer_id: LayerId("ndvi".to_owned()),
                 time_interval: TimeInterval::new_instant(DateTime::new_utc(2014, 4, 1, 0, 0, 0))
                     .unwrap(),
-                tile_matrix_set_id,
+                tile_matrix_set,
                 tile_matrix,
                 tile_row,
                 tile_col,

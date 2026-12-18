@@ -301,7 +301,7 @@ async fn tileset<C: ApplicationContext>(
     let (data_connector_id, layer_id, collection_id, tile_matrix_set_id) = path;
 
     ensure_matching_collection(&layer_id, collection_id)?;
-    TypedTileMatrixSetProvider::ensure_exists(
+    let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
         &tile_matrix_set_id,
         app_ctx.spatial_reference_cache(),
     )?;
@@ -317,7 +317,7 @@ async fn tileset<C: ApplicationContext>(
     .await?;
     // the layer in the spatial reference of the tile matrix set, as its tiles are
     let layer_in_tile_matrix_set = TypedTileMatrixSetProvider::layer_descriptor(
-        &tile_matrix_set_id,
+        &tile_matrix_set,
         &layer_descriptor,
         tiling_specification,
         execution_context.crs_metadata().clone(),
@@ -327,7 +327,7 @@ async fn tileset<C: ApplicationContext>(
 
     // Resolve the appropriate TMS provider to get correct CRS
     let provider =
-        TypedTileMatrixSetProvider::resolve(&tile_matrix_set_id, descriptor, tiling_specification)?;
+        TypedTileMatrixSetProvider::resolve(&tile_matrix_set, descriptor, tiling_specification)?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
     let crs = provider.tiles_crs(app_ctx.spatial_reference_cache())?;
@@ -438,12 +438,15 @@ impl TileQuery {
         ) = path;
 
         ensure_matching_collection(&layer_id, collection_id)?;
-        TypedTileMatrixSetProvider::ensure_exists(&tile_matrix_set_id, spatial_reference_cache)?;
+        let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
+            &tile_matrix_set_id,
+            spatial_reference_cache,
+        )?;
 
         Ok(Self {
             data_connector_id,
             layer_id,
-            tile_matrix_set_id,
+            tile_matrix_set,
             time_interval: query_time_from_datetime(datetime)?,
             tile_matrix,
             tile_row,

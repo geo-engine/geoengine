@@ -139,7 +139,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
         TileMatrixSetId,
     )>,
 ) -> OgcApiResult<axum::Json<TileMatrixSet>> {
-    TypedTileMatrixSetProvider::ensure_exists(
+    let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
         &tile_matrix_set_id,
         app_ctx.spatial_reference_cache(),
     )?;
@@ -154,7 +154,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
     let tiling_specification = execution_context.tiling_specification();
 
     let layer = TypedTileMatrixSetProvider::layer_descriptor(
-        &tile_matrix_set_id,
+        &tile_matrix_set,
         initialized_operator.result_descriptor(),
         tiling_specification,
         execution_context.crs_metadata().clone(),
@@ -163,7 +163,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
 
     // Resolve the appropriate TMS provider
     let provider = TypedTileMatrixSetProvider::resolve(
-        &tile_matrix_set_id,
+        &tile_matrix_set,
         layer.descriptor(),
         tiling_specification,
     )?;
