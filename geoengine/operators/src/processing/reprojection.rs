@@ -87,7 +87,7 @@ impl InitializedVectorReprojection {
     /// # Errors
     /// This function errors if the `source`'s `SpatialReference` is `None`.
     /// This function errors if the source's bounding box cannot be reprojected to the target's `SpatialReference`.
-    pub fn try_new_with_input(
+    pub async fn try_new_with_input(
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
         params: ReprojectionParams,
@@ -100,12 +100,17 @@ impl InitializedVectorReprojection {
             .ok_or(Error::AllSourcesMustHaveSameSpatialReference)?;
 
         let bbox = if let Some(bbox) = in_desc.bbox {
-            let projector = DefaultCoordinateProjector::from_known_srs(
-                in_srs,
-                params.target_spatial_reference,
-            )?;
-
-            bbox.reproject_clipped(&projector, crs_metadata.as_ref())? // TODO: if this is none then we could skip the whole reprojection similar to raster?
+            let crs_metadata = crs_metadata.clone();
+            // PROJ work, which does not run on the async runtime
+            crate::util::spawn_blocking(move || {
+                let projector = DefaultCoordinateProjector::from_known_srs(
+                    in_srs,
+                    params.target_spatial_reference,
+                )?;
+                // TODO: if this is none then we could skip the whole reprojection similar to raster?
+                bbox.reproject_clipped(&projector, crs_metadata.as_ref())
+            })
+            .await??
         } else {
             None
         };
@@ -189,7 +194,8 @@ impl VectorOperator for Reprojection {
             self.params,
             initialized_source.vector,
             context.crs_metadata().clone(),
-        )?;
+        )
+        .await?;
 
         Ok(initialized_operator.boxed())
     }
@@ -406,13 +412,17 @@ impl RasterOperator for Reprojection {
         let in_descriptor = raster_source.result_descriptor();
         let in_srs = Option::<SpatialReference>::from(in_descriptor.spatial_reference)
             .ok_or(Error::AllSourcesMustHaveSameSpatialReference)?;
-        let out_grid = compute_output_spatial_grid(
+        let (in_grid, in_bounds, params) = (
             *in_descriptor.spatial_grid_descriptor(),
             in_descriptor.spatial_bounds(),
-            in_srs,
             self.params,
-            context.crs_metadata().as_ref(),
-        )?;
+        );
+        let crs_metadata = context.crs_metadata().clone();
+        // PROJ work, which does not run on the async runtime
+        let out_grid = crate::util::spawn_blocking(move || {
+            compute_output_spatial_grid(in_grid, in_bounds, in_srs, params, crs_metadata.as_ref())
+        })
+        .await??;
 
         // `Warp` with nearest neighbour does the same, onto the grid of `Reprojection`, which may
         // be derived from the data bounds; it projects the coordinates even within the same spatial
@@ -437,6 +447,7 @@ impl RasterOperator for Reprojection {
             out_grid,
             context,
         )
+        .await
         .map(InitializedRasterOperator::boxed)
     }
 

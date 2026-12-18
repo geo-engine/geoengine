@@ -113,6 +113,7 @@ impl RasterOperator for Downsampling {
             out_grid,
             context,
         )
+        .await
         .map(InitializedRasterOperator::boxed)
     }
 
