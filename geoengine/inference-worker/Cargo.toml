@@ -1,0 +1,47 @@
+[package]
+name = "geoengine-inference-worker"
+description = "Runs the ONNX models of Geo Engine in a separate process, reached over the KServe v2 REST protocol."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+documentation.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "geoengine-inference-worker"
+path = "src/main.rs"
+bench = false
+
+[dependencies]
+# `http2`: the server sends HTTP/2 without TLS, see `serve`
+axum = { workspace = true, features = ["http2"] }
+base64 = { workspace = true }
+bytemuck = { workspace = true }
+config = { workspace = true }
+futures = { workspace = true }
+http-body-util = { workspace = true }
+moka = { workspace = true }
+opentelemetry = { workspace = true }
+opentelemetry-otlp = { workspace = true }
+opentelemetry_sdk = { workspace = true }
+ort = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_with = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-appender = { workspace = true }
+tracing-opentelemetry = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+
+[features]
+# `test_worker`, a worker in the process of a test, for the tests of the worker's clients
+test-util = []
+
+[dev-dependencies]
+tower = { workspace = true }
+
+[lints]
+workspace = true
