@@ -448,7 +448,8 @@ min_block_ttl_seconds = 60
 # With `enable_new_raster_cache`, a cached operator fetches the tiles it misses in few, large child
 # queries instead of one per tile, and merges their streams with its hits. The most child query
 # streams it keeps open at once: a stream waiting for its turn holds memory, not CPU. More streams
-# let fewer queries cover a scattered cache state.
+# let fewer queries cover a scattered cache state. A box computed in pieces counts as one stream; its
+# pieces are bounded by `parallel_child_queries`.
 max_open_child_queries = 16
 # With `enable_new_raster_cache`, the tiles (positions × bands) a query looks up and plans together.
 # A window takes as many whole time steps as fit, and one child query can span them, so a small area
@@ -460,8 +461,8 @@ plan_window_tiles = 256
 # new tiles it compresses into the cache beside it, each at most.
 tile_read_ahead = 16
 # With `enable_new_raster_cache`, the child queries that the cached operators of one query compute
-# at once, as column stripes of the tiles they miss; nested cached operators share them. 1 computes
-# the misses one after the other.
+# at once, as column stripes of the tiles they miss or pieces of a box one tile wide; nested cached
+# operators share them. 1 computes the misses one after the other.
 parallel_child_queries = 8
 
 [stac_cache]

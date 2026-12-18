@@ -47,7 +47,8 @@ pub struct NewRasterCache<Store> {
 pub struct ChildQueryPlanning {
     /// Child query streams that a cache operator keeps open at the same time. A stream waiting
     /// for its turn holds its position and the tiles it read ahead, so this bounds memory, not
-    /// work. More streams let fewer, larger child queries cover a scattered cache state.
+    /// work. More streams let fewer, larger child queries cover a scattered cache state. A box
+    /// computed in pieces is one stream; its pieces are bounded by `parallel_child_queries`.
     pub max_open_child_queries: NonZeroUsize,
     /// Tiles (positions × bands) the cache looks up and plans together. A window takes as many
     /// whole time steps as fit, and one child query can span them, so a query over a small area
@@ -57,8 +58,8 @@ pub struct ChildQueryPlanning {
     /// Cached tiles a query decompresses ahead of the stream, and new tiles it compresses into
     /// the cache beside the stream, each at most.
     pub tile_read_ahead: NonZeroUsize,
-    /// Child queries that the cache operators of one query compute at once, see
-    /// [`crate::engine::QueryContext::raster_cache_parallelism`].
+    /// Child queries that the cache operators of one query compute at once, as column stripes or
+    /// pieces of a box, see [`crate::engine::QueryContext::raster_cache_parallelism`].
     pub parallel_child_queries: NonZeroUsize,
 }
 
