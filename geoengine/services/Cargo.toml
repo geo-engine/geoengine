@@ -71,7 +71,6 @@ oauth2 = { workspace = true }
 ogcapi-types = { workspace = true }
 openidconnect = { workspace = true }
 opentelemetry-otlp = { workspace = true }
-ort = { workspace = true }
 paste = { workspace = true }
 pbkdf2 = { workspace = true }
 postgres-protocol = { workspace = true }
@@ -115,6 +114,7 @@ zip = { workspace = true }
 criterion = { workspace = true }
 csv = { workspace = true }
 flate2 = { workspace = true }
+geoengine-inference-worker = { path = "../inference-worker", features = ["test-util"] }
 httptest = { workspace = true }
 indoc = { workspace = true }
 pretty_assertions = { workspace = true }
