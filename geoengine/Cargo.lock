@@ -2665,7 +2665,6 @@ dependencies = [
  "openidconnect",
  "opentelemetry-otlp",
  "ort",
- "paste",
  "pbkdf2",
  "postgres-protocol",
  "postgres-types",

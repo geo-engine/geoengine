@@ -72,7 +72,6 @@ ogcapi-types = { workspace = true }
 openidconnect = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 ort = { workspace = true }
-paste = { workspace = true }
 pbkdf2 = { workspace = true }
 postgres-protocol = { workspace = true }
 postgres-types = { workspace = true }
