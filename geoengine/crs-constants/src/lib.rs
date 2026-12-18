@@ -1,7 +1,7 @@
 //! Zero-dependency static metadata for coordinate reference systems (CRS),
-//! generated from PROJ's EPSG database.
+//! generated from PROJ's database.
 //!
-//! The `epsg` module provides [`EpsgBounds`] entries for every known EPSG
+//! The `registry` module provides a [`CrsBounds`] entry for every known EPSG and ESRI
 //! code: the WGS 84 (longitude/latitude) bounds, the native projected bounds
 //! (if any), the unit and its meters-per-unit factor, the axis order, plus optional code and
 //! name fields gated by cargo features.
@@ -13,15 +13,9 @@
 //! `geoengine-datatypes` (`spatial_reference`), which consumes this crate for
 //! metadata lookups.
 //!
-//! The generated registry lives in `epsg/epsg_registry.rs` and is included by
-//! `epsg/mod.rs` as a nested module.
+//! The generated registries live in `registry/epsg_registry.rs` and
+//! `registry/esri_registry.rs`, one per authority, and are included by `registry/mod.rs`.
 
-mod epsg;
+mod registry;
 
-pub use epsg::{AxisOrder, EpsgBounds};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CrsType {
-    Projected,
-    Geographic2d,
-}
+pub use registry::{Authority, AxisOrder, CrsBounds, CrsType};

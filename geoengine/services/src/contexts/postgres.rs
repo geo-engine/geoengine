@@ -38,7 +38,7 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
     engine::{ChunkByteSize, GdalReadAhead},
-    machine_learning::onnx_util::OrtEnvironment,
+    machine_learning::inference::InferenceEnvironment,
     meta::quota::QuotaChecker,
     processing::ExpressionEnvironment,
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
@@ -80,7 +80,7 @@ where
     gdal_process_pool: Arc<GdalProcessPool>,
     /// the rate limited reads of the queries of all sessions, see [`ReadStatusRegistry`]
     read_status_registry: Arc<ReadStatusRegistry>,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
     expression_environment: ExpressionEnvironment,
     gdal_read_ahead: GdalReadAhead,
     /// see [`geoengine_operators::engine::ExecutionContext::warp_mode_max_memory_per_tile`]
@@ -89,7 +89,8 @@ where
     reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
     /// runs query tasks, so they leave the single-threaded HTTP workers
     processing_runtime: tokio::runtime::Handle,
-    spatial_reference_cache: SpatialReferenceCache,
+    /// shared with the execution contexts as their [`CrsMetadataLookup`](geoengine_datatypes::spatial_reference::CrsMetadataLookup)
+    spatial_reference_cache: Arc<SpatialReferenceCache>,
 }
 
 /// Specification of a [`PostgresContext`] created by [`PostgresContext::new_with_context_spec`].
@@ -101,7 +102,7 @@ pub struct ContextSpec<Tls> {
     pub quota_config: Quota,
     pub oidc_manager: OidcManager,
     pub gdal_process_pool_config: crate::config::GdalProcessPool,
-    pub ort_environment: OrtEnvironment,
+    pub inference_environment: InferenceEnvironment,
     pub expression_environment: ExpressionEnvironment,
 }
 
@@ -112,6 +113,17 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    /// Uses another inference worker, e.g. a test worker for tests that run models.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_inference_environment(
+        mut self,
+        inference_environment: InferenceEnvironment,
+    ) -> Self {
+        self.inference_environment = inference_environment;
+        self
+    }
+
     /// The most boxes a footprint keeps for one time step, from `[query_context]`.
     fn footprint_boxes_per_step_limit() -> Result<usize> {
         Ok(get_config_element::<crate::config::QueryContext>()?.footprint_boxes_per_step_limit)
@@ -138,7 +150,7 @@ where
             quota_config,
             oidc_manager,
             gdal_process_pool_config,
-            ort_environment,
+            inference_environment,
             expression_environment,
         }: ContextSpec<Tls>,
     ) -> Result<Self> {
@@ -200,7 +212,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -208,7 +220,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -220,7 +234,7 @@ where
         cache_config: Cache,
         quota_config: Quota,
         gdal_process_pool_config: crate::config::GdalProcessPool,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
@@ -285,7 +299,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -293,7 +307,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -314,7 +330,7 @@ where
         cache_config: Cache,
         quota_config: Quota,
         gdal_process_pool_config: crate::config::GdalProcessPool,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
@@ -379,7 +395,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -388,7 +404,9 @@ where
                 .reprojection_approximation_error_px,
             // the server builds its context on the main runtime, which then runs all queries
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         };
 
         info!(
@@ -662,10 +680,11 @@ where
             self.context.gdal_process_pool.clone(),
             self.context.new_raster_cache.clone(),
             self.context.default_cache_ttl,
-            self.context.ort_environment.clone(),
+            self.context.inference_environment.clone(),
             self.context.expression_environment.clone(),
             self.context.warp_mode_max_memory_per_tile,
             self.context.reprojection_approximation_error,
+            self.context.spatial_reference_cache.clone(),
         ))
     }
 

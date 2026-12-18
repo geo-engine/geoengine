@@ -1,3 +1,5 @@
+use crate::util::extractors::{Path, Query};
+use crate::util::server::AppState;
 use crate::{
     api::{
         handlers::{
@@ -20,7 +22,9 @@ use crate::{
     processing_graphs::registry::ProcessingGraphRegistry,
     quota::ComputationId,
 };
-use actix_web::{HttpResponse, web};
+use axum::extract::State;
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
@@ -113,16 +117,14 @@ impl std::fmt::Display for CollectionItemType {
 )]
 pub async fn landing_page<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-) -> OgcApiResult<web::Json<LandingPage>> {
-    let (data_connector_id, layer_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+) -> OgcApiResult<axum::Json<LandingPage>> {
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
 
-    Ok(web::Json(LandingPage {
+    Ok(axum::Json(LandingPage {
         title: Some(format!(
             "Geo Engine OGC API [{data_connector_id}/{layer_id}]"
         )),
@@ -142,13 +144,13 @@ pub async fn landing_page<C: ApplicationContext>(
 /// Response to a `HEAD` request to the OGC API Landing Page endpoint.
 pub async fn landing_page_head<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-) -> OgcApiResult<HttpResponse> {
-    let (data_connector_id, layer_id) = path.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+) -> OgcApiResult<Response> {
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
 
-    Ok(HttpResponse::Ok().content_type(JSON).finish()) // return 200 OK with no body
+    // return 200 OK with no body
+    Ok([(header::CONTENT_TYPE, HeaderValue::from_static(JSON))].into_response())
 }
 
 /// OGC API Conformance Classes
@@ -189,13 +191,12 @@ pub async fn landing_page_head<C: ApplicationContext>(
 )]
 pub async fn conformance<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-) -> OgcApiResult<web::Json<Conformance>> {
-    let (data_connector_id, layer_id) = path.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+) -> OgcApiResult<axum::Json<Conformance>> {
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
 
-    Ok(web::Json(Conformance::new(&[
+    Ok(axum::Json(Conformance::new(&[
         "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/core",
         "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/landing-page",
         "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/oas30",
@@ -280,12 +281,10 @@ pub enum CollectionsResponseFormat {
 )]
 pub async fn collections<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-    _query: web::Query<CollectionsQueryParams>,
-) -> OgcApiResult<web::Json<Collections>> {
-    let (data_connector_id, layer_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+    Query(_query): Query<CollectionsQueryParams>,
+) -> OgcApiResult<axum::Json<Collections>> {
     let ctx = app_ctx.session_context(session);
     let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
 
@@ -323,7 +322,7 @@ pub async fn collections<C: ApplicationContext>(
         collections,
     };
 
-    Ok(web::Json(collections))
+    Ok(axum::Json(collections))
 }
 
 #[derive(Debug, serde::Deserialize, IntoParams)]
@@ -355,12 +354,10 @@ pub struct CollectionQueryParams {
 )]
 pub async fn collection<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, LayerId)>,
-    _query: web::Query<CollectionQueryParams>,
-) -> OgcApiResult<web::Json<Collection>> {
-    let (data_connector_id, layer_id, collection_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id, collection_id)): Path<(DataProviderId, LayerId, LayerId)>,
+    Query(_query): Query<CollectionQueryParams>,
+) -> OgcApiResult<axum::Json<Collection>> {
     if layer_id != collection_id {
         Err(OgcApiError::CollectionNotFound { collection_id })?;
     }
@@ -403,7 +400,7 @@ pub async fn collection<C: ApplicationContext>(
     )
     .await?;
 
-    Ok(web::Json(collection))
+    Ok(axum::Json(collection))
 }
 
 async fn raster_query_processor<C: SessionContext>(
@@ -516,14 +513,15 @@ struct CollectionCrs {
 }
 
 impl CollectionCrs {
-    /// For an EPSG code, the CRS and the extent are in the CRS of the data, and without a spatial
-    /// reference, the extent has no CRS, as before. The OGC CRS register has no URI for other
-    /// authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and gives its extent in
-    /// WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its tilesets and tile matrix
-    /// sets define the CRS of the data as PROJJSON, see `tiles_crs_from_spatial_reference_option`.
-    /// If the extent cannot be reprojected to CRS84, e.g., because it lies outside the area of use of
-    /// its CRS, the collection has no spatial extent, since clients would read one in the CRS of the
-    /// data as longitude/latitude. The cache reprojects each extent only once.
+    /// For an EPSG code, the CRS and the extent are in the CRS of the data. Without a spatial
+    /// reference, the extent is in the coordinates of the data, without a CRS. The OGC CRS register
+    /// has no URI for other authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and
+    /// gives its extent in WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its
+    /// tilesets and tile matrix sets define the CRS of the data as PROJJSON, see
+    /// `tiles_crs_from_spatial_reference_option`. If the extent cannot be reprojected to CRS84,
+    /// e.g., because it lies outside the area of use of its CRS, the collection has no spatial
+    /// extent, since clients would read one in the CRS of the data as longitude/latitude. The cache
+    /// reprojects each extent only once.
     fn new(
         descriptor: &RasterResultDescriptor,
         spatial_reference_cache: &SpatialReferenceCache,
@@ -599,6 +597,7 @@ fn time_instance_to_ogc_datetime(time_instance: TimeInstance) -> Option<DateTime
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         api::handlers::ogc::test_util::{
             session_and_4326_layer_id, session_and_esri_102033_layer_id,
@@ -607,14 +606,13 @@ mod tests {
         ge_context,
         util::tests::{read_body_json, send_test_request},
     };
-    use actix_web::{http::header, test};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use pretty_assertions::assert_eq;
     use tokio_postgres::NoTls;
 
     #[test]
-    async fn it_derives_the_crs_and_spatial_extent_of_a_collection() {
+    fn it_derives_the_crs_and_spatial_extent_of_a_collection() {
         use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType};
         use geoengine_operators::engine::TimeDescriptor;
 
@@ -639,7 +637,7 @@ mod tests {
         let native_bbox = OgcBbox::Bbox2D([-5_000., -5_000., 5_000., 5_000.]);
         let cache = SpatialReferenceCache::default();
 
-        // without a spatial reference, as before: no CRS
+        // without a spatial reference: no CRS, the extent in the coordinates of the data
         let unreferenced =
             CollectionCrs::new(&descriptor(SpatialReferenceOption::Unreferenced), &cache).unwrap();
         assert_eq!(unreferenced.crs, Vec::<Crs>::new());
@@ -647,7 +645,7 @@ mod tests {
         assert_eq!(unreferenced_extent.bbox, vec![native_bbox.clone()]);
         assert_eq!(unreferenced_extent.crs, None);
 
-        // an EPSG code, as before: the CRS of the data
+        // an EPSG code: the CRS and the extent in the CRS of the data
         let epsg = CollectionCrs::new(
             &descriptor(SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857).into()),
             &cache,
@@ -698,7 +696,7 @@ mod tests {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/ogc/{data_connector_id}/{layer_id}"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -743,7 +741,7 @@ mod tests {
     async fn it_returns_ogc_conformance_classes(app_ctx: PostgresContext<NoTls>) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/ogc/{data_connector_id}/{layer_id}/conformance"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -780,7 +778,7 @@ mod tests {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/ogc/{data_connector_id}/{layer_id}/collections"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
@@ -840,7 +838,7 @@ mod tests {
         let (session_id, data_connector_id, layer_id) =
             session_and_esri_102033_layer_id(&app_ctx).await;
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}"
             ))
@@ -885,7 +883,7 @@ mod tests {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}"
             ))

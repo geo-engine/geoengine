@@ -3,8 +3,8 @@ use crate::engine::{
     CanonicOperatorName, ExecutionContext, InitializedRasterOperator, InitializedSources,
     InitializedVectorOperator, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
     QueryProcessor, RasterBandDescriptors, RasterOperator, RasterQueryProcessor,
-    RasterResultDescriptor, ResultDescriptor, SingleVectorSource, SpatialGridDescriptor,
-    TypedRasterOperator, TypedRasterQueryProcessor, TypedVectorQueryProcessor,
+    RasterResultDescriptor, SingleVectorSource, SpatialGridDescriptor, TypedRasterOperator,
+    TypedRasterQueryProcessor, TypedVectorQueryProcessor,
 };
 use crate::error;
 use crate::optimization::{OptimizableOperator, OptimizationError};
@@ -24,7 +24,6 @@ use geoengine_datatypes::raster::{
     GridIdx, GridOrEmpty, RasterDataType, RasterTile2D, TilingSpecification, TilingStrategy,
     UpdateIndexedElementsParallel,
 };
-use geoengine_datatypes::spatial_reference::SpatialReference;
 use num_traits::FloatConst;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
@@ -81,13 +80,16 @@ impl RasterOperator for Rasterization {
 
         let spatial_bounds = in_desc
             .bbox
-            .ok_or_else(|| {
-                in_desc
-                    .spatial_reference()
-                    .as_option()
-                    .map(SpatialReference::area_of_use_projected::<BoundingBox2D>)
+            .or_else(|| {
+                in_desc.spatial_reference.as_option().and_then(|srs| {
+                    context
+                        .crs_metadata()
+                        .lookup(srs)
+                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
+                        .ok()
+                })
             })
-            .map_err(|_| error::Error::NoSpatialBoundsAvailable)?;
+            .ok_or(error::Error::NoSpatialBoundsAvailable)?;
 
         let pixel_bounds =
             geo_transform.spatial_to_grid_bounds(&SpatialPartition2D::new_unchecked(
@@ -688,18 +690,22 @@ mod tests {
     use crate::engine::{
         InitializedRasterOperator, MockExecutionContext, MockQueryContext,
         ProcessingGraphOperatorPath, QueryProcessor, RasterOperator, SingleVectorSource,
-        VectorOperator,
+        TypedRasterOperator, TypedVectorOperator, VectorOperator,
     };
-    use crate::mock::{MockPointSource, MockPointSourceParams};
+    use crate::error::Error;
+    use crate::mock::{MockFeatureCollectionSource, MockPointSource, MockPointSourceParams};
     use crate::processing::rasterization::{
         DensityParams, Rasterization, RasterizationParams, gaussian,
     };
     use futures::StreamExt;
+    use geoengine_datatypes::collections::MultiPointCollection;
     use geoengine_datatypes::primitives::{
-        BandSelection, BoundingBox2D, Coordinate2D, RasterQueryRectangle, SpatialResolution,
+        BandSelection, BoundingBox2D, Coordinate2D, RasterQueryRectangle, SpatialPartition2D,
+        SpatialResolution,
     };
     use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::raster::{GridBoundingBox2D, TilingSpecification};
+    use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
     use geoengine_datatypes::util::test::TestDefault;
 
     async fn get_results(
@@ -724,6 +730,57 @@ mod tests {
             })
             .collect()
             .await
+    }
+
+    fn rasterization_of(vector: TypedVectorOperator) -> TypedRasterOperator {
+        Rasterization {
+            params: RasterizationParams {
+                spatial_resolution: SpatialResolution::new_unchecked(1.0, 1.0),
+                origin_coordinate: [0., 0.].into(),
+                density_params: None,
+            },
+            sources: SingleVectorSource { vector },
+        }
+        .typed()
+    }
+
+    #[tokio::test]
+    async fn it_rasterizes_vector_data_without_bbox_in_the_area_of_use_of_its_crs() {
+        let execution_context = MockExecutionContext::test_default();
+        let source = MockFeatureCollectionSource::single(MultiPointCollection::empty()).typed();
+
+        let rasterization = rasterization_of(source)
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            rasterization.result_descriptor().spatial_bounds(),
+            SpatialPartition2D::new_unchecked((-180., 90.).into(), (180., -90.).into())
+        );
+    }
+
+    #[tokio::test]
+    async fn it_needs_bounds_to_rasterize_vector_data_without_spatial_reference() {
+        let execution_context = MockExecutionContext::test_default();
+        let mut source = MockFeatureCollectionSource::single(MultiPointCollection::empty());
+        source.params.spatial_reference = SpatialReferenceOption::Unreferenced;
+
+        let result = rasterization_of(source.typed())
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await;
+
+        assert!(
+            matches!(result, Err(Error::NoSpatialBoundsAvailable)),
+            "{:?}",
+            result.err()
+        );
     }
 
     #[tokio::test]

@@ -340,7 +340,9 @@ pub async fn tile_on_grid<T>(
         &query.tile_matrix_set_id,
         initialized_operator.result_descriptor(),
         tiling_specification,
-    )?;
+        execution_context.crs_metadata().clone(),
+    )
+    .await?;
     let layer_descriptor = layer_in_tile_matrix_set.descriptor();
     let tms_spec = TypedTileMatrixSetProvider::resolve(
         &query.tile_matrix_set_id,

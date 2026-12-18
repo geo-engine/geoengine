@@ -13,7 +13,9 @@ use geoengine_datatypes::{
         GeoTransform, GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess, GridSize,
         TilingSpatialGridDefinition, TilingSpecification,
     },
-    spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
+    spatial_reference::{
+        CoordinateProjection, CrsMetadataLookup, DefaultCoordinateProjector, SpatialReference,
+    },
     util::PositiveFiniteF64,
 };
 use geoengine_operators::engine::{
@@ -25,6 +27,7 @@ use std::{
     f64,
     num::{NonZeroU16, NonZeroU64},
     str::FromStr,
+    sync::Arc,
 };
 use tracing::warn;
 
@@ -43,7 +46,10 @@ pub trait TileMatrixSetProvider: Send + Sync {
     ) -> OgcApiResult<TileMatrixSet>;
 
     /// Returns the tile matrix definitions for all zoom levels
-    fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>>;
+    fn tile_matrices(
+        &self,
+        spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<Vec<TileMatrix>>;
 
     /// Returns the CRS for this tile matrix set
     fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs>;
@@ -223,10 +229,11 @@ impl TypedTileMatrixSetProvider {
     ///
     /// A layer outside of the area of use of that spatial reference has no grid in it, so it gets
     /// [`LayerInTileMatrixSet::OutsideOfSpatialReference`].
-    pub fn layer_descriptor(
+    pub async fn layer_descriptor(
         tile_matrix_set_id: &TileMatrixSetId,
         result_descriptor: &RasterResultDescriptor,
         tiling_specification: TilingSpecification,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> OgcApiResult<LayerInTileMatrixSet> {
         let spatial_reference = result_descriptor
             .spatial_reference()
@@ -239,25 +246,34 @@ impl TypedTileMatrixSetProvider {
             _ => return Ok(LayerInTileMatrixSet::Data(result_descriptor.clone())),
         };
 
-        let projector = DefaultCoordinateProjector::from_known_srs(spatial_reference, target)
-            .map_err(crate::error::Error::from)?;
-        let reprojected_grid = result_descriptor
-            .spatial_grid_descriptor()
-            .reproject_clipped(&projector)
-            .map_err(crate::error::Error::from)?;
-
-        Ok(match reprojected_grid {
-            Some(spatial_grid) => LayerInTileMatrixSet::Data(RasterResultDescriptor {
-                spatial_reference: target.into(),
-                spatial_grid,
-                ..result_descriptor.clone()
-            }),
-            None => LayerInTileMatrixSet::OutsideOfSpatialReference(RasterResultDescriptor {
-                spatial_reference: target.into(),
-                spatial_grid: one_tile_over_area_of_use(target, tiling_specification)?,
-                ..result_descriptor.clone()
-            }),
+        let result_descriptor = result_descriptor.clone();
+        // PROJ work, which does not run on the async runtime
+        crate::util::spawn_blocking(move || {
+            let projector = DefaultCoordinateProjector::from_known_srs(spatial_reference, target)
+                .map_err(crate::error::Error::from)?;
+            let reprojected_grid = result_descriptor
+                .spatial_grid_descriptor()
+                .reproject_clipped(&projector, crs_metadata.as_ref())
+                .map_err(crate::error::Error::from)?;
+            Ok(match reprojected_grid {
+                Some(spatial_grid) => LayerInTileMatrixSet::Data(RasterResultDescriptor {
+                    spatial_reference: target.into(),
+                    spatial_grid,
+                    ..result_descriptor
+                }),
+                None => LayerInTileMatrixSet::OutsideOfSpatialReference(RasterResultDescriptor {
+                    spatial_reference: target.into(),
+                    spatial_grid: one_tile_over_area_of_use(
+                        target,
+                        tiling_specification,
+                        crs_metadata.as_ref(),
+                    )?,
+                    ..result_descriptor
+                }),
+            })
         })
+        .await
+        .map_err(crate::error::Error::from)?
     }
 }
 
@@ -291,17 +307,18 @@ const PIXEL_ROUNDING_TOLERANCE: f64 = 1e-6;
 fn one_tile_over_area_of_use(
     spatial_reference: SpatialReference,
     tiling_specification: TilingSpecification,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> OgcApiResult<SpatialGridDescriptor> {
     let tile_shape = tiling_specification.grid_shape();
     let tile_size_in_pixels = tile_shape.axis_size_x().max(tile_shape.axis_size_y());
     // where the area of use is unknown, any tile will do, as all of its tiles have no content
-    let area_of_use: SpatialPartition2D =
-        spatial_reference
-            .area_of_use_projected()
-            .unwrap_or_else(|_| {
-                let size = tile_size_in_pixels as f64;
-                SpatialPartition2D::new_unchecked((0., size).into(), (size, 0.).into())
-            });
+    let area_of_use: SpatialPartition2D = crs_metadata
+        .lookup(spatial_reference)
+        .and_then(|metadata| metadata.area_of_use_projected())
+        .unwrap_or_else(|_| {
+            let size = tile_size_in_pixels as f64;
+            SpatialPartition2D::new_unchecked((0., size).into(), (size, 0.).into())
+        });
     let resolution = area_of_use.size_x().max(area_of_use.size_y()) / tile_size_in_pixels as f64;
     // the larger axis is exactly one tile, and rounding must not add a pixel to the other one
     let pixels = |size: f64| {
@@ -349,13 +366,20 @@ impl TileMatrixSetProvider for TypedTileMatrixSetProvider {
         }
     }
 
-    fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>> {
+    fn tile_matrices(
+        &self,
+        spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<Vec<TileMatrix>> {
         match self {
-            TypedTileMatrixSetProvider::Custom(provider) => provider.tile_matrices(),
-            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
-                provider.tile_matrices()
+            TypedTileMatrixSetProvider::Custom(provider) => {
+                provider.tile_matrices(spatial_reference_cache)
             }
-            TypedTileMatrixSetProvider::WebMercatorQuad(provider) => provider.tile_matrices(),
+            TypedTileMatrixSetProvider::CustomInSpatialReference(provider) => {
+                provider.tile_matrices(spatial_reference_cache)
+            }
+            TypedTileMatrixSetProvider::WebMercatorQuad(provider) => {
+                provider.tile_matrices(spatial_reference_cache)
+            }
         }
     }
 
@@ -491,15 +515,19 @@ impl TileMatrixSetProvider for CustomNativeTMS {
             ordered_axes: self.ordered_axes(spatial_reference_cache)?,
             well_known_scale_set: None,
             bounding_box: None,
-            tile_matrices: self.tile_matrices()?,
+            tile_matrices: self.tile_matrices(spatial_reference_cache)?,
         })
     }
 
-    fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>> {
+    fn tile_matrices(
+        &self,
+        spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<Vec<TileMatrix>> {
         build_tile_matrices(
             &self.result_descriptor,
             self.tiling_specification,
             self.spatial_reference,
+            spatial_reference_cache,
         )
     }
 
@@ -607,8 +635,11 @@ impl TileMatrixSetProvider for CustomInSpatialReferenceTMS {
         })
     }
 
-    fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>> {
-        self.inner.tile_matrices()
+    fn tile_matrices(
+        &self,
+        spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<Vec<TileMatrix>> {
+        self.inner.tile_matrices(spatial_reference_cache)
     }
 
     fn tiles_crs(&self, spatial_reference_cache: &SpatialReferenceCache) -> OgcApiResult<TilesCrs> {
@@ -711,13 +742,16 @@ impl TileMatrixSetProvider for WebMercatorQuadTMS {
                 .to_string()
                 .into(),
             bounding_box: None,
-            tile_matrices: self.tile_matrices()?,
+            tile_matrices: self.tile_matrices(spatial_reference_cache)?,
         })
     }
 
     /// OGC standard `WebMercatorQuad` tile matrices (25 levels, 0-24)
     /// From: <https://raw.githubusercontent.com/opengeospatial/2D-Tile-Matrix-Set/master/registry/json/WebMercatorQuad.json>
-    fn tile_matrices(&self) -> OgcApiResult<Vec<TileMatrix>> {
+    fn tile_matrices(
+        &self,
+        _spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<Vec<TileMatrix>> {
         let matrices = Self::DATA
             .iter()
             .map(|&(id, scale, cell, mw, mh)| TileMatrix {
@@ -788,6 +822,7 @@ pub fn build_tile_matrices(
     result_descriptor: &RasterResultDescriptor,
     tiling_specification: TilingSpecification,
     spatial_reference: SpatialReference,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> OgcApiResult<Vec<TileMatrix>> {
     let [tile_width, tile_height] = tiling_specification.grid_shape_array();
     let tile_width = to_non_zero_u16(tile_width);
@@ -808,13 +843,15 @@ pub fn build_tile_matrices(
     }
     let resolution = f64::min(x_resolution.abs(), y_resolution.abs());
 
-    let meters_per_unit = spatial_reference.meters_per_unit().map_err(|source| {
-        OgcApiError::UnknownSpatialReferenceInfo {
+    let meters_per_unit = crs_metadata
+        .lookup(spatial_reference)
+        .map_err(|source| OgcApiError::UnknownSpatialReferenceInfo {
             source: Box::new(source),
             from: spatial_reference.into(),
             info: "meters per unit".into(),
-        }
-    })?;
+        })?
+        .meters_per_unit()
+        .get();
 
     let max_zoom_level =
         calculate_number_of_zoom_levels(result_descriptor, &tiling_specification) - 1;
@@ -1478,6 +1515,7 @@ mod tests {
                     output_origin_reference: Some(origin),
                     ..geoengine_operators::processing::WarpParams::default()
                 },
+                execution_context.crs_metadata().as_ref(),
             )
             .unwrap()
             .tiling_grid_definition(tiling_specification);
@@ -1681,7 +1719,9 @@ mod tests {
             &tms_id,
             initialized_operator.result_descriptor(),
             tiling_spec,
+            execution_context.crs_metadata().clone(),
         )
+        .await
         .unwrap()
         .descriptor()
         .clone();
@@ -1723,7 +1763,9 @@ mod tests {
             .expect("Should resolve CustomWebMercator TMS");
 
         // Verify TMS level 0
-        let tile_matrices = tms_spec.tile_matrices().unwrap();
+        let tile_matrices = tms_spec
+            .tile_matrices(app_ctx.spatial_reference_cache())
+            .unwrap();
         let level_0 = tile_matrices.first().unwrap();
         assert_eq!(
             level_0,
@@ -1755,6 +1797,7 @@ mod tests {
                 output_origin_reference: Some(origin),
                 ..geoengine_operators::processing::WarpParams::default()
             },
+            execution_context.crs_metadata().as_ref(),
         )
         .unwrap()
         .tiling_grid_definition(tiling_spec);
@@ -1848,7 +1891,9 @@ mod tests {
             &tms_id,
             utm_operator.result_descriptor(),
             execution_context.tiling_specification(),
+            execution_context.crs_metadata().clone(),
         )
+        .await
         .unwrap()
         .descriptor()
         .clone();
@@ -1900,7 +1945,9 @@ mod tests {
                 &tms_id,
                 wgs84_operator.result_descriptor(),
                 execution_context.tiling_specification(),
+                execution_context.crs_metadata().clone(),
             )
+            .await
             .unwrap(),
             LayerInTileMatrixSet::Data(wgs84_operator.result_descriptor().clone())
         );

@@ -3,12 +3,12 @@ use super::{
     GridBounds, GridIdx, GridIdx2D, GridIntersection, TilingSpecification, TilingStrategy,
 };
 use crate::{
-    operations::reproject::{Reproject, ReprojectClipped, suggest_output_spatial_grid_like_gdal},
+    operations::reproject::{ReprojectClipped, suggest_output_spatial_grid_like_gdal},
     primitives::{
         AxisAlignedRectangle, Coordinate2D, SpatialPartition2D, SpatialPartitioned,
         SpatialResolution,
     },
-    spatial_reference::CoordinateProjection,
+    spatial_reference::{CoordinateProjection, CrsMetadataLookup, area_of_use_intersection},
     util::Result,
 };
 use float_cmp::approx_eq;
@@ -287,21 +287,16 @@ impl SpatialPartitioned for TilingSpatialGridDefinition {
     }
 }
 
-impl<P: CoordinateProjection> Reproject<P> for SpatialGridDefinition {
-    type Out = Self;
-
-    fn reproject(&self, projector: &P) -> Result<Self::Out> {
-        suggest_output_spatial_grid_like_gdal(self, projector)
-    }
-}
-
 impl<P: CoordinateProjection> ReprojectClipped<P> for SpatialGridDefinition {
     type Out = Self;
 
-    fn reproject_clipped(&self, projector: &P) -> Result<Option<Self::Out>> {
-        let target_bounds_in_source_srs: Option<SpatialPartition2D> = projector
-            .source_srs()
-            .area_of_use_intersection(&projector.target_srs())?;
+    fn reproject_clipped(
+        &self,
+        projector: &P,
+        metadata: &dyn CrsMetadataLookup,
+    ) -> Result<Option<Self::Out>> {
+        let target_bounds_in_source_srs: Option<SpatialPartition2D> =
+            area_of_use_intersection(metadata, projector.source_srs(), projector.target_srs())?;
         if target_bounds_in_source_srs.is_none() {
             return Ok(None);
         }
@@ -323,8 +318,7 @@ impl<P: CoordinateProjection> ReprojectClipped<P> for SpatialGridDefinition {
                 intersecting_grid.spatial_partition().upper_left(),
             )
         };
-        compatible_intersecting_grid
-            .reproject(projector)
+        suggest_output_spatial_grid_like_gdal(&compatible_intersecting_grid, projector, metadata)
             .map(Option::Some)
     }
 }
@@ -336,7 +330,8 @@ mod tests {
         primitives::AxisAlignedRectangle,
         raster::{BoundedGrid, GridShape},
         spatial_reference::{
-            DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
+            DefaultCoordinateProjector, MixedCrsMetadataProvider, SpatialReference,
+            SpatialReferenceAuthority,
         },
         test_data,
         util::gdal::gdal_open_dataset,
@@ -460,6 +455,7 @@ mod tests {
                 &spatial_grid_3857,
                 epsg_3857,
                 epsg_4326,
+                &MixedCrsMetadataProvider::default(),
             )
             .unwrap();
 

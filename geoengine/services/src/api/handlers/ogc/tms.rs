@@ -1,3 +1,5 @@
+use crate::util::extractors::Path;
+use crate::util::server::AppState;
 use crate::{
     api::{
         handlers::ogc::{
@@ -14,7 +16,7 @@ use crate::{
     },
     contexts::{ApplicationContext, SessionContext},
 };
-use actix_web::web;
+use axum::extract::State;
 use geoengine_operators::engine::ExecutionContext;
 use ogcapi_types::{
     common::{link_rel::SELF, media_type::JSON},
@@ -42,16 +44,14 @@ use ogcapi_types::{
 )]
 pub async fn tile_matrix_sets<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-) -> OgcApiResult<web::Json<TileMatrixSets>> {
-    let (data_connector_id, layer_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+) -> OgcApiResult<axum::Json<TileMatrixSets>> {
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
 
-    Ok(web::Json(TileMatrixSets {
+    Ok(axum::Json(TileMatrixSets {
         tile_matrix_sets: vec![
             // Always include custom TMS
             TileMatrixSetItem {
@@ -132,10 +132,13 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
 )]
 pub async fn tile_matrix_set<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileMatrixSet>> {
-    let (data_connector_id, layer_id, tile_matrix_set_id) = path.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id, tile_matrix_set_id)): Path<(
+        DataProviderId,
+        LayerId,
+        TileMatrixSetId,
+    )>,
+) -> OgcApiResult<axum::Json<TileMatrixSet>> {
     TypedTileMatrixSetProvider::ensure_exists(
         &tile_matrix_set_id,
         app_ctx.spatial_reference_cache(),
@@ -154,7 +157,9 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
         &tile_matrix_set_id,
         initialized_operator.result_descriptor(),
         tiling_specification,
-    )?;
+        execution_context.crs_metadata().clone(),
+    )
+    .await?;
 
     // Resolve the appropriate TMS provider
     let provider = TypedTileMatrixSetProvider::resolve(
@@ -163,7 +168,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
         tiling_specification,
     )?;
 
-    Ok(web::Json(provider.tile_matrix_set_definition(
+    Ok(axum::Json(provider.tile_matrix_set_definition(
         app_ctx.spatial_reference_cache(),
     )?))
 }
@@ -171,6 +176,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         api::handlers::ogc::{
             test_util::{
@@ -187,8 +193,7 @@ mod tests {
         layers::listing::LayerCollectionProvider,
         util::tests::{read_body_json, send_test_request},
     };
-    use actix_web::{http::header, test::TestRequest};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use float_cmp::assert_approx_eq;
     use geoengine_datatypes::raster::GridShape2D;
     use geoengine_operators::engine::RasterResultDescriptor;

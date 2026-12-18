@@ -113,6 +113,7 @@ impl RasterOperator for Interpolation {
                     out_grid,
                     context,
                 )
+                .await
                 .map(InitializedRasterOperator::boxed)
             }
             InterpolationMethod::BiLinear => InitializedInterpolation::new_with_source_and_params(

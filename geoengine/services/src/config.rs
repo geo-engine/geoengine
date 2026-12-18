@@ -10,6 +10,7 @@ use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
+use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -202,10 +203,10 @@ pub struct Web {
     #[serde(deserialize_with = "deserialize_api_prefix")]
     pub api_prefix: String,
     pub version_api: bool,
-    /// HTTP worker threads, `0` for actix' default (one per core)
+    /// Worker threads of the runtime that serves HTTP requests, `0` for one per core
     pub workers: usize,
-    /// Max. blocking threads of each HTTP worker, `0` for `max(512 / workers, 32)`
-    pub max_blocking_threads_per_worker: usize,
+    /// Max. threads of the blocking pool of that runtime, e.g. for file uploads and GDAL calls of handlers
+    pub max_blocking_threads: NonZeroUsize,
 }
 
 impl Web {
@@ -803,6 +804,68 @@ impl ConfigElement for MachineLearning {
     const KEY: &'static str = "machine_learning";
 }
 
+/// The inference worker that runs and checks all ONNX models.
+/// No `Debug`, so that the key is never logged.
+#[serde_with::serde_as]
+#[derive(Deserialize)]
+pub struct InferenceWorker {
+    pub endpoint: String,
+    /// The header that carries the API key
+    pub auth_header: String,
+    /// The value of `auth_header`, e.g. `Bearer <key>`; empty sends no header
+    pub auth_value: String,
+    /// Tiles of one query at the worker at the same time
+    pub requests_per_query: NonZeroUsize,
+    /// Timeout of one request, and how long a busy worker is asked again
+    #[serde(rename = "request_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub request_timeout: Duration,
+    /// Timeout of pushing a model to the worker
+    #[serde(rename = "load_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub load_timeout: Duration,
+    /// The first pause before a busy worker is asked again
+    #[serde(rename = "busy_retry_delay_ms")]
+    #[serde_as(as = "serde_with::DurationMilliSeconds<u64>")]
+    pub busy_retry_delay: Duration,
+    /// Models the server remembers as pushed to the worker
+    pub max_known_models: NonZeroU64,
+}
+
+impl InferenceWorker {
+    /// Rejects durations of 0: no request could finish, or a busy worker would be asked again without a pause.
+    pub fn validate(&self) -> Result<()> {
+        if self.request_timeout.is_zero()
+            || self.load_timeout.is_zero()
+            || self.busy_retry_delay.is_zero()
+        {
+            return Err(crate::error::Error::InvalidConfig {
+                reason: "inference_worker durations must be greater than 0: request_timeout_seconds, load_timeout_seconds, busy_retry_delay_ms".to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl From<InferenceWorker> for InferenceConfig {
+    fn from(config: InferenceWorker) -> Self {
+        Self {
+            endpoint: config.endpoint,
+            authorization: (!config.auth_value.is_empty())
+                .then_some((config.auth_header, config.auth_value)),
+            requests_per_query: config.requests_per_query,
+            request_timeout: config.request_timeout,
+            load_timeout: config.load_timeout,
+            busy_retry_delay: config.busy_retry_delay,
+            max_known_models: config.max_known_models.get(),
+        }
+    }
+}
+
+impl ConfigElement for InferenceWorker {
+    const KEY: &'static str = "inference_worker";
+}
+
 #[derive(Debug, Deserialize)]
 pub struct User {
     pub registration: bool,
@@ -1033,6 +1096,24 @@ impl ConfigElement for ProviderCache {
     const KEY: &'static str = "provider_cache";
 }
 
+/// The sizes of the [`crate::api::handlers::spatial_references::SpatialReferenceCache`]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(clippy::struct_field_names)] // all are sizes
+pub struct SpatialReferenceCache {
+    /// Memory for the metadata that PROJ resolved for spatial references outside the static
+    /// registry, about 370 bytes per spatial reference
+    pub crs_metadata_size_in_mb: u64,
+    /// Memory for the definitions (PROJJSON, PROJ string) that PROJ resolved, about 3 to 6 KB per
+    /// spatial reference
+    pub proj_definitions_size_in_mb: u64,
+    /// Memory for the extents of data bounds in CRS84, about 340 bytes per bounds
+    pub crs84_bounds_size_in_mb: u64,
+}
+
+impl ConfigElement for SpatialReferenceCache {
+    const KEY: &'static str = "spatial_reference_cache";
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Wildlive {
     pub api_endpoint: Url,
@@ -1090,6 +1171,25 @@ mod tests {
             )))
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn it_rejects_inference_worker_durations_of_zero() {
+        let worker = |busy_retry_delay_ms| {
+            config::Config::builder()
+                .add_source(config::File::from_str(
+                    include_str!("../../Settings-default.toml"),
+                    config::FileFormat::Toml,
+                ))
+                .set_override("inference_worker.busy_retry_delay_ms", busy_retry_delay_ms)
+                .unwrap()
+                .build()
+                .unwrap()
+                .get::<InferenceWorker>(InferenceWorker::KEY)
+                .unwrap()
+        };
+        assert!(worker(50).validate().is_ok());
+        assert!(worker(0).validate().is_err());
     }
 
     #[test]
@@ -1442,10 +1542,12 @@ mod tests {
     }
 
     #[test]
-    fn it_web_pool_defaults_are_the_previous_values() {
+    fn it_http_runtime_defaults_are_the_tokio_defaults() {
         let config: Web = default_element();
         assert_eq!(config.workers, 0);
-        assert_eq!(config.max_blocking_threads_per_worker, 0);
+        assert_eq!(config.max_blocking_threads.get(), 512);
+
+        assert!(rejects::<Web>("max_blocking_threads", 0));
     }
 
     #[test]
