@@ -314,7 +314,7 @@ impl ByteSource {
     }
 
     /// The chunks of the file at `location` that reads needed, read-ahead aside.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "openjpeg"))]
     pub(crate) fn needed_chunks(&self, location: &Location) -> std::collections::BTreeSet<u64> {
         self.needed
             .iter()

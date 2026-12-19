@@ -142,6 +142,7 @@ fn tile_rect(header: &MainHeader, tile: u32, reduce: u8) -> Option<(u32, u32, u3
 }
 
 #[cfg(test)]
+#[cfg(feature = "openjpeg")] // compares with OpenJPEG
 mod tests {
     use super::*;
     use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};

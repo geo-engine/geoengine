@@ -320,6 +320,7 @@ async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
 /// Adds a comment segment (COM) to the main header of the file at `path`, which has no tile
 /// index, holding what looks like the start of a tile-part of `tile` that ends beyond the bytes an
 /// open fetches.
+#[cfg(feature = "openjpeg")]
 fn add_false_tile_part(path: &Path, tile: u16) {
     let file = std::fs::read(path).unwrap();
     let (header, _) = tile_parts_of(&file);
@@ -340,6 +341,7 @@ fn add_false_tile_part(path: &Path, tile: u16) {
 }
 
 /// Grows the box of the codestream (jp2c) of `file` by `added` bytes, unless it states no length.
+#[cfg(feature = "openjpeg")]
 fn grow_codestream_box(file: &mut [u8], added: usize) {
     let start = match index::codestream("file", file, file.len() as u64).unwrap() {
         Parse::Done(codestream) => usize::try_from(codestream.start).unwrap(),
@@ -374,6 +376,7 @@ fn move_tile_to_end(path: &Path, moved: u16) {
 }
 
 /// Rewrites the file at `path`, which has no tile index, so that tiles `a` and `b` swap places.
+#[cfg(feature = "openjpeg")]
 fn swap_tiles(path: &Path, a: u16, b: u16) {
     let file = std::fs::read(path).unwrap();
     let (header, parts) = tile_parts_of(&file);
@@ -397,6 +400,7 @@ fn swap_tiles(path: &Path, a: u16, b: u16) {
 /// Adds a comment segment (COM) to the header of the tile-part of `tile` in the file at `path`,
 /// which has no tile index, holding what looks like the start of a tile-part of `claimed` that ends
 /// near the file's end, as bytes of packet lengths may.
+#[cfg(feature = "openjpeg")]
 fn add_false_tile_part_to_tile(path: &Path, tile: u16, claimed: u16) {
     let file = std::fs::read(path).unwrap();
     let (header, parts) = tile_parts_of(&file);
@@ -445,6 +449,7 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     assert!(read < size / 2, "{read} of {size} bytes read");
 }
 
+#[cfg(feature = "openjpeg")]
 mod decoded {
     use super::*;
     use crate::OpenJpeg;
@@ -1037,6 +1042,7 @@ mod decoded {
 
 /// A file without a tile index of 512 tiles, of which the first half hold next to nothing: a
 /// tile's place is not where tiles of one size would put it.
+#[cfg(feature = "openjpeg")]
 #[tokio::test]
 async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
     let dir = tempfile::tempdir().unwrap();
@@ -1082,6 +1088,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
 
 /// Tiles of noise, which does not compress, in a file without a tile index: their parts lie far
 /// apart, so that each search for one reads its own windows.
+#[cfg(feature = "openjpeg")]
 fn write_noise_without_tile_index(dir: &Path, name: &str) -> PathBuf {
     let noise = |x: usize, y: usize| (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8;
     write_jpeg2000(
@@ -1096,6 +1103,7 @@ fn write_noise_without_tile_index(dir: &Path, name: &str) -> PathBuf {
 
 /// The limit per read holds for the sum of its requests: the searches for all tiles of a level
 /// and the reads of their parts, each of them well within it.
+#[cfg(feature = "openjpeg")]
 #[tokio::test]
 async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     let dir = tempfile::tempdir().unwrap();
@@ -1178,6 +1186,7 @@ async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
 
 /// The tile searches of a read go in groups, each with a budget of its own: a level whose
 /// searches together need more than the limit reads, as each group needs less.
+#[cfg(feature = "openjpeg")]
 #[tokio::test]
 async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
     let dir = tempfile::tempdir().unwrap();

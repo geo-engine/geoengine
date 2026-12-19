@@ -47,12 +47,14 @@ use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridSize, Pixel, RasterDataType, RasterProperties,
 };
 use geoengine_datatypes::util::test::TestDefault;
+#[cfg(feature = "openjpeg")]
+pub use geoengine_raster_reader::OpenJpeg;
 use geoengine_raster_reader::{
     Block, Cog, Error as ReaderError, Header, J2kNative, Jp2, Location, RasterFile, RasterStore,
     RateLimited, ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
-    ByteSourceConfig, Fetch, HeaderLimits, OpenJpeg, PacePer, RasterStoreConfig, Retries,
+    ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
 };
 use num::FromPrimitive;
 use serde::Deserialize;
@@ -196,16 +198,26 @@ impl NativeRasterReader {
     /// [`Self::with_worker_options`] the workers'; it reads no environment (except the HTTP
     /// client's proxy variables). With `OpenJPEG`,
     /// it reads no JPEG 2000 if the system's `OpenJPEG` is of a version whose structs it does not
-    /// know.
+    /// know. Built without the feature `openjpeg`, it decodes with `j2k-native` instead.
     pub fn new(config: &NativeReaderConfig) -> Self {
         let decoder: Arc<dyn geoengine_raster_reader::TileDecoder> = match config
             .jp2_decoding
             .decoder
         {
+            #[cfg(feature = "openjpeg")]
             Jp2Decoder::OpenJpeg => Arc::new(OpenJpeg::with_threads(config.jp2_decoding.threads)),
+            #[cfg(not(feature = "openjpeg"))]
+            Jp2Decoder::OpenJpeg => {
+                tracing::warn!(
+                    "raster.native_reader.jp2.decoder = \"openjpeg\", but the server is built without the feature `openjpeg`: JPEG 2000 tiles decode with j2k-native"
+                );
+                Arc::new(J2kNative)
+            }
             Jp2Decoder::J2kNative => Arc::new(J2kNative),
         };
+        #[cfg_attr(not(feature = "openjpeg"), expect(unused_mut))]
         let mut reader = Self::with_jp2_decoder(config, decoder);
+        #[cfg(feature = "openjpeg")]
         if config.jp2_decoding.decoder == Jp2Decoder::OpenJpeg
             && reader.formats.contains(&NativeFormat::Jp2)
         {
@@ -229,14 +241,16 @@ impl NativeRasterReader {
         Self {
             store,
             formats: config.formats.clone(),
-            jp2_trusted_hosts: (config.jp2_decoding.decoder == Jp2Decoder::OpenJpeg).then(|| {
-                config
-                    .jp2_decoding
-                    .trusted_hosts
-                    .iter()
-                    .map(|host| host.to_ascii_lowercase())
-                    .collect()
-            }),
+            jp2_trusted_hosts: (cfg!(feature = "openjpeg")
+                && config.jp2_decoding.decoder == Jp2Decoder::OpenJpeg)
+                .then(|| {
+                    config
+                        .jp2_decoding
+                        .trusted_hosts
+                        .iter()
+                        .map(|host| host.to_ascii_lowercase())
+                        .collect()
+                }),
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
                 .max_capacity(config.remembered_files)

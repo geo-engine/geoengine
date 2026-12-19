@@ -22,14 +22,14 @@
 //! Which files GDAL itself reads depends on its version and build, so a file that is `no-gdal`
 //! in the list or in the run is not compared.
 
+#[cfg(feature = "openjpeg")]
+use crate::OpenJpeg;
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{difference, gdal_levels, gdal_window, location};
 use crate::test_server::RangeServer;
-use crate::{
-    Cog, Error, J2kNative, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig, TileDecoder,
-};
+use crate::{Cog, Error, J2kNative, Jp2, RasterFile, RasterStore, RasterStoreConfig, TileDecoder};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
@@ -333,6 +333,7 @@ impl Outcome {
 
 const NO_GDAL: &str = "no-gdal";
 
+#[cfg(feature = "openjpeg")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
 async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     corpus(Arc::new(OpenJpeg::default()), "expected.tsv").await;

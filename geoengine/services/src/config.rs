@@ -664,9 +664,13 @@ impl GdalProcessPool {
     /// workers and of the server, which the workers inherit, with which GDAL may read otherwise
     /// are named in a warning.
     pub fn validate(&self, cache: &Cache, native: &NativeRasterReader) -> Result<()> {
-        self.validate_with(cache, native, || {
-            native_read::OpenJpeg::checked_version().map_err(|error| error.to_string())
-        })?;
+        #[cfg(feature = "openjpeg")]
+        let openjpeg =
+            || native_read::OpenJpeg::checked_version().map_err(|error| error.to_string());
+        // without the feature, the reader decodes with j2k-native and needs no OpenJPEG
+        #[cfg(not(feature = "openjpeg"))]
+        let openjpeg = || Ok(String::new());
+        self.validate_with(cache, native, openjpeg)?;
         if native.formats.is_empty() {
             return Ok(());
         }
@@ -1823,6 +1827,23 @@ mod tests {
             pace_per(&[("REQUESTS__PACE_PER", "endpoint")]),
             PaceRequestsPer::Endpoint
         );
+    }
+
+    /// Built without `OpenJPEG`, the decoder `openjpeg` does not stop a server without workers: the
+    /// native reader decodes with j2k-native.
+    #[cfg(not(feature = "openjpeg"))]
+    #[test]
+    fn it_starts_without_workers_and_openjpeg_with_j2k_native() {
+        let block_reads = Cache {
+            enabled: true,
+            enable_new_raster_cache: true,
+            block_reads: BlockReadMode::Auto,
+            ..Cache::test_default()
+        };
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Jp2];
+        native.jp2.decoder = Jp2Decoder::OpenJpeg;
+        assert!(pool(0, 16, 8).validate(&block_reads, &native).is_ok());
     }
 
     #[test]
