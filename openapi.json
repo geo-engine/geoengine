@@ -211,8 +211,8 @@
                   },
                   "Upload filename is invalid": {
                     "value": {
-                      "error": "InvalidUploadFileName",
-                      "message": "Invalid upload file name"
+                      "error": "BodyDeserializeError",
+                      "message": "Error in user input: Invalid upload file name \"data/file.gpkg\": it must be a single file name, not empty, `.` or `..`, and without `/`, `\\` or NUL characters at line 5 column 34"
                     }
                   }
                 }

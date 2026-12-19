@@ -1,5 +1,5 @@
 use std::fmt::{Display, Formatter};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::Result;
 use crate::identifier;
@@ -14,6 +14,52 @@ use utoipa::ToSchema;
 
 identifier!(UploadId);
 identifier!(FileId);
+
+/// The name of a file in an upload directory.
+///
+/// It is exactly one normal path component: not empty, not `.` or `..`,
+/// and without `/`, `\` or NUL characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct UploadFileName(String);
+
+impl TryFrom<String> for UploadFileName {
+    type Error = error::Error;
+
+    fn try_from(file_name: String) -> Result<Self> {
+        let has_forbidden_char = file_name.contains(['/', '\\', '\0']);
+
+        let mut components = Path::new(&file_name).components();
+        let is_single_normal_component = matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        );
+
+        if has_forbidden_char || !is_single_normal_component {
+            return Err(error::Error::InvalidUploadFileName { file_name });
+        }
+
+        Ok(Self(file_name))
+    }
+}
+
+impl AsRef<Path> for UploadFileName {
+    fn as_ref(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+impl Display for UploadFileName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<UploadFileName> for String {
+    fn from(file_name: UploadFileName) -> Self {
+        file_name.0
+    }
+}
 
 pub trait AdjustFilePath {
     fn adjust_file_path(&self, file_path: &Path) -> Result<PathBuf>;
@@ -254,6 +300,27 @@ mod tests {
             ),
             "expected PathMustNotContainParentReferences"
         );
+    }
+
+    #[test]
+    fn it_accepts_a_plain_upload_file_name() {
+        let file_name = UploadFileName::try_from("foo.tif".to_string())
+            .expect("a plain file name should be valid");
+
+        assert_eq!(file_name.as_ref(), Path::new("foo.tif"));
+        assert_eq!(String::from(file_name), "foo.tif");
+    }
+
+    #[test]
+    fn it_rejects_upload_file_names_that_are_not_a_single_component() {
+        for file_name in ["../x", "/abs/x", "a/b", "a\\b", "..", ".", "", "a\0b"] {
+            let result = UploadFileName::try_from(file_name.to_string());
+
+            assert!(
+                matches!(result, Err(error::Error::InvalidUploadFileName { .. })),
+                "expected InvalidUploadFileName for {file_name:?}, got {result:?}"
+            );
+        }
     }
 
     #[test]
