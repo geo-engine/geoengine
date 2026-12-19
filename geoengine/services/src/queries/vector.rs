@@ -141,13 +141,16 @@ fn inject_reprojection(
     let span = VectorOperator::span(&reprojection);
 
     let path = ProcessingGraphOperatorPath::initialize_derived_root();
-    let reprojected =
-        InitializedVectorReprojection::try_new_with_input(name, path.clone(), params, initialized)
-            .map_err(|error| {
-                error.in_operator(|| {
-                    OperatorContext::of_initialization(Reprojection::TYPE_NAME, &path)
-                })
-            })?;
+    let reprojected = InitializedVectorReprojection::try_new_with_input(
+        name,
+        path.clone(),
+        params,
+        initialized,
+        execution_context.crs_metadata().clone(),
+    )
+    .map_err(|error| {
+        error.in_operator(|| OperatorContext::of_initialization(Reprojection::TYPE_NAME, &path))
+    })?;
 
     Ok(ErrorContextOperator::wrap_vector_operator(
         reprojected.boxed(),
