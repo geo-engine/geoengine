@@ -11,6 +11,7 @@ use crate::{
         apidoc::{CollapseInlinedFieldDescriptions, DeriveDiscriminatorMapping},
         middleware::{finish_write_requests, output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
+        route_filter::RouteFilter,
         server::{
             AppState, ServerInfo, log_server_info, not_found_handler, render_framework_errors,
             request_span, routes,
@@ -54,6 +55,11 @@ pub enum WebServerError {
     /// The handlers of SIGINT and SIGTERM could not be installed.
     #[snafu(display("Could not install the signal handlers"))]
     SignalHandlers { source: std::io::Error },
+    /// The configured `[web.routes]` do not fit the routes of the API.
+    #[snafu(display("Invalid configuration of the API routes"))]
+    Routes {
+        source: crate::util::route_filter::RouteFilterError,
+    },
     /// The task that serves the requests on the HTTP runtime panicked or was cancelled.
     #[snafu(display("The web server stopped unexpectedly"))]
     ServerTask { source: tokio::task::JoinError },
@@ -76,7 +82,13 @@ where
         "HTTP runtime"
     );
 
-    let Api { router, specs } = api::<C>(web_config.version_api);
+    // checked against the complete specs, so a pattern for a switched-off route is no typo
+    web_config
+        .routes
+        .check(&crate::api::apidoc::api_specs())
+        .context(Routes)?;
+    let Api { router, specs } = api::<C>(web_config.version_api, &web_config.routes);
+    web_config.routes.check_served(&specs).context(Routes)?;
     let mut api = router.merge(api_docs_routes(specs));
     if let Some(static_files_dir) = static_files_dir {
         api = api.nest_service(
@@ -296,44 +308,51 @@ pub struct Api<C> {
     pub specs: ApiSpecs,
 }
 
-/// Builds the [`Api`]. `version_api` only decides whether `/info` is routed; the spec always has it,
-/// so it does not depend on the configuration.
-pub fn api<C>(version_api: bool) -> Api<C>
+/// Builds the [`Api`] with the routes `filter` lets through. `version_api` only decides whether
+/// `/info` is routed; the spec always has it, so it does not depend on that setting.
+pub fn api<C>(version_api: bool, filter: &RouteFilter) -> Api<C>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
     let (router, mut openapi) = routes!(
         OpenApiRouter::with_openapi(ApiDoc::openapi()),
+        filter,
         crate::util::server::available_handler
     )
-    .merge(handlers::cache::init_cache_routes::<C>())
-    .merge(handlers::wcs::init_wcs_routes::<C>())
-    .merge(handlers::wfs::init_wfs_routes::<C>())
-    .merge(handlers::wms::init_wms_routes::<C>())
-    .merge(handlers::users::init_user_routes::<C>())
-    .merge(handlers::projects::init_project_routes::<C>())
-    .merge(handlers::layers::init_layer_routes::<C>())
-    .merge(handlers::datasets::init_dataset_routes::<C>())
-    .merge(handlers::upload::init_upload_routes::<C>())
-    .merge(handlers::plots::init_plot_routes::<C>())
-    .merge(handlers::machine_learning::init_ml_routes::<C>())
-    .merge(handlers::permissions::init_permissions_routes::<C>())
-    .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
-    .merge(handlers::tasks::init_task_routes::<C>())
-    .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
+    .merge(handlers::cache::init_cache_routes::<C>(filter))
+    .merge(handlers::wcs::init_wcs_routes::<C>(filter))
+    .merge(handlers::wfs::init_wfs_routes::<C>(filter))
+    .merge(handlers::wms::init_wms_routes::<C>(filter))
+    .merge(handlers::users::init_user_routes::<C>(filter))
+    .merge(handlers::projects::init_project_routes::<C>(filter))
+    .merge(handlers::layers::init_layer_routes::<C>(filter))
+    .merge(handlers::datasets::init_dataset_routes::<C>(filter))
+    .merge(handlers::upload::init_upload_routes::<C>(filter))
+    .merge(handlers::plots::init_plot_routes::<C>(filter))
+    .merge(handlers::machine_learning::init_ml_routes::<C>(filter))
+    .merge(handlers::permissions::init_permissions_routes::<C>(filter))
+    .merge(handlers::spatial_references::init_spatial_reference_routes::<C>(filter))
+    .merge(handlers::tasks::init_task_routes::<C>(filter))
+    .merge(handlers::processing_graphs::init_processing_graph_routes::<C>(filter))
     .split_for_parts();
 
     let (info_router, info_openapi) = routes!(
         OpenApiRouter::<AppState<C>>::new(),
+        filter,
         crate::util::server::server_info_handler
     )
     .split_for_parts();
     openapi.merge(info_openapi);
 
-    let (ogc_router, ogc_openapi) = OpenApiRouter::new()
-        .nest("/ogc", handlers::ogc::init_ogc_routes::<C>())
-        .split_for_parts();
+    let ogc_routes = handlers::ogc::init_ogc_routes::<C>(&filter.nested("/ogc"));
+    // without an active OGC route, its catch-all and its CORS handling are left out as well
+    let (ogc_router, ogc_openapi) = if ogc_routes.get_openapi().paths.paths.is_empty() {
+        OpenApiRouter::new()
+    } else {
+        OpenApiRouter::new().nest("/ogc", ogc_routes)
+    }
+    .split_for_parts();
     openapi.merge(ogc_openapi);
 
     // they work on the schemas, which the router only collects from the handlers
@@ -341,7 +360,7 @@ where
     CollapseInlinedFieldDescriptions.modify(&mut openapi);
 
     // EBV is served with the API, but documented separately
-    let (ebv_router, ebv) = handlers::ebv::init_ebv_routes::<C>().split_for_parts();
+    let (ebv_router, ebv) = handlers::ebv::init_ebv_routes::<C>(filter).split_for_parts();
 
     let router = router.merge(ebv_router);
     let router = if version_api {
@@ -503,6 +522,102 @@ mod tests {
     use axum::http::header;
     use std::time::{Duration, Instant};
     use tokio_postgres::NoTls;
+
+    /// Status and body of a request to `app` with the session of `session`.
+    async fn send(
+        app: &axum::Router,
+        method: axum::http::Method,
+        uri: &str,
+        session: &crate::users::UserSession,
+    ) -> (u16, String) {
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", session.id()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[ge_context::test]
+    async fn it_switches_off_the_denied_routes(app_ctx: PostgresContext<NoTls>) {
+        use crate::util::route_filter::RouteFilter;
+        use crate::util::server::AppState;
+        use crate::util::tests::TEST_SERVER_INFO;
+        use axum::http::Method;
+
+        const NOT_FOUND: &str = r#"{"error":"NotFound","message":"Not Found"}"#;
+        const OGC_LAYER: &str =
+            "/ogc/ce5e84db-cbf9-48a2-9a32-d4b7cc56ea74/cd1e7d80-dd84-488c-9440-cf7bac70a143";
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let filter: RouteFilter = serde_json::from_value(serde_json::json!({
+            "allow": ["*"],
+            "deny": ["ML", "/layerDb/*", "OGC API"],
+        }))
+        .unwrap();
+
+        // the router must find the disabled routes without and with the prefix the API is nested at
+        for prefix in ["", "/api"] {
+            let super::Api { router, specs } = super::api(true, &filter);
+            let app = super::app(
+                prefix,
+                router.merge(super::api_docs_routes(specs)),
+                AppState {
+                    app_ctx: app_ctx.clone(),
+                    server_info: TEST_SERVER_INFO,
+                },
+            );
+
+            for (method, path) in [
+                (Method::GET, "/ml/models".to_owned()),
+                (Method::GET, "/layerDb/providers".to_owned()),
+                (Method::GET, OGC_LAYER.to_owned()),
+                // the aliases of OGC routes, which are not in the spec
+                (Method::HEAD, OGC_LAYER.to_owned()),
+                (Method::GET, format!("{OGC_LAYER}/collections/")),
+            ] {
+                let (status, body) =
+                    send(&app, method.clone(), &format!("{prefix}{path}"), &session).await;
+                assert_eq!(status, 404, "{method} {prefix}{path}");
+                if method != Method::HEAD {
+                    assert_eq!(body, NOT_FOUND, "{method} {prefix}{path}");
+                }
+            }
+
+            for path in ["/available", "/layers/collections?offset=0&limit=10"] {
+                let (status, body) =
+                    send(&app, Method::GET, &format!("{prefix}{path}"), &session).await;
+                assert!(status < 300, "GET {prefix}{path}: {status} {body}");
+            }
+
+            let (status, spec) = send(
+                &app,
+                Method::GET,
+                &format!("{prefix}/api-docs/openapi.json"),
+                &session,
+            )
+            .await;
+            assert_eq!(status, 200);
+            let spec: serde_json::Value = serde_json::from_str(&spec).unwrap();
+            let paths = spec["paths"].as_object().unwrap();
+            assert!(paths.contains_key("/layers/collections"));
+            assert!(
+                !paths.keys().any(|path| path.starts_with("/ml/")
+                    || path.starts_with("/layerDb/")
+                    || path.starts_with("/ogc/")),
+                "{:?}",
+                paths.keys().collect::<Vec<_>>()
+            );
+        }
+    }
 
     /// An error case of [`it_keeps_the_error_responses_stable`]: a request and its response.
     struct ErrorCase {

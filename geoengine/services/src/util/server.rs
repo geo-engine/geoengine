@@ -1,3 +1,4 @@
+use crate::util::route_filter::{RouteFilter, routes_of};
 use crate::{
     api::model::responses::ErrorResponse, config::get_config_element, error::Result,
     util::middleware::RequestId,
@@ -89,10 +90,10 @@ pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, reques
 }
 
 /// Registers handlers with their route and OpenAPI path, both taken from their `#[utoipa::path]`
-/// attribute, e.g.
+/// attribute, if the [`RouteFilter`] of the deployment lets their route through, e.g.
 ///
 /// ```ignore
-/// routes!(OpenApiRouter::new(),
+/// routes!(OpenApiRouter::new(), filter,
 ///     list_datasets_handler,
 ///     create_dataset_handler,
 ///     collections_handler: also_with_trailing_slash,
@@ -106,12 +107,14 @@ pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, reques
 /// one call to share a path. The router merges the methods of the same path into one route.
 /// Generic handlers are listed without `::<C>`; axum infers it from the state of the router.
 macro_rules! routes {
-    ($router:expr, $(
+    ($router:expr, $filter:expr, $(
         $handler:path $(: $option:ident $(($argument:path))? $(+ $options:ident $(($arguments:path))?)*)?
     ),* $(,)?) => {{
+        let filter: &$crate::util::route_filter::RouteFilter = $filter;
         let router = $router;
         $(let router = $crate::util::server::add_routes(
             router,
+            filter,
             utoipa_axum::routes!($handler),
             $crate::util::server::RouteOptions::new()
                 $(.$option($($argument)?) $(.$options($($arguments)?))*)?,
@@ -190,17 +193,24 @@ where
 /// Adds a handler, which `utoipa_axum::routes!` turned into a route and its OpenAPI path, to
 /// `router`, as the `routes!` macro does.
 ///
+/// The handler is left out if `filter` does not let its route through.
+///
 /// A `GET` route answers `HEAD` with `405`, unless [`RouteOptions::head`] gives it a handler:
 /// axum would answer `HEAD` with the `GET` handler, which computes the whole response, e.g. a map
 /// tile, only to drop its body.
 pub fn add_routes<S>(
     router: utoipa_axum::router::OpenApiRouter<S>,
+    filter: &RouteFilter,
     (schemas, paths, method_router): utoipa_axum::router::UtoipaMethodRouter<S>,
     options: RouteOptions<S>,
 ) -> utoipa_axum::router::OpenApiRouter<S>
 where
     S: Clone + Send + Sync + 'static,
 {
+    if !routes_of(&paths).all(|route| filter.is_active(&route)) {
+        return router;
+    }
+
     let serves_get = paths.paths.values().any(|item| item.get.is_some());
     let method_router = match options.head {
         Some(head) => method_router.merge(head),
