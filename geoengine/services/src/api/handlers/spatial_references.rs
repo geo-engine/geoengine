@@ -6,8 +6,8 @@ use crate::util::extractors::Path;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{error::Error, error::Result};
+use axum::Json;
 use axum::extract::{FromRequestParts, State};
-use axum::{Json, Router};
 use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
@@ -21,14 +21,16 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tracing::warn;
 use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_spatial_reference_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_spatial_reference_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/spatialReferenceSpecification/{srs_string}" -> get_spatial_reference_specification_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        get_spatial_reference_specification_handler,
     )
 }
 

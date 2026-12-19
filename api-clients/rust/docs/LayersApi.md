@@ -5,7 +5,7 @@ All URIs are relative to *https://geoengine.io/api*
 Method | HTTP request | Description
 ------------- | ------------- | -------------
 [**add_collection**](LayersApi.md#add_collection) | **POST** /layerDb/collections/{collection}/collections | Add a new collection to an existing collection
-[**add_existing_collection_to_collection**](LayersApi.md#add_existing_collection_to_collection) | **POST** /layerDb/collections/{parent}/collections/{collection} | Add an existing collection to a collection
+[**add_existing_collection_to_collection**](LayersApi.md#add_existing_collection_to_collection) | **POST** /layerDb/collections/{collection}/collections/{sub_collection} | Add an existing collection to a collection
 [**add_existing_layer_to_collection**](LayersApi.md#add_existing_layer_to_collection) | **POST** /layerDb/collections/{collection}/layers/{layer} | Add an existing layer to a collection
 [**add_layer**](LayersApi.md#add_layer) | **POST** /layerDb/collections/{collection}/layers | Add a new layer to a collection
 [**add_provider**](LayersApi.md#add_provider) | **POST** /layerDb/providers | Add a new provider
@@ -20,7 +20,7 @@ Method | HTTP request | Description
 [**list_root_collections_handler**](LayersApi.md#list_root_collections_handler) | **GET** /layers/collections | List all layer collections
 [**provider_capabilities_handler**](LayersApi.md#provider_capabilities_handler) | **GET** /layers/{provider}/capabilities | Returns the capabilities of the given provider, e.g., whether it supports listing and search.
 [**remove_collection**](LayersApi.md#remove_collection) | **DELETE** /layerDb/collections/{collection} | Remove a collection
-[**remove_collection_from_collection**](LayersApi.md#remove_collection_from_collection) | **DELETE** /layerDb/collections/{parent}/collections/{collection} | Delete a collection from a collection
+[**remove_collection_from_collection**](LayersApi.md#remove_collection_from_collection) | **DELETE** /layerDb/collections/{collection}/collections/{sub_collection} | Delete a collection from a collection
 [**remove_layer**](LayersApi.md#remove_layer) | **DELETE** /layerDb/layers/{layer} | Remove a collection
 [**remove_layer_from_collection**](LayersApi.md#remove_layer_from_collection) | **DELETE** /layerDb/collections/{collection}/layers/{layer} | Remove a layer from a collection
 [**search_handler**](LayersApi.md#search_handler) | **GET** /layers/collections/search/{provider}/{collection} | Searches the contents of the collection of the given provider
@@ -61,7 +61,7 @@ Name | Type | Description  | Required | Notes
 
 ## add_existing_collection_to_collection
 
-> add_existing_collection_to_collection(parent, collection)
+> add_existing_collection_to_collection(collection, sub_collection)
 Add an existing collection to a collection
 
 ### Parameters
@@ -69,8 +69,8 @@ Add an existing collection to a collection
 
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
-**parent** | **String** | Parent layer collection id | [required] |
-**collection** | **String** | Layer collection id | [required] |
+**collection** | **String** | Parent layer collection id | [required] |
+**sub_collection** | **String** | Layer collection id | [required] |
 
 ### Return type
 
@@ -497,7 +497,7 @@ Name | Type | Description  | Required | Notes
 
 ## remove_collection_from_collection
 
-> remove_collection_from_collection(parent, collection)
+> remove_collection_from_collection(collection, sub_collection)
 Delete a collection from a collection
 
 ### Parameters
@@ -505,8 +505,8 @@ Delete a collection from a collection
 
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
-**parent** | **String** | Parent layer collection id | [required] |
-**collection** | **String** | Layer collection id | [required] |
+**collection** | **String** | Parent layer collection id | [required] |
+**sub_collection** | **String** | Layer collection id | [required] |
 
 ### Return type
 

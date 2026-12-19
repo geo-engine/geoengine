@@ -199,6 +199,7 @@ tracing-subscriber = { version = "0.3", features = ["local-time", "ansi", "traci
 typed_floats = { version = "1.0.7", features = ["serde"] }
 url = { version = "2.5", features = ["serde"] }
 utoipa = { version = "6.0", features = ["axum_extras", "chrono", "debug", "url", "uuid"] }
+utoipa-axum = "0.3"
 utoipa-swagger-ui = { version = "10", features = ["vendored"] }
 uuid = { version = "1.29", features = ["serde", "v4", "v5"] } # major version must match `tokio-postgres`' `with-uuid-1` feature
 validator = { version = "0.21", features = ["derive"] }
