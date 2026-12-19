@@ -1,5 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
-use crate::{contexts::migrations::Migration0023WildliveOidc, error::Result};
+use crate::{
+    contexts::migrations::Migration0023WildliveOidc, error::Error, util::postgres::DbResult,
+};
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
@@ -16,7 +18,7 @@ impl Migration for Migration0024RasterResultDesc {
         "0024_raster_result_desc".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0024_remove_stack_zone_band.sql"))
             .await?;
 

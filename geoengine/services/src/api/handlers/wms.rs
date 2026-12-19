@@ -27,7 +27,7 @@ use crate::{
     quota::ComputationId,
     util::{
         middleware::{REQUEST_ID_HEADER, RequestId},
-        problem::{PROBLEM_JSON, Problem, ReportableId, log_request_error},
+        problem::{InputRejection, PROBLEM_JSON, Problem, ReportableId, log_request_error},
         server::{CacheControlHeader, request_timeout},
     },
 };
@@ -39,15 +39,28 @@ use axum::response::{IntoResponse, Response};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
 };
+use geoengine_error::classified_error;
 use geoengine_operators::engine::ProcessingGraphOperatorPath;
 use reqwest::Url;
 use serde::Deserialize;
-use snafu::ensure;
+use snafu::{ResultExt, ensure};
 use std::{str::FromStr, time::Duration};
 use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
+
+/// Errors of the WMS handler that arise from the parameters of a request.
+#[classified_error(module = wms_error, strict)]
+pub enum WmsError {
+    /// The style `custom:<json>` of a `GetMap` request does not hold a raster colorizer.
+    #[error(
+        invalid_input,
+        caused_by,
+        "The custom style is not a valid raster colorizer"
+    )]
+    InvalidCustomStyle { source: InputRejection },
+}
 
 pub(crate) fn init_wms_routes<C>() -> Router<AppState<C>>
 where
@@ -473,11 +486,13 @@ fn escape_xml(text: &str) -> String {
     escaped
 }
 
-fn raster_colorizer_from_style(styles: &str) -> Result<Option<RasterColorizer>> {
-    match styles.strip_prefix("custom:") {
-        None => Ok(None),
-        Some(suffix) => serde_json::from_str(suffix).map_err(error::Error::from),
-    }
+fn raster_colorizer_from_style(styles: &str) -> Result<Option<RasterColorizer>, WmsError> {
+    let Some(colorizer) = styles.strip_prefix("custom:") else {
+        return Ok(None);
+    };
+    serde_json::from_str(colorizer)
+        .map_err(InputRejection::new)
+        .context(wms_error::InvalidCustomStyle)
 }
 
 #[cfg(test)]

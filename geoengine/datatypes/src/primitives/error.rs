@@ -1,8 +1,7 @@
 use crate::error::Error;
-use arrow::error::ArrowError;
 use geoengine_error::classified_error;
 
-use super::TimeInstance;
+use super::{BoundingBox2D, TimeInstance};
 
 #[classified_error]
 pub enum PrimitivesError {
@@ -12,10 +11,14 @@ pub enum PrimitivesError {
     UnclosedPolygonRing,
     #[error(invalid_input)]
     InvalidSpatialResolution { value: f64 },
-    #[error(internal, "Arrow internal error: {:?}", source)]
-    ArrowInternal { source: ArrowError },
     #[error(internal)]
     InvalidConversion,
+
+    #[error(internal, "Cannot create a GDAL geometry of the bounding box {bbox}")]
+    CannotCreateGdalBboxGeometry {
+        bbox: BoundingBox2D,
+        source: gdal::errors::GdalError,
+    },
 
     #[error(
         invalid_input,
@@ -34,11 +37,5 @@ pub enum PrimitivesError {
 impl From<PrimitivesError> for Error {
     fn from(error: PrimitivesError) -> Self {
         Error::Primitives { source: error }
-    }
-}
-
-impl From<ArrowError> for PrimitivesError {
-    fn from(source: ArrowError) -> Self {
-        PrimitivesError::ArrowInternal { source }
     }
 }

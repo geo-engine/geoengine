@@ -12,7 +12,7 @@ use crate::layers::listing::{
     SearchParameters, SearchType, SearchTypes,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
-use crate::util::postgres::DatabaseConnectionConfig;
+use crate::util::postgres::{DatabaseConnectionConfig, DbError};
 use async_trait::async_trait;
 use bb8_postgres::PostgresConnectionManager;
 use bb8_postgres::bb8::Pool;
@@ -24,11 +24,12 @@ use geoengine_datatypes::primitives::{
     FeatureDataType, Measurement, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::classified_error;
+use geoengine_macros::db_action;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, StaticMetaData, TypedOperator,
     VectorColumnInfo, VectorOperator, VectorResultDescriptor,
 };
-use geoengine_operators::error::Error::{Bb8Postgres, Postgres};
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     GdalLoadingInfo, MultiBandGdalMetaDataProvider, OgrSource, OgrSourceColumnSpec,
@@ -45,6 +46,35 @@ use tokio_postgres::NoTls;
 
 pub const GBIF_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0x1c01_dbb9_e3ab_f9a2_06f5_228b_a4b6_bf7a);
+
+/// Database actions of the GBIF data connector.
+#[classified_error(module = gbif_error, strict)]
+pub enum GbifError {
+    #[error(wrapping, "Cannot connect to the GBIF database")]
+    Connect { source: DbError },
+    #[error(wrapping, "Cannot list the GBIF datasets of '{path}'")]
+    ListDatasets { path: String, source: DbError },
+    #[error(wrapping, "Cannot search the GBIF datasets of '{path}'")]
+    SearchDatasets { path: String, source: DbError },
+    #[error(wrapping, "Cannot autocomplete the GBIF datasets of '{path}'")]
+    AutocompleteDatasets { path: String, source: DbError },
+    #[error(wrapping, "Cannot list the GBIF filters of '{path}'")]
+    ListFilters { path: String, source: DbError },
+    #[error(wrapping, "Cannot search the GBIF filters of '{path}'")]
+    SearchFilters { path: String, source: DbError },
+    #[error(wrapping, "Cannot load the meta data of the GBIF data {data:?}")]
+    LoadMetaData { data: DataId, source: DbError },
+    #[error(wrapping, "Cannot load the provenance of the GBIF data {data:?}")]
+    LoadProvenance { data: DataId, source: DbError },
+}
+
+impl From<GbifError> for geoengine_operators::error::Error {
+    fn from(source: GbifError) -> Self {
+        Self::MetaData {
+            source: geoengine_error::ClassifiedBox::boxed(source),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, FromSql, ToSql)]
 #[serde(rename_all = "camelCase")]
@@ -186,6 +216,7 @@ impl GbifDataProvider {
     const OCCURRENCE_LITE_COLUMNS: [&'static str; 3] =
         ["gbifid", "basisofrecord", "scientificname"];
 
+    #[db_action(gbif_error::Connect)]
     async fn new(
         name: String,
         description: String,
@@ -290,6 +321,7 @@ impl GbifDataProvider {
         )
     }
 
+    #[db_action(with = || gbif_error::ListDatasets { path })]
     async fn get_datasets_items(
         &self,
         options: &LayerCollectionListOptions,
@@ -359,6 +391,7 @@ impl GbifDataProvider {
             .collect::<Vec<_>>())
     }
 
+    #[db_action(with = || gbif_error::SearchDatasets { path })]
     async fn get_datasets_search_items(
         &self,
         limit: &u32,
@@ -454,6 +487,7 @@ impl GbifDataProvider {
             .collect::<Vec<_>>())
     }
 
+    #[db_action(with = || gbif_error::AutocompleteDatasets { path })]
     async fn get_datasets_autocomplete_items(
         &self,
         limit: &u32,
@@ -508,6 +542,7 @@ impl GbifDataProvider {
         }
     }
 
+    #[db_action(with = || gbif_error::ListFilters { path })]
     async fn get_filter_items(
         &self,
         options: &LayerCollectionListOptions,
@@ -515,7 +550,7 @@ impl GbifDataProvider {
     ) -> Result<Vec<CollectionItem>> {
         let column = GbifDataProvider::level_name(path);
         if !Self::LEVELS.contains(&column.as_str()) {
-            return Err(Error::InvalidLayerCollectionId);
+            return Err(Error::InvalidLayerCollectionId.into());
         }
         let filters = GbifDataProvider::get_filters(path);
         let conn = self.pool.get().await?;
@@ -619,6 +654,7 @@ impl GbifDataProvider {
         }
     }
 
+    #[db_action(with = || gbif_error::SearchFilters { path })]
     async fn query_filter_items(
         &self,
         limit: &u32,
@@ -628,7 +664,7 @@ impl GbifDataProvider {
     ) -> Result<Vec<String>> {
         let column = GbifDataProvider::level_name(path);
         if !Self::LEVELS.contains(&column.as_str()) {
-            return Err(Error::InvalidLayerCollectionId);
+            return Err(Error::InvalidLayerCollectionId.into());
         }
         let filters = GbifDataProvider::get_filters(path);
         let conn = self.pool.get().await?;
@@ -982,6 +1018,7 @@ impl
 impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
     for GbifDataProvider
 {
+    #[db_action(with = || gbif_error::LoadMetaData { data: id.clone() })]
     #[allow(clippy::too_many_lines)]
     async fn meta_data(
         &self,
@@ -1005,11 +1042,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                     source: geoengine_error::ClassifiedBox::boxed(e),
                 })?;
 
-        let conn = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| Bb8Postgres { source: e })?;
+        let conn = self.pool.get().await?;
 
         let stats = conn
             .query_one(
@@ -1028,8 +1061,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 ),
                 &[],
             )
-            .await
-            .map_err(|e| Postgres { source: e })?;
+            .await?;
 
         let tmin = stats.get::<usize, NaiveDateTime>(0);
         let tmax = stats.get::<usize, NaiveDateTime>(1);
@@ -1480,7 +1512,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 )?),
             },
             phantom: Default::default(),
-        }))
+        }) as Box<dyn MetaData<_, _, _>>)
     }
 }
 
@@ -1502,6 +1534,7 @@ impl MultiBandGdalMetaDataProvider for GbifDataProvider {}
 
 #[async_trait]
 impl DataProvider for GbifDataProvider {
+    #[db_action(with = || gbif_error::LoadProvenance { data: id.clone() })]
     async fn provenance(&self, id: &DataId) -> Result<ProvenanceOutput> {
         let key = id
             .external()
@@ -1520,7 +1553,7 @@ impl DataProvider for GbifDataProvider {
                 })?;
 
         if !GbifDataProvider::LEVELS.contains(&taxonrank) && !taxonrank.eq("species") {
-            return Err(Error::InvalidDataId);
+            return Err(Error::InvalidDataId.into());
         }
 
         let conn = self.pool.get().await?;

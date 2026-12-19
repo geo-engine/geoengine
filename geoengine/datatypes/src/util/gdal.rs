@@ -25,7 +25,7 @@ pub fn gdal_open_dataset_ex(path: &Path, dataset_options: DatasetOptions) -> Res
         dataset_options
     };
 
-    Dataset::open_ex(path, dataset_options).context(error::Gdal)
+    Dataset::open_ex(path, dataset_options).context(error::CannotOpenGdalDataset { path })
 }
 
 // TODO: push to `rust-gdal`
@@ -64,5 +64,20 @@ mod tests {
 
         assert_eq!(method, ResamplingMethod::Nearest);
         assert_eq!(method.to_string(), "NEAREST");
+    }
+
+    #[test]
+    fn it_names_the_dataset_that_cannot_be_opened() {
+        hide_gdal_errors();
+
+        let error = gdal_open_dataset(Path::new("/does/not/exist.tif")).unwrap_err();
+
+        // the message of GDAL depends on its version, so only the levels of our own are compared
+        let report = geoengine_error::ErrorReport::new(&error);
+        assert_eq!(report.messages().len(), 2);
+        assert_eq!(
+            report.messages()[0],
+            "Cannot open the GDAL dataset '/does/not/exist.tif'"
+        );
     }
 }

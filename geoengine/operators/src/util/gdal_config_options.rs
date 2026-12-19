@@ -1,4 +1,6 @@
 use super::Result;
+use crate::util::gdal::gdal_error::SetConfigOption;
+use snafu::ResultExt;
 
 /// Set thread local gdal options and revert them on drop
 pub struct GdalConfigOptions {
@@ -11,11 +13,13 @@ impl GdalConfigOptions {
         let mut original_configs = vec![];
 
         for (key, value) in configs {
-            let old = gdal::config::get_config_option(key, "")
-                .map(|value| if value.is_empty() { None } else { Some(value) })?;
-
-            // TODO: check if overriding existing config (local & global) is ok for the given key
-            gdal::config::set_config_option(key, value)?;
+            let replace = || {
+                let old = gdal::config::get_config_option(key, "")?;
+                // TODO: check if overriding existing config (local & global) is ok for the given key
+                gdal::config::set_config_option(key, value)?;
+                Ok(Some(old).filter(|old| !old.is_empty()))
+            };
+            let old = replace().context(SetConfigOption { key })?;
             tracing::trace!("set {key}={value}");
 
             original_configs.push((key.clone(), old));
@@ -48,11 +52,13 @@ impl TemporaryGdalThreadLocalConfigOptions {
         let mut original_configs = vec![];
 
         for (key, value) in configs {
-            let old = gdal::config::get_thread_local_config_option(key, "")
-                .map(|value| if value.is_empty() { None } else { Some(value) })?;
-
-            // TODO: check if overriding existing config (local & global) is ok for the given key
-            gdal::config::set_thread_local_config_option(key, value)?;
+            let replace = || {
+                let old = gdal::config::get_thread_local_config_option(key, "")?;
+                // TODO: check if overriding existing config (local & global) is ok for the given key
+                gdal::config::set_thread_local_config_option(key, value)?;
+                Ok(Some(old).filter(|old| !old.is_empty()))
+            };
+            let old = replace().context(SetConfigOption { key })?;
             tracing::trace!("set {key}={value}");
 
             original_configs.push((key.clone(), old));

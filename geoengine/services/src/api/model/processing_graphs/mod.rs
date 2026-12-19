@@ -1,3 +1,4 @@
+use crate::api::model::processing_graphs::error::ProcessingGraphConversionError;
 use geoengine_operators::engine::{
     TypedOperator as OperatorsTypedOperator, TypedPlotOperator as OperatorsTypedPlotOperator,
     TypedRasterOperator as OperatorsTypedRasterOperator,
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 mod back_conversion;
+pub(crate) mod error;
 mod macros;
 mod parameters;
 mod plots;
@@ -93,7 +95,7 @@ pub enum ProcessingGraph {
 }
 
 impl TryFrom<ProcessingGraph> for ServicesProcessingGraph {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: ProcessingGraph) -> Result<Self, Self::Error> {
         let operator = match value {
@@ -110,7 +112,7 @@ impl TryFrom<ProcessingGraph> for ServicesProcessingGraph {
 }
 
 impl TryFrom<&ServicesProcessingGraph> for ProcessingGraph {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &ServicesProcessingGraph) -> Result<Self, Self::Error> {
         Ok(
@@ -209,7 +211,7 @@ pub enum PlotOperator {
 macro_rules! operator_conversions {
     ($api:ident <=> $operators:ident { $($variant:ident),+ $(,)? }) => {
         impl TryFrom<$api> for $operators {
-            type Error = anyhow::Error;
+            type Error = ProcessingGraphConversionError;
 
             fn try_from(operator: $api) -> Result<Self, Self::Error> {
                 Ok(match operator {
@@ -219,16 +221,15 @@ macro_rules! operator_conversions {
         }
 
         impl TryFrom<&$operators> for $api {
-            type Error = anyhow::Error;
+            type Error = ProcessingGraphConversionError;
 
             #[allow(unreachable_patterns)] // if all operators have an API counterpart
             fn try_from(operator: &$operators) -> Result<Self, Self::Error> {
                 match operator {
                     $($operators::$variant(operator) => Ok(Self::$variant(operator.as_ref().try_into()?)),)+
-                    operator => anyhow::bail!(
-                        "cannot convert runtime operator {} to ProcessingGraph",
-                        operator.type_name()
-                    ),
+                    operator => Err(ProcessingGraphConversionError::OperatorNotInApi {
+                        operator: operator.type_name(),
+                    }),
                 }
             }
         }
@@ -287,7 +288,7 @@ operator_conversions!(PlotOperator <=> OperatorsTypedPlotOperator {
 });
 
 impl TryFrom<TypedOperator> for OperatorsTypedOperator {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(operator: TypedOperator) -> Result<Self, Self::Error> {
         match operator {
             TypedOperator::Raster(raster_operator) => Ok(Self::Raster(raster_operator.try_into()?)),

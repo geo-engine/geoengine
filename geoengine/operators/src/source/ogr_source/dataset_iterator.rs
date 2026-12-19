@@ -1,6 +1,7 @@
 // generated code of `_OgrDatasetIterator` needs this lint for the `peeked` field
 #![allow(clippy::option_option)]
 
+use super::ogr_source_error::ogr_error;
 use super::{AttributeFilter, CsvHeader, FeaturesProvider, FormatSpecifics, OgrSourceDataset};
 use crate::error::{self};
 use crate::util::Result;
@@ -10,6 +11,7 @@ use gdal::vector::{Feature, LayerAccess};
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use geoengine_datatypes::primitives::VectorQueryRectangle;
 use ouroboros::self_referencing;
+use snafu::ResultExt;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -176,12 +178,17 @@ impl OgrDatasetIterator {
 
             FeaturesProvider::ResultSet(
                 dataset
-                    .execute_sql(query, None, Dialect::DEFAULT)?
+                    .execute_sql(&query, None, Dialect::DEFAULT)
+                    .context(ogr_error::ExecuteSqlQuery { query })?
                     .ok_or(error::Error::OgrSqlQuery)?,
             )
         } else {
-            let mut features_provider =
-                FeaturesProvider::Layer(dataset.layer_by_name(&dataset_information.layer_name)?);
+            let layer = &dataset_information.layer_name;
+            let mut features_provider = FeaturesProvider::Layer(
+                dataset
+                    .layer_by_name(layer)
+                    .context(ogr_error::OpenLayer { layer })?,
+            );
 
             if let Some(filter) = final_filter {
                 debug!(

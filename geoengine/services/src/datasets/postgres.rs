@@ -3,6 +3,7 @@ use crate::api::model::datatypes::SpatialPartition2D;
 use crate::api::model::services::{DataPath, UpdateDataset};
 use crate::config::{DatasetService, get_config_element};
 use crate::contexts::PostgresDb;
+use crate::datasets::error::dataset_error;
 use crate::datasets::listing::Provenance;
 use crate::datasets::listing::{DatasetListOptions, DatasetListing, DatasetProvider};
 use crate::datasets::listing::{OrderBy, ProvenanceOutput};
@@ -15,7 +16,7 @@ use crate::identifier;
 use crate::permissions::TxPermissionDb;
 use crate::permissions::{Permission, RoleId};
 use crate::projects::Symbology;
-use crate::util::postgres::PostgresErrorExt;
+use crate::util::postgres::{DbResult, DbResultExt, PostgresErrorExt};
 use async_trait::async_trait;
 use bb8_postgres::PostgresConnectionManager;
 use bb8_postgres::bb8::PooledConnection;
@@ -23,7 +24,6 @@ use bb8_postgres::tokio_postgres::Socket;
 use bb8_postgres::tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use futures::{StreamExt, TryStreamExt, future, stream, stream::BoxStream};
 use geoengine_datatypes::dataset::{DataId, DatasetId};
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::primitives::{
     BandSelection, QueryRectangle, RasterQueryRectangle, TimeDimension, TimeInstance,
     TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
@@ -31,6 +31,7 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeInterval, VectorQueryRectangle};
 use geoengine_datatypes::raster::{GridBoundingBoxExt, SpatialGridDefinition};
 use geoengine_datatypes::util::Identifier;
+use geoengine_macros::db_action;
 use geoengine_operators::engine::{FootprintDetail, TypedResultDescriptor};
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor,
@@ -60,45 +61,21 @@ pub struct DatasetMetaData<'m> {
     pub result_descriptor: TypedResultDescriptor,
 }
 
-fn try_get_dataset_by_key_operators<T>(
+fn try_get_dataset_by_key<T>(
     row: &tokio_postgres::Row,
     index: &str,
     dataset_id: &DatasetId,
-) -> geoengine_operators::util::Result<T>
+) -> Result<T, tokio_postgres::Error>
 where
     for<'a> T: postgres_types::FromSql<'a> + Send + Sync + 'static,
 {
-    row.try_get(index).map_err(|error| {
+    row.try_get(index).inspect_err(|error| {
         tracing::error!(
             dataset_id = %dataset_id,
             column = ?index,
             error = %error,
             "Malformed dataset value in PostgreSQL row."
         );
-        geoengine_operators::error::Error::MetaData {
-            source: Box::new(error),
-        }
-    })
-}
-
-fn try_get_dataset_by_index_operators<T>(
-    row: &tokio_postgres::Row,
-    index: usize,
-    dataset_id: &DatasetId,
-) -> geoengine_operators::util::Result<T>
-where
-    for<'a> T: postgres_types::FromSql<'a> + Send + Sync + 'static,
-{
-    row.try_get(index).map_err(|error| {
-        tracing::error!(
-            dataset_id = %dataset_id,
-            column = index,
-            error = %error,
-            "Malformed dataset value in PostgreSQL row."
-        );
-        geoengine_operators::error::Error::MetaData {
-            source: Box::new(error),
-        }
     })
 }
 
@@ -106,18 +83,17 @@ fn try_get_dataset_by_index<T>(
     row: &tokio_postgres::Row,
     index: usize,
     dataset_id: &DatasetId,
-) -> Result<T>
+) -> Result<T, tokio_postgres::Error>
 where
     for<'a> T: postgres_types::FromSql<'a> + Send + Sync + 'static,
 {
-    row.try_get(index).map_err(|error| {
+    row.try_get(index).inspect_err(|error| {
         tracing::error!(
             dataset_id = %dataset_id,
             column = index,
             error = %error,
             "Malformed dataset value in PostgreSQL row."
         );
-        error::Error::TokioPostgres { source: error }
     })
 }
 
@@ -176,6 +152,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(dataset_error::ListDatasets { user: self.session.user.id })]
     async fn list_datasets(&self, options: DatasetListOptions) -> Result<Vec<DatasetListing>> {
         let conn = self.conn_pool.get().await?;
 
@@ -299,6 +276,7 @@ where
             .collect())
     }
 
+    #[db_action(dataset_error::LoadDataset { dataset: *dataset })]
     async fn load_dataset(&self, dataset: &DatasetId) -> Result<Dataset> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
@@ -345,6 +323,7 @@ where
         })
     }
 
+    #[db_action(dataset_error::LoadProvenance { dataset: *dataset })]
     async fn load_provenance(&self, dataset: &DatasetId) -> Result<ProvenanceOutput> {
         let conn = self.conn_pool.get().await?;
 
@@ -375,6 +354,7 @@ where
         })
     }
 
+    #[db_action(dataset_error::LoadLoadingInfo { dataset: *dataset })]
     async fn load_loading_info(&self, dataset: &DatasetId) -> Result<MetaDataDefinition> {
         let conn = self.conn_pool.get().await?;
 
@@ -398,9 +378,12 @@ where
             .await?
             .ok_or(Error::UnknownDatasetId)?;
 
-        try_get_dataset_by_index::<MetaDataDefinition>(&row, 0, dataset)
+        Ok(try_get_dataset_by_index::<MetaDataDefinition>(
+            &row, 0, dataset,
+        )?)
     }
 
+    #[db_action(with = || dataset_error::ResolveDatasetName { name: dataset_name.clone() })]
     async fn resolve_dataset_name_to_id(
         &self,
         dataset_name: &DatasetName,
@@ -429,6 +412,7 @@ where
         Ok(row.map(|row| row.get(0)))
     }
 
+    #[db_action(dataset_error::AutocompleteDatasets { user: self.session.user.id })]
     async fn dataset_autocomplete_search(
         &self,
         tags: Option<Vec<String>>,
@@ -513,6 +497,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(with = || dataset_error::LoadMetaData { data: id.clone() })]
     async fn meta_data(
         &self,
         id: &DataId,
@@ -523,26 +508,18 @@ where
             .internal()
             .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
 
-        let mut conn = self.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
-        let tx = conn.build_transaction().start().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
         if !self
             .has_permission_in_tx(id, Permission::Read, &tx)
             .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
+            .map_domain(|e| geoengine_operators::error::Error::MetaData {
                 source: geoengine_error::ClassifiedBox::boxed(e),
             })?
         {
             // answered like an unknown dataset, so that it does not reveal that it exists
-            return Err(geoengine_operators::error::Error::UnknownDatasetId);
+            return Err(geoengine_operators::error::Error::UnknownDatasetId.into());
         }
 
         let stmt = tx
@@ -558,21 +535,14 @@ where
             LIMIT 
                 1",
             )
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+            .await?;
 
         let row = tx
             .query_opt(&stmt, &[&id, &self.session.user.id])
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?
+            .await?
             .ok_or(geoengine_operators::error::Error::UnknownDatasetId)?;
 
-        let meta_data: MetaDataDefinition =
-            try_get_dataset_by_key_operators(&row, "meta_data", &id)?;
+        let meta_data: MetaDataDefinition = try_get_dataset_by_key(&row, "meta_data", &id)?;
 
         let MetaDataDefinition::OgrMetaData(meta_data) = meta_data else {
             return Err(geoengine_operators::error::Error::MetaData {
@@ -580,16 +550,13 @@ where
                     expected: "OgrMetaData".to_string(),
                     found: meta_data.type_name().to_string(),
                 }),
-            });
+            }
+            .into());
         };
 
-        tx.commit()
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+        tx.commit().await?;
 
-        Ok(Box::new(meta_data))
+        Ok(Box::new(meta_data) as Box<dyn MetaData<_, _, _>>)
     }
 }
 
@@ -602,6 +569,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(with = || dataset_error::LoadMetaData { data: id.clone() })]
     async fn meta_data(
         &self,
         id: &DataId,
@@ -612,26 +580,18 @@ where
             .internal()
             .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
 
-        let mut conn = self.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
-        let tx = conn.build_transaction().start().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
         if !self
             .has_permission_in_tx(id, Permission::Read, &tx)
             .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
+            .map_domain(|e| geoengine_operators::error::Error::MetaData {
                 source: geoengine_error::ClassifiedBox::boxed(e),
             })?
         {
             // answered like an unknown dataset, so that it does not reveal that it exists
-            return Err(geoengine_operators::error::Error::UnknownDatasetId);
+            return Err(geoengine_operators::error::Error::UnknownDatasetId.into());
         }
 
         let stmt = tx
@@ -647,27 +607,21 @@ where
             LIMIT 
                 1",
             )
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+            .await?;
 
         let row = tx
             .query_opt(&stmt, &[&id, &self.session.user.id])
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?
+            .await?
             .ok_or(geoengine_operators::error::Error::UnknownDatasetId)?;
 
-        let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
+        let meta_data: MetaDataDefinition = try_get_dataset_by_index(&row, 0, &id)?;
 
         Ok(match meta_data {
-            MetaDataDefinition::GdalMetaDataRegular(m) => Box::new(m),
+            MetaDataDefinition::GdalMetaDataRegular(m) => Box::new(m) as Box<dyn MetaData<_, _, _>>,
             MetaDataDefinition::GdalStatic(m) => Box::new(m),
             MetaDataDefinition::GdalMetaDataList(m) => Box::new(m),
             MetaDataDefinition::GdalMetadataNetCdfCf(m) => Box::new(m),
-            _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
+            _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch.into()),
         })
     }
 }
@@ -680,6 +634,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(with = || dataset_error::LoadMetaData { data: data_id.clone() })]
     async fn multi_band_gdal_meta_data(
         &self,
         data_id: &DataId,
@@ -688,26 +643,18 @@ where
             .internal()
             .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
 
-        let mut conn = self.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
-        let tx = conn.build_transaction().start().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
         if !self
             .has_permission_in_tx(id, Permission::Read, &tx)
             .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
+            .map_domain(|e| geoengine_operators::error::Error::MetaData {
                 source: geoengine_error::ClassifiedBox::boxed(e),
             })?
         {
             // answered like an unknown dataset, so that it does not reveal that it exists
-            return Err(geoengine_operators::error::Error::UnknownDatasetId);
+            return Err(geoengine_operators::error::Error::UnknownDatasetId.into());
         }
 
         let stmt = tx
@@ -723,27 +670,21 @@ where
             LIMIT 
                 1",
             )
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+            .await?;
 
         let row = tx
             .query_opt(&stmt, &[&id, &self.session.user.id])
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?
+            .await?
             .ok_or(geoengine_operators::error::Error::UnknownDatasetId)?;
 
-        let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
+        let meta_data: MetaDataDefinition = try_get_dataset_by_index(&row, 0, &id)?;
 
         let (result_descriptor, dataset_cache_ttl) = match meta_data {
             MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl),
-            _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
+            _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch.into()),
         };
 
-        let data_path: DataPath = try_get_dataset_by_index_operators(&row, 1, &id)?;
+        let data_path: DataPath = try_get_dataset_by_index(&row, 1, &id)?;
 
         let part_steps = get_config_element::<DatasetService>()
             .map_err(|e| geoengine_operators::error::Error::MetaData {
@@ -759,7 +700,7 @@ where
             data_path,
             part_steps,
             db: self.clone(),
-        }))
+        }) as Box<dyn MultiBandGdalMetaData>)
     }
 }
 
@@ -784,7 +725,7 @@ async fn create_gap_free_time_steps<Tls>(
     dataset_id: DatasetId,
     query_time: TimeInterval,
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<Box<dyn Iterator<Item = Result<TimeInterval>> + Send>>
+) -> DbResult<Box<dyn Iterator<Item = Result<TimeInterval>> + Send>, Error>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -853,7 +794,7 @@ async fn resolve_first_time_end_before<Tls>(
     dataset_id: DatasetId,
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
     start: TimeInstance,
-) -> Result<TimeInstance>
+) -> Result<TimeInstance, tokio_postgres::Error>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -874,10 +815,7 @@ where
                 LIMIT 1",
             &[&dataset_id, &start],
         )
-        .await
-        .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
-        })?;
+        .await?;
     Ok(if let Some(row) = rows.first() {
         row.get(0)
     } else {
@@ -889,7 +827,7 @@ async fn resolve_first_time_start_after<Tls>(
     dataset_id: DatasetId,
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
     end: TimeInstance,
-) -> Result<TimeInstance>
+) -> Result<TimeInstance, tokio_postgres::Error>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -910,10 +848,7 @@ where
             LIMIT 1",
             &[&dataset_id, &end],
         )
-        .await
-        .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
-        })?;
+        .await?;
 
     Ok(if let Some(row) = rows.first() {
         row.get(0)
@@ -925,7 +860,7 @@ where
 async fn resolve_time_dim<Tls>(
     dataset_id: DatasetId,
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<TimeDimension>
+) -> Result<TimeDimension, tokio_postgres::Error>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -950,7 +885,7 @@ async fn collect_timesteps_in_query<Tls>(
     dataset_id: DatasetId,
     query_time: TimeInterval,
     conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<Vec<TimeInterval>>
+) -> Result<Vec<TimeInterval>, tokio_postgres::Error>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -970,10 +905,7 @@ where
                (time).start",
             &[&dataset_id, &query_time],
         )
-        .await
-        .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
-        })?;
+        .await?;
 
     let time_steps: Vec<TimeInterval> = rows.into_iter().map(|row| row.get(0)).collect();
 
@@ -994,20 +926,17 @@ where
         Ok(self.result_descriptor.clone())
     }
 
+    #[db_action(dataset_error::LoadTimeSteps { dataset: self.dataset_id })]
     async fn time_steps(
         &self,
         time: TimeInterval,
     ) -> geoengine_operators::util::Result<
         BoxStream<'static, geoengine_operators::util::Result<TimeInterval>>,
     > {
-        let conn = self.db.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let conn = self.db.conn_pool.get().await?;
         let time_steps = create_gap_free_time_steps(self.dataset_id, time, &conn)
             .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
+            .map_domain(|e| geoengine_operators::error::Error::MetaData {
                 source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
         Ok(stream::iter(time_steps)
@@ -1017,17 +946,14 @@ where
             .boxed())
     }
 
+    #[db_action(dataset_error::LoadTiles { dataset: self.dataset_id })]
     async fn loading_info(
         &self,
         query: MultiBandGdalLoadingInfoQueryRectangle,
     ) -> Result<MultiBandGdalLoadingInfo, geoengine_operators::error::Error> {
         // NOTE: we query only the files that are needed for answering the query, but to retrieve ALL the time steps in the query we have to consider the whole world and not the restrained bbox
 
-        let conn = self.db.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let conn = self.db.conn_pool.get().await?;
 
         let time_steps = create_gap_free_time_steps(
             self.dataset_id,
@@ -1035,7 +961,7 @@ where
             &conn,
         )
         .await
-        .map_err(|e| geoengine_operators::error::Error::MetaData {
+        .map_domain(|e| geoengine_operators::error::Error::MetaData {
             source: geoengine_error::ClassifiedBox::boxed(e),
         })?;
 
@@ -1058,32 +984,22 @@ where
         let rest = parts.and_then(move |time_steps| {
             let provider = provider.clone();
             let query = query.clone();
-            async move {
-                let conn = provider.db.conn_pool.get().await.map_err(|e| {
-                    geoengine_operators::error::Error::MetaData {
-                        source: Box::new(e),
-                    }
-                })?;
-                provider.part(&conn, time_steps, &query).await
-            }
+            async move { provider.next_part(time_steps, &query).await }
         });
 
         Ok(stream::once(future::ready(Ok(first))).chain(rest).boxed())
     }
 
+    #[db_action(dataset_error::LoadFootprints { dataset: self.dataset_id })]
     async fn footprints(
         &self,
         query: QueryRectangle<geoengine_datatypes::primitives::SpatialPartition2D, BandSelection>,
         _detail: FootprintDetail,
     ) -> Result<MultiBandGdalFootprints, geoengine_operators::error::Error> {
-        let conn = self.db.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let conn = self.db.conn_pool.get().await?;
         let time_steps = create_gap_free_time_steps(self.dataset_id, query.time_interval(), &conn)
             .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
+            .map_domain(|e| geoengine_operators::error::Error::MetaData {
                 source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
         drop(conn);
@@ -1115,13 +1031,24 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    /// The next part of the answer to `query`, on a connection of its own.
+    #[db_action(dataset_error::LoadTiles { dataset: self.dataset_id })]
+    async fn next_part(
+        &self,
+        time_steps: Vec<TimeInterval>,
+        query: &MultiBandGdalLoadingInfoQueryRectangle,
+    ) -> Result<MultiBandGdalLoadingInfoPart, geoengine_operators::error::Error> {
+        let conn = self.db.conn_pool.get().await?;
+        self.part(&conn, time_steps, query).await
+    }
+
     /// One part of the answer to `query`: some of its time steps in a row and their files.
     async fn part(
         &self,
         conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
         time_steps: Vec<TimeInterval>,
         query: &MultiBandGdalLoadingInfoQueryRectangle,
-    ) -> Result<MultiBandGdalLoadingInfoPart, geoengine_operators::error::Error> {
+    ) -> DbResult<MultiBandGdalLoadingInfoPart, geoengine_operators::error::Error> {
         let files_time = files_time(query.query_rectangle.time_interval(), &time_steps)?;
 
         let rows = conn
@@ -1145,10 +1072,7 @@ where
                     &query.query_rectangle.attributes().as_slice(),
                 ],
             )
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+            .await?;
 
         // Resolve the base path once before the tile loop to avoid repeated volume lookups
         let base_path = self.data_path.resolve_base_path().map_err(|e| {
@@ -1183,16 +1107,13 @@ where
 
     /// Where some time steps in a row have data: the areas of their files. Unlike [`Self::part`]
     /// it reads only the area and time of each file, not how to open it.
+    #[db_action(dataset_error::LoadFootprints { dataset: self.dataset_id })]
     async fn footprints_part(
         &self,
         time_steps: Vec<TimeInterval>,
         query: &QueryRectangle<geoengine_datatypes::primitives::SpatialPartition2D, BandSelection>,
     ) -> Result<Vec<StepFootprint>, geoengine_operators::error::Error> {
-        let conn = self.db.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
+        let conn = self.db.conn_pool.get().await?;
         // in a fixed order, as merging the boxes of a step with many files depends on it
         let rows = conn
             .query(
@@ -1215,10 +1136,7 @@ where
                     &query.attributes().as_slice(),
                 ],
             )
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
+            .await?;
         let files: Vec<(
             geoengine_datatypes::primitives::SpatialPartition2D,
             TimeInterval,
@@ -1284,6 +1202,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(with = || dataset_error::AddDataset { display_name: dataset.display_name.clone() })]
     async fn add_dataset(
         &self,
         dataset: AddDataset,
@@ -1368,6 +1287,7 @@ where
         Ok(DatasetIdAndName { id, name })
     }
 
+    #[db_action(dataset_error::UpdateDataset { dataset })]
     async fn update_dataset(&self, dataset: DatasetId, update: UpdateDataset) -> Result<()> {
         // as in `add_dataset`, so that a rename cannot take or probe a name of another user
         self.check_dataset_namespace(&update.name)?;
@@ -1378,7 +1298,7 @@ where
 
         self.ensure_permission_in_tx(dataset.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         tx.execute(
             "UPDATE datasets SET name = $2, display_name = $3, description = $4, tags = $5 WHERE id = $1;",
@@ -1402,6 +1322,7 @@ where
         Ok(())
     }
 
+    #[db_action(dataset_error::UpdateLoadingInfo { dataset })]
     async fn update_dataset_loading_info(
         &self,
         dataset: DatasetId,
@@ -1413,7 +1334,7 @@ where
 
         self.ensure_permission_in_tx(dataset.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let typed_meta_data = meta_data.to_typed_metadata();
 
@@ -1428,6 +1349,7 @@ where
         Ok(())
     }
 
+    #[db_action(dataset_error::UpdateSymbology { dataset })]
     async fn update_dataset_symbology(
         &self,
         dataset: DatasetId,
@@ -1439,7 +1361,7 @@ where
 
         self.ensure_permission_in_tx(dataset.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         tx.execute(
             "UPDATE datasets SET symbology = $2 WHERE id = $1;",
@@ -1452,6 +1374,7 @@ where
         Ok(())
     }
 
+    #[db_action(dataset_error::UpdateProvenance { dataset })]
     async fn update_dataset_provenance(
         &self,
         dataset: DatasetId,
@@ -1463,7 +1386,7 @@ where
 
         self.ensure_permission_in_tx(dataset.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         tx.execute(
             "UPDATE datasets SET provenance = $2 WHERE id = $1;",
@@ -1476,13 +1399,14 @@ where
         Ok(())
     }
 
+    #[db_action(dataset_error::DeleteDataset { dataset: dataset_id })]
     async fn delete_dataset(&self, dataset_id: DatasetId) -> Result<()> {
         let mut conn = self.conn_pool.get().await?;
         let tx = conn.build_transaction().start().await?;
 
         self.ensure_permission_in_tx(dataset_id.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         let stmt = tx
             .prepare(
@@ -1502,7 +1426,7 @@ where
             .await?;
 
         if rows.is_empty() {
-            return Err(Error::OperationRequiresOwnerPermission);
+            return Err(Error::OperationRequiresOwnerPermission.into());
         }
 
         let stmt = tx.prepare("DELETE FROM datasets WHERE id = $1;").await?;
@@ -1514,6 +1438,7 @@ where
         Ok(())
     }
 
+    #[db_action(dataset_error::AddDatasetTiles { dataset })]
     async fn add_dataset_tiles(
         &self,
         dataset: DatasetId,
@@ -1524,7 +1449,7 @@ where
 
         self.ensure_permission_in_tx(dataset.into(), Permission::Owner, &tx)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .domain_context(crate::error::PermissionDb)?;
 
         validate_time(&tx, dataset, &tiles).await?;
 
@@ -1544,7 +1469,7 @@ async fn validate_time(
     tx: &Transaction<'_>,
     dataset: DatasetId,
     tiles: &[AddDatasetTile],
-) -> Result<()> {
+) -> DbResult<(), Error> {
     // validate the time of the tiles
     let time_dim: TimeDimension = tx
         .query_one(
@@ -1570,7 +1495,8 @@ async fn validate_time(
                 return Err(Error::DatasetTileRegularTimeConflict {
                     times: invalid_tiles.iter().map(|tile| tile.time).collect(),
                     time_dim: regular_time_dimension,
-                });
+                }
+                .into());
             }
         }
         TimeDimension::Irregular => {
@@ -1601,7 +1527,8 @@ async fn validate_time(
                 return Err(Error::DatasetTileTimeConflict {
                     existing_times: incompatible_times.iter().map(|row| row.get(0)).collect(),
                     times: incompatible_times.iter().map(|row| row.get(1)).collect(),
-                });
+                }
+                .into());
             }
         }
     }
@@ -1613,7 +1540,7 @@ async fn validate_z_index(
     tx: &Transaction<'_>,
     dataset: DatasetId,
     tiles: &[AddDatasetTile],
-) -> Result<()> {
+) -> DbResult<(), Error> {
     // check, on spatial overlap, if the z-index is different than existing tiles for the same time step and band)
     let tile_keys = tiles
         .iter()
@@ -1646,7 +1573,8 @@ async fn validate_z_index(
     if !incompatible_z_index.is_empty() {
         return Err(Error::DatasetTileZIndexConflict {
             files: incompatible_z_index.iter().map(|row| row.get(0)).collect(),
-        });
+        }
+        .into());
     }
 
     Ok(())
@@ -1656,7 +1584,7 @@ async fn batch_insert_tiles(
     tx: &Transaction<'_>,
     dataset: DatasetId,
     tiles: &[AddDatasetTile],
-) -> Result<()> {
+) -> Result<(), tokio_postgres::Error> {
     // batch insert using array unnesting
     let tile_entries = tiles
         .iter()
@@ -1708,7 +1636,7 @@ async fn update_dataset_extents(
     tx: &Transaction<'_>,
     dataset: DatasetId,
     tiles: &[AddDatasetTile],
-) -> Result<()> {
+) -> DbResult<(), Error> {
     // update the dataset extents
     let row = tx
         .query_one(
@@ -1759,6 +1687,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(dataset_error::LoadUpload { upload })]
     async fn load_upload(&self, upload: UploadId) -> Result<Upload> {
         let conn = self.conn_pool.get().await?;
 
@@ -1786,6 +1715,7 @@ where
         })
     }
 
+    #[db_action(dataset_error::CreateUpload { upload: upload.id })]
     async fn create_upload(&self, upload: Upload) -> Result<()> {
         let mut conn = self.conn_pool.get().await?;
         let tx = conn.build_transaction().start().await?;

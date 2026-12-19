@@ -18,7 +18,7 @@ use crate::{
         storage::validate_tags,
         upload::{UploadId, UploadRootPath, VolumeName, Volumes},
     },
-    error::{self, Error, Result},
+    error::{Error, Result},
     layers::layer::{Property, ProviderLayerId},
     projects::Symbology,
     quota::ComputationId,
@@ -27,7 +27,6 @@ use crate::{
 use geoengine_datatypes::{primitives::DateTime, util::test::TestDefault};
 use geoengine_macros::type_tag;
 use serde::{Deserialize, Serialize};
-use snafu::ResultExt;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -1740,7 +1739,7 @@ impl TryFrom<Layer> for crate::layers::layer::Layer {
             id: value.id,
             name: value.name,
             description: value.description,
-            processing_graph: value.processing_graph.try_into().context(error::Api)?,
+            processing_graph: value.processing_graph.try_into()?,
             symbology: value.symbology,
             properties: value.properties,
             metadata: value.metadata,
@@ -1756,8 +1755,7 @@ impl TryFrom<crate::layers::layer::Layer> for Layer {
             id: value.id,
             name: value.name,
             description: value.description,
-            processing_graph: ProcessingGraph::try_from(&value.processing_graph)
-                .context(error::Api)?,
+            processing_graph: ProcessingGraph::try_from(&value.processing_graph)?,
             symbology: value.symbology,
             properties: value.properties,
             metadata: value.metadata,
@@ -1772,7 +1770,7 @@ impl TryFrom<AddLayer> for crate::layers::layer::AddLayer {
         Ok(Self {
             name: value.name,
             description: value.description,
-            processing_graph: value.processing_graph.try_into().context(error::Api)?,
+            processing_graph: value.processing_graph.try_into()?,
             symbology: value.symbology,
             properties: value.properties,
             metadata: value.metadata,
@@ -1787,7 +1785,7 @@ impl TryFrom<UpdateLayer> for crate::layers::layer::UpdateLayer {
         Ok(Self {
             name: value.name,
             description: value.description,
-            processing_graph: value.processing_graph.try_into().context(error::Api)?,
+            processing_graph: value.processing_graph.try_into()?,
             symbology: value.symbology,
             properties: value.properties,
             metadata: value.metadata,
@@ -1803,7 +1801,7 @@ impl TryFrom<LayerDefinition> for crate::layers::layer::LayerDefinition {
             id: value.id.into(),
             name: value.name,
             description: value.description,
-            processing_graph: value.processing_graph.try_into().context(error::Api)?,
+            processing_graph: value.processing_graph.try_into()?,
             symbology: value.symbology,
             properties: value.properties,
             metadata: value.metadata,

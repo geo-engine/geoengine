@@ -7,11 +7,13 @@ use crate::layers::layer::{Layer, LayerCollection, LayerCollectionListOptions};
 use crate::layers::listing::{
     LayerCollectionId, LayerCollectionProvider, ProviderCapabilities, SearchCapabilities,
 };
+use crate::util::http::{RedactedUrl, RemoteRequestError, fetch_text};
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataId, DataProviderId, LayerId};
 use geoengine_datatypes::primitives::{
     CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
 };
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor,
 };
@@ -21,6 +23,7 @@ use geoengine_operators::source::{
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use url::Url;
 
 mod meta;
@@ -107,19 +110,12 @@ impl PangaeaDataProvider {
         id: &DataId,
         doi: &str,
     ) -> Result<ProvenanceOutput> {
-        let pmd: PangaeaMetaData = client
-            .get(format!("{base_url}{doi}?format=metadata_jsonld"))
-            .send()
-            .await?
-            .json()
-            .await?;
+        let pmd = PangaeaMetaData::load(client, &format!("{base_url}{doi}"), doi).await?;
 
-        let citation_text = client
-            .get(format!("{base_url}{doi}?format=citation_text"))
-            .send()
-            .await?
-            .text()
-            .await?;
+        let citation = client.get(format!("{base_url}{doi}?format=citation_text"));
+        let citation_text = fetch_text(citation)
+            .await
+            .context(pangaea_error::LoadCitation { doi })?;
 
         Ok(ProvenanceOutput {
             data: id.clone(),
@@ -132,14 +128,46 @@ impl PangaeaDataProvider {
     }
 }
 
-/// A failed request to PANGAEA as a loading info error that keeps its classification: an
-/// [`ErrorKind::External`](geoengine_error::ErrorKind::External) error, transient e.g. after a
-/// timeout.
-pub(crate) fn reqwest_loading_info_error(
-    source: reqwest::Error,
+/// Errors of the PANGAEA data connector, also used by the `GFBio` collections data connector.
+#[classified_error(module = pangaea_error, strict)]
+pub enum PangaeaError {
+    #[error(wrapping, "Cannot load the metadata of the PANGAEA dataset '{doi}'")]
+    LoadMetadata {
+        doi: String,
+        source: RemoteRequestError,
+    },
+
+    #[error(wrapping, "Cannot load the citation of the PANGAEA dataset '{doi}'")]
+    LoadCitation {
+        doi: String,
+        source: RemoteRequestError,
+    },
+
+    #[error(wrapping, "Cannot load the PANGAEA TSV file")]
+    LoadTsv { source: RemoteRequestError },
+
+    #[error(
+        external,
+        transience = crate::error::reqwest_transience,
+        "Cannot read the PANGAEA TSV file '{url}'"
+    )]
+    ReadTsv {
+        url: RedactedUrl,
+        source: reqwest::Error,
+    },
+
+    #[error(external, "The PANGAEA TSV file '{url}' ends before its data starts")]
+    UnexpectedEndOfTsv { url: RedactedUrl },
+}
+
+/// An error of the PANGAEA data connector as a loading info error that keeps its classification,
+/// e.g. an [`ErrorKind::External`](geoengine_error::ErrorKind::External) error that is transient
+/// after a timeout.
+pub(crate) fn loading_info_error(
+    source: impl geoengine_error::ClassifiedErrorSource,
 ) -> geoengine_operators::error::Error {
     geoengine_operators::error::Error::LoadingInfo {
-        source: geoengine_error::ClassifiedBox::boxed(Error::Reqwest { source }),
+        source: geoengine_error::ClassifiedBox::boxed(source),
     }
 }
 
@@ -206,15 +234,10 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             })?
             .layer_id;
 
-        let pmd: PangaeaMetaData = self
-            .client
-            .get(format!("{}{}?format=metadata_jsonld", self.base_url, doi))
-            .send()
+        let url = format!("{}{doi}", self.base_url);
+        let pmd = PangaeaMetaData::load(&self.client, &url, &doi.0)
             .await
-            .map_err(reqwest_loading_info_error)?
-            .json()
-            .await
-            .map_err(reqwest_loading_info_error)?;
+            .map_err(loading_info_error)?;
 
         let smd = pmd
             .get_ogr_metadata(&self.client, self.cache_ttl)

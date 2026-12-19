@@ -164,6 +164,9 @@ These rules apply to new code; existing errors are migrated step by step.
 
 - Add no `From` impl and no `no_context` variant for errors from foreign crates.
   Add context with `.context(...)` at the call site, naming the action and the affected values (path, address, id).
+- Database functions in `services` use `#[geoengine_macros::db_action(module_error::Action { … })]`: one context per action, a variant of the module's error enum (`#[classified_error(module = <module>_error)]`) that names the action and its ids, with `source: DbError`.
+  Inside such a function, a bare `?` may convert Postgres and pool errors, since the conversion cannot leave the function without the context of the action; this is the one exception to the rule above.
+  Helpers that take a connection or transaction return `DbResult<T, E>` and get the context of the calling action.
 - Every variant has a `display` text that describes only its own level.
   It must not embed `{source}`, since the report assembles the chain.
 - Do not turn an underlying cause into a `reason: String` variant; keep it as `source`.

@@ -4,46 +4,13 @@ use crate::{
     raster::RasterDataType,
     spatial_reference::{self, SpatialReference},
 };
-use geoengine_error::{ErrorSource, classified_error};
-use snafu::{ErrorCompat, IntoError, prelude::*};
+use geoengine_error::classified_error;
 use std::{convert::Infallible, path::PathBuf};
 use strum::IntoStaticStr;
-
-use crate::util::Result;
-
-pub trait BoxedResultExt<T, E>: Sized {
-    fn boxed_context<C, E2>(self, context: C) -> Result<T, E2>
-    where
-        C: IntoError<E2, Source = Box<dyn ErrorSource>>,
-        E2: std::error::Error + ErrorCompat;
-}
-
-impl<T, E> BoxedResultExt<T, E> for Result<T, E>
-where
-    E: ErrorSource,
-{
-    fn boxed_context<C, E2>(self, context: C) -> Result<T, E2>
-    where
-        C: IntoError<E2, Source = Box<dyn ErrorSource>>,
-        E2: std::error::Error + ErrorCompat,
-    {
-        self.map_err(|e| Box::new(e) as Box<dyn ErrorSource>)
-            .context(context)
-    }
-}
 
 #[classified_error]
 #[derive(IntoStaticStr)]
 pub enum Error {
-    #[error(internal, "Arrow internal error: {:?}", source)]
-    ArrowInternal { source: arrow::error::ArrowError },
-
-    #[error(internal, "ProjInternal error: {:?}", source)]
-    ProjInternal { source: proj::ProjError },
-
-    #[error(internal, "ProjInternal error: {source}")]
-    ProjInternal2 { source: Box<dyn ErrorSource> },
-
     #[error(
         invalid_input,
         "No CoordinateProjector available for: {:?} --> {:?}",
@@ -53,6 +20,7 @@ pub enum Error {
     NoCoordinateProjector {
         from: SpatialReference,
         to: SpatialReference,
+        source: proj::ProjCreateError,
     },
     #[error(
         invalid_input,
@@ -246,9 +214,6 @@ pub enum Error {
         upper_right_coordinate: Coordinate2D,
     },
 
-    #[error(internal, "GdalError: {}", source)]
-    Gdal { source: gdal::errors::GdalError },
-
     #[error(internal)]
     GdalRasterDataTypeNotSupported,
 
@@ -309,8 +274,11 @@ pub enum Error {
         b: SpatialReference,
     },
 
-    #[error(internal, "IO error")]
-    Io { source: std::io::Error },
+    #[error(internal, "Cannot canonicalize the path '{}'", path.display())]
+    CannotCanonicalizePath {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 
     #[error(
         invalid_input,
@@ -361,39 +329,32 @@ pub enum Error {
         srs_out: SpatialReference,
         bounds: BoundingBox2D,
     },
+    #[error(transparent)]
+    SpatialReference {
+        source: spatial_reference::SpatialReferenceError,
+    },
+
+    #[error(transparent)]
+    RasterArrowConversion {
+        source: crate::raster::arrow_conversion::ArrowConversionError,
+    },
+
+    #[error(internal, "Cannot open the GDAL dataset '{}'", path.display())]
+    CannotOpenGdalDataset {
+        path: PathBuf,
+        source: gdal::errors::GdalError,
+    },
+
     #[error(label)]
     GeodesyProjector {
         source: spatial_reference::GeodesyProjectorError,
     },
 }
 
-impl From<arrow::error::ArrowError> for Error {
-    fn from(source: arrow::error::ArrowError) -> Self {
-        Error::ArrowInternal { source }
-    }
-}
-
-impl From<proj::ProjError> for Error {
-    fn from(source: proj::ProjError) -> Self {
-        Error::ProjInternal { source }
-    }
-}
-
+/// Needed for generic `TryFrom`/`TryInto` bounds whose conversions cannot fail.
 impl From<Infallible> for Error {
     fn from(_: Infallible) -> Self {
         unreachable!("This function cannot be called on a non-failing type")
-    }
-}
-
-impl From<gdal::errors::GdalError> for Error {
-    fn from(gdal_error: gdal::errors::GdalError) -> Self {
-        Self::Gdal { source: gdal_error }
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io { source: e }
     }
 }
 
@@ -424,7 +385,8 @@ mod classification_tests {
 
     #[test]
     fn it_classifies_io_errors_as_internal() {
-        let error = Error::Io {
+        let error = Error::CannotCanonicalizePath {
+            path: PathBuf::from("/data"),
             source: std::io::Error::other("disk full"),
         };
 

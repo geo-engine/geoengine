@@ -10,6 +10,7 @@ use geoengine_error::classified_error;
 use snafu::ResultExt;
 use url::Url;
 
+use crate::util::http::{RemoteRequestError, fetch_json};
 use crate::util::{format_stac_wgs84_bbox, join_base_url_and_path};
 
 // API limits
@@ -24,12 +25,16 @@ pub enum CopernicusStacError {
     DateTimeMissing,
     #[error(internal)]
     CannotDisplayDateTimeAsString,
-    #[error(internal)]
-    CannotBuildStacUrl { source: url::ParseError },
-    #[error(external, transience = crate::error::reqwest_transience)]
-    QueryingStacServerFailed { source: reqwest::Error },
-    #[error(external, transience = crate::error::reqwest_transience)]
-    InvalidStacResponse { source: reqwest::Error },
+    #[error(internal, "Cannot join the path '{path}' to the URL of the STAC API")]
+    CannotBuildStacUrl {
+        path: String,
+        source: url::ParseError,
+    },
+    #[error(wrapping, "Cannot load the page {page} of the STAC items")]
+    LoadStacPage {
+        page: usize,
+        source: RemoteRequestError,
+    },
     #[error(external)]
     MissingStacAssetProperty { property: String },
     #[error(external)]
@@ -94,7 +99,8 @@ pub async fn load_stac_items(
     // query the STAC API to gather all files
     // TODO: split request up for large time intervals to avoid page limit
     let path = format!("collections/{collection}/items");
-    let url = join_base_url_and_path(&stac_url, &path).context(CannotBuildStacUrl)?;
+    let url =
+        join_base_url_and_path(&stac_url, &path).context(CannotBuildStacUrl { path: &path })?;
     let bbox_time_query_params = bbox_time_query(&query, query_projection)?;
 
     let client = reqwest::Client::new();
@@ -106,16 +112,13 @@ pub async fn load_stac_items(
     loop {
         tracing::debug!("Copernicus Dataspace Provider: Requesting page {page} of STAC API");
 
-        let response = client
+        let request = client
             .get(url.clone())
             .query(&bbox_time_query_params)
             .query(&[("limit", MAX_PAGE_SIZE), ("page", page)])
-            .query(&[("sortby", "+datetime")])
-            .send()
-            .await
-            .context(QueryingStacServerFailed)?;
-
-        let new_items: stac::ItemCollection = response.json().await.context(InvalidStacResponse)?;
+            .query(&[("sortby", "+datetime")]);
+        let new_items: stac::ItemCollection =
+            fetch_json(request).await.context(LoadStacPage { page })?;
 
         let num_items_in_page = new_items.items.len();
 

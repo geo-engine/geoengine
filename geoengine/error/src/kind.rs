@@ -399,6 +399,9 @@ impl std::fmt::Debug for ErrorLevel<'_> {
 /// Recovers the classified error behind a boxed source (`Box<dyn ErrorSource>`,
 /// `Box<dyn Error + Send + Sync>`) if it is of type `T`, `None` otherwise.
 ///
+/// It looks through a [`ClassifiedBox`], e.g. of [`BoxedResultExt::boxed_context`]: a boxed
+/// error of type `T` is recovered whether it was boxed directly or into a [`ClassifiedBox`].
+///
 /// Combine several candidate types with [`Option::or_else`] and pass the result to
 /// [`ErrorLevel::wrapping_recovered`], [`Classification::caused_by_recovered`] or
 /// [`Classification::embedding_recovered`]:
@@ -434,8 +437,13 @@ pub fn recover_classified<'e, T>(
 where
     T: ClassifiedError + 'static,
 {
+    if let Some(source) = source.downcast_ref::<T>() {
+        return Some(source);
+    }
+
     source
-        .downcast_ref::<T>()
+        .downcast_ref::<ClassifiedBox>()
+        .and_then(ClassifiedBox::downcast_ref::<T>)
         .map(|source| source as &dyn ClassifiedError)
 }
 
@@ -528,6 +536,40 @@ impl ClassifiedError for ClassifiedBox {
 
     fn error_name(&self) -> &'static str {
         self.0.error_name()
+    }
+}
+
+/// Wraps an error into a context whose source is a `Box<dyn ErrorSource>`: for a variant that
+/// wraps errors of different types by design.
+///
+/// The error is boxed into a [`ClassifiedBox`], so that the classification is not lost: the variant
+/// can recover it with `recover(geoengine_error::ClassifiedBox)`, or with `recover(T)` for the
+/// type `T` of the boxed error, since [`recover_classified`] looks through the [`ClassifiedBox`].
+pub trait BoxedResultExt<T>: Sized {
+    /// Boxes the error into a [`ClassifiedBox`] and wraps it into `context`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `self`, wrapped into `context`.
+    fn boxed_context<C, E2>(self, context: C) -> Result<T, E2>
+    where
+        C: snafu::IntoError<E2, Source = Box<dyn crate::ErrorSource>>,
+        E2: std::error::Error + snafu::ErrorCompat;
+}
+
+impl<T, E> BoxedResultExt<T> for Result<T, E>
+where
+    E: ClassifiedErrorSource,
+{
+    fn boxed_context<C, E2>(self, context: C) -> Result<T, E2>
+    where
+        C: snafu::IntoError<E2, Source = Box<dyn crate::ErrorSource>>,
+        E2: std::error::Error + snafu::ErrorCompat,
+    {
+        snafu::ResultExt::context(
+            self.map_err(|error| ClassifiedBox::boxed(error) as Box<dyn crate::ErrorSource>),
+            context,
+        )
     }
 }
 
@@ -907,6 +949,30 @@ mod tests {
         );
         assert_eq!(level.classification().kind(), ErrorKind::External);
         assert!(level.classification().is_transient());
+    }
+
+    #[test]
+    fn it_recovers_the_type_of_the_error_in_a_classified_box() {
+        let error = leaf("Time overflow", Classification::invalid_input());
+        let boxed: Box<dyn std::error::Error + Send + Sync> = ClassifiedBox::boxed(error);
+
+        let recovered = recover_classified::<TestError>(boxed.as_ref());
+        assert_eq!(
+            recovered.map(ToString::to_string),
+            Some("Time overflow".to_string())
+        );
+
+        let level = Classification::internal().caused_by_recovered(recovered);
+        assert_eq!(level.classification().kind(), ErrorKind::Internal);
+        assert_eq!(
+            level.source().map(ToString::to_string),
+            Some("Time overflow".to_string())
+        );
+
+        assert!(recover_classified::<ClassifiedBox>(boxed.as_ref()).is_some());
+        let io: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(std::io::Error::other("disk full"));
+        assert!(recover_classified::<TestError>(io.as_ref()).is_none());
     }
 
     #[test]

@@ -16,7 +16,6 @@ use futures::stream::BoxStream;
 use geoengine_datatypes::collections::{
     FeatureCollection, FeatureCollectionInfos, FeatureCollectionModifications,
 };
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::primitives::{
     ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeGranularity,
     TimeInstance, TimeInterval,
@@ -24,6 +23,7 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
+use geoengine_error::BoxedResultExt;
 use geoengine_error::ErrorSource;
 use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
@@ -632,6 +632,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
 
     use crate::{
         engine::{MockExecutionContext, MultipleRasterSources, SingleRasterSource},
@@ -1366,6 +1367,39 @@ mod tests {
 
         let reverse_shifted = f_shift.reverse_shift(expected_shift, state).unwrap();
         assert_eq!(reverse_shifted, time);
+    }
+
+    #[test]
+    fn it_keeps_the_datatypes_cause_of_a_time_overflow() {
+        let interval = TimeInterval::new(
+            DateTime::new_utc(2020, 1, 31, 0, 0, 0),
+            DateTime::new_utc(2020, 3, 1, 0, 0, 0),
+        )
+        .unwrap();
+        let step = TimeStep {
+            granularity: TimeGranularity::Months,
+            step: 1,
+        };
+        let cause = (interval + step).expect_err("February 31 should not exist");
+
+        let error = RelativeForwardShift { step }
+            .shift(interval)
+            .expect_err("February 31 should not exist");
+
+        assert!(matches!(error, TimeShiftError::TimeOverflow { .. }));
+        assert_eq!(error.kind(), geoengine_error::ErrorKind::InvalidInput);
+        assert_eq!(
+            error.classified_source().map(ClassifiedError::error_name),
+            Some(cause.error_name())
+        );
+        assert_eq!(
+            geoengine_error::ErrorReport::public(&error).messages(),
+            [
+                [error.to_string()].as_slice(),
+                geoengine_error::ErrorReport::public(&cause).messages()
+            ]
+            .concat()
+        );
     }
 }
 

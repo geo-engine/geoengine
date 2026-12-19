@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0029_wildlive_optional_fields::Migration0029WildliveOptionalFields,
-    error::Result,
+    error::Error, util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -23,7 +23,7 @@ impl Migration for Migration0030StacProviderBandName {
         "0030_stac_provider_band_name".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0030_stac_provider_band_name.sql"))
             .await?;
 

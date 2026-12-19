@@ -23,9 +23,9 @@ use axum::extract::{FromRequestParts, State};
 use axum::response::IntoResponse;
 use futures::channel::oneshot;
 use futures::lock::Mutex;
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_error::ClassifiedErrorSource;
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::debug;
@@ -236,7 +236,7 @@ impl<C: SessionContext> EbvMultiOverviewTask<C> {
             })
         })
         .await
-        .boxed_context(error::UnexpectedExecution)??;
+        .context(error::ListFilesTask)??;
 
         Ok(Self {
             ctx,
@@ -512,7 +512,7 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvOverviewTask<C> {
         let response = provider
             .remove_overviews(&file, false)
             .await
-            .boxed_context(error::CannotRemoveOverviews);
+            .context(error::CannotRemoveOverviews { dataset: &file });
 
         response.map_err(ClassifiedErrorSource::boxed_classified)
     }
@@ -657,7 +657,7 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvRemoveOverviewTask<C> {
         let response = provider
             .remove_overviews(&file, force)
             .await
-            .boxed_context(error::CannotRemoveOverviews);
+            .context(error::CannotRemoveOverviews { dataset: &file });
 
         response
             .map(TaskStatusInfo::boxed)
@@ -906,8 +906,11 @@ mod tests {
                 error.clone().into_any_arc().downcast::<NetCdfCf4DProviderError>().unwrap().as_ref(),
                 NetCdfCf4DProviderError::CannotCreateOverview { dataset, source }
                 if dataset.to_string_lossy() == "foo/bar.nc" &&
-                // TODO: use matches clause `NetCdfCf4DProviderError::DatasetIsNotInProviderPath { .. }`
-                source.to_string().contains("DatasetIsNotInProviderPath")
+                matches!(
+                    (source.as_ref() as &(dyn std::error::Error + 'static))
+                        .downcast_ref::<NetCdfCf4DProviderError>(),
+                    Some(NetCdfCf4DProviderError::DatasetIsNotInProviderPath { .. })
+                )
             ),
             "{error:?}"
         );

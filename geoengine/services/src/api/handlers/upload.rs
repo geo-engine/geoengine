@@ -8,17 +8,94 @@ use crate::util::path_with_base_path;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use axum::Router;
-use axum::extract::multipart::MultipartRejection;
+use axum::extract::multipart::{Field, MultipartError, MultipartRejection};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, State};
 use axum::handler::Handler;
 use axum::response::IntoResponse;
 use gdal::vector::LayerAccess;
 use geoengine_datatypes::util::Identifier;
+use geoengine_error::classified_error;
 use geoengine_operators::util::gdal::gdal_open_dataset;
 use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
+use std::path::PathBuf;
 use tokio::{fs, io::AsyncWriteExt};
 use utoipa::{PartialSchema, ToResponse, ToSchema};
+
+/// Errors while files are uploaded or the files of an upload are listed.
+#[classified_error(module = upload_error, strict)]
+pub enum UploadError {
+    #[error(internal, "Cannot create the upload directory '{}'", path.display())]
+    CreateUploadDirectory {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    /// The multipart body of the request is malformed or incomplete.
+    #[error(
+        invalid_input,
+        caused_by,
+        "Cannot read the uploaded files from the multipart body"
+    )]
+    ReadMultipartBody { source: MultipartBodyError },
+
+    #[error(internal, "Cannot write the uploaded file '{}'", path.display())]
+    WriteUploadedFile {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    #[error(internal, "Cannot list the files of the upload {upload_id}")]
+    ListUploadFiles {
+        upload_id: UploadId,
+        source: std::io::Error,
+    },
+
+    #[error(internal, "Cannot access the directory of the upload {upload_id}")]
+    AccessUploadDirectory {
+        upload_id: UploadId,
+        source: std::io::Error,
+    },
+}
+
+/// What is wrong with the multipart body of an upload.
+///
+/// It keeps the message of the [`MultipartError`] or [`MultipartRejection`], which describes the
+/// body that the client sent.
+/// The message is public, since it tells the user what is wrong with the upload.
+#[classified_error]
+#[error(invalid_input, public_message, "{message}")]
+pub struct MultipartBodyError {
+    message: String,
+}
+
+impl UploadError {
+    /// The error for a malformed or incomplete multipart body.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "takes the error by value to be used as `map_err(UploadError::multipart)`"
+    )]
+    fn multipart(error: MultipartError) -> Self {
+        Self::ReadMultipartBody {
+            source: MultipartBodyError {
+                message: error.body_text(),
+            },
+        }
+    }
+
+    /// The error for a request whose body is no multipart body.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "takes the rejection by value to be used as `map_err(UploadError::not_multipart)`"
+    )]
+    fn not_multipart(rejection: MultipartRejection) -> Self {
+        Self::ReadMultipartBody {
+            source: MultipartBodyError {
+                message: rejection.body_text(),
+            },
+        }
+    }
+}
 
 pub(crate) fn init_upload_routes<C>() -> Router<AppState<C>>
 where
@@ -74,37 +151,28 @@ async fn upload_handler<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<axum::Json<IdResponse<UploadId>>> {
-    let mut body = multipart.map_err(|rejection| Error::Multipart {
-        reason: rejection.body_text(),
-    })?;
+    let mut body = multipart.map_err(UploadError::not_multipart)?;
 
     let upload_id = UploadId::new();
 
     let root = upload_id.root_path()?;
 
-    fs::create_dir_all(&root).await.context(error::Io)?;
+    fs::create_dir_all(&root)
+        .await
+        .context(upload_error::CreateUploadDirectory { path: &root })?;
 
     let mut files: Vec<FileUpload> = vec![];
-    while let Some(mut field) = body.next_field().await? {
+    while let Some(mut field) = body.next_field().await.map_err(UploadError::multipart)? {
         let file_name = field
             .file_name()
             .ok_or(error::Error::UploadFieldMissingFileName)?
             .to_owned();
 
-        let file_id = FileId::new();
-        let mut file = fs::File::create(root.join(&file_name))
-            .await
-            .context(error::Io)?;
-
-        let mut byte_size = 0_u64;
-        while let Some(bytes) = field.chunk().await? {
-            file.write_all(&bytes).await.context(error::Io)?;
-            byte_size += bytes.len() as u64;
-        }
-        file.flush().await.context(error::Io)?;
+        let path = root.join(&file_name);
+        let byte_size = write_uploaded_file(&mut field, &path).await?;
 
         files.push(FileUpload {
-            id: file_id,
+            id: FileId::new(),
             name: file_name,
             byte_size,
         });
@@ -120,6 +188,30 @@ async fn upload_handler<C: ApplicationContext>(
         .await?;
 
     Ok(axum::Json(IdResponse::from(upload_id)))
+}
+
+/// Writes the content of the multipart `field` to the file at `path` and returns its size in
+/// bytes.
+async fn write_uploaded_file(
+    field: &mut Field<'_>,
+    path: &std::path::Path,
+) -> Result<u64, UploadError> {
+    let mut file = fs::File::create(path)
+        .await
+        .context(upload_error::WriteUploadedFile { path })?;
+
+    let mut byte_size = 0_u64;
+    while let Some(bytes) = field.chunk().await.map_err(UploadError::multipart)? {
+        file.write_all(&bytes)
+            .await
+            .context(upload_error::WriteUploadedFile { path })?;
+        byte_size += bytes.len() as u64;
+    }
+    file.flush()
+        .await
+        .context(upload_error::WriteUploadedFile { path })?;
+
+    Ok(byte_size)
 }
 
 #[derive(Deserialize, Serialize, ToSchema, ToResponse)]
@@ -146,17 +238,35 @@ pub struct UploadFilesResponse {
 async fn list_upload_files_handler(Path(upload_id): Path<UploadId>) -> Result<impl IntoResponse> {
     let root = upload_id.root_path()?;
 
+    let files = list_files(&root)
+        .await
+        .map_err(|source| list_upload_files_error(upload_id, source))?;
+
+    Ok(axum::Json(UploadFilesResponse { files }))
+}
+
+/// The error of listing the files of `upload_id`: an upload without a directory is answered like
+/// an upload that the user may not access.
+fn list_upload_files_error(upload_id: UploadId, source: std::io::Error) -> Error {
+    if source.kind() == std::io::ErrorKind::NotFound {
+        Error::UnknownUploadId
+    } else {
+        UploadError::ListUploadFiles { upload_id, source }.into()
+    }
+}
+
+/// The names of the files in the directory `root`.
+async fn list_files(root: &std::path::Path) -> std::io::Result<Vec<String>> {
     let mut entries = fs::read_dir(root).await?;
 
     let mut files = Vec::new();
-
     while let Some(entry) = entries.next_entry().await? {
         if entry.path().is_file() {
             files.push(entry.file_name().to_string_lossy().to_string());
         }
     }
 
-    Ok(axum::Json(UploadFilesResponse { files }))
+    Ok(files)
 }
 
 #[derive(Deserialize, Serialize, ToSchema, ToResponse)]
@@ -184,7 +294,9 @@ pub struct UploadFileLayersResponse {
 async fn list_upload_file_layers_handler(
     Path((upload_id, file_name)): Path<(UploadId, String)>,
 ) -> Result<impl IntoResponse> {
-    let file_path = path_with_base_path(&upload_id.root_path()?, std::path::Path::new(&file_name))?;
+    let root = upload_id.root_path()?;
+    ensure_upload_exists(upload_id, &root).await?;
+    let file_path = path_with_base_path(&root, std::path::Path::new(&file_name))?;
 
     let layers = crate::util::spawn_blocking(move || {
         let dataset = gdal_open_dataset(&file_path)?;
@@ -195,6 +307,16 @@ async fn list_upload_file_layers_handler(
     .await??;
 
     Ok(axum::Json(UploadFileLayersResponse { layers }))
+}
+
+/// Answers an upload without a directory like an upload that the user may not access, as
+/// [`list_upload_files_handler`] does.
+async fn ensure_upload_exists(upload_id: UploadId, root: &std::path::Path) -> Result<()> {
+    match fs::metadata(root).await {
+        Ok(_) => Ok(()),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Err(Error::UnknownUploadId),
+        Err(source) => Err(UploadError::AccessUploadDirectory { upload_id, source }.into()),
+    }
 }
 
 #[cfg(test)]
@@ -208,6 +330,7 @@ mod tests {
     use crate::util::tests::{Bearer, TestRequest, read_body_json_as};
     use crate::util::tests::{SetMultipartBody, TestDataUploads, send_test_request};
     use axum::http::header;
+    use geoengine_error::ClassifiedError;
     use tokio_postgres::NoTls;
 
     #[ge_context::test]
@@ -245,8 +368,15 @@ mod tests {
             }
             let res = send_test_request(req, app_ctx.clone()).await;
 
-            // the reason of the multipart extractor is only logged
-            ProblemDetails::assert(res, 400, "multipart", "The request is invalid.").await;
+            // the reason of the multipart extractor tells the user what is wrong with the body
+            ProblemDetails::assert_with_causes(
+                res,
+                400,
+                "read-multipart-body",
+                "Cannot read the uploaded files from the multipart body",
+                &["Invalid `boundary` for `multipart/form-data` request"],
+            )
+            .await;
         }
     }
 
@@ -290,6 +420,55 @@ mod tests {
             files.files,
             vec!["bar.txt".to_string(), "foo.txt".to_string()]
         );
+    }
+
+    #[ge_context::test]
+    async fn it_answers_an_unknown_upload_like_an_inaccessible_one(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let req = TestRequest::get()
+            .uri(&format!("/uploads/{}/files", UploadId::new()))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        assert_eq!(res.status(), 404);
+        let problem: ProblemDetails = read_body_json_as(res).await;
+        let inaccessible = crate::util::problem::Problem::from_error(&Error::UnknownUploadId)
+            .details(problem.request_id);
+        assert_eq!(problem, inaccessible);
+    }
+
+    #[ge_context::test]
+    async fn it_answers_the_layers_of_an_unknown_upload_like_an_inaccessible_upload(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/uploads/{}/files/file.gpkg/layers",
+                UploadId::new()
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        assert_eq!(res.status(), 404);
+        let problem: ProblemDetails = read_body_json_as(res).await;
+        let inaccessible = crate::util::problem::Problem::from_error(&Error::UnknownUploadId)
+            .details(problem.request_id);
+        assert_eq!(problem, inaccessible);
+    }
+
+    #[tokio::test]
+    async fn it_keeps_other_errors_of_listing_upload_files_internal() {
+        let error = list_upload_files_error(
+            UploadId::new(),
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        assert_eq!(error.kind(), geoengine_error::ErrorKind::Internal);
     }
 
     #[ge_context::test]

@@ -1,10 +1,9 @@
-use crate::{config::get_config_element, error::Result};
+use crate::{config::get_config_element, error::Result, util::join_server_url};
 use axum::extract::State;
 use futures::future::BoxFuture;
 use geoengine_datatypes::primitives::CacheHint;
 use std::{fmt::Write, time::Duration};
 use tracing::{Span, info};
-use url::Url;
 use utoipa::ToSchema;
 
 /// State shared by all handlers: the application context and the build information.
@@ -127,11 +126,11 @@ pub(crate) fn log_server_info(version: &ServerInfo) -> Result<()> {
     let web_config: crate::config::Web = get_config_element()?;
 
     let external_address = web_config.api_url()?;
-    let local_address = Url::parse(&format!(
+    let local_address = format!(
         "http://{}{}",
         web_config.bind_address, web_config.api_prefix
-    ))?;
-    let swagger_url = external_address.join("swagger-ui/")?;
+    );
+    let swagger_url = join_server_url(&external_address, "swagger-ui/")?;
 
     let mut cache_enabled = enabled_disabled(cache_config.enabled).to_string();
     if cache_config.enabled {

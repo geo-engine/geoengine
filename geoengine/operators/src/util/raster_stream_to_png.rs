@@ -3,8 +3,8 @@ use crate::engine::RasterResultDescriptor;
 use crate::engine::{BoxRasterQueryProcessor, QueryContext, QueryProcessorExt};
 use crate::util::{Result, spawn_query_task};
 use futures::TryStreamExt;
+use futures::stream::TryChunksError;
 use futures::{StreamExt, future::BoxFuture};
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::operations::image::{ColorMapper, RasterColorizer, RgbParams};
 use geoengine_datatypes::primitives::Measurement;
 use geoengine_datatypes::raster::{
@@ -15,6 +15,7 @@ use geoengine_datatypes::{
     primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{ChangeGridBounds, GridBlit, GridBoundingBox2D, GridOrEmpty, Pixel},
 };
+use geoengine_error::BoxedResultExt;
 use geoengine_error::ErrorSource;
 use geoengine_error::classified_error;
 use num_traits::AsPrimitive;
@@ -206,7 +207,9 @@ async fn multi_band_colorizer_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
                 tracing::debug!("Error chunk passed to multi_[..]_to_png: {er}");
             }
 
-            let chunk = chunk.boxed_context(error::QueryDidNotProduceNextChunk)?;
+            let chunk = chunk
+                .map_err(|TryChunksError(_, error)| error)
+                .boxed_context(error::QueryDidNotProduceNextChunk)?;
 
             if chunk.len() != rgb_channel_count {
                 Err(PngCreationError::RgbChunkIsNotEnoughBands)?;

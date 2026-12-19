@@ -1,6 +1,9 @@
 mod dataset_iterator;
+mod ogr_source_error;
 
 use self::dataset_iterator::OgrDatasetIterator;
+pub use self::ogr_source_error::OgrSourceError;
+use self::ogr_source_error::ogr_error;
 use crate::{
     adapters::FeatureCollectionStreamExt,
     engine::{
@@ -44,6 +47,7 @@ use pin_project::pin_project;
 use postgres_protocol::escape::{escape_identifier, escape_literal};
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Debug,
@@ -653,15 +657,14 @@ impl FeaturesProvider<'_> {
         }
     }
 
-    fn set_attribute_filter(&mut self, attribute_query: &str) -> Result<()> {
+    fn set_attribute_filter(&mut self, attribute_query: &str) -> Result<(), OgrSourceError> {
         match self {
-            FeaturesProvider::Layer(l) => l.set_attribute_filter(attribute_query)?,
-            FeaturesProvider::ResultSet(r) => {
-                r.deref_mut().set_attribute_filter(attribute_query)?;
-            }
+            FeaturesProvider::Layer(l) => l.set_attribute_filter(attribute_query),
+            FeaturesProvider::ResultSet(r) => r.deref_mut().set_attribute_filter(attribute_query),
         }
-
-        Ok(())
+        .context(ogr_error::SetAttributeFilter {
+            filter: attribute_query,
+        })
     }
 
     ///  Creates a time filter string.
@@ -1012,10 +1015,7 @@ where
 
                 let mut field_index = None;
                 Box::new(move |feature: &Feature| {
-                    let field_index =
-                        get_or_insert_field_index(&mut field_index, feature, &start_field)?;
-
-                    let field_value = feature.field(field_index)?;
+                    let field_value = read_field(&mut field_index, feature, &start_field)?;
                     if let Some(field_value) = field_value {
                         let time_start = time_start_parser(field_value)?;
                         TimeInterval::new(time_start, (time_start + duration)?).map_err(Into::into)
@@ -1038,13 +1038,9 @@ where
                 let mut end_field_index = None;
 
                 Box::new(move |feature: &Feature| {
-                    let start_field_index =
-                        get_or_insert_field_index(&mut start_field_index, feature, &start_field)?;
-                    let end_field_index =
-                        get_or_insert_field_index(&mut end_field_index, feature, &end_field)?;
-
-                    let start_field_value = feature.field(start_field_index)?;
-                    let end_field_value = feature.field(end_field_index)?;
+                    let start_field_value =
+                        read_field(&mut start_field_index, feature, &start_field)?;
+                    let end_field_value = read_field(&mut end_field_index, feature, &end_field)?;
 
                     if let (Some(start_field_value), Some(end_field_value)) =
                         (start_field_value, end_field_value)
@@ -1070,16 +1066,10 @@ where
                 let mut duration_field_index = None;
 
                 Box::new(move |feature: &Feature| {
-                    let start_field_index =
-                        get_or_insert_field_index(&mut start_field_index, feature, &start_field)?;
-                    let duration_field_index = get_or_insert_field_index(
-                        &mut duration_field_index,
-                        feature,
-                        &duration_field,
-                    )?;
-
-                    let start_field_value = feature.field(start_field_index)?;
-                    let duration_field_value = feature.field(duration_field_index)?;
+                    let start_field_value =
+                        read_field(&mut start_field_index, feature, &start_field)?;
+                    let duration_field_value =
+                        read_field(&mut duration_field_index, feature, &duration_field)?;
 
                     if let (Some(start_field_value), Some(duration_field_value)) =
                         (start_field_value, duration_field_value)
@@ -1207,7 +1197,7 @@ where
     #[allow(clippy::too_many_lines)]
     fn convert_field_value(
         data_type: FeatureDataType,
-        field: Result<Option<FieldValue>, GdalError>,
+        field: Result<Option<FieldValue>, OgrSourceError>,
         time_attribute_parser: &dyn Fn(FieldValue) -> Result<TimeInstance>,
         error_spec: OgrSourceErrorSpec,
     ) -> Result<FeatureDataValue> {
@@ -1226,7 +1216,7 @@ where
                         expected: "Text".to_string(),
                         field_value: v,
                     })?, // TODO: handle other types
-                    Err(e) => error_spec.on_error(Error::Gdal { source: e })?,
+                    Err(e) => error_spec.on_error(e.into())?,
                 };
 
                 Ok(FeatureDataValue::NullableText(text_option))
@@ -1242,7 +1232,7 @@ where
                         expected: "Float".to_string(),
                         field_value: v,
                     })?, // TODO: handle other types
-                    Err(e) => error_spec.on_error(Error::Gdal { source: e })?,
+                    Err(e) => error_spec.on_error(e.into())?,
                 };
 
                 Ok(FeatureDataValue::NullableFloat(value_option))
@@ -1259,7 +1249,7 @@ where
                         expected: "Int".to_string(),
                         field_value: v,
                     })?, // TODO: handle other types
-                    Err(e) => error_spec.on_error(Error::Gdal { source: e })?,
+                    Err(e) => error_spec.on_error(e.into())?,
                 };
 
                 Ok(FeatureDataValue::NullableInt(value_option))
@@ -1272,7 +1262,7 @@ where
                         expected: "Category".to_string(),
                         field_value: v,
                     })?, // TODO: handle other types
-                    Err(e) => error_spec.on_error(Error::Gdal { source: e })?,
+                    Err(e) => error_spec.on_error(e.into())?,
                 };
 
                 Err(Error::InvalidFeatureDataType) // TODO: ?
@@ -1289,7 +1279,7 @@ where
                         expected: "Bool".to_string(),
                         field_value: v,
                     })?, // TODO: handle other types
-                    Err(e) => error_spec.on_error(Error::Gdal { source: e })?,
+                    Err(e) => error_spec.on_error(e.into())?,
                 };
 
                 Ok(FeatureDataValue::NullableBool(value_option))
@@ -1301,7 +1291,7 @@ where
                         Ok(parsed) => Ok(Some(parsed)),
                         Err(e) => error_spec.on_error(e),
                     }?,
-                    Err(e) => error_spec.on_error(Error::Gdal { source: e })?,
+                    Err(e) => error_spec.on_error(e.into())?,
                 };
 
                 Ok(FeatureDataValue::NullableDateTime(value_option))
@@ -1331,21 +1321,11 @@ where
             return Ok(());
         }
 
-        let geometry: G = match <G as TryFromOgrGeometry>::try_from(
-            feature.geometry_by_index(0).map_err(Into::into),
-        ) {
-            Ok(g) => g,
-            Err(Error::Gdal {
-                source: GdalError::InvalidFieldIndex { method_name, index },
-            }) => match default_geometry.as_ref() {
-                Some(g) => g.clone(),
-                None => {
-                    return Err(Error::Gdal {
-                        source: GdalError::InvalidFieldIndex { method_name, index },
-                    });
-                }
-            },
-            Err(e) => return Err(e),
+        let geometry: G = match (feature.geometry_by_index(0), default_geometry) {
+            (Err(GdalError::InvalidFieldIndex { .. }), Some(default_geometry)) => {
+                default_geometry.clone()
+            }
+            (geometry, _) => <G as TryFromOgrGeometry>::try_from(geometry)?,
         };
 
         // filter out geometries that are not contained in the query's bounding box
@@ -1365,7 +1345,10 @@ where
                 .entry(column.as_str())
                 .or_insert_with(|| feature.field_index(column));
 
-            let field = field_index.clone().and_then(|i| feature.field(i));
+            let field = field_index
+                .clone()
+                .and_then(|i| feature.field(i))
+                .context(ogr_error::ReadField { field: column });
             let value =
                 Self::convert_field_value(*data_type, field, time_attribute_parser, error_spec)?;
             builder.push_data(column, value)?;
@@ -1377,18 +1360,21 @@ where
     }
 }
 
-fn get_or_insert_field_index(
+/// Reads the field `field_name` of `feature`, whose index is looked up once and kept in
+/// `field_index`.
+fn read_field(
     field_index: &mut Option<usize>,
     feature: &Feature,
     field_name: &str,
-) -> Result<usize> {
-    if let Some(i) = field_index {
-        return Ok(*i);
-    }
-
-    let i = feature.field_index(field_name)?;
-    *field_index = Some(i);
-    Ok(i)
+) -> Result<Option<FieldValue>, OgrSourceError> {
+    let read = |field_index: &mut Option<usize>| {
+        let i = match field_index {
+            Some(i) => *i,
+            None => *field_index.insert(feature.field_index(field_name)?),
+        };
+        feature.field(i)
+    };
+    read(field_index).context(ogr_error::ReadField { field: field_name })
 }
 
 impl<G> Stream for OgrSourceStream<G>
@@ -1470,19 +1456,20 @@ where
 
 // use `TryFrom` in `datatypes` if this is used on more than one occasion
 pub trait TryFromOgrGeometry: Sized {
-    fn try_from(geometry: Result<&gdal::vector::Geometry>) -> Result<Self>;
+    /// Converts `geometry`, the result of reading the geometry of a feature.
+    fn try_from(geometry: Result<&gdal::vector::Geometry, GdalError>) -> Result<Self>;
 }
 
 /// Implement direct conversions from OGR geometries to our geometries
 /// Unfortunately, we cannot convert to `geo`'s geometries since the implementation panics on unknown types.
 impl TryFromOgrGeometry for MultiPoint {
-    fn try_from(geometry: Result<&gdal::vector::Geometry>) -> Result<Self> {
+    fn try_from(geometry: Result<&gdal::vector::Geometry, GdalError>) -> Result<Self> {
         fn coordinate(geometry: &gdal::vector::Geometry) -> Coordinate2D {
             let (x, y, _) = geometry.get_point(0);
             Coordinate2D::new(x, y)
         }
 
-        let geometry = geometry?;
+        let geometry = geometry.context(ogr_error::ReadGeometry)?;
 
         match geometry.geometry_type() {
             OGRwkbGeometryType::wkbPoint => Ok(MultiPoint::new(vec![coordinate(geometry)])?),
@@ -1502,7 +1489,7 @@ impl TryFromOgrGeometry for MultiPoint {
 }
 
 impl TryFromOgrGeometry for MultiLineString {
-    fn try_from(geometry: Result<&gdal::vector::Geometry>) -> Result<Self> {
+    fn try_from(geometry: Result<&gdal::vector::Geometry, GdalError>) -> Result<Self> {
         fn coordinates(geometry: &gdal::vector::Geometry) -> Vec<Coordinate2D> {
             let mut point_vec = Vec::with_capacity(geometry.geometry_count());
             geometry.get_points(&mut point_vec);
@@ -1512,7 +1499,7 @@ impl TryFromOgrGeometry for MultiLineString {
                 .collect()
         }
 
-        let geometry = geometry?;
+        let geometry = geometry.context(ogr_error::ReadGeometry)?;
 
         match geometry.geometry_type() {
             OGRwkbGeometryType::wkbLineString => {
@@ -1532,7 +1519,7 @@ impl TryFromOgrGeometry for MultiLineString {
 }
 
 impl TryFromOgrGeometry for MultiPolygon {
-    fn try_from(geometry: Result<&gdal::vector::Geometry>) -> Result<Self> {
+    fn try_from(geometry: Result<&gdal::vector::Geometry, GdalError>) -> Result<Self> {
         fn coordinates(geometry: &gdal::vector::Geometry) -> Vec<Coordinate2D> {
             let mut point_vec = Vec::with_capacity(geometry.geometry_count());
             geometry.get_points(&mut point_vec);
@@ -1548,7 +1535,7 @@ impl TryFromOgrGeometry for MultiPolygon {
                 .collect()
         }
 
-        let geometry = geometry?;
+        let geometry = geometry.context(ogr_error::ReadGeometry)?;
 
         match geometry.geometry_type() {
             OGRwkbGeometryType::wkbPolygon => Ok(MultiPolygon::new(vec![rings(geometry)])?),
@@ -1566,7 +1553,7 @@ impl TryFromOgrGeometry for MultiPolygon {
 }
 
 impl TryFromOgrGeometry for NoGeometry {
-    fn try_from(_geometry: Result<&gdal::vector::Geometry>) -> Result<Self> {
+    fn try_from(_geometry: Result<&gdal::vector::Geometry, GdalError>) -> Result<Self> {
         Ok(NoGeometry)
     }
 }
@@ -7270,5 +7257,40 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn it_names_the_layer_it_cannot_open() {
+        let dataset = OgrSourceDataset {
+            file_name: test_data!("vector/data/ne_10m_ports/ne_10m_ports.shp").into(),
+            layer_name: "no_such_layer".to_string(),
+            data_type: Some(VectorDataType::MultiPoint),
+            time: OgrSourceDatasetTimeType::None,
+            default_geometry: None,
+            columns: None,
+            force_ogr_time_filter: false,
+            force_ogr_spatial_filter: false,
+            on_error: OgrSourceErrorSpec::Abort,
+            sql_query: None,
+            attribute_query: None,
+            cache_ttl: None,
+        };
+        let query = VectorQueryRectangle::new(
+            BoundingBox2D::new((1.85, 50.88).into(), (4.82, 52.95).into()).unwrap(),
+            Default::default(),
+            ColumnSelection::all(),
+        );
+
+        let Err(error) = OgrSourceStream::<MultiPoint>::new(dataset, query, 1024, vec![]).await
+        else {
+            panic!("a missing layer should not be readable");
+        };
+
+        assert_eq!(
+            geoengine_error::ErrorReport::new(&error).to_string(),
+            indoc::indoc! {"
+                Cannot open the layer 'no_such_layer' of the OGR dataset
+                  1: GDAL method 'GDALDatasetGetLayerByName' returned a NULL pointer. Error msg: ''"}
+        );
     }
 }
