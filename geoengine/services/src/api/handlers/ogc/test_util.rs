@@ -17,10 +17,11 @@ use crate::{
     permissions::PermissionDb,
     util::tests::{
         add_file_definition_to_datasets, add_file_definition_to_datasets_and_return_layer,
-        add_file_definition_to_layers, add_ndvi_3857_to_layers, add_ndvi_to_layers, admin_login,
-        ndvi_255_symbology,
+        add_file_definition_to_layers, add_ndvi_3857_to_layers, add_ndvi_reprojected_to_layers,
+        add_ndvi_to_layers, admin_login, ndvi_255_symbology,
     },
 };
+use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_datatypes::{
     raster::{GridShape2D, GridSize, TilingSpatialGridDefinition},
@@ -108,6 +109,24 @@ pub async fn session_and_3857_layer_id(
 
     let session_id = ctx.session().id();
     let (data_connector_id, layer_id) = add_ndvi_3857_to_layers(app_ctx).await;
+
+    (session_id, data_connector_id.into(), layer_id.into())
+}
+
+/// Returns a session id, data connector id and layer id for the Modis NDVI dataset, reprojected to ESRI:102033
+/// (South America Albers Equal Area Conic), which has no EPSG code.
+pub async fn session_and_esri_102033_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    let session = admin_login(app_ctx).await;
+    let ctx = app_ctx.session_context(session.clone());
+
+    let session_id = ctx.session().id();
+    let (data_connector_id, layer_id) = add_ndvi_reprojected_to_layers(
+        app_ctx,
+        SpatialReference::new(SpatialReferenceAuthority::Esri, 102_033),
+    )
+    .await;
 
     (session_id, data_connector_id.into(), layer_id.into())
 }
