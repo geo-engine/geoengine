@@ -353,7 +353,6 @@ impl Env {
                 16,
             ),
         };
-        // the server default, not the parallel test default of the mock query context
         let parallelism = setting(
             &settings,
             "query_context.available_parallelism_per_query",

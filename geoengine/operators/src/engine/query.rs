@@ -83,11 +83,10 @@ impl QueryParallelism {
     }
 }
 
-/// Parallel, so tests exercise concurrent work; servers read
-/// `[query_context] available_parallelism_per_query` (default 1).
-impl TestDefault for QueryParallelism {
-    fn test_default() -> Self {
-        Self::new(4)
+/// Sequential, like the default of `[query_context] available_parallelism_per_query`.
+impl Default for QueryParallelism {
+    fn default() -> Self {
+        Self::new(1)
     }
 }
 
@@ -306,7 +305,7 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool,
-            parallelism: QueryParallelism::test_default(),
+            parallelism: QueryParallelism::default(),
             cache: None,
             quota_checker: None,
             quota_tracking: None,
@@ -338,7 +337,7 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(0),
-            parallelism: QueryParallelism::test_default(),
+            parallelism: QueryParallelism::default(),
             cache,
             quota_checker,
             quota_tracking,
@@ -368,7 +367,7 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(num_threads),
-            parallelism: QueryParallelism::test_default(),
+            parallelism: QueryParallelism::default(),
             gdal_process_pool,
             cache: None,
             quota_checker: None,

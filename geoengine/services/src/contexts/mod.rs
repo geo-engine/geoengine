@@ -27,7 +27,6 @@ use geoengine_datatypes::{
     machine_learning::MlModelName,
     primitives::{CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle},
     raster::TilingSpecification,
-    util::test::TestDefault,
 };
 use geoengine_operators::{
     cache::{
@@ -208,7 +207,7 @@ impl QueryContextImpl {
             tiling_specification,
             thread_pool,
             default_cache_ttl,
-            parallelism: QueryParallelism::test_default(),
+            parallelism: QueryParallelism::default(),
             cache: None,
             new_raster_cache: None,
             quota_tracking: None,
