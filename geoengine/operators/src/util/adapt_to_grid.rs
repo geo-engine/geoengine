@@ -1,6 +1,7 @@
 use crate::engine::{
-    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
-    RasterOperator, RasterResultDescriptor, ResultDescriptor, TypedRasterOperator,
+    CanonicOperatorName, ErrorContextOperator, ExecutionContext, InitializedRasterOperator,
+    OperatorContext, OperatorName, ProcessingGraphOperatorPath, RasterOperator,
+    RasterResultDescriptor, ResultDescriptor, TypedRasterOperator,
 };
 use crate::error;
 use crate::processing::{
@@ -156,9 +157,14 @@ impl AdaptToGrid {
             exe_ctx.crs_metadata().as_ref(),
         )? {
             Some(optimized) => {
+                // the optimized graph is not the submitted one, so its paths must not be shown to
+                // users
                 let initialized = optimized
                     .clone()
-                    .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+                    .initialize(
+                        ProcessingGraphOperatorPath::initialize_derived_root(),
+                        exe_ctx,
+                    )
                     .await?;
                 let result_descriptor = initialized.result_descriptor().clone();
                 let optimized = Self::new(optimized, initialized, result_descriptor);
@@ -183,16 +189,24 @@ impl AdaptToGrid {
             sources: source.operator.into(),
         };
         let span = warp.span();
-        let initialized = exe_ctx.wrap_initialized_raster_operator(
+        // the injected `Warp` is not part of the submitted graph, whose operators keep their paths
+        let path = ProcessingGraphOperatorPath::initialize_derived_root();
+        let initialized = ErrorContextOperator::wrap_raster_operator(
             InitializedWarp::new(
                 CanonicOperatorName::from(&warp),
-                ProcessingGraphOperatorPath::initialize_root(),
+                path.clone(),
                 source.initialized_operator,
                 params,
                 exe_ctx,
-            )?
+            )
+            .map_err(|error| {
+                error.in_operator(|| OperatorContext::of_initialization(Warp::TYPE_NAME, &path))
+            })?
             .boxed(),
+            Warp::TYPE_NAME,
+            path,
             span,
+            exe_ctx,
         );
         let result_descriptor = initialized.result_descriptor().clone();
         Ok(Self::new(warp.typed(), initialized, result_descriptor))

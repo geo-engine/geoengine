@@ -537,7 +537,8 @@ mod tests {
                 ProcessingGraphOperatorPath::initialize_root(),
                 &execution_context,
             )
-            .await;
+            .await
+            .map_err(Error::without_operator_context);
 
         assert!(matches!(
             result,
@@ -663,7 +664,8 @@ mod tests {
                 tile_size: TileSize::new_unchecked(3, 2),
             }),
         )
-        .await;
+        .await
+        .map_err(Error::without_operator_context);
 
         assert!(matches!(
             result,
@@ -1120,6 +1122,7 @@ mod tests {
                 &execution_context,
             )
             .await
+            .map_err(Error::without_operator_context)
         {
             assert_eq!(reason, "column `featurecla` must be numerical");
         } else {

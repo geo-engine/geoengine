@@ -1,4 +1,4 @@
-import {FetchError, ProblemDetails, ResponseError} from '@geoengine/api-client';
+import {FailedOperator, FetchError, OperatorAncestor, ProblemDetails, ResponseError} from '@geoengine/api-client';
 import {errorMessage} from './conversions';
 
 /**
@@ -38,8 +38,8 @@ interface GeoEngineErrorOptions {
     readonly requestId?: string;
     /** Whether retrying the same request may succeed, if the backend said so */
     readonly retryable?: boolean;
-    /** The path of the operator in the processing graph that failed, if the backend named it */
-    readonly operatorPath?: string;
+    /** The operator of the submitted processing graph that failed, if the backend named it */
+    readonly operator?: FailedOperator;
 }
 
 /**
@@ -57,6 +57,22 @@ export interface ErrorMessagePart {
 /** The part of a message, multi-line if it contains a line break */
 export function errorMessagePart(text: string): ErrorMessagePart {
     return {text, multiLine: /\r?\n/.test(text.trimEnd())};
+}
+
+/** The separator of the operators from the root operator of a processing graph down to a failed operator */
+const BREADCRUMB_SEPARATOR = ' → ';
+
+/** An operator of a breadcrumb, e.g., `GdalSource`, or `GdalSource (input 2)` if a sibling has the same name */
+function breadcrumbLevel({name, input}: OperatorAncestor): string {
+    return typeof input === 'number' ? `${name} (input ${input})` : name;
+}
+
+/**
+ * The operators from the root operator of a processing graph down to a failed operator,
+ * e.g., `RasterTypeConversion → Expression → GdalSource`.
+ */
+export function operatorBreadcrumb(operator: FailedOperator): string {
+    return [...operator.ancestors, operator].map(breadcrumbLevel).join(BREADCRUMB_SEPARATOR);
 }
 
 /** A message in one line: the line breaks and indentation of a multi-line message collapse into single spaces */
@@ -89,14 +105,14 @@ export class GeoEngineError extends Error {
     readonly requestId?: string;
     /** Whether retrying the same request may succeed, or `undefined` if the backend did not say */
     readonly retryable?: boolean;
-    /** The path of the operator in the processing graph that failed, if the backend named it */
-    readonly operatorPath?: string;
+    /** The operator of the submitted processing graph that failed, if the backend named it */
+    readonly operator?: FailedOperator;
     private readonly isMessageHelpful: boolean;
 
     constructor(
         code: string,
         message: string,
-        {response, status, isMessageHelpful = true, causes = [], requestId, retryable, operatorPath}: GeoEngineErrorOptions = {},
+        {response, status, isMessageHelpful = true, causes = [], requestId, retryable, operator}: GeoEngineErrorOptions = {},
     ) {
         super(message);
         this.name = code;
@@ -106,7 +122,20 @@ export class GeoEngineError extends Error {
         this.causes = causes;
         this.requestId = requestId;
         this.retryable = retryable;
-        this.operatorPath = operatorPath;
+        this.operator = operator;
+    }
+
+    /** The same error with another failed operator, or none, e.g., relative to a processing graph that the app wrapped */
+    withOperator(operator: FailedOperator | undefined): GeoEngineError {
+        return new GeoEngineError(this.code, this.message, {
+            response: this.response,
+            status: this.status,
+            isMessageHelpful: this.isMessageHelpful,
+            causes: this.causes,
+            requestId: this.requestId,
+            retryable: this.retryable,
+            operator,
+        });
     }
 
     /** The code of the error, e.g., `unknown-dataset-name` for a problem of the backend */
@@ -130,6 +159,17 @@ export class GeoEngineError extends Error {
      */
     get text(): string {
         return this.parts.map(singleLine).join(': ');
+    }
+
+    /**
+     * The line that names the failed operator, e.g., `Failed operator: RasterTypeConversion → Expression → GdalSource`,
+     * or `undefined` if the error occurred in no operator or in the root operator of the processing graph.
+     *
+     * The root operator is the one that the user edits or submits, so naming it adds nothing.
+     */
+    get failedOperatorLine(): string | undefined {
+        if (!this.operator?.path.length) return undefined;
+        return `Failed operator: ${operatorBreadcrumb(this.operator)}`;
     }
 
     /**
@@ -158,7 +198,7 @@ export class GeoEngineError extends Error {
             causes: problem.causes ?? [],
             requestId: problem.requestId,
             retryable: problem.retryable,
-            operatorPath: problem.operatorPath ?? undefined,
+            operator: problem.operator ?? undefined,
         });
     }
 
@@ -205,13 +245,21 @@ export class GeoEngineError extends Error {
     /**
      * The text for the user with the causes in one line, or `defaultMessage` if the error has no helpful message,
      * e.g., when the backend was not reachable.
+     * It ends with the failed operator if it is not the root operator, see {@link GeoEngineError#failedOperatorLine},
+     * e.g., ``The variable `B` was not defined (Failed operator: RasterTypeConversion → Expression)``.
      * It never contains the request id; see {@link GeoEngineError#reportableRequestId}.
      */
     toText(defaultMessage: string): string {
-        return this.isMessageHelpful ? this.text : defaultMessage;
+        if (!this.isMessageHelpful) return defaultMessage;
+        const operatorLine = this.failedOperatorLine;
+        return operatorLine ? `${this.text} (${operatorLine})` : this.text;
     }
 
-    /** The parts for the user, or only `defaultMessage` if the error has no helpful message, see {@link GeoEngineError#toText} */
+    /**
+     * The parts for the user, or only `defaultMessage` if the error has no helpful message, see {@link GeoEngineError#toText}.
+     * The failed operator is no part of the message: a multi-line view shows it in a line of its own,
+     * see {@link GeoEngineError#failedOperatorLine}.
+     */
     toParts(defaultMessage: string): ReadonlyArray<ErrorMessagePart> {
         return this.isMessageHelpful ? this.parts : [errorMessagePart(defaultMessage)];
     }

@@ -8944,6 +8944,62 @@
           }
         }
       },
+      "FailedOperator": {
+        "type": "object",
+        "description": "The operator of the submitted processing graph in which an error occurred.\n\nA human-readable form names the operators from the root operator down to it, e.g.\n`RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is\nnot unique among the inputs of its parent is followed by the number of its input.",
+        "required": [
+          "name",
+          "path",
+          "ancestors"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the operator, its `type` in the processing graph, e.g. `GdalSource`."
+          },
+          "input": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The 1-based number of the input of its parent at which the operator is, in the order in\nwhich the inputs are written. Only present if another input of the parent has an operator\nof the same name, so that the name alone does not tell which input failed.",
+            "minimum": 1
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "The position of the operator: the indices of the sources on the way from the root\noperator, e.g. `[0, 1]` for the second source of the first source of the root operator,\nand `[]` for the root operator."
+          },
+          "ancestors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperatorAncestor"
+            },
+            "description": "The operators from the root operator down to the parent of the operator, empty for the\nroot operator."
+          }
+        },
+        "example": {
+          "name": "GdalSource",
+          "path": [
+            0,
+            1
+          ],
+          "ancestors": [
+            {
+              "name": "RasterTypeConversion"
+            },
+            {
+              "name": "RasterStacker"
+            }
+          ],
+          "input": 2
+        }
+      },
       "FeatureAggregationMethod": {
         "type": "string",
         "enum": [
@@ -12121,6 +12177,28 @@
           }
         }
       },
+      "OperatorAncestor": {
+        "type": "object",
+        "description": "An operator on the way from the root operator of a processing graph to the operator that\nfailed.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the operator, its `type` in the processing graph, e.g. `RasterStacker`."
+          },
+          "input": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The 1-based number of the input of its parent at which the operator is. Only present if\nanother input of the parent has an operator of the same name.",
+            "minimum": 1
+          }
+        }
+      },
       "OperatorQuota": {
         "type": "object",
         "required": [
@@ -13056,12 +13134,16 @@
             "format": "uuid",
             "description": "The id of the request, also sent in the `x-request-id` header.\nReport it to the administrator to find the request in the server log."
           },
-          "operatorPath": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The path of the operator in the processing graph that failed, if the error occurred in\none."
+          "operator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FailedOperator",
+                "description": "The operator of the processing graph that failed, if the error occurred in one.\nIt always refers to the submitted processing graph, so it is missing if the error occurred\nin an operator that the server added to it or in a graph that the server optimized."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "example": {
@@ -13070,7 +13152,23 @@
           "status": 404,
           "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
           "retryable": false,
-          "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+          "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "operator": {
+            "name": "GdalSource",
+            "path": [
+              0,
+              1
+            ],
+            "ancestors": [
+              {
+                "name": "RasterTypeConversion"
+              },
+              {
+                "name": "RasterStacker"
+              }
+            ],
+            "input": 2
+          }
         }
       },
       "ProcessingGraph": {

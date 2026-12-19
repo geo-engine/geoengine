@@ -130,8 +130,8 @@ pub enum OgcApiError {
 }
 
 /// The `Exception` of OGC API is a problem details object of RFC 9457, too: the standard
-/// members are the same, the extension members are additional properties, so that its JSON
-/// equals the one of [`ProblemDetails`].
+/// members are the same, the extension members (`causes`, `retryable`, `requestId` and the failed
+/// `operator`) are additional properties, so that its JSON equals the one of [`ProblemDetails`].
 impl From<ProblemDetails> for Exception {
     fn from(details: ProblemDetails) -> Self {
         let ProblemDetails {
@@ -142,7 +142,7 @@ impl From<ProblemDetails> for Exception {
             causes,
             retryable,
             request_id,
-            operator_path,
+            operator,
         } = details;
 
         let mut exception = Exception::new(r#type)
@@ -156,8 +156,8 @@ impl From<ProblemDetails> for Exception {
         }
         properties.insert("retryable".to_string(), retryable.into());
         properties.insert("requestId".to_string(), request_id.to_string().into());
-        if let Some(operator_path) = operator_path {
-            properties.insert("operatorPath".to_string(), operator_path.into());
+        if let Some(operator) = operator {
+            properties.insert("operator".to_string(), serde_json::json!(operator));
         }
 
         exception
@@ -169,6 +169,7 @@ problem_response_error!(OgcApiError => OgcApiException);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::model::responses::{FailedOperator, OperatorAncestor};
     use crate::util::problem::Problem;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
@@ -244,7 +245,21 @@ mod tests {
             causes: vec!["Band 3 does not exist".to_string()],
             retryable: true,
             request_id: Uuid::nil(),
-            operator_path: Some("source".to_string()),
+            operator: Some(FailedOperator {
+                name: "GdalSource".to_string(),
+                input: Some(2),
+                path: vec![0, 1],
+                ancestors: vec![
+                    OperatorAncestor {
+                        name: "RasterTypeConversion".to_string(),
+                        input: None,
+                    },
+                    OperatorAncestor {
+                        name: "RasterStacker".to_string(),
+                        input: None,
+                    },
+                ],
+            }),
         };
 
         assert_eq!(

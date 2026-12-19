@@ -6,13 +6,14 @@ import {MatCard, MatCardHeader, MatCardTitleGroup, MatCardTitle, MatCardSubtitle
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {Statistics} from '@geoengine/api-client';
+import {Statistics, WrappedPlotOutput} from '@geoengine/api-client';
 import {Color} from '../../colors/color';
 import {UUID} from '../../datasets/dataset.model';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {statisticsFromPlotData} from '../../plots/statistics';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
+import {OperatorWrapping} from '../../util/operator-wrapping';
 import {SymbologyQueryParams, MultiBandRasterColorizer} from '../symbology.model';
 
 interface ChannelModel {
@@ -169,24 +170,31 @@ export class RasterMultibandSymbologyEditorComponent {
 
             const bands = {red: this.band1(), green: this.band2(), blue: this.band3()};
 
+            const statisticsOperator: Statistics = {
+                type: 'Statistics',
+                params: {attributes: {type: 'names', values: [...new Set(Object.values(bands).map((band) => band.name))]}},
+                sources: {
+                    source: workflow.operator,
+                },
+            };
             const statsWorkflowId = await this.processingGraphsService.registerProcessingGraph({
                 type: 'Plot',
-                operator: {
-                    type: 'Statistics',
-                    params: {attributes: {type: 'names', values: [...new Set(Object.values(bands).map((band) => band.name))]}},
-                    sources: {
-                        source: workflow.operator,
-                    },
-                } as Statistics,
+                operator: statisticsOperator,
             });
 
-            const plot = await this.plotsService.getPlot(
-                statsWorkflowId,
-                queryParams.bbox,
-                queryParams.time,
-                queryParams.resolution,
-                queryParams.spatialReference,
-            );
+            let plot: WrappedPlotOutput;
+            try {
+                plot = await this.plotsService.getPlot(
+                    statsWorkflowId,
+                    queryParams.bbox,
+                    queryParams.time,
+                    queryParams.resolution,
+                    queryParams.spatialReference,
+                );
+            } catch (error) {
+                // the user knows only the processing graph of the raster, not the `Statistics` on top of it
+                throw await OperatorWrapping.NONE.wrappedIn(statisticsOperator).unwrapError(error);
+            }
 
             const statistics = statisticsFromPlotData(plot.data as VegaChartData);
 

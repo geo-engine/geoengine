@@ -1,11 +1,13 @@
-import {GeoJson, LineSimplification, ProcessingGraph, RasterOperator, VectorOperator} from '@geoengine/api-client';
+import {GeoJson, LineSimplification, ProcessingGraph, RasterOperator, VectorOperator, VisualPointClustering} from '@geoengine/api-client';
 import {
     ClusteredPointSymbology,
     LayerMetadata,
+    OperatorWrapping,
     PointSymbology,
     SpatialReference,
     VectorColumnDataTypes,
     VectorLayerMetadata,
+    WrappedProcessingGraph,
 } from '@geoengine/common';
 
 /**
@@ -23,13 +25,14 @@ export function addTimeToProperties(x: GeoJson): void {
 /**
  * In order to visually cluster points depending on the symbology, we need to create a temporary workflow
  * This puts a new operator on top of the actual workflow.
+ * The result says which operators it put on top, so that errors can name the failed operator in the actual workflow.
  */
 export function createClusteredPointLayerQueryWorkflow(
     workflow: ProcessingGraph,
     metadata: VectorLayerMetadata,
     mapSpatialReference: SpatialReference,
     resolution: number,
-): ProcessingGraph {
+): WrappedProcessingGraph {
     if (workflow.type !== 'Vector') {
         throw new Error('Cannot create clustered point layer for a non-Vector processing graph.');
     }
@@ -64,52 +67,63 @@ export function createClusteredPointLayerQueryWorkflow(
         };
     }
 
-    return {
-        type: 'Vector',
-        operator: {
-            type: 'VisualPointClustering',
-            params: {
-                minRadiusPx: PointSymbology.DEFAULT_POINT_RADIUS,
-                deltaPx: ClusteredPointSymbology.DELTA_PX,
-                resolution,
-                radiusColumn: ClusteredPointSymbology.RADIUS_COLUMN,
-                countColumn: ClusteredPointSymbology.COUNT_COLUMN,
-                columnAggregates,
-            },
-            sources: {
-                vector: createProjectedOperator(workflow.operator, metadata, mapSpatialReference),
-            },
+    const projected = createProjectedOperator(workflow.operator, metadata, mapSpatialReference);
+    const operator: VisualPointClustering = {
+        type: 'VisualPointClustering',
+        params: {
+            minRadiusPx: PointSymbology.DEFAULT_POINT_RADIUS,
+            deltaPx: ClusteredPointSymbology.DELTA_PX,
+            resolution,
+            radiusColumn: ClusteredPointSymbology.RADIUS_COLUMN,
+            countColumn: ClusteredPointSymbology.COUNT_COLUMN,
+            columnAggregates,
         },
+        sources: {
+            vector: projected.operator,
+        },
+    };
+    return {
+        processingGraph: {type: 'Vector', operator},
+        wrapping: projected.wrapping.wrappedIn(operator),
     };
 }
 
 /**
  * In order to visualize simplified lines and polygons, we need to create a temporary workflow.
  * This puts a new operator on top of the actual workflow.
+ * The result says which operators it put on top, so that errors can name the failed operator in the actual workflow.
  */
 export function createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
     workflow: ProcessingGraph,
     metadata: VectorLayerMetadata,
     mapSpatialReference: SpatialReference,
     resolution: number,
-): ProcessingGraph {
-    if (workflow.type === 'Plot') {
-        throw new Error('Cannot create simplified lines or polygons layer for a Plot processing graph.');
+): WrappedProcessingGraph {
+    if (workflow.type !== 'Vector') {
+        throw new Error('Cannot create simplified lines or polygons layer for a non-Vector processing graph.');
     }
 
-    return {
-        type: 'Vector',
-        operator: {
-            type: 'LineSimplification',
-            params: {
-                algorithm: 'douglasPeucker',
-                epsilon: resolution, // derived by query resolution
-            },
-            sources: {
-                vector: createProjectedOperator(workflow.operator, metadata, mapSpatialReference),
-            },
-        } as LineSimplification,
+    const projected = createProjectedOperator(workflow.operator, metadata, mapSpatialReference);
+    const operator: LineSimplification = {
+        type: 'LineSimplification',
+        params: {
+            algorithm: 'douglasPeucker',
+            epsilon: resolution, // derived by query resolution
+        },
+        sources: {
+            vector: projected.operator,
+        },
     };
+    return {
+        processingGraph: {type: 'Vector', operator},
+        wrapping: projected.wrapping.wrappedIn(operator),
+    };
+}
+
+/** An operator with the operators that the app put on top of the operator it was derived from */
+interface WrappedOperator<Operator extends RasterOperator | VectorOperator> {
+    readonly operator: Operator;
+    readonly wrapping: OperatorWrapping;
 }
 
 /**
@@ -119,12 +133,12 @@ function createProjectedOperator<Operator extends RasterOperator | VectorOperato
     inputOperator: Operator,
     metadata: LayerMetadata,
     targetSpatialReference: SpatialReference,
-): Operator {
+): WrappedOperator<Operator> {
     if (metadata.spatialReference.equals(targetSpatialReference)) {
-        return inputOperator;
+        return {operator: inputOperator, wrapping: OperatorWrapping.NONE};
     }
 
-    return {
+    const operator = {
         type: 'Reprojection',
         params: {
             targetSpatialReference: targetSpatialReference.srsString,
@@ -133,4 +147,5 @@ function createProjectedOperator<Operator extends RasterOperator | VectorOperato
             source: inputOperator,
         },
     } as Operator;
+    return {operator, wrapping: OperatorWrapping.NONE.wrappedIn(operator)};
 }

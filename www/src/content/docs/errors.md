@@ -21,16 +21,16 @@ A request for a dataset that does not exist, e.g., `GET /dataset/unknown_dataset
 }
 ```
 
-| Member         | Meaning                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`         | A URI that identifies the problem, e.g., `https://geoengine.io/errors/#unknown-dataset-name`. It is stable, so clients decide on it.         |
-| `title`        | A short summary of the type.                                                                                                                 |
-| `status`       | The HTTP status of the error.                                                                                                                |
-| `detail`       | What went wrong, for humans.                                                                                                                 |
-| `causes`       | The causes of `detail` for humans, the most direct cause first. It is left out if there are none to show.                                    |
-| `retryable`    | Whether the same request may succeed when it is sent again, e.g., after a timeout or a failure of an external data source.                   |
-| `requestId`    | The id of the request, which is also sent in the `x-request-id` header. The server logs every error with its full cause chain under this id. |
-| `operatorPath` | The path of the operator in the processing graph that failed, if the error occurred in one.                                                  |
+| Member      | Meaning                                                                                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`      | A URI that identifies the problem, e.g., `https://geoengine.io/errors/#unknown-dataset-name`. It is stable, so clients decide on it.         |
+| `title`     | A short summary of the type.                                                                                                                 |
+| `status`    | The HTTP status of the error.                                                                                                                |
+| `detail`    | What went wrong, for humans.                                                                                                                 |
+| `causes`    | The causes of `detail` for humans, the most direct cause first. It is left out if there are none to show.                                    |
+| `retryable` | Whether the same request may succeed when it is sent again, e.g., after a timeout or a failure of an external data source.                   |
+| `requestId` | The id of the request, which is also sent in the `x-request-id` header. The server logs every error with its full cause chain under this id. |
+| `operator`  | The operator of the submitted processing graph that failed, if the error occurred in one (see [The failed operator](#the-failed-operator)).  |
 
 The texts of `title`, `detail` and `causes` may change between versions, so clients must not decide on them.
 
@@ -47,6 +47,29 @@ name = urlsplit(problem["type"]).fragment  # "unknown-dataset-name"
 ```
 
 The [`geoengine` Python library](/docs/python/) raises a `GeoEngineException` with the name as `name`, and its constant `PROBLEM_TYPE_BASE_URI` is `https://geoengine.io/errors/#`.
+
+## The failed operator
+
+If the error occurred in an operator of the processing graph that you submitted, `operator` names it:
+
+```json
+"operator": {
+    "name": "GdalSource",
+    "input": 2,
+    "path": [1],
+    "ancestors": [{ "name": "RasterStacker" }]
+}
+```
+
+| Member      | Meaning                                                                                                                                                     |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`      | The name of the operator, its `type` in the processing graph.                                                                                               |
+| `input`     | The number of the input of its parent at which the operator is, counted from 1 in the order of the inputs. Only present if another input has the same name. |
+| `path`      | The position of the operator for machines: the indices of the sources on the way from the root operator, `[]` for the root operator.                        |
+| `ancestors` | The operators from the root operator down to the parent of the operator, each with its `name` and, if ambiguous, its `input`. Empty for the root operator.  |
+
+Clients show it to humans as the names from the root operator down to the failed one, e.g. `RasterStacker → GdalSource (input 2)`.
+`operator` is missing if the error occurred in an operator that the server added to the graph, e.g. a reprojection to the requested spatial reference, or in a graph that the server optimized.
 
 ## Kinds of errors
 

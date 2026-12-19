@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {FetchError, ProblemDetails, ResponseError} from '@geoengine/api-client';
-import {GeoEngineError, errorMessagePart, parseProblemDetails, problemCode} from './errors';
+import {FailedOperator, FetchError, ProblemDetails, ResponseError} from '@geoengine/api-client';
+import {GeoEngineError, errorMessagePart, operatorBreadcrumb, parseProblemDetails, problemCode} from './errors';
 
 const REQUEST_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
 
@@ -12,7 +12,20 @@ const unknownBand: ProblemDetails = {
     causes: ['Unknown band nir'],
     retryable: false,
     requestId: REQUEST_ID,
-    operatorPath: 'source',
+    operator: {
+        name: 'GdalSource',
+        path: [0, 0],
+        ancestors: [{name: 'RasterTypeConversion'}, {name: 'Expression'}],
+    },
+};
+
+const rootOperator: FailedOperator = {name: 'Expression', path: [], ancestors: []};
+
+const ambiguousOperator: FailedOperator = {
+    name: 'GdalSource',
+    input: 1,
+    path: [1, 0],
+    ancestors: [{name: 'RasterStacker'}, {name: 'Expression', input: 2}],
 };
 
 const internal: ProblemDetails = {
@@ -45,7 +58,7 @@ describe('GeoEngineError.from', () => {
         expect(error.causes).toEqual(['Unknown band nir']);
         expect(error.requestId).toBe(REQUEST_ID);
         expect(error.retryable).toBe(false);
-        expect(error.operatorPath).toBe('source');
+        expect(error.operator).toEqual(unknownBand.operator);
         expect(error.response).toEqual({status: 400, statusText: 'Bad Request'});
         expect(error.status).toBe(400);
     });
@@ -92,7 +105,7 @@ describe('GeoEngineError.from', () => {
 
 describe('GeoEngineError.toText', () => {
     it('shows the detail and the causes of a problem in one line, without the request id', async () => {
-        expect(await GeoEngineError.toText(new ResponseError(problemResponse(unknownBand)), 'fallback')).toBe(
+        expect(await GeoEngineError.toText(new ResponseError(problemResponse({...unknownBand, operator: undefined})), 'fallback')).toBe(
             'Could not initialize the operator: Unknown band nir',
         );
     });
@@ -225,5 +238,38 @@ describe('parseProblemDetails', () => {
         expect(parseProblemDetails('<html></html>')).toBeUndefined();
         expect(parseProblemDetails(JSON.stringify({error: 'NotFound', message: 'Not Found'}))).toBeUndefined();
         expect(parseProblemDetails(JSON.stringify({...unknownBand, causes: [1]}))).toBeUndefined();
+    });
+});
+
+describe('GeoEngineError.failedOperatorLine', () => {
+    it('names the operators from the root down to a failed operator below the root', () => {
+        const error = GeoEngineError.fromProblem(unknownBand);
+
+        expect(error.failedOperatorLine).toBe('Failed operator: RasterTypeConversion → Expression → GdalSource');
+        expect(error.toText('fallback')).toBe(
+            'Could not initialize the operator: Unknown band nir (Failed operator: RasterTypeConversion → Expression → GdalSource)',
+        );
+        expect(error.toParts('fallback').map((part) => part.text)).toEqual(['Could not initialize the operator', 'Unknown band nir']);
+    });
+
+    it('names no operator if the root operator failed', () => {
+        const error = GeoEngineError.fromProblem({...unknownBand, operator: rootOperator});
+
+        expect(error.failedOperatorLine).toBeUndefined();
+        expect(error.toText('fallback')).toBe('Could not initialize the operator: Unknown band nir');
+    });
+
+    it('names no operator if an older backend sends only the path', () => {
+        const {operator: _operator, ...withoutOperator} = unknownBand;
+        const olderProblem = {...withoutOperator, operatorPath: '[0, 1]'};
+        const error = GeoEngineError.fromResponseBody(JSON.stringify(olderProblem), {status: 400, statusText: 'Bad Request'});
+
+        expect(error.operator).toBeUndefined();
+        expect(error.failedOperatorLine).toBeUndefined();
+        expect(error.toText('fallback')).toBe('Could not initialize the operator: Unknown band nir');
+    });
+
+    it('numbers the inputs of operators whose siblings have the same name', () => {
+        expect(operatorBreadcrumb(ambiguousOperator)).toBe('RasterStacker → Expression (input 2) → GdalSource (input 1)');
     });
 });

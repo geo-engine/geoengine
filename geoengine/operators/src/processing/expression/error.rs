@@ -8,8 +8,10 @@ pub enum RasterExpressionError {
     #[error(label, no_context, "Cannot parse expression")]
     Parser { source: ExpressionParserError },
 
-    #[error(internal, no_context, "Could not execute parsing task")]
-    ParserTask { source: tokio::task::JoinError },
+    #[error(wrapping, no_context, "Could not execute parsing task")]
+    ParserTask {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[error(wrapping, no_context, "{}", source)]
     Link { source: Arc<LinkExpressionError> },
@@ -44,8 +46,10 @@ pub enum VectorExpressionError {
     #[error(label, no_context, "Cannot parse expression")]
     Parsing { source: ExpressionParserError },
 
-    #[error(internal, no_context, "Could not execute parsing task")]
-    ParsingTask { source: tokio::task::JoinError },
+    #[error(wrapping, no_context, "Could not execute parsing task")]
+    ParsingTask {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[error(wrapping, no_context, "{}", source)]
     Link { source: Arc<LinkExpressionError> },
@@ -77,8 +81,10 @@ pub enum LinkExpressionError {
     #[error(wrapping, no_context, "Could not compile expression: {source}")]
     Compilation { source: ExpressionExecutionError },
 
-    #[error(internal, no_context, "Could not execute compilation task")]
-    Task { source: tokio::task::JoinError },
+    #[error(wrapping, no_context, "Could not execute compilation task")]
+    Task {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[error(internal, no_context, "Could not wait for a free compilation slot")]
     CompilationSlot { source: tokio::sync::AcquireError },

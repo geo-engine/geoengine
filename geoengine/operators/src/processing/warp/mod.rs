@@ -1322,6 +1322,7 @@ mod tests {
             )
             .await
             .unwrap()
+            .map(|result| result.map_err(Error::without_operator_context))
             .collect()
             .await;
         assert!(
@@ -2117,7 +2118,8 @@ mod tests {
 
         let result = warp(source, downsampling_params(2., WarpDownsampling::Mode))
             .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-            .await;
+            .await
+            .map_err(Error::without_operator_context);
 
         assert!(matches!(
             result,
@@ -2138,7 +2140,9 @@ mod tests {
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         };
 
-        let result = initialize(input().mock_raster_source::<u16>().typed()).await;
+        let result = initialize(input().mock_raster_source::<u16>().typed())
+            .await
+            .map_err(Error::without_operator_context);
         assert!(
             matches!(
                 result,

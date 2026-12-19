@@ -160,9 +160,10 @@ async fn rewrite_for_request_resolution(
     };
 
     match optimized {
+        // the optimized graph is not the submitted one, so its paths must not be shown to users
         Ok(optimized) => Ok(optimized
             .initialize(
-                ProcessingGraphOperatorPath::initialize_root(),
+                ProcessingGraphOperatorPath::initialize_derived_root(),
                 execution_context,
             )
             .await?),

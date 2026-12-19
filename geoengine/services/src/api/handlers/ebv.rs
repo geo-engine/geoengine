@@ -24,7 +24,7 @@ use axum::response::IntoResponse;
 use futures::channel::oneshot;
 use futures::lock::Mutex;
 use geoengine_datatypes::error::BoxedResultExt;
-use geoengine_error::ErrorSource;
+use geoengine_error::ClassifiedErrorSource;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -258,7 +258,7 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvMultiOverviewTask<C> {
     async fn run(
         &self,
         task_ctx: C::TaskContext,
-    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ErrorSource>> {
+    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
         let task_ctx = Arc::new(task_ctx);
         let resampling_method = self.resampling_method;
         let current_subtask_id = self.current_subtask_id.clone();
@@ -286,7 +286,7 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvMultiOverviewTask<C> {
                 .tasks()
                 .schedule_task(subtask, Some(notification_tx))
                 .await
-                .map_err(ErrorSource::boxed)?;
+                .map_err(ClassifiedErrorSource::boxed_classified)?;
 
             current_subtask_id.lock().await.replace(subtask_id);
 
@@ -337,7 +337,10 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvMultiOverviewTask<C> {
         Ok(status.boxed())
     }
 
-    async fn cleanup_on_error(&self, _ctx: C::TaskContext) -> Result<(), Box<dyn ErrorSource>> {
+    async fn cleanup_on_error(
+        &self,
+        _ctx: C::TaskContext,
+    ) -> Result<(), Box<dyn ClassifiedErrorSource>> {
         // Abort is propagated to current subtask
         // i.e. clean-up is performed by subtasks themselves
 
@@ -468,12 +471,12 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvOverviewTask<C> {
     async fn run(
         &self,
         ctx: C::TaskContext,
-    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ErrorSource>> {
+    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
         let resampling_method = self.params.resampling_method.map(Into::into);
 
         let provider = retrieve_netcdf_cf_provider(self.ctx.clone())
             .await
-            .map_err(ErrorSource::boxed)?;
+            .map_err(ClassifiedErrorSource::boxed_classified)?;
 
         // TODO: provide some detailed pct status
 
@@ -493,22 +496,25 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvOverviewTask<C> {
 
         response
             .map(TaskStatusInfo::boxed)
-            .map_err(ErrorSource::boxed)
+            .map_err(ClassifiedErrorSource::boxed_classified)
     }
 
-    async fn cleanup_on_error(&self, _ctx: C::TaskContext) -> Result<(), Box<dyn ErrorSource>> {
+    async fn cleanup_on_error(
+        &self,
+        _ctx: C::TaskContext,
+    ) -> Result<(), Box<dyn ClassifiedErrorSource>> {
         let file = self.file.clone();
 
         let provider = retrieve_netcdf_cf_provider(self.ctx.clone())
             .await
-            .map_err(ErrorSource::boxed)?;
+            .map_err(ClassifiedErrorSource::boxed_classified)?;
 
         let response = provider
             .remove_overviews(&file, false)
             .await
             .boxed_context(error::CannotRemoveOverviews);
 
-        response.map_err(ErrorSource::boxed)
+        response.map_err(ClassifiedErrorSource::boxed_classified)
     }
 
     fn task_type(&self) -> &'static str {
@@ -534,10 +540,10 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvOverviewRefreshTask<C> {
     async fn run(
         &self,
         ctx: C::TaskContext,
-    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ErrorSource>> {
+    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
         let provider = retrieve_netcdf_cf_provider(self.ctx.clone())
             .await
-            .map_err(ErrorSource::boxed)?;
+            .map_err(ClassifiedErrorSource::boxed_classified)?;
 
         let response = match provider.refresh_overview_metadata(&self.file, ctx).await {
             Ok(details) => Ok(details),
@@ -552,10 +558,13 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvOverviewRefreshTask<C> {
 
         response
             .map(TaskStatusInfo::boxed)
-            .map_err(ErrorSource::boxed)
+            .map_err(ClassifiedErrorSource::boxed_classified)
     }
 
-    async fn cleanup_on_error(&self, _ctx: C::TaskContext) -> Result<(), Box<dyn ErrorSource>> {
+    async fn cleanup_on_error(
+        &self,
+        _ctx: C::TaskContext,
+    ) -> Result<(), Box<dyn ClassifiedErrorSource>> {
         Ok(()) // nothing to do
     }
 
@@ -637,13 +646,13 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvRemoveOverviewTask<C> {
     async fn run(
         &self,
         _ctx: C::TaskContext,
-    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ErrorSource>> {
+    ) -> Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
         let file = self.file.clone();
         let force = self.params.force;
 
         let provider = retrieve_netcdf_cf_provider(self.ctx.clone())
             .await
-            .map_err(ErrorSource::boxed)?;
+            .map_err(ClassifiedErrorSource::boxed_classified)?;
 
         let response = provider
             .remove_overviews(&file, force)
@@ -652,10 +661,13 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvRemoveOverviewTask<C> {
 
         response
             .map(TaskStatusInfo::boxed)
-            .map_err(ErrorSource::boxed)
+            .map_err(ClassifiedErrorSource::boxed_classified)
     }
 
-    async fn cleanup_on_error(&self, _ctx: C::TaskContext) -> Result<(), Box<dyn ErrorSource>> {
+    async fn cleanup_on_error(
+        &self,
+        _ctx: C::TaskContext,
+    ) -> Result<(), Box<dyn ClassifiedErrorSource>> {
         Ok(())
     }
 

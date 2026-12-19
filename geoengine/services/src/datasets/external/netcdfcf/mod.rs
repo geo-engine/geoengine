@@ -1118,7 +1118,7 @@ async fn listing_from_dir(
                 })?
                 .to_owned();
             let b = base.to_owned();
-            let tree = tokio::task::spawn_blocking(move || {
+            let tree = crate::util::spawn_blocking(move || {
                 build_netcdf_tree(&b, &fp, &Default::default())
                     .map_err(|_| Error::InvalidLayerCollectionId)
             })
@@ -1329,7 +1329,7 @@ async fn listing_from_netcdf_with_file<ID: LayerCollectionIdFn>(
     }: NetCdfFileListingConfig<'_>,
     id_fn: Arc<ID>,
 ) -> crate::error::Result<LayerCollection> {
-    let tree = tokio::task::spawn_blocking(move || {
+    let tree = crate::util::spawn_blocking(move || {
         build_netcdf_tree(&provider_path, &relative_file_path, &Default::default())
             .map_err(|_| Error::InvalidLayerCollectionId)
     })
@@ -1450,7 +1450,7 @@ impl<D: GeoEngineDb> LayerCollectionProvider for NetCdfCfDataProvider<D> {
 
         // listing from file directly
 
-        let tree = tokio::task::spawn_blocking(move || {
+        let tree = crate::util::spawn_blocking(move || {
             build_netcdf_tree(&provider_path, &dataset_path, &Default::default())
                 .map_err(|_| Error::InvalidLayerCollectionId)
         })

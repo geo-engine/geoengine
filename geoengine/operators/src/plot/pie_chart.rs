@@ -656,7 +656,8 @@ mod tests {
                 &execution_context.mock_query_context(ChunkByteSize::MIN),
             )
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .without_operator_context();
 
         assert_eq!(
             result.to_string(),

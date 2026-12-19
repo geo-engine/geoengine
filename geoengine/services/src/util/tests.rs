@@ -252,9 +252,38 @@ pub async fn add_ndvi_to_datasets_with_cache_ttl(
     app_ctx: &PostgresContext<NoTls>,
     cache_ttl: CacheTtlSeconds,
 ) -> (DatasetId, NamedData) {
+    add_ndvi_like_dataset(
+        app_ctx,
+        "NDVI",
+        create_ndvi_meta_data_with_cache_ttl(cache_ttl),
+    )
+    .await
+}
+
+/// Adds the NDVI dataset under the name `NDVI_BROKEN`, whose loading info points to a file that
+/// is not a raster, so that its queries fail.
+///
+/// # Panics
+///
+/// Panics if the default session context could not be created.
+pub async fn add_broken_ndvi_to_datasets(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (DatasetId, NamedData) {
+    let mut meta_data = create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(0));
+    meta_data.params.file_path = test_data!("vector/data/points.csv").into();
+    add_ndvi_like_dataset(app_ctx, "NDVI_BROKEN", meta_data).await
+}
+
+/// Adds a raster dataset with the properties of the NDVI dataset, the name `name` and
+/// `meta_data`, readable by all users.
+async fn add_ndvi_like_dataset(
+    app_ctx: &PostgresContext<NoTls>,
+    name: &str,
+    meta_data: geoengine_operators::source::GdalMetaDataRegular,
+) -> (DatasetId, NamedData) {
     let dataset_name = DatasetName {
         namespace: None,
-        name: "NDVI".to_string(),
+        name: name.to_string(),
     };
 
     let ndvi = DatasetDefinition {
@@ -271,9 +300,7 @@ pub async fn add_ndvi_to_datasets_with_cache_ttl(
             }]),
             tags: Some(vec!["raster".to_owned(), "test".to_owned()]),
         },
-        meta_data: MetaDataDefinition::GdalMetaDataRegular(create_ndvi_meta_data_with_cache_ttl(
-            cache_ttl,
-        )),
+        meta_data: MetaDataDefinition::GdalMetaDataRegular(meta_data),
     };
 
     let session = admin_login(app_ctx).await;
@@ -1737,9 +1764,43 @@ pub async fn add_ports_to_datasets<C: ApplicationContext<Session = UserSession>>
     share_with_users: bool,
     share_with_anonymous: bool,
 ) -> (DatasetId, NamedData) {
+    add_ports_like_dataset(
+        app_ctx,
+        "ne_10m_ports",
+        create_ports_meta_data(),
+        share_with_users,
+        share_with_anonymous,
+    )
+    .await
+}
+
+/// Adds the ports dataset under the name `ne_10m_ports_broken`, whose loading info points to a
+/// file that does not exist, so that its queries fail, readable by all users.
+pub async fn add_broken_ports_to_datasets<C: ApplicationContext<Session = UserSession>>(
+    app_ctx: &C,
+) -> (DatasetId, NamedData) {
+    let mut meta_data = create_ports_meta_data();
+    meta_data.loading_info.file_name = test_data!("vector/data/does_not_exist.shp").into();
+    add_ports_like_dataset(app_ctx, "ne_10m_ports_broken", meta_data, true, true).await
+}
+
+/// Adds a vector dataset with the properties of the ports dataset, the name `name` and
+/// `meta_data`.
+#[allow(clippy::missing_panics_doc)]
+async fn add_ports_like_dataset<C: ApplicationContext<Session = UserSession>>(
+    app_ctx: &C,
+    name: &str,
+    meta_data: geoengine_operators::engine::StaticMetaData<
+        geoengine_operators::source::OgrSourceDataset,
+        geoengine_operators::engine::VectorResultDescriptor,
+        geoengine_datatypes::primitives::VectorQueryRectangle,
+    >,
+    share_with_users: bool,
+    share_with_anonymous: bool,
+) -> (DatasetId, NamedData) {
     let dataset_name = DatasetName {
         namespace: None,
-        name: "ne_10m_ports".to_string(),
+        name: name.to_string(),
     };
 
     let ndvi = DatasetDefinition {
@@ -1756,7 +1817,7 @@ pub async fn add_ports_to_datasets<C: ApplicationContext<Session = UserSession>>
             }]),
             tags: Some(vec!["vector".to_owned(), "test".to_owned()]),
         },
-        meta_data: MetaDataDefinition::OgrMetaData(create_ports_meta_data()),
+        meta_data: MetaDataDefinition::OgrMetaData(meta_data),
     };
 
     let system_session = UserSession::admin_session();

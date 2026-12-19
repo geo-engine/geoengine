@@ -759,7 +759,8 @@ mod tests {
         }
         .typed()
         .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctc)
-        .await;
+        .await
+        .map_err(Error::without_operator_context);
 
         assert!(matches!(
             operator,
