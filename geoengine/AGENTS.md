@@ -94,7 +94,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
 - **`inference-worker`** (`geoengine-inference-worker`): a separate binary that loads and runs the ONNX models with `ort`.
   The server pushes models to it and sends tiles over a subset of the KServe v2 REST protocol (`[inference_worker]` settings).
   It depends on no other Geo Engine crate; `operators` and `services` use it only in tests (`test_worker`, feature `test-util`).
-- **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
+- **`crs-constants`**: zero-dependency static CRS metadata (area of use, unit, axis order) for EPSG and ESRI codes, generated from PROJ's database by `scripts/generate_registry.py`.
 
 ## Processing internals
 

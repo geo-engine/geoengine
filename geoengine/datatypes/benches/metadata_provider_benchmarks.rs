@@ -1,106 +1,69 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 
-// Replace 'your_spatial_crate' with your actual crate name
 use geoengine_datatypes::{
     primitives::BoundingBox2D,
     spatial_reference::{
-        CrsMetadataProvider, ProjMetadataProvider, SpatialReference, SpatialReferenceAuthority,
-        StaticEpsgMetadataProvider,
+        CrsMetadataLookup, ProjCrsMetadataProvider, SpatialReference, SpatialReferenceAuthority,
+        StaticCrsMetadataProvider,
     },
 };
 
-fn get_test_cases() -> Vec<(&'static str, u32)> {
+fn get_test_cases() -> Vec<(&'static str, SpatialReference)> {
     vec![
-        ("EPSG:4326 (Global WGS84)", 4326),
-        ("EPSG:25832 (UTM Zone 32N / Regional)", 25832),
+        (
+            "EPSG:4326 (Global WGS84)",
+            SpatialReference::new(SpatialReferenceAuthority::Epsg, 4326),
+        ),
+        (
+            "EPSG:25832 (UTM Zone 32N / Regional)",
+            SpatialReference::new(SpatialReferenceAuthority::Epsg, 25832),
+        ),
+        (
+            "ESRI:102033 (South America Albers)",
+            SpatialReference::new(SpatialReferenceAuthority::Esri, 102_033),
+        ),
     ]
 }
 
-fn bench_area_execution(c: &mut Criterion) {
-    for (srs_label, code) in get_test_cases() {
-        // Setup Proj provider outside the loop
-        let proj_provider = ProjMetadataProvider::new_known_crs(SpatialReference::new(
-            SpatialReferenceAuthority::Epsg,
-            code,
-        ))
-        .expect("Failed to initialize ProjMetadataProvider");
+/// Looking up the metadata, as every caller does, e.g., the reprojection
+fn bench_lookup(c: &mut Criterion) {
+    for (srs_label, spatial_reference) in get_test_cases() {
+        let mut group = c.benchmark_group(format!("Metadata Lookup/{srs_label}"));
 
-        // Setup Static provider outside the loop
-        let static_provider = StaticEpsgMetadataProvider::new_known_crs(SpatialReference::new(
-            SpatialReferenceAuthority::Epsg,
-            code,
-        ))
-        .expect("Failed to initialize StaticEpsgMetadataProvider");
-        {
-            let mut group = c.benchmark_group(format!("Area of Use (Standard)/{srs_label}"));
-
-            group.bench_function("ProjProvider - area_of_use", |b| {
-                b.iter(|| {
-                    // Using turbofish syntax to specify BoundingBox2D as the generic target
-                    let _res = criterion::black_box(proj_provider.area_of_use::<BoundingBox2D>());
-                });
-            });
-
-            group.bench_function("StaticProvider - area_of_use", |b| {
-                b.iter(|| {
-                    let _res = criterion::black_box(static_provider.area_of_use::<BoundingBox2D>());
-                });
-            });
-            group.finish();
-        }
-
-        {
-            let mut group = c.benchmark_group(format!("Area of Use (Projected)/{srs_label}"));
-
-            group.bench_function("ProjProvider - area_of_use_projected", |b| {
-                b.iter(|| {
-                    let _res = criterion::black_box(
-                        proj_provider.area_of_use_projected::<BoundingBox2D>(),
-                    );
-                });
-            });
-
-            group.bench_function("StaticProvider - area_of_use_projected", |b| {
-                b.iter(|| {
-                    let _res = criterion::black_box(
-                        static_provider.area_of_use_projected::<BoundingBox2D>(),
-                    );
-                });
-            });
-            group.finish();
-        }
-    }
-}
-
-fn bench_area_setup(c: &mut Criterion) {
-    for (srs_label, code) in get_test_cases() {
-        let mut group = c.benchmark_group(format!("Area Setup/{srs_label}"));
-
-        // Benchmark Proj Provider initialization
-        group.bench_function("ProjProvider Setup", |b| {
-            b.iter(|| {
-                let _provider = criterion::black_box(ProjMetadataProvider::new_known_crs(
-                    SpatialReference::new(SpatialReferenceAuthority::Epsg, code),
-                ));
-            });
+        group.bench_function("ProjProvider", |b| {
+            b.iter(|| criterion::black_box(ProjCrsMetadataProvider.lookup(spatial_reference)));
         });
 
-        // Benchmark Static Provider initialization
-        group.bench_function("StaticProvider Setup", |b| {
-            b.iter(|| {
-                let _provider = criterion::black_box(StaticEpsgMetadataProvider::new_known_crs(
-                    SpatialReference::new(SpatialReferenceAuthority::Epsg, code),
-                ));
-            });
+        group.bench_function("StaticProvider", |b| {
+            b.iter(|| criterion::black_box(StaticCrsMetadataProvider.lookup(spatial_reference)));
         });
 
         group.finish();
     }
 }
 
-// --- CRITERION REGISTRATION ---
+/// Reading the area of use from metadata that was looked up before
+fn bench_area_of_use(c: &mut Criterion) {
+    for (srs_label, spatial_reference) in get_test_cases() {
+        let metadata = StaticCrsMetadataProvider
+            .lookup(spatial_reference)
+            .expect("the test cases should be in the static registry");
 
-criterion_group!(area_execution_benches, bench_area_execution);
-criterion_group!(area_setup_benches, bench_area_setup);
+        let mut group = c.benchmark_group(format!("Area of Use/{srs_label}"));
 
-criterion_main!(area_execution_benches, area_setup_benches);
+        group.bench_function("area_of_use", |b| {
+            b.iter(|| criterion::black_box(metadata.area_of_use::<BoundingBox2D>()));
+        });
+
+        group.bench_function("area_of_use_projected", |b| {
+            b.iter(|| criterion::black_box(metadata.area_of_use_projected::<BoundingBox2D>()));
+        });
+
+        group.finish();
+    }
+}
+
+criterion_group!(lookup_benches, bench_lookup);
+criterion_group!(area_of_use_benches, bench_area_of_use);
+
+criterion_main!(lookup_benches, area_of_use_benches);

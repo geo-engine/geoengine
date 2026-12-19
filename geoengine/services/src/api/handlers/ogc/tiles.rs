@@ -10,8 +10,8 @@ use crate::{
                 TypedTileMatrixSetProvider, WebMercatorQuadTMS,
             },
             util::{
-                crs_from_spatial_reference_option, link_creator, load_layer, parse_datetime_option,
-                raster_processing_graph_metadata,
+                link_creator, load_layer, parse_datetime_option, raster_processing_graph_metadata,
+                tiles_crs_from_spatial_reference_option,
             },
         },
         model::datatypes::{DataProviderId, LayerId},
@@ -171,9 +171,10 @@ async fn tilesets<C: ApplicationContext>(
             TileSetItem {
                 title: Some(CustomNativeTMS::TILE_MATRIX_SET_TITLE.to_string()),
                 data_type: tile_data_type.data_type(),
-                crs: TilesCrs::Simple(crs_from_spatial_reference_option(
+                crs: tiles_crs_from_spatial_reference_option(
                     descriptor.spatial_reference,
-                )?),
+                    app_ctx.spatial_reference_cache(),
+                )?,
                 tile_matrix_set_uri: None,
                 links: vec![create_link(
                     &format!(
@@ -318,7 +319,7 @@ async fn tileset<C: ApplicationContext>(
     )?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
-    let crs = provider.tiles_crs()?;
+    let crs = provider.tiles_crs(app_ctx.spatial_reference_cache())?;
     let spatial_bounds = descriptor.spatial_bounds();
     let tileset_path = format!(
         "{tilesets_path}/{tile_matrix_set_id}",
@@ -683,8 +684,8 @@ mod tests {
         api::handlers::ogc::test_util::{
             session_and_3857_layer_id, session_and_4326_layer_id,
             session_and_4326_project_layer_id, session_and_4326_rgb_layer_id,
-            session_and_native_3857_layer_id, session_and_ndvi_multi_band_layer_id,
-            session_and_utm32n_layer_id,
+            session_and_esri_102033_layer_id, session_and_native_3857_layer_id,
+            session_and_ndvi_multi_band_layer_id, session_and_utm32n_layer_id,
         },
         contexts::PostgresContext,
         ge_context,
@@ -775,6 +776,38 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[ge_context::test]
+    async fn it_lists_tilesets_of_a_collection_in_a_non_epsg_crs(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        for tile_matrix_set in ["", "/Custom"] {
+            let req = TestRequest::get()
+                .uri(&format!(
+                    "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles{tile_matrix_set}"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+            let res = send_test_request(req, app_ctx.clone()).await;
+            let status = res.status();
+            let body = read_body_json(res).await;
+
+            assert_eq!(status, 200, "{body}");
+
+            let crs = if tile_matrix_set.is_empty() {
+                &body["tilesets"][0]["crs"]
+            } else {
+                &body["crs"]
+            };
+            // the OGC CRS register has no URI for ESRI:102033, so it is a definition as PROJJSON
+            assert_eq!(crs["wkt"]["type"], "ProjectedCRS", "{body}");
+            assert_eq!(
+                crs["wkt"]["id"],
+                serde_json::json!({ "authority": "ESRI", "code": 102_033 })
+            );
+        }
     }
 
     #[ge_context::test]
