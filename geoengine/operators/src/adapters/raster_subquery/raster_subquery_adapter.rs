@@ -42,7 +42,8 @@ pub trait FoldTileAccuMut: FoldTileAccu {
 
 /// Runs sub-queries in order: the guaranteed one always, so every adapter makes progress,
 /// further ones while the query's [`QueryParallelism`] has permits. The outermost adapter
-/// asks first and gets most of them.
+/// asks first and gets most of them. Adapters side by side, e.g. the inputs of a
+/// `RasterStacker`, each run their guaranteed one.
 ///
 /// A permit is returned when its tile is yielded, not when the sub-query finishes, so
 /// finished tiles waiting behind a slow one still count against the available parallelism.
@@ -939,6 +940,98 @@ mod tests {
         // per-level fanout would run up to 4^3 leaf queries at once
         assert!(max > 1, "expected concurrent sub-queries, got {max}");
         assert!(max <= 4, "fanout multiplied across levels: {max}");
+    }
+
+    /// Queries two inputs at the same time, like a `RasterStacker`.
+    struct Pair {
+        inputs: [BoxRasterQueryProcessor<u8>; 2],
+        descriptor: RasterResultDescriptor,
+    }
+
+    #[async_trait]
+    impl QueryProcessor for Pair {
+        type Output = RasterTile2D<u8>;
+        type ResultDescription = RasterResultDescriptor;
+        type Selection = BandSelection;
+        type SpatialBounds = GridBoundingBox2D;
+
+        async fn _query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+            let [a, b] = &self.inputs;
+            let (a, b) = futures::try_join!(
+                a.raster_query(query.clone(), ctx),
+                b.raster_query(query, ctx)
+            )?;
+            Ok(a.zip(b).map(|(a, _)| a).boxed())
+        }
+
+        fn result_descriptor(&self) -> &RasterResultDescriptor {
+            &self.descriptor
+        }
+    }
+
+    #[async_trait]
+    impl RasterQueryProcessor for Pair {
+        type RasterType = u8;
+
+        async fn _time_query<'a>(
+            &'a self,
+            query: TimeInterval,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+            self.inputs[0].time_query(query, ctx).await
+        }
+
+        async fn _footprint_query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            _detail: crate::engine::FootprintDetail,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+            let time_steps = self.time_query(query.time_interval(), ctx).await?;
+            Ok(crate::engine::unknown_footprints(time_steps))
+        }
+    }
+
+    #[tokio::test]
+    async fn it_runs_the_guaranteed_sub_query_of_each_input_below_parallel_sub_queries() {
+        let concurrency = Arc::new(Concurrency::default());
+        let input = || {
+            Nested {
+                inner: CountingLeaf {
+                    descriptor: descriptor(4),
+                    concurrency: concurrency.clone(),
+                }
+                .boxed(),
+                descriptor: descriptor(4),
+                slow_head: false,
+            }
+            .boxed()
+        };
+        let processor = Nested {
+            inner: Pair {
+                inputs: [input(), input()],
+                descriptor: descriptor(4),
+            }
+            .boxed(),
+            descriptor: descriptor(4),
+            slow_head: false,
+        };
+        let query_ctx = query_ctx(4);
+        let tiles = processor.raster_query(query(4), &query_ctx).await.unwrap();
+
+        assert_eq!(
+            in_time(tiles.map(Result::unwrap).collect::<Vec<_>>())
+                .await
+                .len(),
+            4
+        );
+        // the outer adapter runs 4 sub-queries and holds all permits; below each of them, both
+        // inputs run their guaranteed sub-query: 4 × 2 instead of the 4 of a chain
+        assert_eq!(concurrency.max.load(Ordering::SeqCst), 8);
     }
 
     #[tokio::test]

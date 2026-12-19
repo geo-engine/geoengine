@@ -44,12 +44,16 @@ impl Default for GdalReadAhead {
     }
 }
 
-/// The parallelism available to a query, shared by all of its operators, so nested operators
-/// add up instead of multiplying their fanout.
+/// The parallelism available to a query, shared by all of its operators, so a chain of nested
+/// operators adds up instead of multiplying its fanout.
 ///
 /// Work beyond what an operator needs to make progress takes a [`ParallelismPermit`], which never
 /// waits. The needed work runs even at 0 permits, e.g. one sub-query of each raster sub-query
 /// adapter; otherwise an inner adapter could wait forever for the permits of an outer one.
+///
+/// So this is not a strict limit: the permits plus the needed work of every running operator run
+/// at once. Below an operator with several inputs, e.g. a `RasterStacker` of reprojections, each
+/// input does its needed work for each parallel sub-query above it.
 pub struct QueryParallelism {
     available: Arc<AtomicUsize>,
 }
@@ -64,8 +68,8 @@ impl Drop for ParallelismPermit {
 }
 
 impl QueryParallelism {
-    /// Up to `available_per_query` units of work of the query run at once, counting the
-    /// needed one of each running operator chain.
+    /// `available_per_query` units of work of the query run at once in a chain of operators,
+    /// counting its needed one.
     pub fn new(available_per_query: usize) -> Self {
         Self {
             // the needed work takes no permit, so the counter holds the rest
