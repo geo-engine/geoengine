@@ -91,7 +91,8 @@ where
     reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
     /// runs query tasks, so they leave the single-threaded HTTP workers
     processing_runtime: tokio::runtime::Handle,
-    spatial_reference_cache: SpatialReferenceCache,
+    /// shared with the execution contexts as their [`CrsMetadataLookup`](geoengine_datatypes::spatial_reference::CrsMetadataLookup)
+    spatial_reference_cache: Arc<SpatialReferenceCache>,
 }
 
 /// Specification of a [`PostgresContext`] created by [`PostgresContext::new_with_context_spec`].
@@ -222,7 +223,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -308,7 +311,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -404,7 +409,9 @@ where
                 .reprojection_approximation_error_px,
             // the server builds its context on the main runtime, which then runs all queries
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         };
 
         info!(
@@ -694,6 +701,7 @@ where
             self.context.expression_environment.clone(),
             self.context.warp_mode_max_memory_per_tile,
             self.context.reprojection_approximation_error,
+            self.context.spatial_reference_cache.clone(),
         ))
     }
 

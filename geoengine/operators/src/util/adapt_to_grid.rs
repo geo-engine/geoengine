@@ -128,7 +128,11 @@ impl AdaptToGrid {
             ..WarpParams::default()
         };
 
-        let target_spatial_grid = warped_spatial_grid(&self.result_descriptor, &params)?;
+        let target_spatial_grid = warped_spatial_grid(
+            &self.result_descriptor,
+            &params,
+            exe_ctx.crs_metadata().as_ref(),
+        )?;
         if target_sref == result_sref
             && self
                 .result_descriptor
@@ -147,7 +151,11 @@ impl AdaptToGrid {
         );
 
         // compute on an overview level if the output is coarser
-        let source = match source_at_overview_level(self.initialized_operator.as_ref(), &params)? {
+        let source = match source_at_overview_level(
+            self.initialized_operator.as_ref(),
+            &params,
+            exe_ctx.crs_metadata().as_ref(),
+        )? {
             Some(optimized) => {
                 // the optimized graph is not the submitted one, so its paths must not be shown to
                 // users

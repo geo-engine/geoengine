@@ -4,6 +4,7 @@ use crate::{
         handlers::{
             ogc::{OgcApiResult, error::OgcApiError},
             processing_graphs::processing_graph_metadata,
+            spatial_references::{ProjJsonObject, SpatialReferenceCache},
         },
         model::datatypes::{DataProviderId, LayerId},
     },
@@ -14,14 +15,17 @@ use crate::{
 };
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
-    spatial_reference::{SpatialReferenceAuthority, SpatialReferenceOption},
+    spatial_reference::{SpatialReference, SpatialReferenceAuthority, SpatialReferenceOption},
 };
 use geoengine_error::{ClassifiedError, ErrorKind};
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
     RasterResultDescriptor, TypedResultDescriptor,
 };
-use ogcapi_types::common::{Authority, Bbox as OgcBbox, Crs, Datetime as OgcDatetime, Link};
+use ogcapi_types::{
+    common::{Authority, Bbox as OgcBbox, Crs, Datetime as OgcDatetime, Link},
+    tiles::TilesCrs,
+};
 use serde::{Deserialize, de::Error as _};
 use snafu::{OptionExt, ResultExt};
 use std::{
@@ -117,6 +121,55 @@ pub fn crs_from_spatial_reference_option(
         0, // it is generally 0 by default, e.g., <https://www.opengis.net/def/crs/EPSG/0/4326>
         spatial_reference.code(),
     ))
+}
+
+/// The CRS of a tile matrix set and a tileset.
+///
+/// The OGC CRS register (<https://www.opengis.net/def/crs/>) knows `EPSG`, but not, e.g., `ESRI`, `SR-ORG`
+/// or `IAU2000`, so only an EPSG code is a URI. Any other CRS, e.g., `ESRI:102033`, is a full definition
+/// as PROJJSON, as the CRS schema of OGC Two Dimensional Tile Matrix Set 2.0 allows (`wkt`). Its `id`
+/// names the authority and the code, so that clients can also look the CRS up.
+pub fn tiles_crs_from_spatial_reference_option(
+    spatial_reference_option: SpatialReferenceOption,
+    spatial_reference_cache: &SpatialReferenceCache,
+) -> OgcApiResult<TilesCrs> {
+    let spatial_reference = spatial_reference_option
+        .as_option()
+        .context(error::MissingSpatialReference)?;
+
+    if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg {
+        return crs_from_spatial_reference_option(spatial_reference_option).map(TilesCrs::Simple);
+    }
+
+    Ok(TilesCrs::Wkt {
+        wkt: projjson(spatial_reference, spatial_reference_cache)?,
+    })
+}
+
+/// The PROJJSON definition of a spatial reference, with its authority and code as `id`.
+fn projjson(
+    spatial_reference: SpatialReference,
+    spatial_reference_cache: &SpatialReferenceCache,
+) -> OgcApiResult<ProjJsonObject> {
+    let mut projjson = spatial_reference_cache
+        .projjson(spatial_reference.into())
+        .map_err(|source| OgcApiError::UnknownSpatialReferenceInfo {
+            source: Box::new(source),
+            from: spatial_reference.into(),
+            info: "PROJJSON".into(),
+        })?;
+
+    // a definition from a PROJ string has no `id`; PROJJSON allows either `id` or a list `ids`
+    projjson.remove("ids");
+    projjson.insert(
+        "id".to_string(),
+        serde_json::json!({
+            "authority": spatial_reference.authority().to_string(),
+            "code": spatial_reference.code(),
+        }),
+    );
+
+    Ok(projjson)
 }
 
 pub fn to_ogc_bbox(spatial_bounds: SpatialPartition2D) -> OgcBbox {
@@ -377,6 +430,66 @@ mod tests {
         assert!(matches!(
             result,
             Err(OgcApiError::UnsupportedSpatialReferenceAuthority { .. })
+        ));
+    }
+
+    #[test]
+    fn it_converts_spatial_reference_option_to_tiles_crs() {
+        let cache = SpatialReferenceCache::default();
+
+        // EPSG as a simple CRS
+        let crs = tiles_crs_from_spatial_reference_option(
+            SpatialReferenceOption::SpatialReference(SpatialReference::epsg_4326()),
+            &cache,
+        )
+        .unwrap();
+        assert_eq!(crs, TilesCrs::Simple(Crs::from_epsg(4326)));
+        assert_eq!(
+            serde_json::to_value(&crs).unwrap(),
+            serde_json::json!("http://www.opengis.net/def/crs/EPSG/0/4326")
+        );
+
+        // other authorities as PROJJSON with the authority and code as `id`
+        for (authority, code, projjson_type) in [
+            (SpatialReferenceAuthority::Esri, 102_033, "ProjectedCRS"),
+            (SpatialReferenceAuthority::SrOrg, 81, "ProjectedCRS"),
+        ] {
+            let crs = tiles_crs_from_spatial_reference_option(
+                SpatialReferenceOption::SpatialReference(SpatialReference::new(authority, code)),
+                &cache,
+            )
+            .unwrap();
+            let TilesCrs::Wkt { wkt } = &crs else {
+                panic!("{authority}:{code} should be PROJJSON, but is {crs:?}");
+            };
+            assert_eq!(wkt["type"], projjson_type, "{authority}:{code}");
+            assert_eq!(
+                wkt["id"],
+                serde_json::json!({ "authority": authority.to_string(), "code": code }),
+            );
+            assert_eq!(serde_json::to_value(&crs).unwrap()["wkt"]["id"], wkt["id"]);
+            assert!(
+                wkt.get("ids").is_none(),
+                "{authority}:{code} has `id` and `ids`"
+            );
+        }
+
+        // PROJ knows IAU codes only as `IAU_2015`, not as `IAU2000`
+        assert!(matches!(
+            tiles_crs_from_spatial_reference_option(
+                SpatialReferenceOption::SpatialReference(SpatialReference::new(
+                    SpatialReferenceAuthority::Iau2000,
+                    49_900
+                )),
+                &cache,
+            ),
+            Err(OgcApiError::UnknownSpatialReferenceInfo { .. })
+        ));
+
+        // missing spatial reference
+        assert!(matches!(
+            tiles_crs_from_spatial_reference_option(SpatialReferenceOption::Unreferenced, &cache),
+            Err(OgcApiError::MissingSpatialReference)
         ));
     }
 

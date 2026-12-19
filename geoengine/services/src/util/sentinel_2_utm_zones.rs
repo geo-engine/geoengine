@@ -3,7 +3,9 @@ use std::str::FromStr;
 
 use geoengine_datatypes::{
     primitives::{Coordinate2D, SpatialPartition2D},
-    spatial_reference::{SpatialReference, SpatialReferenceAuthority},
+    spatial_reference::{
+        CrsMetadataLookup, MixedCrsMetadataProvider, SpatialReference, SpatialReferenceAuthority,
+    },
 };
 use strum::IntoStaticStr;
 
@@ -44,7 +46,10 @@ impl UtmZone {
 
     pub fn extent(self) -> Option<SpatialPartition2D> {
         // TODO: as Sentinel uses enlarged grids, we could return a larger extent
-        self.spatial_reference().area_of_use().ok()
+        MixedCrsMetadataProvider::default()
+            .lookup(self.spatial_reference())
+            .and_then(|metadata| metadata.area_of_use())
+            .ok()
     }
 
     pub fn native_extent(self) -> SpatialPartition2D {

@@ -1,26 +1,24 @@
 use proj::Proj;
 use proj_sys::{
-    PJ_COORDINATE_SYSTEM_TYPE_PJ_CS_TYPE_ELLIPSOIDAL, PJ_TYPE_PJ_TYPE_BOUND_CRS,
-    proj_context_create, proj_context_destroy, proj_create, proj_crs_get_coordinate_system,
-    proj_cs_get_axis_info, proj_cs_get_type, proj_destroy, proj_ellipsoid_get_parameters,
-    proj_get_ellipsoid, proj_get_source_crs, proj_get_type,
+    PJ_PROJ_STRING_TYPE_PJ_PROJ_4, proj_as_proj_string, proj_as_projjson, proj_context_create,
+    proj_context_destroy, proj_create, proj_destroy,
 };
 use snafu::ResultExt;
 use std::ffi::CString;
-use std::ptr::null_mut;
 use tracing::instrument;
 
 use crate::{
     error,
     operations::reproject::Reproject,
-    primitives::{AxisAlignedRectangle, Coordinate2D},
+    primitives::{AxisAlignedRectangle, BoundingBox2D, Coordinate2D},
     spatial_reference::{
-        CoordinateProjection, CrsMetadataProvider, SpatialReference,
+        CoordinateProjection, CrsMetadata, CrsMetadataLookup, ProjJsonCrs, ProjJsonUnitKind,
+        SpatialReference,
         spatial_reference_error::{
             ProjStringContainsNul, ProjectCoordinates, ReadAreaOfUse, ResolveProjDefinition,
         },
     },
-    util::Result,
+    util::{PositiveFiniteF64, Result},
 };
 
 /// A coordinate projector backed by the PROJ library (via the `proj` crate),
@@ -150,149 +148,132 @@ impl AsRef<ProjCoordinateProjector> for ProjCoordinateProjector {
     }
 }
 
-pub struct ProjMetadataProvider {
-    proj: Proj,
-    def: SpatialReference,
-}
+/// A [`CrsMetadataLookup`] that asks PROJ's database on every call, which opens a PROJ context
+/// and its SQLite database each time.
+///
+/// Prefer [`crate::spatial_reference::MixedCrsMetadataProvider`], which asks PROJ only for spatial
+/// references outside the static registry, and cache its results where it runs often.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProjCrsMetadataProvider;
 
-impl CrsMetadataProvider for ProjMetadataProvider {
-    fn new_known_crs(def: SpatialReference) -> Result<Self>
-    where
-        Self: Sized,
-    {
+impl CrsMetadataLookup for ProjCrsMetadataProvider {
+    fn lookup(&self, def: SpatialReference) -> Result<CrsMetadata> {
         let proj = Proj::new(&def.proj_string()?).context(ResolveProjDefinition {
             spatial_reference: def,
         })?;
 
-        Ok(ProjMetadataProvider { proj, def })
-    }
-
-    fn area_of_use<A: AxisAlignedRectangle>(&self) -> Result<A> {
-        let spatial_reference = self.def;
-        let area =
-            self.proj
-                .area_of_use()
-                .context(ReadAreaOfUse { spatial_reference })?
-                .0
-                .ok_or(error::Error::NoAreaOfUseDefined {
-                    proj_string: self.def.proj_string().expect(
-                        "must resolve to a valid proj string or the struct can't be created",
-                    ),
+        let area_of_use = match proj.area_of_use() {
+            Err(proj::ProjError::UnknownAreaOfUse) => None,
+            area_of_use => {
+                let (area, _name) = area_of_use.context(ReadAreaOfUse {
+                    spatial_reference: def,
                 })?;
+                area
+            }
+        };
+        // an area of use across the antimeridian, with west > east, is no bounding box
+        let area_of_use = area_of_use.and_then(|area| {
+            BoundingBox2D::new(
+                (area.west, area.south).into(),
+                (area.east, area.north).into(),
+            )
+            .ok()
+        });
 
-        A::from_min_max(
-            (area.west, area.south).into(),
-            (area.east, area.north).into(),
-        )
-    }
+        let area_of_use_projected = match area_of_use {
+            Some(area) if def == SpatialReference::epsg_4326() => Some(area),
+            Some(area) => {
+                ProjCoordinateProjector::from_known_srs(SpatialReference::epsg_4326(), def)
+                    .and_then(|projector| area.reproject(&projector))
+                    .ok()
+            }
+            None => None,
+        };
 
-    fn area_of_use_projected<A: AxisAlignedRectangle>(&self) -> Result<A> {
-        if self.def == SpatialReference::epsg_4326() {
-            return self.area_of_use();
-        }
-        let p = ProjCoordinateProjector::from_known_srs(SpatialReference::epsg_4326(), self.def)?;
+        let unresolvable = || error::Error::ProjStringUnresolvable { spatial_ref: def };
+        let crs: ProjJsonCrs = serde_json::from_str(&ProjDefinition::lookup(def)?.projjson)
+            .map_err(|_| unresolvable())?;
+        let meters_per_unit = crs
+            .meters_per_unit()
+            .and_then(|meters| PositiveFiniteF64::new(meters).ok())
+            .ok_or_else(unresolvable)?;
+        let uses_meters = matches!(crs.unit(), Some(ProjJsonUnitKind::Linear(meters)) if float_cmp::approx_eq!(f64, meters, 1.0));
 
-        self.area_of_use::<A>()?.reproject(&p)
-    }
-
-    fn uses_meters(&self) -> Result<bool> {
-        let (meters_per_unit, linear) = self.axis_unit()?;
-        Ok(linear && float_cmp::approx_eq!(f64, meters_per_unit, 1.0))
-    }
-
-    fn meters_per_unit(&self) -> Result<f64> {
-        Ok(self.axis_unit()?.0)
+        Ok(CrsMetadata::new(
+            def,
+            area_of_use,
+            area_of_use_projected,
+            meters_per_unit,
+            uses_meters,
+            crs.axis_order(),
+        ))
     }
 }
 
-impl ProjMetadataProvider {
-    /// How many meters one unit of the CRS's first axis is, and whether that unit is linear.
-    /// Geographic CRSs measure angles, so their meters per unit are taken along the equator.
-    fn axis_unit(&self) -> Result<(f64, bool)> {
-        let spatial_reference = self.def;
-        let srs = CString::new(spatial_reference.proj_string()?)
-            .context(ProjStringContainsNul { spatial_reference })?;
+/// The definition of a CRS as PROJ exports it from its database
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjDefinition {
+    /// The definition as PROJJSON
+    pub projjson: String,
+    /// The definition as PROJ string, if it has one, e.g., not EPSG:32600, the UTM grid system
+    pub proj_string: Option<String>,
+}
 
-        // SAFETY: every object is checked for null before it is used and destroyed exactly once;
-        // PROJ accepts null for the out parameters and in `proj_destroy`
-        let (factor, angular, semi_major) = unsafe {
+impl ProjDefinition {
+    /// Looks up the definition of `def` in PROJ's database, which opens a PROJ context and its
+    /// SQLite database.
+    pub fn lookup(def: SpatialReference) -> Result<Self> {
+        let unresolvable = || error::Error::ProjStringUnresolvable { spatial_ref: def };
+        let definition = CString::new(def.proj_string()?).context(ProjStringContainsNul {
+            spatial_reference: def,
+        })?;
+
+        tracing::debug!(spatial_reference = %def, "resolving a spatial reference with PROJ");
+
+        // SAFETY: the object is checked for null before it is used and destroyed exactly once,
+        // and the exported strings are copied before it is destroyed
+        let (projjson, proj_string) = unsafe {
             let ctx = proj_context_create();
-            let crs = proj_create(ctx, srs.as_ptr());
-            // a CRS with a transformation to WGS 84 (`+towgs84`) is a bound CRS around the actual one
-            let source = if !crs.is_null() && proj_get_type(crs) == PJ_TYPE_PJ_TYPE_BOUND_CRS {
-                proj_get_source_crs(ctx, crs)
+            let c_proj = proj_create(ctx, definition.as_ptr());
+
+            let strings = if c_proj.is_null() {
+                (None, None)
             } else {
-                null_mut()
-            };
-            let single = if source.is_null() { crs } else { source };
-            let cs = if single.is_null() {
-                null_mut()
-            } else {
-                proj_crs_get_coordinate_system(ctx, single)
+                // null if PROJ cannot export the CRS
+                let copy = |c_buf: *const std::ffi::c_char| {
+                    (!c_buf.is_null())
+                        .then(|| std::ffi::CStr::from_ptr(c_buf).to_str().ok())
+                        .flatten()
+                        .map(ToOwned::to_owned)
+                };
+                (
+                    copy(proj_as_projjson(ctx, c_proj, std::ptr::null())),
+                    copy(proj_as_proj_string(
+                        ctx,
+                        c_proj,
+                        PJ_PROJ_STRING_TYPE_PJ_PROJ_4,
+                        std::ptr::null(),
+                    )),
+                )
             };
 
-            // the unit's factor to SI, i.e. meters or radians
-            let mut factor = 0.0;
-            let has_axis = !cs.is_null()
-                && proj_cs_get_axis_info(
-                    ctx,
-                    cs,
-                    0,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                    &raw mut factor,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                ) == 1;
-            let angular = !cs.is_null()
-                && proj_cs_get_type(ctx, cs) == PJ_COORDINATE_SYSTEM_TYPE_PJ_CS_TYPE_ELLIPSOIDAL;
-
-            let ellipsoid = if angular {
-                proj_get_ellipsoid(ctx, single)
-            } else {
-                null_mut()
-            };
-            let mut semi_major = 0.0;
-            let has_ellipsoid = !ellipsoid.is_null()
-                && proj_ellipsoid_get_parameters(
-                    ctx,
-                    ellipsoid,
-                    &raw mut semi_major,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                ) == 1;
-
-            for object in [ellipsoid, cs, source, crs] {
-                proj_destroy(object);
-            }
+            proj_destroy(c_proj);
             proj_context_destroy(ctx);
 
-            (
-                has_axis.then_some(factor),
-                angular,
-                has_ellipsoid.then_some(semi_major),
-            )
+            strings
         };
 
-        let unresolvable = || error::Error::ProjStringUnresolvable {
-            spatial_ref: self.def,
-        };
-        let factor = factor.ok_or_else(unresolvable)?;
-        if angular {
-            // radians per unit times the equatorial radius in meters
-            Ok((semi_major.ok_or_else(unresolvable)? * factor, false))
-        } else {
-            Ok((factor, true))
-        }
+        Ok(Self {
+            projjson: projjson.ok_or_else(unresolvable)?,
+            proj_string,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spatial_reference::AxisOrder;
     use std::str::FromStr;
 
     #[test]
@@ -311,17 +292,109 @@ mod tests {
             // grads
             ("EPSG:4807", false, 100_189.304_147_424_89),
         ] {
-            let provider =
-                ProjMetadataProvider::new_known_crs(SpatialReference::from_str(srs).unwrap())
-                    .unwrap();
-            assert_eq!(provider.uses_meters().unwrap(), uses_meters, "{srs}");
+            let metadata = ProjCrsMetadataProvider
+                .lookup(SpatialReference::from_str(srs).unwrap())
+                .unwrap();
+            assert_eq!(metadata.uses_meters(), uses_meters, "{srs}");
             float_cmp::assert_approx_eq!(
                 f64,
-                provider.meters_per_unit().unwrap(),
+                metadata.meters_per_unit().get(),
                 meters_per_unit,
                 epsilon = 1e-6
             );
         }
+    }
+
+    /// The static registry is generated with `pyproj`, whose PROJ may differ from the one the
+    /// server links, so the values must agree with what the server's PROJ resolves.
+    #[test]
+    fn it_resolves_what_the_static_registry_knows() {
+        use crate::primitives::BoundingBox2D;
+        use crate::spatial_reference::StaticCrsMetadataProvider;
+
+        for srs in [
+            "EPSG:4326",
+            "EPSG:3857",
+            "EPSG:32632",
+            "ESRI:102033",
+            "ESRI:54009",
+        ] {
+            let spatial_reference = SpatialReference::from_str(srs).unwrap();
+            let proj = ProjCrsMetadataProvider.lookup(spatial_reference).unwrap();
+            let registry = StaticCrsMetadataProvider::find(spatial_reference).unwrap();
+
+            assert_eq!(proj.axis_order(), registry.axis_order(), "{srs}");
+            assert_eq!(proj.uses_meters(), registry.uses_meters(), "{srs}");
+            float_cmp::assert_approx_eq!(
+                f64,
+                proj.meters_per_unit().get(),
+                registry.meters_per_unit().get(),
+                epsilon = 1e-6
+            );
+            let [proj_area, registry_area] =
+                [proj, registry].map(|metadata| metadata.area_of_use::<BoundingBox2D>().unwrap());
+            // the registry rounds the area of use to two decimals
+            for (a, b) in [
+                (proj_area.lower_left(), registry_area.lower_left()),
+                (proj_area.upper_right(), registry_area.upper_right()),
+            ] {
+                assert!(
+                    (a.x - b.x).abs() <= 0.01 && (a.y - b.y).abs() <= 0.01,
+                    "{srs}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn it_has_no_area_of_use_for_a_geostationary_satellite() {
+        let metadata = ProjCrsMetadataProvider
+            .lookup(SpatialReference::from_str("SR-ORG:81").unwrap())
+            .unwrap();
+        assert!(
+            metadata
+                .area_of_use::<crate::primitives::BoundingBox2D>()
+                .is_err()
+        );
+        assert!(metadata.uses_meters());
+        assert_eq!(metadata.axis_order(), Some(AxisOrder::EastNorth));
+    }
+
+    /// A compound CRS has no coordinate system of its own, the axes are those of its horizontal CRS
+    #[test]
+    fn it_reads_the_axes_of_a_compound_crs() {
+        // ETRS89 / UTM zone 32N + DHHN92 height
+        let metadata = ProjCrsMetadataProvider
+            .lookup(SpatialReference::from_str("EPSG:5972").unwrap())
+            .unwrap();
+        assert!(metadata.uses_meters());
+        assert_eq!(metadata.axis_order(), Some(AxisOrder::EastNorth));
+        assert!(
+            metadata
+                .area_of_use::<crate::primitives::BoundingBox2D>()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn it_looks_up_the_proj_definition() {
+        let esri =
+            ProjDefinition::lookup(SpatialReference::from_str("ESRI:102033").unwrap()).unwrap();
+        assert!(
+            esri.projjson.contains("\"ProjectedCRS\""),
+            "{}",
+            esri.projjson
+        );
+        assert!(esri.proj_string.unwrap().starts_with("+proj=aea"));
+
+        // the UTM grid system has no PROJ string
+        let utm =
+            ProjDefinition::lookup(SpatialReference::from_str("EPSG:32600").unwrap()).unwrap();
+        assert_eq!(utm.proj_string, None);
+
+        assert!(
+            ProjDefinition::lookup(SpatialReference::from_str("IAU2000:49900").unwrap()).is_err()
+        );
     }
 
     #[test]
