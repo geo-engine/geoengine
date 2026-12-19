@@ -8,17 +8,16 @@ use geoengine_datatypes::{
     primitives::DateTime,
     util::{Identifier, test::TestDefault},
 };
+use geoengine_error::classified_error;
 use geoengine_operators::meta::quota::{ComputationUnit, QuotaMessage, QuotaTracking};
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use utoipa::ToSchema;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))]
+#[classified_error]
 pub enum QuotaError {
+    #[error(permission_denied)]
     QuotaExhausted,
 }
 

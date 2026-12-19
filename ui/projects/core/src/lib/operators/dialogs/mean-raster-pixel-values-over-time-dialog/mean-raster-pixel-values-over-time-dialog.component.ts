@@ -7,7 +7,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MeanRasterPixelValuesOverTimeParameters} from '@geoengine/api-client';
-import {NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators, GeoEngineError} from '@geoengine/common';
+import {NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators} from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
@@ -104,7 +104,7 @@ export class MeanRasterPixelValuesOverTimeDialogComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+            await this.notificationService.errorOf(error, 'Could not add the plot');
         }
     }
 }

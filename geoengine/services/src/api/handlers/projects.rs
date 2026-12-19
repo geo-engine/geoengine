@@ -1,5 +1,5 @@
 use crate::api::model::projects::{Project, UpdateProject};
-use crate::api::model::responses::{ErrorResponse, IdResponse};
+use crate::api::model::responses::IdResponse;
 use crate::contexts::{ApplicationContext, SessionContext};
 use crate::error::Result;
 use crate::projects::error::ProjectDbError;
@@ -9,15 +9,14 @@ use crate::projects::{
 };
 use crate::util::extractors::{Path, ValidatedJson, ValidatedQuery};
 use crate::util::server::AppState;
-use crate::util::server::error_response;
 use crate::util::server::routes;
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use geoengine_datatypes::error::ErrorReport;
+use geoengine_error::ErrorReport;
+use geoengine_error::classified_error;
 use snafu::ResultExt;
-use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
 
@@ -37,22 +36,22 @@ where
     )
 }
 
-#[derive(Snafu, IntoStaticStr)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, debug = false)]
+#[derive(IntoStaticStr)]
 pub enum ProjectHandlerError {
-    #[snafu(display("Could not create project: {source}"))]
+    #[error(wrapping, "Could not create project: {source}")]
     CreateProject { source: ProjectDbError },
-    #[snafu(display("Could not list projects: {source}"))]
+    #[error(wrapping, "Could not list projects: {source}")]
     ListProjects { source: ProjectDbError },
-    #[snafu(display("Could not update project: {source}"))]
+    #[error(wrapping, "Could not update project: {source}")]
     UpdateProject { source: ProjectDbError },
-    #[snafu(display("Could not delete project: {source}"))]
+    #[error(wrapping, "Could not delete project: {source}")]
     DeleteProject { source: ProjectDbError },
-    #[snafu(display("Could not load project version: {source}"))]
+    #[error(wrapping, "Could not load project version: {source}")]
     LoadProjectVersion { source: ProjectDbError },
-    #[snafu(display("Could not load latest project version: {source}"))]
+    #[error(wrapping, "Could not load latest project version: {source}")]
     LoadLatestProjectVersion { source: ProjectDbError },
-    #[snafu(display("Could not list project versions: {source}"))]
+    #[error(wrapping, "Could not list project versions: {source}")]
     ListProjectVersions { source: ProjectDbError },
 }
 
@@ -70,23 +69,7 @@ impl ProjectHandlerError {
     }
 }
 
-impl ProjectHandlerError {
-    /// The HTTP status code of the error response.
-    pub fn status_code(&self) -> axum::http::StatusCode {
-        match self.source() {
-            ProjectDbError::Postgres { .. } | ProjectDbError::Bb8 { .. } => {
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR
-            }
-            _ => axum::http::StatusCode::BAD_REQUEST,
-        }
-    }
-}
-
-impl axum::response::IntoResponse for ProjectHandlerError {
-    fn into_response(self) -> axum::response::Response {
-        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
-    }
-}
+crate::util::problem::problem_response_error!(ProjectHandlerError);
 
 impl fmt::Debug for ProjectHandlerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -395,6 +378,7 @@ pub(crate) async fn project_versions_handler<C: ApplicationContext>(
 mod tests {
     use super::*;
     use crate::api::model::projects::ProjectLayer;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::ge_context;
@@ -475,11 +459,11 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             415,
-            "UnsupportedMediaType",
-            "Unsupported content type header.",
+            "unsupported-media-type",
+            "The content type of the request body must be `application/json`",
         )
         .await;
     }
@@ -501,11 +485,12 @@ mod tests {
             .set_json(&create);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `name` at line 1 column 195",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `name` at line 1 column 195"],
         )
         .await;
     }
@@ -520,13 +505,14 @@ mod tests {
         let req = TestRequest::post().uri("/project").set_json(&create);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     async fn list_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
@@ -606,13 +592,14 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     async fn load_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
@@ -659,13 +646,14 @@ mod tests {
             .append_header((header::CONTENT_LENGTH, 0));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -680,7 +668,13 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
+        ProblemDetails::assert(
+            res,
+            405,
+            "method-not-allowed",
+            "The HTTP method is not allowed for this route",
+        )
+        .await;
     }
 
     async fn update_test_helper(
@@ -753,11 +747,12 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: expected ident at line 1 column 2",
+            "invalid-body",
+            "The request body is invalid",
+            &["expected ident at line 1 column 2"],
         )
         .await;
     }
@@ -777,11 +772,12 @@ mod tests {
             .set_payload(r#"{"name":"TestUpdate"}"#);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `id` at line 1 column 21",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `id` at line 1 column 21"],
         )
         .await;
     }
@@ -966,7 +962,14 @@ mod tests {
             }]),
         )
         .await;
-        assert_eq!(res.status(), 400);
+        let problem =
+            ProblemDetails::assert(res, 404, "unknown-layer", "Could not update project").await;
+        assert_eq!(
+            problem.causes,
+            [format!(
+                "Layer 6c8e9d61-0d7b-4f5b-9a8a-3f1f9e3b2a10 is not part of project {project}"
+            )]
+        );
 
         // duplicate ids are rejected
         let res = send_layer_update(
@@ -998,7 +1001,13 @@ mod tests {
             }]),
         )
         .await;
-        assert_eq!(res.status(), 400);
+        ProblemDetails::assert(
+            res,
+            404,
+            "processing-graph-not-found",
+            "Could not update project",
+        )
+        .await;
 
         // remove first layer
         assert_eq!(
@@ -1048,7 +1057,20 @@ mod tests {
             }
         };
 
-        assert_eq!(load(reader_session.clone()).await.status(), 400);
+        let problem = ProblemDetails::assert(
+            load(reader_session.clone()).await,
+            404,
+            "resource-not-found",
+            "Could not load latest project version",
+        )
+        .await;
+        assert_eq!(
+            problem.causes,
+            [
+                format!("Accessing project {project} failed"),
+                format!("Resource project:{project} does not exist or is not accessible."),
+            ]
+        );
 
         owner_ctx
             .db()
@@ -1056,7 +1078,68 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(load(reader_session).await.status(), 200);
+        assert_eq!(load(reader_session.clone()).await.status(), 200);
+
+        // who may read the project learns that the permission to delete it is missing
+        let req = TestRequest::delete()
+            .uri(&format!("/project/{project}"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((
+                header::AUTHORIZATION,
+                Bearer::new(reader_session.id().to_string()),
+            ));
+        let problem = ProblemDetails::assert(
+            send_test_request(req, app_ctx.clone()).await,
+            403,
+            "permission-denied",
+            "Could not delete project",
+        )
+        .await;
+        assert_eq!(
+            problem.causes,
+            [
+                format!("Accessing project {project} failed"),
+                format!("Permission Owner for resource project:{project} denied."),
+            ]
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_answers_inaccessible_projects_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+        let owner_session = app_ctx.create_anonymous_session().await.unwrap();
+        let owner_ctx = app_ctx.session_context(owner_session.clone());
+        let project = create_project_helper(&owner_ctx).await;
+        let unknown_project = ProjectId::new();
+
+        let other_session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |project: ProjectId| {
+            let app_ctx = app_ctx.clone();
+            let session_id = other_session.id();
+            async move {
+                let req = TestRequest::get()
+                    .uri(&format!("/project/{project}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let mut problem = ProblemDetails::assert(
+                    res,
+                    404,
+                    "resource-not-found",
+                    "Could not load latest project version",
+                )
+                .await;
+                problem.request_id = uuid::Uuid::nil();
+                // the id is the one of the request
+                problem.causes = problem
+                    .causes
+                    .iter()
+                    .map(|cause| cause.replace(&project.to_string(), "<id>"))
+                    .collect();
+                problem
+            }
+        };
+
+        assert_eq!(problem(project).await, problem(unknown_project).await);
     }
 
     #[ge_context::test]
@@ -1084,13 +1167,16 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
-            res,
-            400,
-            "DeleteProject",
-            &format!("Could not delete project: Accessing project {project} failed: Permission Owner for resource project:{project} denied."),
-        )
-        .await;
+        let problem =
+            ProblemDetails::assert(res, 404, "resource-not-found", "Could not delete project")
+                .await;
+        assert_eq!(
+            problem.causes,
+            [
+                format!("Accessing project {project} failed"),
+                format!("Resource project:{project} does not exist or is not accessible."),
+            ]
+        );
     }
 
     #[ge_context::test]
@@ -1149,7 +1235,14 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        assert_eq!(res.status(), 400);
+        let problem = ProblemDetails::assert(
+            res,
+            404,
+            "project-version-not-found",
+            "Could not load project version",
+        )
+        .await;
+        assert_eq!(problem.causes.len(), 1);
     }
 
     #[ge_context::test]

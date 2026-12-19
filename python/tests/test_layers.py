@@ -4,7 +4,7 @@ import unittest
 from uuid import UUID
 
 import geoengine as ge
-from geoengine import BadRequestException, StoredDataset, api
+from geoengine import NotFoundException, StoredDataset, api
 from geoengine.layers import Layer, LayerId, LayerProviderId
 from geoengine.permissions import REGISTERED_USER_ROLE_ID, Permission, PermissionListing, Role
 from geoengine.resource_identifier import LAYER_DB_PROVIDER_ID, Resource
@@ -258,8 +258,10 @@ class LayerTests(unittest.TestCase):
                 metadata={},
             )
 
-            with self.assertRaises(BadRequestException):
+            with self.assertRaises(NotFoundException) as ctx:
                 layer.save_as_dataset()
+
+            self.assertEqual(ge.GeoEngineException(ctx.exception).name, "unknown-provider-id")
 
     def test_layer_repr_html_does_not_crash(self):
         """Test `layer._repr_html_`."""

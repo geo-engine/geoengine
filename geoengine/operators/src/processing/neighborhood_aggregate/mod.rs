@@ -20,10 +20,11 @@ use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, Spati
 use geoengine_datatypes::raster::{
     Grid2D, GridBoundingBox2D, GridShape2D, GridSize, Pixel, RasterTile2D, TilingSpecification,
 };
+use geoengine_error::classified_error;
 use num::Integer;
 use num_traits::AsPrimitive;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::marker::PhantomData;
 
 /// A neighborhood aggregate operator applies an aggregate function to each raster pixel and its surrounding.
@@ -99,31 +100,36 @@ impl TryFrom<NeighborhoodParams> for Neighborhood {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum NeighborhoodAggregateError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The maximum kernel size is {}x{}, but the kernel has size {}x{}",
-        limit.axis_size_x(), limit.axis_size_y(), actual.axis_size_x(), actual.axis_size_y()
-    ))]
+        limit.axis_size_x(),
+        limit.axis_size_y(),
+        actual.axis_size_x(),
+        actual.axis_size_y()
+    )]
     NeighborhoodTooLarge {
         limit: GridShape2D,
         actual: GridShape2D,
     },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The kernel must have an odd number of rows and columns, but the kernel has size {}x{}",
-        actual.axis_size_x(), actual.axis_size_y()
-    ))]
+        actual.axis_size_x(),
+        actual.axis_size_y()
+    )]
     DimensionsNotOdd { actual: GridShape2D },
 
-    #[snafu(display("The input matrix has irregular dimensions"))]
+    #[error(invalid_input, "The input matrix has irregular dimensions")]
     IrregularDimensions,
 
-    #[snafu(display("The kernel matrix dimensions must not be 0"))]
+    #[error(invalid_input, "The kernel matrix dimensions must not be 0")]
     DimensionsZero,
 
-    #[snafu(display("The kernel matrix must be rectangular"))]
+    #[error(invalid_input, "The kernel matrix must be rectangular")]
     MatrixNotRectangular,
 }
 

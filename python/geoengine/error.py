@@ -2,35 +2,185 @@
 Package errors and backend mapped error types
 """
 
+from __future__ import annotations
+
 import json
 import xml.etree.ElementTree as ET
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, TypeGuard
 
 import geoengine_api_client
 from requests import HTTPError, Response
 
+PROBLEM_TYPE_BASE_URI = "https://geoengine.io/errors/#"
+"""
+The base URI of the problem types of Geo Engine, `https://geoengine.io/errors/` with an empty fragment.
+The type of a problem appends its name in kebab case as the fragment, e.g. `unknown-dataset-name`, and
+points to the page that documents the errors.
+"""
+
 
 class GeoEngineException(Exception):
     """
-    Base class for exceptions from the backend
+    An error response of the Geo Engine backend.
+
+    The backend answers errors with problem details of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457).
+    A response that is no problem details object, e.g. an HTML page of a proxy, becomes a problem with the HTTP
+    status and its reason phrase.
+    The library itself raises it with a mapping of the members of a problem, e.g. `{"title": ..., "detail": ...}`.
+
+    Attributes
+    ----------
+    type : str
+        The URI of the type of the problem: `PROBLEM_TYPE_BASE_URI` followed by the name, e.g. `unknown-dataset-name`.
+    title : str
+        A short summary of the type of the problem.
+    status : int | None
+        The HTTP status code of the response, if known.
+    detail : str
+        What went wrong.
+    causes : list[str]
+        The causes of `detail`, the most direct cause first.
+    retryable : bool
+        Whether retrying the same request may succeed.
+    request_id : str | None
+        The id of the request. Report it to the administrator to find the request in the server log.
+    operator_path : str | None
+        The path of the operator in the processing graph that failed, if known.
     """
 
-    error: str
-    message: str
+    # pylint: disable=too-many-instance-attributes
 
-    def __init__(self, response: geoengine_api_client.ApiException | dict[str, str]) -> None:
+    type: str
+    title: str
+    status: int | None
+    detail: str
+    causes: list[str]
+    retryable: bool
+    request_id: str | None
+    operator_path: str | None
+
+    def __init__(self, response: geoengine_api_client.ApiException | Mapping[str, Any]) -> None:
         super().__init__()
 
         if isinstance(response, geoengine_api_client.ApiException):
-            obj = json.loads(response.body) if response.body else {"error": "unknown", "message": "unknown"}
+            status = response.status
+            reason = response.reason
+            body = _parse_json(response.body)
+            header_request_id = _request_id_header(response.headers)
         else:
-            obj = response
+            status = None
+            reason = None
+            body = response
+            header_request_id = None
 
-        self.error = obj.get("error", "?")
-        self.message = obj.get("message", "?")
+        problem: Mapping[str, Any] = body if isinstance(body, Mapping) else {}
+
+        self.type = _str_or_none(problem.get("type")) or "about:blank"
+        self.status = problem["status"] if isinstance(problem.get("status"), int) else status
+        self.title = _str_or_none(problem.get("title")) or reason or "Error"
+        self.detail = _str_or_none(problem.get("detail")) or _fallback_detail(body, status, reason)
+        self.causes = [str(cause) for cause in problem.get("causes") or []]
+        self.retryable = problem.get("retryable") is True
+        self.request_id = _str_or_none(problem.get("requestId")) or header_request_id
+        self.operator_path = _str_or_none(problem.get("operatorPath"))
+
+    @classmethod
+    def from_http_response(
+        cls,
+        status: int,
+        body: bytes | str | None,
+        headers: Mapping[str, str] | None = None,
+        reason: str | None = None,
+    ) -> GeoEngineException:
+        """
+        Create the exception from an error response that was not received by the generated API client.
+
+        Parameters
+        ----------
+        status : int
+            The HTTP status code of the response.
+        body : bytes | str | None
+            The body of the response.
+        headers : Mapping[str, str] | None
+            The headers of the response, to read the request id from if the body has none.
+        reason : str | None
+            The reason phrase of the status.
+
+        Returns
+        -------
+        GeoEngineException
+            The exception.
+        """
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", errors="replace")
+        api_exception = geoengine_api_client.ApiException(status=status, reason=reason, body=body)
+        api_exception.headers = headers
+        return cls(api_exception)
+
+    @property
+    def name(self) -> str | None:
+        """
+        The stable name of the problem type in kebab case, e.g. `unknown-dataset-name`.
+
+        It is `None` if the problem type is not one of Geo Engine.
+        """
+        if not self.type.startswith(PROBLEM_TYPE_BASE_URI):
+            return None
+        return self.type.removeprefix(PROBLEM_TYPE_BASE_URI) or None
 
     def __str__(self) -> str:
-        return f"{self.error}: {self.message}"
+        lines = [f"{self.title}: {self.detail}"]
+        lines.extend(f"Caused by: {cause}" for cause in self.causes)
+        if self.operator_path is not None:
+            lines.append(f"Operator: {self.operator_path}")
+        if self.request_id is not None:
+            lines.append(f"Request id: {self.request_id}")
+        return "\n".join(lines)
+
+    def __repr__(self) -> str:
+        return (
+            f"GeoEngineException(type={self.type!r}, status={self.status!r}, title={self.title!r}, "
+            f"detail={self.detail!r}, causes={self.causes!r}, request_id={self.request_id!r})"
+        )
+
+
+def is_problem_details(body: Any) -> TypeGuard[Mapping[str, Any]]:
+    """Whether `body` is a problem details object of RFC 9457."""
+    return isinstance(body, Mapping) and isinstance(body.get("type"), str) and isinstance(body.get("detail"), str)
+
+
+def _parse_json(body: bytes | str | None) -> Any:
+    if not body:
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _request_id_header(headers: Mapping[str, str] | None) -> str | None:
+    if headers is None:
+        return None
+    for name, value in headers.items():
+        if name.lower() == "x-request-id":
+            return value
+    return None
+
+
+def _fallback_detail(body: Any, status: int | None, reason: str | None) -> str:
+    """The detail of a response that is no problem details object."""
+    if isinstance(body, Mapping):
+        if isinstance(body.get("detail"), str):
+            return body["detail"]
+        return json.dumps(body)
+    if status is not None:
+        return f"The server answered with HTTP {status} {reason or ''}".rstrip()
+    return "Unknown error"
 
 
 class InputException(Exception):
@@ -188,8 +338,10 @@ def check_response_for_error(response: Response) -> None:
         pass  # ignore errors, it seemed not to be JSON
     else:
         # if parsing was successful, raise the appropriate exception
-        if "error" in response_json:
-            raise GeoEngineException(response_json)
+        if is_problem_details(response_json):
+            raise GeoEngineException.from_http_response(
+                response.status_code, response.content, response.headers, response.reason
+            )
 
     # raise `HTTPError` if `GeoEngineException` or any other was not thrown
     raise exception

@@ -423,10 +423,10 @@ async fn time_stream<'a, C: SessionContext>(
     let time_stream = call_on_generic_raster_processor!(
         processor, p => p.time_query(query_interval, query_context).await
     )
-    .map_err(|source| OgcApiError::Internal {
+    .map_err(|source| OgcApiError::Service {
         source: source.into(),
     })?
-    .map_err(|source| OgcApiError::Internal {
+    .map_err(|source| OgcApiError::Service {
         source: source.into(),
     });
 

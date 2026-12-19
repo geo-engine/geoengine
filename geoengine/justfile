@@ -173,6 +173,12 @@ test-services filter="" lib="--lib": common::_clear build-gdalsource-process
 test-macros filter="": common::_clear
     cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
 
+# Run the tests for the geoengine-error package, including the compile-fail tests of the derive, and the unit tests of the derive in geoengine-macros. Optionally, a filter can be provided to run only a subset of the tests.
+[group("test")]
+test-error filter="": common::_clear
+    cargo test --package geoengine-error -- {{ filter }} --nocapture
+    cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
+
 # The operator topic benches of `operators/benches/`, one file per topic. A new topic goes here and
 # into `operators/Cargo.toml`; `no_data_tiles` stays out, it needs remote data.
 topic_benches := "--bench ci_operators --bench gdal_source --bench reprojection --bench expression --bench bands_and_time --bench raster_cache"

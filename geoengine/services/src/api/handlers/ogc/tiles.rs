@@ -636,7 +636,7 @@ fn query_time_from_datetime(datetime: Option<OgcDatetime>) -> OgcApiResult<TimeI
     match datetime {
         Some(OgcDatetime::Datetime(datetime)) => {
             TimeInterval::new_instant(geoengine_datatypes::primitives::DateTime::from(datetime))
-                .map_err(|source| OgcApiError::Internal {
+                .map_err(|source| OgcApiError::Service {
                     source: source.into(),
                 })
         }
@@ -644,7 +644,7 @@ fn query_time_from_datetime(datetime: Option<OgcDatetime>) -> OgcApiResult<TimeI
             let start = interval_start_to_time_instance(&from);
             let end = interval_end_to_time_instance(&to);
 
-            TimeInterval::new(start, end).map_err(|source| OgcApiError::Internal {
+            TimeInterval::new(start, end).map_err(|source| OgcApiError::Service {
                 source: source.into(),
             })
         }

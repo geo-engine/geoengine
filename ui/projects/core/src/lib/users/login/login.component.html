@@ -8,8 +8,8 @@
             <mat-form-field>
                 <input matInput type="password" placeholder="Password" [formField]="loginForm.password" />
             </mat-form-field>
-            @if (invalidCredentials()) {
-                <p class="error">Invalid Credentials</p>
+            @if (loginError(); as loginError) {
+                <geoengine-error-message class="error" [error]="loginError" defaultMessage="Invalid Credentials" />
             }
             <button mat-flat-button type="submit" [disabled]="!loginForm().valid">Login</button>
         </form>

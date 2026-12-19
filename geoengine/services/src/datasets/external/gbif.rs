@@ -778,7 +778,7 @@ impl LayerCollectionProvider for GbifDataProvider {
             key.split_once('/')
                 .ok_or(Error::InvalidLayerId)
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 })?;
 
         Ok(Layer {
@@ -993,7 +993,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             .external()
             .ok_or(Error::InvalidDataId)
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
             .layer_id
             .0;
@@ -1002,7 +1002,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             key.split_once('/')
                 .ok_or(Error::InvalidLayerId)
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 })?;
 
         let conn = self
@@ -1507,7 +1507,7 @@ impl DataProvider for GbifDataProvider {
             .external()
             .ok_or(Error::InvalidDataId)
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
             .layer_id
             .0;
@@ -1516,7 +1516,7 @@ impl DataProvider for GbifDataProvider {
             key.split_once('/')
                 .ok_or(Error::InvalidLayerId)
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 })?;
 
         if !GbifDataProvider::LEVELS.contains(&taxonrank) && !taxonrank.eq("species") {

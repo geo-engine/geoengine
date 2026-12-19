@@ -13,8 +13,9 @@ use utoipa::{IntoParams, PartialSchema, ToSchema};
 use super::wcs::request::WcsBoundingbox;
 use crate::api::handlers::spatial_references::{AxisOrder, SpatialReferenceCache};
 use crate::api::model::datatypes::TimeInterval;
-use crate::error::{self, Result, UnableToParseQueryString, UnableToSerializeQueryString};
+use crate::error::{self, Result, UnableToSerializeQueryString};
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
+use crate::util::problem::{InputRejection, RequestError};
 
 #[derive(PartialEq, Debug, Deserialize, Serialize, Clone, Copy)]
 pub struct OgcBoundingBox {
@@ -274,9 +275,17 @@ pub fn ogc_endpoint_url(
 pub struct OgcQueryExtractor<T>(pub T);
 
 /// Parses `query` with lowercase keys, since OGC clients use varying casing for them.
-fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T> {
-    let pairs: Vec<(String, String)> =
-        serde_urlencoded::from_str(query).context(UnableToParseQueryString)?;
+fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T, axum::response::Response> {
+    use axum::response::IntoResponse;
+
+    fn invalid_query(error: serde_urlencoded::de::Error) -> axum::response::Response {
+        RequestError::InvalidQuery {
+            source: InputRejection::new(error),
+        }
+        .into_response()
+    }
+
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query).map_err(invalid_query)?;
 
     let normalized: Vec<(String, String)> = pairs
         .into_iter()
@@ -284,12 +293,15 @@ fn parse_ogc_query<T: DeserializeOwned>(query: &str) -> Result<T> {
         .collect();
 
     // re-serialize then deserialize into target type T
-    let new_qs = serde_urlencoded::to_string(&normalized).context(UnableToSerializeQueryString)?;
-    serde_urlencoded::from_str::<T>(&new_qs).context(UnableToParseQueryString)
+    let new_qs = serde_urlencoded::to_string(&normalized)
+        .context(UnableToSerializeQueryString)
+        .map_err(IntoResponse::into_response)?;
+    serde_urlencoded::from_str::<T>(&new_qs).map_err(invalid_query)
 }
 
 impl<T: DeserializeOwned, S: Sync> axum::extract::FromRequestParts<S> for OgcQueryExtractor<T> {
-    type Rejection = crate::error::Error;
+    /// A [`RequestError::InvalidQuery`], or the error of re-serializing the query.
+    type Rejection = axum::response::Response;
 
     #[expect(
         clippy::unused_async_trait_impl,
@@ -298,7 +310,7 @@ impl<T: DeserializeOwned, S: Sync> axum::extract::FromRequestParts<S> for OgcQue
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _state: &S,
-    ) -> Result<Self> {
+    ) -> Result<Self, axum::response::Response> {
         parse_ogc_query(parts.uri.query().unwrap_or_default()).map(OgcQueryExtractor)
     }
 }

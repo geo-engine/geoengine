@@ -27,6 +27,7 @@ use crate::{
         listing::LayerCollectionId,
         storage::INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
     },
+    util::postgres::{PostgresErrorExt, postgres_error_is_foreign_key_violation},
 };
 use async_trait::async_trait;
 use bb8_postgres::PostgresConnectionManager;
@@ -195,7 +196,11 @@ where
             )
             .await?;
 
-        tx.execute(&stmt, &[&collection_id, &layer_id]).await?;
+        tx.execute(&stmt, &[&collection_id, &layer_id])
+            .await
+            .map_foreign_key_violation("collection_layers", "layer", || {
+                crate::error::Error::UnknownLayerId { id: layer.clone() }
+            })?;
 
         tx.commit().await?;
 
@@ -787,9 +792,10 @@ where
         clamp_prio
     }
 
-    /// Verify that the current session's user has permission to access the
-    /// given provider.  Returns `Err` when the provider does not exist or
-    /// the user is not permitted.
+    /// Verify that the current session's user may read the given data connector.
+    ///
+    /// Fails with [`crate::error::Error::UnknownProviderId`] both if it does not exist and if the
+    /// user has no permission on it, so that the answer does not reveal whether it exists.
     async fn check_provider_permission(&self, id: DataProviderId) -> Result<()> {
         let conn = self.conn_pool.get().await?;
 
@@ -806,9 +812,14 @@ where
             )
             .await?;
 
-        conn.query_one(&stmt, &[&id, &self.session.user.id]).await?;
-
-        Ok(())
+        // an unknown data connector and one that the user may not read look the same, so that
+        // the response does not reveal which ones exist; the permission check of updating and
+        // deleting one (`ensure_permission_in_tx`) answers alike, and only denies the
+        // permission to someone who may read it
+        conn.query_opt(&stmt, &[&id, &self.session.user.id])
+            .await?
+            .map(|_| ())
+            .ok_or(crate::error::Error::UnknownProviderId)
     }
 
     async fn id_exists(tx: &Transaction<'_>, id: &DataProviderId) -> Result<bool> {
@@ -1004,7 +1015,10 @@ where
             )
             .await?;
 
-        let row = conn.query_one(&stmt, &[&id, &self.session.user.id]).await?;
+        let row = conn
+            .query_opt(&stmt, &[&id, &self.session.user.id])
+            .await?
+            .ok_or(crate::error::Error::UnknownProviderId)?;
 
         Ok(row.try_get(0)?)
     }
@@ -1268,12 +1282,12 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    let collection =
+    let collection_id =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),
         })?;
 
-    let parent =
+    let parent_id =
         Uuid::from_str(&parent.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: parent.0.clone(),
         })?;
@@ -1286,7 +1300,23 @@ where
         )
         .await?;
 
-    conn.execute(&stmt, &[&parent, &collection]).await?;
+    conn.execute(&stmt, &[&parent_id, &collection_id])
+        .await
+        .map_err(|source| {
+            if postgres_error_is_foreign_key_violation(&source, "collection_children", "child") {
+                crate::error::Error::UnknownLayerCollectionId {
+                    id: collection.clone(),
+                }
+            } else if postgres_error_is_foreign_key_violation(
+                &source,
+                "collection_children",
+                "parent",
+            ) {
+                crate::error::Error::UnknownLayerCollectionId { id: parent.clone() }
+            } else {
+                source.into()
+            }
+        })?;
 
     Ok(())
 }

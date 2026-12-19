@@ -420,7 +420,7 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
 
     let result_descriptor = tile.initialized_operator.result_descriptor();
     let band_order = field_selection.band_order(&result_descriptor.bands)?;
-    let bands = BandSelection::new(band_order.clone()).map_err(|source| OgcApiError::Internal {
+    let bands = BandSelection::new(band_order.clone()).map_err(|source| OgcApiError::Service {
         source: source.into(),
     })?;
     let spatial_reference = result_descriptor

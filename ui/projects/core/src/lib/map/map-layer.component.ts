@@ -411,8 +411,8 @@ export class OlWmsLayerComponent
                 }
                 this.loadState.emit(state);
             },
-            onError: (message): void => {
-                this.notificationService.error(message);
+            onError: (message, error): void => {
+                this.notificationService.error(message, error);
             },
             onDiagnostic: (diagnostic): void => this.reportTileDiagnostic(diagnostic),
             tileExtentInView: (tile): TileInView => ({
@@ -636,8 +636,8 @@ export class OlOgcApiMapTileLayerComponent
                     this.loading.emit(state === 'loading');
                     this.loadState.emit(state);
                 },
-                onError: (message): void => {
-                    this.notificationService.error(message);
+                onError: (message, error): void => {
+                    this.notificationService.error(message, error);
                 },
                 onDiagnostic: (diagnostic): void => this.reportTileDiagnostic(diagnostic),
                 tileExtentInView: (tile): TileInView => ({
