@@ -64,7 +64,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
+**tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 
 ### Return type
 
@@ -127,7 +127,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
+**tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 
 ### Return type
 
@@ -256,7 +256,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
+**tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 **tile_matrix** | **i32** | Tile matrix level | [required] |
 **tile_row** | **i64** | Tile row | [required] |
 **tile_col** | **i64** | Tile column | [required] |
@@ -325,7 +325,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
+**tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 **tile_matrix** | **i32** | Tile matrix level | [required] |
 **tile_row** | **i64** | Tile row | [required] |
 **tile_col** | **i64** | Tile column | [required] |
@@ -361,7 +361,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
-**tile_matrix_set_id** | **String** | Tile matrix set identifier | [required] |
+**tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 
 ### Return type
 

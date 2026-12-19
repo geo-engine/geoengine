@@ -327,7 +327,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -349,7 +349,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -403,7 +403,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -425,7 +425,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -479,7 +479,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -501,7 +501,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -900,7 +900,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -922,7 +922,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -976,7 +976,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -998,7 +998,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -1052,7 +1052,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1074,7 +1074,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -2093,7 +2093,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2121,7 +2121,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2175,6 +2175,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2194,7 +2195,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2222,7 +2223,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2276,6 +2277,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2295,7 +2297,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2323,7 +2325,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2377,6 +2379,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2762,7 +2765,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2788,7 +2791,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2836,6 +2839,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2855,7 +2859,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2881,7 +2885,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2929,6 +2933,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2948,7 +2953,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2974,7 +2979,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -3022,6 +3027,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -3121,7 +3127,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3143,7 +3149,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -3197,7 +3203,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3219,7 +3225,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -3273,7 +3279,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3295,7 +3301,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
