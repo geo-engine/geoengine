@@ -10,6 +10,10 @@ use strum::IntoStaticStr;
 
 use crate::util::Result;
 
+mod report;
+
+pub use report::{ErrorReport, SingleLineErrorReport};
+
 pub trait ErrorSource: std::error::Error + Send + Sync + Any + 'static + AsErrorSource {
     fn boxed(self) -> Box<dyn ErrorSource>
     where
@@ -243,6 +247,11 @@ pub enum Error {
         origin_coordinate: Coordinate2D,
         x_pixel_size: f64,
         y_pixel_size: f64,
+    },
+    #[snafu(display("Invalid tile size {y_size}x{x_size}: both axes must be non-zero."))]
+    InvalidTileSize {
+        y_size: usize,
+        x_size: usize,
     },
     #[snafu(display("InvalidSpatialReferenceString: {}", spatial_reference_string))]
     InvalidSpatialReferenceString {

@@ -3,12 +3,12 @@ use super::{
     GridBounds, GridIdx, GridIdx2D, GridIntersection, TilingSpecification, TilingStrategy,
 };
 use crate::{
-    operations::reproject::{Reproject, ReprojectClipped, suggest_output_spatial_grid_like_gdal},
+    operations::reproject::{ReprojectClipped, suggest_output_spatial_grid_like_gdal},
     primitives::{
         AxisAlignedRectangle, Coordinate2D, SpatialPartition2D, SpatialPartitioned,
         SpatialResolution,
     },
-    spatial_reference::CoordinateProjection,
+    spatial_reference::{CoordinateProjection, CrsMetadataLookup, area_of_use_intersection},
     util::Result,
 };
 use float_cmp::approx_eq;
@@ -269,7 +269,7 @@ impl TilingSpatialGridDefinition {
     pub fn generate_data_tiling_strategy(&self) -> TilingStrategy {
         TilingStrategy {
             geo_transform: self.tiling_geo_transform(),
-            tile_size_in_pixels: self.tiling_specification.tile_size_in_pixels,
+            tile_size: self.tiling_specification.tile_size,
         }
     }
 
@@ -287,21 +287,16 @@ impl SpatialPartitioned for TilingSpatialGridDefinition {
     }
 }
 
-impl<P: CoordinateProjection> Reproject<P> for SpatialGridDefinition {
-    type Out = Self;
-
-    fn reproject(&self, projector: &P) -> Result<Self::Out> {
-        suggest_output_spatial_grid_like_gdal(self, projector)
-    }
-}
-
 impl<P: CoordinateProjection> ReprojectClipped<P> for SpatialGridDefinition {
     type Out = Self;
 
-    fn reproject_clipped(&self, projector: &P) -> Result<Option<Self::Out>> {
-        let target_bounds_in_source_srs: Option<SpatialPartition2D> = projector
-            .source_srs()
-            .area_of_use_intersection(&projector.target_srs())?;
+    fn reproject_clipped(
+        &self,
+        projector: &P,
+        metadata: &dyn CrsMetadataLookup,
+    ) -> Result<Option<Self::Out>> {
+        let target_bounds_in_source_srs: Option<SpatialPartition2D> =
+            area_of_use_intersection(metadata, projector.source_srs(), projector.target_srs())?;
         if target_bounds_in_source_srs.is_none() {
             return Ok(None);
         }
@@ -323,8 +318,7 @@ impl<P: CoordinateProjection> ReprojectClipped<P> for SpatialGridDefinition {
                 intersecting_grid.spatial_partition().upper_left(),
             )
         };
-        compatible_intersecting_grid
-            .reproject(projector)
+        suggest_output_spatial_grid_like_gdal(&compatible_intersecting_grid, projector, metadata)
             .map(Option::Some)
     }
 }
@@ -336,7 +330,8 @@ mod tests {
         primitives::AxisAlignedRectangle,
         raster::{BoundedGrid, GridShape},
         spatial_reference::{
-            DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
+            DefaultCoordinateProjector, MixedCrsMetadataProvider, SpatialReference,
+            SpatialReferenceAuthority,
         },
         test_data,
         util::gdal::gdal_open_dataset,
@@ -460,6 +455,7 @@ mod tests {
                 &spatial_grid_3857,
                 epsg_3857,
                 epsg_4326,
+                &MixedCrsMetadataProvider::default(),
             )
             .unwrap();
 
@@ -590,6 +586,51 @@ mod tests {
                 ), // TODO: 22.3999..9 vs 22.4 vs. 22.40000..01
                 grid_bounds: GridBoundingBox2D::new([112, 737], [623, 1248]).unwrap(),
             })
+        );
+    }
+
+    #[test]
+    fn it_changes_the_resolution_without_an_extra_pixel_at_the_upper_left() {
+        let resolution = 1. / 3600.;
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(5., 0.), resolution, -resolution),
+            GridBoundingBox2D::new([0, -16372], [9, -16363]).unwrap(),
+        );
+        // the upper left is at -8186.000000000001 coarse pixels
+        let coarse = grid.with_changed_resolution(SpatialResolution::new_unchecked(
+            2. * resolution,
+            2. * resolution,
+        ));
+        assert_eq!(coarse.grid_bounds.x_min(), -8186);
+        assert_eq!(coarse.grid_bounds.x_max(), -8182);
+        assert_eq!(coarse.grid_bounds.y_min(), 0);
+
+        // a grid that starts inside a coarse pixel still takes that pixel
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(5., 0.), resolution, -resolution),
+            GridBoundingBox2D::new([1, -16371], [9, -16363]).unwrap(),
+        );
+        let coarse = grid.with_changed_resolution(SpatialResolution::new_unchecked(
+            2. * resolution,
+            2. * resolution,
+        ));
+        assert_eq!(coarse.grid_bounds.x_min(), -8186);
+        assert_eq!(coarse.grid_bounds.y_min(), 0);
+    }
+
+    #[test]
+    fn it_maps_query_bounds_on_a_grid_without_an_extra_pixel_at_the_upper_left() {
+        // the path of WMS and WCS requests
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-179.7, 0.1, 89.7, -0.1),
+            GridBoundingBox2D::new([0, 0], [1793, 3593]).unwrap(),
+        );
+        let query = grid.spatial_bounds_to_compatible_spatial_grid(
+            SpatialPartition2D::new((-10., -50.).into(), (0., -60.).into()).unwrap(),
+        );
+        assert_eq!(
+            query.grid_bounds(),
+            GridBoundingBox2D::new([1397, 1697], [1496, 1796]).unwrap()
         );
     }
 }

@@ -19,7 +19,7 @@
 //! upper left and lower right corner in the input, as in GDAL, and `bilinear` interpolates around
 //! its projected center. Output pixels whose corners or center cannot be projected have no data.
 
-use crate::adapters::{ApproxProjection, TileReprojectionSubqueryGridInfo};
+use crate::adapters::{ApproxProjection, TileReprojectionSubqueryGridInfo, reproject_tile_bounds};
 use crate::adapters::{
     FoldTileAccu, FoldTileAccuMut, RasterSubQueryAdapter, SubQueryTileAggregator,
     source_box_mapping, subquery_footprints,
@@ -33,16 +33,17 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, TryFutureExt, TryStreamExt};
-use geoengine_datatypes::operations::reproject::Reproject;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, BoundingBox2D, CacheHint, Coordinate2D,
     RasterQueryRectangle, SpatialPartition2D, TimeInterval,
 };
 use geoengine_datatypes::raster::{
     GeoTransform, Grid, GridBoundingBox2D, GridBounds, GridIdx2D, GridIndexAccess,
-    GridIntersection, GridOrEmpty, GridShape2D, GridSize, MapElementsParallel, MaskedGrid, Pixel,
-    RasterDataType, RasterTile2D, TileInformation, TilingStrategy, pixel_from_f64_rounded,
+    GridIntersection, GridOrEmpty, GridShape2D, MapElementsParallel, MaskedGrid, Pixel,
+    RasterDataType, RasterTile2D, TileIdx, TileInformation, TileSize, TilingStrategy,
+    pixel_from_f64_rounded,
 };
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
 };
@@ -241,8 +242,8 @@ impl TileSpans {
     ) -> Result<Self> {
         let [min_y, min_x] = tile_info.global_pixel_bounds().min_index().0;
         let [height, width] = [
-            tile_info.tile_size_in_pixels.axis_size_y(),
-            tile_info.tile_size_in_pixels.axis_size_x(),
+            tile_info.tile_size.axis_size_y(),
+            tile_info.tile_size.axis_size_x(),
         ];
         let out_geo_transform = projection.grids.out_spatial_grid.geo_transform();
         let in_geo_transform = projection.grids.in_spatial_grid.geo_transform();
@@ -339,7 +340,7 @@ impl TileSpans {
 
 /// How the output pixels of a [`WarpKernelProcessor`] with another spatial reference relate to
 /// the input pixels
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct KernelProjection {
     pub in_srs: SpatialReference,
     pub out_srs: SpatialReference,
@@ -348,6 +349,8 @@ pub struct KernelProjection {
     /// the largest error in input pixels of the approximate projection, 0 to project exactly (see
     /// [`ApproxProjection`])
     pub approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// the metadata of the spatial references, e.g., their areas of use
+    pub crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl KernelProjection {
@@ -424,25 +427,23 @@ impl KernelProjection {
             .out_spatial_grid
             .geo_transform()
             .grid_to_spatial_bounds(&out_bounds);
-        let projector = DefaultCoordinateProjector::from_known_srs(self.out_srs, self.in_srs)?;
-        match out_partition.reproject(&projector) {
-            Ok(in_partition) => {
-                let bounds = self
-                    .grids
-                    .in_spatial_grid
-                    .geo_transform()
-                    .spatial_to_grid_bounds(&in_partition);
-                let [min_y, min_x] = bounds.min_index().0;
-                let [max_y, max_x] = bounds.max_index().0;
-                Ok(Some(GridBoundingBox2D::new_unchecked(
-                    [min_y - 1, min_x - 1],
-                    [max_y + 1, max_x + 1],
-                )))
-            }
-            // the projection can return an empty box, which contains no pixels
-            Err(geoengine_datatypes::error::Error::OutputBboxEmpty { .. }) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        Ok(reproject_tile_bounds(
+            out_partition,
+            self.out_srs,
+            self.in_srs,
+            &self.grids.poles,
+            self.crs_metadata.as_ref(),
+        )?
+        .map(|in_partition| {
+            let bounds = self
+                .grids
+                .in_spatial_grid
+                .geo_transform()
+                .spatial_to_grid_bounds(&in_partition);
+            let [min_y, min_x] = bounds.min_index().0;
+            let [max_y, max_x] = bounds.max_index().0;
+            GridBoundingBox2D::new_unchecked([min_y - 1, min_x - 1], [max_y + 1, max_x + 1])
+        }))
     }
 }
 
@@ -559,9 +560,9 @@ fn mode_pixel_bytes(data_type: RasterDataType, footprint_pixels: u64) -> u64 {
 fn mode_memory_of_spans(
     spans: &TileSpans,
     data_type: RasterDataType,
-    tile_shape: GridShape2D,
+    tile_shape: TileSize,
 ) -> ModeMemoryEstimate {
-    let [tile_height, tile_width] = tile_shape.shape_array.map(|size| size as isize);
+    let [tile_height, tile_width] = tile_shape.into_inner().map(|size| size as isize);
     let tile_of = |y: isize, x: isize| [y.div_euclid(tile_height), x.div_euclid(tile_width)];
 
     // the input tiles of the footprints
@@ -633,10 +634,10 @@ fn mode_memory_of_spans(
 pub fn mode_memory_per_tile(
     data_type: RasterDataType,
     (ratio_y, ratio_x): (f64, f64),
-    tile_shape: GridShape2D,
+    tile_shape: TileSize,
     threads: usize,
 ) -> ModeMemoryEstimate {
-    let [tile_height, tile_width] = tile_shape.shape_array.map(|size| size as u64);
+    let [tile_height, tile_width] = tile_shape.into_inner().map(|size| size as u64);
     // the input pixels an output pixel touches along an axis, with partly covered ones at both edges
     let along = |ratio: f64| ratio.ceil() as u64 + 1;
     let footprint_pixels = along(ratio_y).saturating_mul(along(ratio_x));
@@ -886,6 +887,10 @@ where
     /// With `projection`, `mode` checks for each output tile that its footprints keep at most
     /// `mode_memory_budget` bytes (see [`mode_memory_of_spans`]). Without, the footprints are the
     /// same for all tiles, so [`mode_memory_per_tile`] checks that once at initialization.
+    #[allow(
+        clippy::large_types_passed_by_value,
+        reason = "the projection is moved into the processor"
+    )]
     pub fn new(
         source: Q,
         kernel: WarpKernel,
@@ -922,14 +927,14 @@ where
 
         let sub_query = WarpKernelSubQuery::<P> {
             kernel: self.kernel,
-            projection: self.projection,
+            projection: self.projection.clone(),
             input_geo_transform: in_spatial_grid
                 .tiling_grid_definition(ctx.tiling_specification())
                 .tiling_geo_transform(),
             output_geo_transform: out_tiling_grid.tiling_geo_transform(),
             mode_memory_budget: (self.kernel == WarpKernel::Mode && self.projection.is_some())
                 .then_some(self.mode_memory_budget),
-            tile_shape: ctx.tiling_specification().tile_size_in_pixels,
+            tile_shape: ctx.tiling_specification().tile_size,
             _phantom_pixel_type: PhantomData,
         };
         (out_tiling_grid.generate_data_tiling_strategy(), sub_query)
@@ -964,7 +969,7 @@ where
             [1, 1],
             sub_query.input_geo_transform,
             sub_query.output_geo_transform,
-            self.projection.map(|projection| {
+            self.projection.as_ref().map(|projection| {
                 (
                     projection.in_srs,
                     projection.out_srs,
@@ -1031,7 +1036,7 @@ struct WarpKernelSubQuery<P> {
     /// the limit for the memory of `mode` per output tile, if it is checked per tile
     mode_memory_budget: Option<usize>,
     /// the size of the input tiles
-    tile_shape: GridShape2D,
+    tile_shape: TileSize,
     _phantom_pixel_type: PhantomData<P>,
 }
 
@@ -1051,7 +1056,7 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
         let kernel = self.kernel;
-        let projection = self.projection;
+        let projection = self.projection.clone();
         let (output_geo_transform, input_geo_transform) =
             (self.output_geo_transform, self.input_geo_transform);
         let (mode_memory_budget, tile_shape) = (self.mode_memory_budget, self.tile_shape);
@@ -1123,7 +1128,7 @@ pub struct WarpKernelAccu<P: Pixel> {
     /// row-major, one per pixel of the output tile
     pixels: Vec<PixelState<P>>,
     /// the position of the last input tile, to check that they come row by row
-    last_tile_position: Option<[isize; 2]>,
+    last_tile_position: Option<TileIdx>,
     time: TimeInterval,
     cache_hint: CacheHint,
     pool: Arc<ThreadPool>,
@@ -1159,10 +1164,10 @@ impl<P: Pixel> WarpKernelAccu<P> {
     fn fold(mut self, tile: &RasterTile2D<P>) -> Self {
         let _span = tracing::debug_span!("warp_kernel_fold").entered();
 
-        let tile_position = tile.tile_position.0;
+        let tile_position = tile.tile_position;
         debug_assert!(
             self.last_tile_position
-                .is_none_or(|last| last < tile_position),
+                .is_none_or(|last| last.grid_idx().0 < tile_position.grid_idx().0),
             "input tiles must come row by row, got {tile_position:?} after {:?}",
             self.last_tile_position
         );
@@ -1321,7 +1326,7 @@ impl<P: Pixel> FoldTileAccu for WarpKernelAccu<P> {
 
     async fn into_tile(self) -> Result<RasterTile2D<P>> {
         let kernel = self.kernel;
-        let shape = self.output_tile_info.tile_size_in_pixels;
+        let shape = self.output_tile_info.tile_size.grid_shape();
         let pixels = self.pixels;
         let pool = self.pool.clone();
         let grid = crate::util::spawn_blocking_with_thread_pool(pool, move || {
@@ -1600,7 +1605,7 @@ mod tests {
     fn it_estimates_the_memory_of_mode_per_tile() {
         const MB: u64 = 1024 * 1024;
         let estimate = |data_type, factor: f64| {
-            mode_memory_per_tile(data_type, (factor, factor), [512, 512].into(), 16)
+            mode_memory_per_tile(data_type, (factor, factor), TileSize::default_512(), 16)
         };
 
         // 8 bits keep at most a histogram per open pixel, whatever the factor
@@ -1643,7 +1648,11 @@ mod tests {
 
         // one output tile of 3 × 3 pixels of 2°, so footprints span input tiles
         let out_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 2., -2.);
-        let out_tile = TileInformation::new([-1, 0].into(), [3, 3].into(), out_geo_transform);
+        let out_tile = TileInformation::new(
+            TileIdx::new_y_x(-1, 0),
+            TileSize::new_unchecked(3, 3),
+            out_geo_transform,
+        );
         let spans = TileSpans::separable(
             WarpKernel::Mode,
             &out_tile.global_pixel_bounds(),
@@ -1719,7 +1728,8 @@ mod tests {
             ],
         };
 
-        let estimate = mode_memory_of_spans(&spans, RasterDataType::U16, [3, 3].into());
+        let estimate =
+            mode_memory_of_spans(&spans, RasterDataType::U16, TileSize::new_unchecked(3, 3));
 
         // at tile (0, 0), the first two pixels are open, with lists of 4 entries
         let entry = size_of::<ModeEntry<u16>>() as u64;
@@ -1733,7 +1743,7 @@ mod tests {
                     pixels: vec![None],
                 },
                 RasterDataType::U16,
-                [3, 3].into(),
+                TileSize::new_unchecked(3, 3),
             )
             .bytes,
             size_of::<PixelState<u64>>() as u64

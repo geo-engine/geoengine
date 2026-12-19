@@ -1069,7 +1069,7 @@ class TemporalRasterAggregation(RasterOperator):
             elif isinstance(window_reference, datetime.datetime):
                 # We assume that a datetime without a timezone means UTC
                 if window_reference.tzinfo is not None:
-                    window_reference = window_reference.astimezone(tz=datetime.timezone.utc).replace(tzinfo=None)
+                    window_reference = window_reference.astimezone(tz=datetime.UTC).replace(tzinfo=None)
                 self.window_ref = np.datetime64(window_reference)
             else:
                 raise ValueError("`window_reference` must be of type `datetime.datetime` or `numpy.datetime64`")
@@ -1570,7 +1570,7 @@ class PolygonRasterizationTime:
         if isinstance(reference, datetime.datetime):
             # We assume that a datetime without a timezone means UTC
             if reference.tzinfo is not None:
-                reference = reference.astimezone(tz=datetime.timezone.utc).replace(tzinfo=None)
+                reference = reference.astimezone(tz=datetime.UTC).replace(tzinfo=None)
             reference = np.datetime64(reference)
         return PolygonRasterizationTimeRegular(granularity, step, reference)
 

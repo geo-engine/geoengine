@@ -3,15 +3,15 @@ use crate::api::model::datatypes::{
 };
 use crate::api::model::responses::ErrorResponse;
 use crate::datasets::external::netcdfcf::NetCdfCf4DProviderError;
+use crate::util::server::error_response;
 use crate::{
     layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
 };
-use actix_web::HttpResponse;
-use actix_web::http::StatusCode;
+use axum::http::StatusCode;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
+use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::RegularTimeDimension;
-use geoengine_datatypes::util::helpers::ge_report;
 use snafu::prelude::*;
 use std::fmt;
 use std::path::PathBuf;
@@ -41,6 +41,11 @@ pub enum Error {
     },
     Io {
         source: std::io::Error,
+    },
+    /// The web server failed to bind or to run.
+    #[snafu(display("The web server failed"))]
+    WebServer {
+        source: crate::server::WebServerError,
     },
     TokioJoin {
         source: tokio::task::JoinError,
@@ -235,8 +240,6 @@ pub enum Error {
     PathIsNotAFile,
     #[snafu(display("Failed loading multipart body: {reason}"))]
     Multipart {
-        // TODO: this error is not send, so this does not work
-        // source: actix_multipart::MultipartError,
         reason: String,
     },
     InvalidUploadFileName,
@@ -609,12 +612,9 @@ pub enum Error {
     },
 }
 
-impl actix_web::error::ResponseError for Error {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from_service_error(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
+impl Error {
+    /// The HTTP status code of the error response.
+    pub fn status_code(&self) -> StatusCode {
         match self {
             Error::Unauthorized { source: _ } => StatusCode::UNAUTHORIZED,
             Error::Duplicate { reason: _ } => StatusCode::CONFLICT,
@@ -623,9 +623,19 @@ impl actix_web::error::ResponseError for Error {
     }
 }
 
+impl axum::response::IntoResponse for Error {
+    fn into_response(self) -> axum::response::Response {
+        error_response(
+            self.status_code(),
+            &ErrorResponse::from_service_error(&self),
+            &self,
+        )
+    }
+}
+
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -682,10 +692,10 @@ impl From<reqwest::Error> for Error {
     }
 }
 
-impl From<actix_multipart::MultipartError> for Error {
-    fn from(source: actix_multipart::MultipartError) -> Self {
+impl From<axum::extract::multipart::MultipartError> for Error {
+    fn from(source: axum::extract::multipart::MultipartError) -> Self {
         Self::Multipart {
-            reason: source.to_string(),
+            reason: source.body_text(),
         }
     }
 }

@@ -1,5 +1,4 @@
 {
     "loading": {"block": ["**/main*.js"]},
-    "start": [],
-    "preset-applied": ["button:has-text(\"Apply visualization\")", {"wait": 15000}]
+    "start": {"time": "2026-04-01T12:00:00Z", "steps": [{"wait": 15000}]}
 }

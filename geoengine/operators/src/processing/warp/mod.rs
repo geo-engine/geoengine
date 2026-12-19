@@ -33,14 +33,17 @@ use crate::processing::reprojection::{RasterReprojectionProcessor, compute_outpu
 use crate::processing::{DeriveOutRasterSpecsSource, ReprojectionParams};
 use crate::util::Result;
 use async_trait::async_trait;
+use geoengine_datatypes::operations::reproject::PoleBounds;
 use geoengine_datatypes::primitives::{
     Coordinate2D, SpatialResolution, find_next_best_overview_level_resolution,
 };
 use geoengine_datatypes::raster::{
     DynamicRasterDataType, GeoTransform, NearestNeighbor, RasterDataType, TilingSpecification,
 };
-use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
+use geoengine_datatypes::spatial_reference::{DefaultCoordinateProjector, SpatialReference};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub mod kernels;
 
@@ -154,6 +157,7 @@ impl RasterOperator for Warp {
 pub fn warped_spatial_grid(
     in_descriptor: &RasterResultDescriptor,
     params: &WarpParams,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialGridDescriptor> {
     let in_srs = source_srs(in_descriptor)?;
     let in_grid = *in_descriptor.spatial_grid_descriptor();
@@ -167,6 +171,7 @@ pub fn warped_spatial_grid(
                 target_spatial_reference: target_srs,
                 derive_out_spec: params.derive_out_spec,
             },
+            crs_metadata,
         )?,
         _ => in_grid,
     };
@@ -214,8 +219,9 @@ pub fn warped_spatial_grid(
 pub fn source_at_overview_level(
     source: &dyn InitializedRasterOperator,
     params: &WarpParams,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<TypedRasterOperator>> {
-    let Some(overview_resolution) = overview_level_resolution(source, params)? else {
+    let Some(overview_resolution) = overview_level_resolution(source, params, crs_metadata)? else {
         return Ok(None);
     };
     source
@@ -233,6 +239,7 @@ pub fn source_at_overview_level(
 fn overview_level_resolution(
     source: &dyn InitializedRasterOperator,
     params: &WarpParams,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<SpatialResolution>> {
     let Some(output_resolution) = params.output_resolution else {
         return Ok(None);
@@ -245,6 +252,7 @@ fn overview_level_resolution(
             output_origin_reference: None,
             ..*params
         },
+        crs_metadata,
     )?
     .spatial_resolution();
 
@@ -297,6 +305,8 @@ pub struct InitializedWarp<O: InitializedRasterOperator> {
     kernel_in_resolution: SpatialResolution,
     /// the limit for the memory of `mode` per output tile
     mode_memory_budget: usize,
+    /// the metadata of the spatial references, e.g., their areas of use
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
     /// the largest error in input pixels of the approximate projection, 0 to project exactly
     approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
     tiling_specification: TilingSpecification,
@@ -315,7 +325,11 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
         params: WarpParams,
         context: &dyn ExecutionContext,
     ) -> Result<Self> {
-        let out_grid = warped_spatial_grid(source.result_descriptor(), &params)?;
+        let out_grid = warped_spatial_grid(
+            source.result_descriptor(),
+            &params,
+            context.crs_metadata().as_ref(),
+        )?;
         Self::with_output_grid(
             WarpOrigin {
                 name,
@@ -367,6 +381,11 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             out_spatial_grid: out_grid
                 .tiling_grid_definition(tiling_specification)
                 .tiling_spatial_grid_definition(),
+            poles: if source_srs == target_srs {
+                PoleBounds::none()
+            } else {
+                PoleBounds::new::<DefaultCoordinateProjector>(target_srs, source_srs)
+            },
         };
 
         let reproject = always_reproject || source_srs != target_srs;
@@ -382,6 +401,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                     output_origin_reference: None,
                     ..params
                 },
+                context.crs_metadata().as_ref(),
             )?
             .spatial_resolution()
         } else {
@@ -422,6 +442,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             kernel,
             kernel_in_resolution: in_resolution,
             mode_memory_budget: context.warp_mode_max_memory_per_tile(),
+            crs_metadata: context.crs_metadata().clone(),
             approximation_error,
             tiling_specification,
         };
@@ -450,7 +471,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                 (out_resolution.y() / in_resolution.y()).get(),
                 (out_resolution.x() / in_resolution.x()).get(),
             ),
-            self.tiling_specification.tile_size_in_pixels,
+            self.tiling_specification.tile_size,
             threads,
         );
         kernels::ensure_mode_fits_memory_budget(&estimate, budget, data_type)
@@ -565,6 +586,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                     self.target_srs,
                     self.state,
                     self.approximation_error,
+                    self.crs_metadata.clone(),
                 ).boxed().into()
             } else if finer {
                 // the same spatial reference: look up the input pixel by its index, without
@@ -646,6 +668,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
             out_srs: self.target_srs,
             grids: self.state,
             approximation_error: self.approximation_error,
+            crs_metadata: self.crs_metadata.clone(),
         });
         let warped = call_on_generic_raster_processor!(source, p => WarpKernelProcessor::new(
             p,
@@ -695,20 +718,21 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
             ..self.params
         };
 
-        let in_resolution = match overview_level_resolution(&self.source, &params) {
-            Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
-                self.source
-                    .result_descriptor()
-                    .spatial_grid
-                    .spatial_resolution()
-            }),
-            // the output grid cannot be computed for the optimized source
-            Err(error) => {
-                return Err(OptimizationError::ProjectionOptimizationFailed {
-                    source: Box::new(error),
-                });
-            }
-        };
+        let in_resolution =
+            match overview_level_resolution(&self.source, &params, self.crs_metadata.as_ref()) {
+                Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
+                    self.source
+                        .result_descriptor()
+                        .spatial_grid
+                        .spatial_resolution()
+                }),
+                // the output grid cannot be computed for the optimized source
+                Err(error) => {
+                    return Err(OptimizationError::ProjectionOptimizationFailed {
+                        source: Box::new(error),
+                    });
+                }
+            };
         let source = self.source.optimize(in_resolution)?;
 
         // the optimized source is already on the output grid: nothing to warp
@@ -745,10 +769,11 @@ mod tests {
     use geoengine_datatypes::dataset::{DatasetId, NamedData};
     use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeInterval};
     use geoengine_datatypes::raster::{
-        GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, GridShape2D, Pixel,
-        RasterTile2D,
+        GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, Pixel, RasterTile2D,
     };
-    use geoengine_datatypes::raster::{GridContains, GridIdx2D};
+    use geoengine_datatypes::raster::{
+        GridContains, GridIdx2D, GridIntersection, TileSize, grid_idx_iter_2d,
+    };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::Identifier;
     use geoengine_datatypes::util::test::{
@@ -1106,7 +1131,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::default_512());
 
         let reprojection = Reprojection {
             params: ReprojectionParams {
@@ -1149,7 +1174,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::default_512());
         let resolution = SpatialResolution::new_unchecked(40_000., 20_000.);
 
         let (descriptor, tiles) = query(
@@ -1183,7 +1208,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(16, 16));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(16, 16));
         let tile_size = 16;
 
         // coarser with `average`, finer with `bilinear`, and both with nearest neighbour
@@ -1257,7 +1282,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(512, 512));
         // towards the pole, the footprints of 10 km in the polar stereographic projection grow
         // from 5 × 5 pixels of 0.1° at the reference resolution to up to 1800 pixels. With them,
         // `mode` keeps ≈ 12.3 MB, while the estimate at initialization is ≈ 10 MB.
@@ -1325,7 +1350,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(512, 512));
         let threshold = |px: f64| geoengine_datatypes::util::NonNegativeFiniteF64::new(px).unwrap();
         // in the polar stereographic projection, a row of output pixels is a curve in the input,
         // so a large error lets the interpolation move the pixels, unlike in EPSG:3857
@@ -1384,6 +1409,185 @@ mod tests {
         );
     }
 
+    /// The outline of a tile around a pole stays below the pole and misses longitudes in
+    /// EPSG:4326, so the input of the tile must be computed with the pole. In UPS North and South,
+    /// the pole lies inside a tile, not at the corner of four.
+    #[tokio::test]
+    async fn it_queries_the_input_of_the_tiles_at_the_pole() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(64, 64));
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+
+        // UPS North and UPS South, both with the pole at (2,000,000, 2,000,000)
+        for (epsg, (downsampling, upsampling, resolution)) in
+            [5041, 5042].into_iter().flat_map(|epsg| {
+                [
+                    (WarpDownsampling::Nearest, WarpUpsampling::Nearest, 5_000.),
+                    (WarpDownsampling::Nearest, WarpUpsampling::Bilinear, 5_000.),
+                    (WarpDownsampling::Average, WarpUpsampling::Nearest, 50_000.),
+                ]
+                .map(|case| (epsg, case))
+            })
+        {
+            let operator = warp(
+                ndvi.clone(),
+                WarpParams {
+                    target_spatial_reference: Some(SpatialReference::new(
+                        geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                        epsg,
+                    )),
+                    output_resolution: Some(SpatialResolution::new_unchecked(
+                        resolution, resolution,
+                    )),
+                    downsampling,
+                    upsampling,
+                    ..WarpParams::default()
+                },
+            );
+            let tiling_geo_transform = operator
+                .clone()
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap()
+                .result_descriptor()
+                .spatial_grid
+                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_geo_transform();
+            let pole =
+                tiling_geo_transform.coordinate_to_grid_idx_2d((2_000_000., 2_000_000.).into());
+            // the pixels around the pole, in up to four tiles
+            let around_pole = GridBoundingBox2D::new_unchecked(
+                [pole.0[0] - 5, pole.0[1] - 5],
+                [pole.0[0] + 4, pole.0[1] + 4],
+            );
+
+            // April 2014 only
+            let time = TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001);
+            let (_, tiles) = query(operator, &exe_ctx, time, Some(around_pole)).await;
+
+            // the input is valid (255) in all rows near the pole
+            let mut valid = 0;
+            for tile in &tiles {
+                let bounds = tile.tile_information().global_pixel_bounds();
+                let Some(pixels) = around_pole.intersection(&bounds) else {
+                    continue;
+                };
+                for global_idx in grid_idx_iter_2d(&pixels) {
+                    let tile_idx = global_idx - bounds.min_index();
+                    if tile.get_at_grid_index(tile_idx).unwrap().is_some() {
+                        valid += 1;
+                    }
+                }
+            }
+            assert_eq!(valid, 100, "EPSG:{epsg} {downsampling:?} {upsampling:?}");
+        }
+    }
+
+    /// The outline of a source around a pole stays below the pole and misses longitudes in
+    /// EPSG:4326, so the output must be computed with the pole, as GDAL's suggested warp output. Web
+    /// Mercator cannot show the pole, so its output reaches to the edge of its area of use.
+    #[tokio::test]
+    async fn it_reaches_the_pole_of_a_source_around_it() {
+        use geoengine_datatypes::primitives::AxisAlignedRectangle;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let epsg = |code| {
+            SpatialReference::new(
+                geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                code,
+            )
+        };
+        // April 2014 only
+        let time = TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001);
+
+        // UPS North and UPS South, each around its pole
+        for (ups, sign) in [(5041, 1.), (5042, -1.)] {
+            let source = warp(
+                ndvi.clone(),
+                WarpParams {
+                    target_spatial_reference: Some(epsg(ups)),
+                    output_resolution: Some(SpatialResolution::new_unchecked(50_000., 50_000.)),
+                    ..WarpParams::default()
+                },
+            );
+            // the target, its resolution and the x and y of the edge of its area of use
+            for (target, resolution, edge) in [
+                (4326, 0.5, Coordinate2D::new(180., 90.)),
+                (3857, 50_000., Coordinate2D::new(20_037_508., 20_037_508.)),
+            ] {
+                let operator = warp(
+                    source.clone(),
+                    WarpParams {
+                        target_spatial_reference: Some(epsg(target)),
+                        output_resolution: Some(SpatialResolution::new_unchecked(
+                            resolution, resolution,
+                        )),
+                        ..WarpParams::default()
+                    },
+                );
+                let grid = operator
+                    .clone()
+                    .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                    .await
+                    .unwrap()
+                    .result_descriptor()
+                    .spatial_grid
+                    .tiling_grid_definition(exe_ctx.tiling_specification)
+                    .tiling_spatial_grid_definition();
+                let bounds = grid.spatial_partition();
+                let pole_y = if sign > 0. {
+                    bounds.upper_left().y
+                } else {
+                    bounds.lower_right().y
+                };
+                assert!(
+                    bounds.upper_left().x <= -0.999 * edge.x
+                        && bounds.lower_right().x >= 0.999 * edge.x
+                        && pole_y * sign >= 0.999 * edge.y,
+                    "EPSG:{ups} → EPSG:{target}: {bounds:?}"
+                );
+
+                // the row at the pole, or at the edge of the area of use, has data at every
+                // longitude; the grid may reach beyond it
+                let pole_row = grid
+                    .geo_transform()
+                    .coordinate_to_grid_idx_2d((0., sign * 0.9999 * edge.y).into())
+                    .y();
+                let grid_bounds = grid.grid_bounds();
+                let row = GridBoundingBox2D::new_unchecked(
+                    [pole_row, grid_bounds.x_min()],
+                    [pole_row, grid_bounds.x_max()],
+                );
+                let (_, tiles) = query(operator, &exe_ctx, time, Some(row)).await;
+                let mut valid = 0;
+                for tile in &tiles {
+                    let tile_bounds = tile.tile_information().global_pixel_bounds();
+                    let Some(pixels) = row.intersection(&tile_bounds) else {
+                        continue;
+                    };
+                    for global_idx in grid_idx_iter_2d(&pixels) {
+                        let tile_idx = global_idx - tile_bounds.min_index();
+                        if tile.get_at_grid_index(tile_idx).unwrap().is_some() {
+                            valid += 1;
+                        }
+                    }
+                }
+                assert_eq!(
+                    valid,
+                    grid_bounds.x_max() - grid_bounds.x_min() + 1,
+                    "EPSG:{ups} → EPSG:{target}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn it_reads_an_overview_level_for_a_coarser_output() {
         let mut exe_ctx = MockExecutionContext::test_default();
@@ -1400,6 +1604,7 @@ mod tests {
         let optimized = source_at_overview_level(
             initialized.as_ref(),
             &resample_params(SpatialResolution::new_unchecked(0.5, 0.3)),
+            exe_ctx.crs_metadata.as_ref(),
         )
         .unwrap();
         let Some(TypedRasterOperator::GdalSource(gdal_source)) = optimized else {
@@ -1415,6 +1620,7 @@ mod tests {
             source_at_overview_level(
                 initialized.as_ref(),
                 &resample_params(SpatialResolution::new_unchecked(0.5, 0.05)),
+                exe_ctx.crs_metadata.as_ref(),
             )
             .unwrap()
             .is_none()
@@ -2031,7 +2237,7 @@ mod tests {
         let input_path = test_data!(format!("raster/warp/{input}.tif")).to_path_buf();
         let input_dataset = gdal_open_dataset(&input_path).unwrap();
         let mut exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            GridShape2D::new_2d(16, 16),
+            TileSize::new_unchecked(16, 16),
         ));
         let name = NamedData::with_system_name(input);
         exe_ctx.add_meta_data(

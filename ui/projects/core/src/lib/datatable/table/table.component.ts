@@ -1,16 +1,15 @@
-import {DataSource} from '@angular/cdk/collections';
 import {
     Component,
-    OnInit,
     ChangeDetectionStrategy,
-    AfterViewInit,
-    OnDestroy,
+    afterNextRender,
     ElementRef,
     ChangeDetectorRef,
     inject,
     input,
     viewChild,
     effect,
+    signal,
+    untracked,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
@@ -40,7 +39,6 @@ import {MomentInput} from 'moment';
 import {Feature as OlFeature} from 'ol';
 import OlGeometry from 'ol/geom/Geometry';
 import OlPolygon from 'ol/geom/Polygon';
-import {combineLatest, Observable, Subject, Subscription} from 'rxjs';
 import {
     Layer,
     RasterLayer,
@@ -54,9 +52,9 @@ import {
     VectorLayerMetadata,
 } from '@geoengine/common';
 import {Measurement, ClassificationMeasurement} from '@geoengine/common';
-import {FullDisplayComponent} from './full-display/full-display.component';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {MediaviewComponent} from '../mediaview/mediaview.component';
+import {FullDisplayComponent} from './full-display/full-display.component';
 
 @Component({
     selector: 'geoengine-datatable',
@@ -88,7 +86,7 @@ import {MediaviewComponent} from '../mediaview/mediaview.component';
         MatPaginator,
     ],
 })
-export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
+export class DataTableComponent {
     protected readonly dialog = inject(MatDialog);
     protected readonly projectService = inject(ProjectService);
     protected readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -101,76 +99,39 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
     readonly layerTypes = ResultTypes.VECTOR_TYPES;
     readonly columnDataTypes = VectorColumnDataTypes;
 
-    // selectedFeature$ = new BehaviorSubject<FeatureSelection>({feature: undefined});
-
-    dataSource = new FeatureDataSource();
+    dataSource = new FeaturePages();
     displayedColumns: Array<string> = [];
     featureColumns: Array<string> = [];
     featureColumnDataTypes: Array<VectorColumnDataType> = [];
     checkboxLabels: Array<string> = [];
     measurements!: Map<string, Measurement>;
 
-    protected layerDataSubscription?: Subscription = undefined;
-    protected selectedFeatureSubscription?: Subscription = undefined;
-
     constructor() {
         effect(() => {
             const layer = this.layer();
-            if (layer) {
-                this.selectLayer(layer);
-            } else {
-                this.emptyTable();
-            }
-        });
-    }
-
-    ngOnInit(): void {
-        this.selectedFeatureSubscription = this.projectService.getSelectedFeatureStream().subscribe((selection) => {
-            this.changeDetectorRef.markForCheck();
-            this.navigatePage(selection);
-        });
-    }
-
-    ngAfterViewInit(): void {
-        this.dataSource.paginator = this.paginator();
-    }
-
-    ngOnDestroy(): void {
-        if (this.layerDataSubscription) {
-            this.layerDataSubscription.unsubscribe();
-        }
-
-        if (this.selectedFeatureSubscription) {
-            this.selectedFeatureSubscription.unsubscribe();
-        }
-    }
-
-    selectLayer(layer: Layer): void {
-        if (this.layerDataSubscription) {
-            this.layerDataSubscription.unsubscribe();
-        }
-
-        const dataStream = this.projectService.getLayerDataStream(layer);
-        const metadataStream = this.projectService.getLayerMetadata(layer);
-
-        if (!dataStream || !metadataStream) {
-            // layer was removed
-            this.emptyTable();
-            return;
-        }
-
-        this.layerDataSubscription = combineLatest([dataStream, metadataStream]).subscribe(
-            ([data, metadata]) => {
-                if (layer instanceof VectorLayer && data instanceof VectorData) {
-                    this.processVectorLayer(layer, metadata as VectorLayerMetadata, data);
-                } else if (layer instanceof RasterLayer) {
-                    this.processRasterLayer(layer, metadata as RasterLayerMetadata, data);
+            const state = layer ? this.projectService.layerState(layer.id) : undefined;
+            const metadata = state?.metadata();
+            const data = state?.data();
+            untracked(() => {
+                if (!layer || !state) {
+                    this.emptyTable(); // no layer, or it was removed
+                } else if (layer instanceof VectorLayer && metadata instanceof VectorLayerMetadata && data instanceof VectorData) {
+                    this.processVectorLayer(layer, metadata, data);
+                } else if (layer instanceof RasterLayer && metadata instanceof RasterLayerMetadata) {
+                    this.processRasterLayer(layer, metadata, data);
                 }
-            },
-            (_error) => {
-                // TODO: cope with error
-            },
-        );
+            });
+        });
+
+        effect(() => {
+            const selection = this.projectService.selectedFeature();
+            untracked(() => {
+                this.changeDetectorRef.markForCheck();
+                this.navigatePage(selection);
+            });
+        });
+
+        afterNextRender(() => (this.dataSource.paginator = this.paginator()));
     }
 
     processVectorLayer(_layer: VectorLayer, metadata: VectorLayerMetadata, data?: VectorData): void {
@@ -188,7 +149,7 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
         }
         this.featureColumnDataTypes = this.getColumnProperties();
         this.checkboxLabels = ['_____coordinates', '_____table__start', '_____table__end'].concat(this.featureColumns);
-        setTimeout(() => this.navigatePage(this.projectService.getSelectedFeature()));
+        setTimeout(() => this.navigatePage(this.projectService.selectedFeature()));
     }
 
     /**
@@ -234,7 +195,13 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     isSelected(feature: OlFeature<OlGeometry>): boolean {
-        return feature.getId() === this.projectService.getSelectedFeature().feature;
+        const selection = this.projectService.selectedFeature();
+        return this.isSelectionOfThisLayer(selection) && feature.getId() === selection.feature;
+    }
+
+    /** Whether the selection may belong to this table, since the ids of features are only unique within a layer */
+    protected isSelectionOfThisLayer(selection: FeatureSelection): boolean {
+        return selection.layerId === undefined || selection.layerId === this.layer()?.id;
     }
 
     coordinateFromGeometry(geometry: OlFeature): string {
@@ -313,7 +280,7 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
 
     select(feature: OlFeature<OlGeometry>, select: boolean): void {
         if (select) {
-            this.projectService.setSelectedFeature(feature);
+            this.projectService.setSelectedFeature(feature, this.layer()?.id);
         } else {
             this.projectService.setSelectedFeature(undefined);
         }
@@ -340,7 +307,7 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
 
     protected navigatePage(selection: FeatureSelection): void {
         const paginator = this.paginator();
-        if (!paginator) {
+        if (!paginator || !this.isSelectionOfThisLayer(selection)) {
             return;
         }
 
@@ -387,27 +354,25 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
 }
 
 /**
- * A custom data source that reacts on pagination and input data changes.
+ * The features of the table and the rows of the page that its paginator shows.
  *
- * It was necessary to implement it because it seems to be much faster than `MatTableDataSource`.
+ * It is faster than a `MatTableDataSource`, because the table only gets the rows of the current page.
  */
-class FeatureDataSource extends DataSource<OlFeature<OlGeometry>> {
+class FeaturePages {
     protected _data: Array<OlFeature<OlGeometry>> = [];
-    protected data$ = new Subject<Array<OlFeature<OlGeometry>>>();
+    private readonly _rows = signal<Array<OlFeature<OlGeometry>>>([]);
 
     protected _paginator?: MatPaginator;
-    protected paginatorSubscription?: Subscription;
 
-    constructor() {
-        super();
-    }
+    /** The rows of the current page, for the `dataSource` of the table */
+    readonly rows = this._rows.asReadonly();
 
     set data(data: Array<OlFeature<OlGeometry>>) {
         this._data = data;
 
         if (this.paginator) {
             this.paginator.length = data.length;
-            this.processPage();
+            this.showPage();
         }
     }
 
@@ -415,48 +380,26 @@ class FeatureDataSource extends DataSource<OlFeature<OlGeometry>> {
         return this._data;
     }
 
+    /** The paginator, whose page the table shows. Call `showPage` on its page events. */
     set paginator(paginator: MatPaginator | undefined) {
-        if (this.paginatorSubscription) {
-            this.paginatorSubscription.unsubscribe();
-        }
-
         this._paginator = paginator;
 
         if (!this.paginator) {
             return;
         }
 
-        // update length wrt. data
         this.paginator.length = this.data.length;
-
-        // subscribe to page events…
-        this.paginatorSubscription = this.paginator.page.subscribe(() => this.processPage());
-
-        // …but fire initial event
-        this.processPage();
+        this.showPage();
     }
 
     get paginator(): MatPaginator | undefined {
         return this._paginator;
     }
 
-    connect(): Observable<Array<OlFeature<OlGeometry>>> {
-        return this.data$;
-    }
-
-    /**
-     * Clean up resources
-     */
-    disconnect(): void {
-        if (this.paginatorSubscription) {
-            this.paginatorSubscription.unsubscribe();
-        }
-    }
-
     /**
      * display a portion of the data
      */
-    protected processPage(): void {
+    showPage(): void {
         if (!this.paginator) {
             return;
         }
@@ -468,10 +411,10 @@ class FeatureDataSource extends DataSource<OlFeature<OlGeometry>> {
             // reset paginator
             this.paginator.pageIndex = 0;
 
-            this.processPage();
+            this.showPage();
             return;
         }
 
-        this.data$.next(this.data.slice(start, end));
+        this._rows.set(this.data.slice(start, end));
     }
 }

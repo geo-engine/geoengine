@@ -6,6 +6,7 @@ _default:
 # Install dependencies such as llvm-cov.
 [group("install")]
 install: install-llvm-cov
+    cargo install --locked cargo-deny
     cargo install --locked cargo-edit
     cargo install --locked git-cliff
     cargo install --locked request-logging-proxy
@@ -29,7 +30,7 @@ generate-openapi-spec: common::_clear
 # Run lints. Automatically fix issues where possible with `--fix`.
 [arg('fix', long='fix', value='true', help='Automatically apply fixes where possible.')]
 [group("lint")]
-lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } else { "" })) (lint-toml (if fix == "true" { "--write" } else { "" })) (lint-clippy (if fix == "true" { "--fix --allow-dirty" } else { "" })) (lint-sql fix)
+lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } else { "" })) (lint-toml (if fix == "true" { "--write" } else { "" })) (lint-clippy (if fix == "true" { "--fix --allow-dirty" } else { "" })) (lint-sql fix) lint-deny
 
 # Run clippy for all features and all targets.
 [arg('fix', long='fix', value='--fix --allow-dirty', help='Automatically apply fixes where possible.')]
@@ -37,6 +38,11 @@ lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } e
 [group("lint")]
 lint-clippy fix="" deny-warnings="": common::_clear
     cargo clippy --all-features --all-targets {{ fix }} -- {{ deny-warnings }}
+
+# Check the dependencies with cargo-deny (`deny.toml`): advisories, licenses, bans and sources, or only the given checks.
+[group("lint")]
+lint-deny *checks: common::_clear
+    cargo deny --locked check {{ checks }}
 
 # Run rustfmt
 [arg('write', long='write', value='--write', help='Write changes to files instead of checking.')]
@@ -54,7 +60,7 @@ lint-toml write="": common::_clear
 [arg('fix', long='fix', value='true', help='Automatically apply fixes where possible.')]
 [group("lint")]
 lint-sql fix="false": common::_clear
-    pipx run sqlfluff==4.4.0 {{ if fix == "true" { "fix" } else { "lint" } }}
+    pipx run sqlfluff==4.6.0 {{ if fix == "true" { "fix" } else { "lint" } }}
 
 # Build in dev or release mode.
 [arg('mode', pattern='|--release')]
@@ -128,6 +134,12 @@ test-coverage-services filter="": common::_clear
 run mode="": common::_clear
     cargo build --bin geoengine-server --bin gdalsource-process {{ mode }}
     cargo run --bin geoengine-server {{ mode }}
+
+# Run the inference worker that runs the ML models, e.g. `INFERENCE_WORKER__WEB__API_KEY=<key> just backend run-inference-worker`.
+[arg('mode', pattern='|--release')]
+[group("run")]
+run-inference-worker mode="":
+    cargo run --bin geoengine-inference-worker {{ mode }}
 
 # Run the CLI
 [group("run")]

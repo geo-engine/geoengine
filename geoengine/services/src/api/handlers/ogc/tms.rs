@@ -1,3 +1,5 @@
+use crate::util::extractors::Path;
+use crate::util::server::AppState;
 use crate::{
     api::{
         handlers::ogc::{
@@ -14,7 +16,7 @@ use crate::{
     },
     contexts::{ApplicationContext, SessionContext},
 };
-use actix_web::web;
+use axum::extract::State;
 use geoengine_operators::engine::ExecutionContext;
 use ogcapi_types::{
     common::{link_rel::SELF, media_type::JSON},
@@ -42,16 +44,14 @@ use ogcapi_types::{
 )]
 pub async fn tile_matrix_sets<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-) -> OgcApiResult<web::Json<TileMatrixSets>> {
-    let (data_connector_id, layer_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+) -> OgcApiResult<axum::Json<TileMatrixSets>> {
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
 
-    Ok(web::Json(TileMatrixSets {
+    Ok(axum::Json(TileMatrixSets {
         tile_matrix_sets: vec![
             // Always include custom TMS
             TileMatrixSetItem {
@@ -129,11 +129,13 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
 )]
 pub async fn tile_matrix_set<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileMatrixSet>> {
-    let (data_connector_id, layer_id, tile_matrix_set_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id, tile_matrix_set_id)): Path<(
+        DataProviderId,
+        LayerId,
+        TileMatrixSetId,
+    )>,
+) -> OgcApiResult<axum::Json<TileMatrixSet>> {
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
 
@@ -146,6 +148,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
     let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
         &tile_matrix_set_id,
         initialized_operator.result_descriptor(),
+        execution_context.crs_metadata().as_ref(),
     )?;
 
     // Resolve the appropriate TMS provider
@@ -155,7 +158,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
         tiling_specification,
     )?;
 
-    Ok(web::Json(provider.tile_matrix_set_definition(
+    Ok(axum::Json(provider.tile_matrix_set_definition(
         app_ctx.spatial_reference_cache(),
     )?))
 }
@@ -163,9 +166,13 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         api::handlers::ogc::{
-            test_util::{session_and_3857_layer_id, session_and_4326_layer_id},
+            test_util::{
+                session_and_3857_layer_id, session_and_4326_layer_id,
+                session_and_esri_102033_layer_id,
+            },
             tms_spec::calculate_number_of_zoom_levels,
             util::raster_processing_graph_metadata,
         },
@@ -176,8 +183,7 @@ mod tests {
         layers::listing::LayerCollectionProvider,
         util::tests::{read_body_json, send_test_request},
     };
-    use actix_web::{http::header, test::TestRequest};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use float_cmp::assert_approx_eq;
     use geoengine_datatypes::raster::GridShape2D;
     use geoengine_operators::engine::RasterResultDescriptor;
@@ -270,8 +276,8 @@ mod tests {
                 (HashSet::<isize>::new(), HashSet::<isize>::new()),
                 |acc, tile_idx| {
                     let (mut x_indices, mut y_indices) = acc;
-                    x_indices.insert(tile_idx.x());
-                    y_indices.insert(tile_idx.y());
+                    x_indices.insert(tile_idx.grid_idx().x());
+                    y_indices.insert(tile_idx.grid_idx().y());
                     (x_indices, y_indices)
                 },
             );
@@ -598,6 +604,40 @@ mod tests {
         //         "Tile count at zoom level {zoom_level} does not match expected value"
         //     );
         // }
+    }
+
+    #[ge_context::test]
+    async fn it_returns_custom_tile_matrix_set_definition_in_a_non_epsg_crs(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{TILE_MATRIX_SET_ID}",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
+            .expect("Response body should be a valid TileMatrixSet JSON");
+        // the OGC CRS register has no URI for ESRI:102033, so it is a definition as PROJJSON
+        let TilesCrs::Wkt { wkt } = &tile_matrix_set.crs else {
+            panic!("CRS should be PROJJSON, but is {:?}", tile_matrix_set.crs);
+        };
+        assert_eq!(wkt["type"], "ProjectedCRS");
+        assert_eq!(
+            wkt["id"],
+            serde_json::json!({ "authority": "ESRI", "code": 102_033 })
+        );
+        assert_ne!(tile_matrix_set.tile_matrices.len(), 0);
     }
 
     #[ge_context::test]

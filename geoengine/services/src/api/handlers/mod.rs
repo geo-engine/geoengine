@@ -1,8 +1,5 @@
 use crate::contexts::SessionId;
 use crate::error::{Error, Result};
-use actix_web::HttpRequest;
-use actix_web::http::header;
-use actix_web_httpauth::headers::authorization::{Bearer, Scheme};
 use std::str::FromStr;
 
 pub mod cache;
@@ -23,18 +20,26 @@ pub mod wcs;
 pub mod wfs;
 pub mod wms;
 
-pub fn get_token(req: &HttpRequest) -> Result<SessionId> {
-    // Otherwise, extract the session ID from the Authorization header
-    let header = req
-        .headers()
-        .get(header::AUTHORIZATION)
+/// The session id from the `Authorization: Bearer <session id>` header.
+/// The header value has the scheme `Bearer`, one space and a non-empty token.
+pub fn get_token(headers: &axum::http::HeaderMap) -> Result<SessionId> {
+    let authorization =
+        headers
+            .get(axum::http::header::AUTHORIZATION)
+            .ok_or(Error::Unauthorized {
+                source: Box::new(Error::MissingAuthorizationHeader),
+            })?;
+
+    let token = std::str::from_utf8(authorization.as_bytes())
+        .ok()
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, token)| *scheme == "Bearer" && !token.is_empty())
+        .map(|(_, token)| token.trim())
         .ok_or(Error::Unauthorized {
-            source: Box::new(Error::MissingAuthorizationHeader),
+            source: Box::new(Error::InvalidAuthorizationScheme),
         })?;
-    let scheme = Bearer::parse(header).map_err(|_| Error::Unauthorized {
-        source: Box::new(Error::InvalidAuthorizationScheme),
-    })?;
-    SessionId::from_str(scheme.token()).map_err(|_err| Error::Unauthorized {
+
+    SessionId::from_str(token).map_err(|_err| Error::Unauthorized {
         source: Box::new(Error::InvalidUuid),
     })
 }

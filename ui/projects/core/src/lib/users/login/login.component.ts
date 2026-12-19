@@ -1,14 +1,20 @@
-import {HttpErrorResponse} from '@angular/common/http';
 import {ChangeDetectionStrategy, Component, OnInit, inject, signal} from '@angular/core';
 import {required, form, FormField} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {firstValueFrom} from 'rxjs';
-import {geoengineValidators, NotificationService, UserService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
+import {
+    errorMessage,
+    geoengineValidators,
+    NotificationService,
+    User,
+    UserService,
+    FxLayoutDirective,
+    FxFlexDirective,
+    GeoEngineError,
+} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
-import {User} from '../user.model';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 enum FormStatus {
     LoggedOut,
@@ -21,7 +27,7 @@ enum FormStatus {
     templateUrl: './login.component.html',
     styleUrls: ['./login.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [FormField, FxFlexDirective, FxLayoutDirective, MatButton, MatFormField, MatInput, MatProgressSpinner, SidenavHeaderComponent],
+    imports: [FormField, FxFlexDirective, FxLayoutDirective, MatButton, MatFormField, MatInput, MatProgressSpinner, PanelHeaderComponent],
 })
 export class LoginComponent implements OnInit {
     private readonly config = inject(CoreConfig);
@@ -51,7 +57,7 @@ export class LoginComponent implements OnInit {
     }
 
     async onInit(): Promise<void> {
-        const session = await firstValueFrom(this.userService.getSessionStream());
+        const session = await this.userService.waitForSession();
 
         if (!session.user || session.user.isGuest) {
             this.formStatus.set(FormStatus.LoggedOut);
@@ -90,14 +96,8 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            if (
-                error instanceof HttpErrorResponse &&
-                error.error &&
-                typeof error.error === 'object' &&
-                'error' in error.error &&
-                (error.error as {error?: string}).error !== 'AnonymousAccessDisabled'
-            ) {
-                this.notificationService.error(`The backend is currently unavailable (${error.message})`);
+            if ((await GeoEngineError.from(error)).code !== 'AnonymousAccessDisabled') {
+                this.notificationService.error(`The backend is currently unavailable (${errorMessage(error)})`);
             }
         }
     }

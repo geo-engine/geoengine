@@ -22,7 +22,8 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, GridIdx2D};
 use geoengine_datatypes::spatial_reference::{
-    CoordinateProjection, DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
+    CoordinateProjection, CrsMetadataLookup, DefaultCoordinateProjector, MixedCrsMetadataProvider,
+    SpatialReference, SpatialReferenceAuthority,
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::engine::{
@@ -624,10 +625,11 @@ impl StacMultiBandMetaData {
         &self,
         spatial_bounds: SpatialPartition2D,
     ) -> geoengine_operators::util::Result<(ProjectedStacGrid, StacGridCells)> {
-        let projected_extent = self
-            .dataset
-            .projection
-            .area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+        let projected_extent = MixedCrsMetadataProvider::default()
+            .lookup(self.dataset.projection)
+            .and_then(|metadata| {
+                metadata.area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+            })
             .map_err(
                 |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
                     reason: format!("could not get STAC CRS projected area of use: {e}"),
@@ -1844,11 +1846,13 @@ fn stac_query_bbox(
         },
     )?;
 
-    bounds.reproject_clipped(&projector).map_err(|e| {
-        geoengine_operators::error::Error::InvalidDataProviderConfig {
-            reason: format!("could not reproject query bounds to STAC coordinates: {e}"),
-        }
-    })
+    bounds
+        .reproject_clipped(&projector, &MixedCrsMetadataProvider::default())
+        .map_err(
+            |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
+                reason: format!("could not reproject query bounds to STAC coordinates: {e}"),
+            },
+        )
 }
 
 /// Lazily converts the datatype time-step iterator into STAC query intervals.
@@ -2036,7 +2040,7 @@ mod tests {
         TimeGranularity, TimeStep,
     };
     use geoengine_datatypes::raster::{
-        GeoTransform, GridBoundingBox2D, GridIdx2D, GridShape, TileInformation,
+        GeoTransform, GridBoundingBox2D, GridIdx2D, TileIdx, TileInformation, TileSize,
     };
     use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
     use geoengine_datatypes::util::Identifier;
@@ -2507,8 +2511,8 @@ mod tests {
             )
             .unwrap();
             let tile = TileInformation::new(
-                GridIdx2D::new([0, 0]),
-                GridShape::new([2, 2]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(2, 2),
                 GeoTransform::new_unchecked(bounds.upper_left(), 10., -10.),
             );
             // The second lookup must reuse the cached file parameters without another request.
@@ -2642,8 +2646,8 @@ mod tests {
             );
             let info = meta.first_part(query).await.unwrap();
             let tile = TileInformation::new(
-                GridIdx2D::new([0, 0]),
-                GridShape::new([2, 2]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(2, 2),
                 GeoTransform::new_unchecked(bounds.upper_left(), 60., -60.),
             );
             let files = info.tile_files(time, tile, 0);
@@ -2704,8 +2708,8 @@ mod tests {
             TimeInterval::new(middle, end).unwrap(),
         ];
         let tile = TileInformation::new(
-            GridIdx2D::new([0, 0]),
-            GridShape::new([1000, 1000]),
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(1000, 1000),
             GeoTransform::new_unchecked(bounds.upper_left(), 10., -10.),
         );
 
@@ -3490,8 +3494,8 @@ mod tests {
         let tile_geo_transform =
             GeoTransform::new_unchecked((499_980.0, 5_800_020.0).into(), 10.0, -10.0);
         let tile = TileInformation::new(
-            GridIdx2D::new([0, 0]),
-            GridShape::new([10980, 10980]),
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(10980, 10980),
             tile_geo_transform,
         );
 
@@ -3782,6 +3786,7 @@ mod grid_request_tests {
     use super::{FirstPart as _, StacMultiBandMetaData, stac_query_bbox};
     use futures::{StreamExt as _, TryStreamExt as _};
     use geoengine_datatypes::primitives::QueryRectangle;
+    use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
     use geoengine_datatypes::{
         dataset::{DataId, DataProviderId, ExternalDataId, LayerId},
         primitives::{
@@ -3790,7 +3795,8 @@ mod grid_request_tests {
             TimeStep,
         },
         raster::{
-            GeoTransform, GridBoundingBox2D, GridIdx2D, GridShape, RasterDataType, TileInformation,
+            GeoTransform, GridBoundingBox2D, GridIdx2D, RasterDataType, TileIdx, TileInformation,
+            TileSize,
         },
         spatial_reference::SpatialReference,
         util::Identifier,
@@ -4154,8 +4160,8 @@ mod grid_request_tests {
 
     fn tile(left: f64) -> TileInformation {
         TileInformation::new(
-            GridIdx2D::new([0, 0]),
-            GridShape::new([10, 10]),
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(10, 10),
             GeoTransform::new_unchecked((left, 1.).into(), 0.1, -0.1),
         )
     }
@@ -4401,8 +4407,8 @@ mod grid_request_tests {
         .unwrap();
         assert_eq!(result.time_steps(), &[interval(3)]);
         let tile = TileInformation::new(
-            GridIdx2D::new([0, 0]),
-            GridShape::new([10, 10]),
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(10, 10),
             GeoTransform::new_unchecked((0.5, 1.5).into(), 0.1, -0.1),
         );
         let files = result.tile_files(interval(3), tile, 0);
@@ -5580,8 +5586,8 @@ mod grid_request_tests {
         .unwrap();
         assert_eq!(starts.lock().unwrap().len(), 4);
         let tile = TileInformation::new(
-            GridIdx2D::new([0, 0]),
-            GridShape::new([10, 10]),
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(10, 10),
             GeoTransform::new_unchecked((0.5, 1.5).into(), 0.1, -0.1),
         );
         assert_eq!(result.tile_files(interval(3), tile, 0).len(), 4);
@@ -5765,8 +5771,11 @@ mod grid_request_tests {
             GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([9, 19])).unwrap(),
         );
         let projection = provider.datasets[0].projection;
-        let projected_extent = projection
-            .area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+        let projected_extent = MixedCrsMetadataProvider::default()
+            .lookup(projection)
+            .and_then(|metadata| {
+                metadata.area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+            })
             .unwrap();
         let grid = StacGrid::default().for_extent(projected_extent).unwrap();
         let area =
@@ -5812,8 +5821,8 @@ mod grid_request_tests {
         .unwrap()
         .unwrap();
         let tile = TileInformation::new(
-            GridIdx2D::new([0, 0]),
-            GridShape::new([10, 10]),
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(10, 10),
             GeoTransform::new_unchecked((500_000., 5_800_000.).into(), 1000., -1000.),
         );
         assert_eq!(result.tile_files(interval(3), tile, 0).len(), 1);

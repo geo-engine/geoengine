@@ -1,4 +1,5 @@
-import {Injectable, signal, Signal} from '@angular/core';
+import {effect, Injectable, linkedSignal, signal, Signal} from '@angular/core';
+import OlControl from 'ol/control/Control';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
@@ -7,10 +8,9 @@ import {createBox, GeometryFunction} from 'ol/interaction/Draw';
 import OlLayerVector from 'ol/layer/Vector';
 import {Vector as OlSourceVector} from 'ol/source';
 import OlView from 'ol/View';
-import {BehaviorSubject, Observable} from 'rxjs';
-import {distinctUntilChanged} from 'rxjs/operators';
 import {olExtentToTuple} from '@geoengine/common';
 import {MapContainerComponent} from './map-container/map-container.component';
+import {ViewDebounce} from './view-debounce';
 
 /**
  * The viewport combines…
@@ -50,13 +50,13 @@ const resolutionChanged = (vps1: ViewportSize, vps2: ViewportSize): boolean => v
  */
 @Injectable()
 export class MapService {
-    private viewportSize$ = new BehaviorSubject<ViewportSize>({
-        extent: [0, 0, 0, 0],
-        resolution: 1,
-    });
+    private readonly _viewportSize = signal<ViewportSize>({extent: [0, 0, 0, 0], resolution: 1}, {equal: viewPortsSizesAreSame});
+
+    /** The visible extent and the resolution of the map, which changes when the map leaves the last extent or zooms */
+    readonly viewportSize = this._viewportSize.asReadonly();
 
     private mapComponent?: MapContainerComponent;
-    private isGridStream = new BehaviorSubject(false);
+    private readonly _isGrid = signal(false);
     private readonly viewSignal = signal<OlView>(
         new OlView({
             zoom: 0,
@@ -66,11 +66,83 @@ export class MapService {
     /** The current map view, including replacements after a projection change. */
     readonly view = this.viewSignal.asReadonly();
 
+    /** Whether the map is in grid mode (one layer per tile) or displays all layers on one tile */
+    readonly isGrid = this._isGrid.asReadonly();
+
     /**
-     * Returns events that indicate if the map is in grid or default mode
+     * How long the view must rest after panning or zooming before map data requests resume. Zero, the default, loads
+     * at once and leaves the map as it was. Set by an app that wants it, e.g. EOdyssey.
      */
-    public get isGrid$(): Observable<boolean> {
-        return this.isGridStream;
+    readonly requestDebounceMs = signal(0);
+    private readonly _isViewPaused = signal(false);
+    /** Whether map requests are paused because the view pans or zooms, see `requestDebounceMs` and `ViewDebounce`. */
+    readonly isViewPaused = this._isViewPaused.asReadonly();
+
+    /**
+     * The viewport for data requests: like `viewportSize`, but a viewport of a panning or zooming view waits until the
+     * view rests, see `requestDebounceMs`.
+     */
+    readonly settledViewport: Signal<ViewportSize> = linkedSignal<{viewport: ViewportSize; isPaused: boolean}, ViewportSize>({
+        source: () => ({viewport: this.viewportSize(), isPaused: this.isViewPaused()}),
+        computation: ({viewport, isPaused}, previous) => (isPaused && previous ? previous.value : viewport),
+        equal: viewPortsSizesAreSame,
+    });
+
+    /** Called on every resolution change while requests are debounced */
+    private readonly zoomListeners = new Set<() => void>();
+    /** Called when `isViewPaused` changes */
+    private readonly pauseListeners = new Set<(isPaused: boolean) => void>();
+
+    constructor() {
+        effect((onCleanup) => {
+            const delay = this.requestDebounceMs();
+            const view = this.view();
+            if (delay <= 0) return;
+
+            const debounce = new ViewDebounce(view, delay, (pause) => {
+                if (pause) {
+                    this.setViewPaused(true);
+                    if (pause === 'zoom') this.zoomListeners.forEach((listener) => listener());
+                    return;
+                }
+                // moveend may arrive on the next frame after the gesture ends.
+                // Publish the final viewport before any requests resume.
+                this.mapComponent?.emitViewportSize();
+                this.setViewPaused(false);
+            });
+            onCleanup(() => {
+                debounce.dispose();
+                this.setViewPaused(false);
+            });
+        });
+    }
+
+    /**
+     * Calls `listener` synchronously whenever `isViewPaused` changes, so that map layers hold or resume their requests
+     * before the next frame. Returns a function that removes the listener.
+     */
+    onViewPauseChange(listener: (isPaused: boolean) => void): () => void {
+        this.pauseListeners.add(listener);
+        return (): void => {
+            this.pauseListeners.delete(listener);
+        };
+    }
+
+    /**
+     * Calls `listener` synchronously on every resolution change while requests are debounced, so loaders can cancel
+     * obsolete requests. Returns a function that removes the listener.
+     */
+    onZoom(listener: () => void): () => void {
+        this.zoomListeners.add(listener);
+        return (): void => {
+            this.zoomListeners.delete(listener);
+        };
+    }
+
+    private setViewPaused(isPaused: boolean): void {
+        if (this._isViewPaused() === isPaused) return;
+        this._isViewPaused.set(isPaused);
+        this.pauseListeners.forEach((listener) => listener(isPaused));
     }
 
     /**
@@ -78,7 +150,7 @@ export class MapService {
      * all layers on one tile.
      */
     public setGrid(isGrid: boolean): void {
-        this.isGridStream.next(isGrid);
+        this._isGrid.set(isGrid);
     }
 
     /**
@@ -143,7 +215,7 @@ export class MapService {
             throw Error('Corrupt Viewport Size');
         }
 
-        const oldViewportSize = this.viewportSize$.value;
+        const oldViewportSize = this._viewportSize();
 
         if (resolutionChanged(oldViewportSize, newViewportSize) || !extentContains(oldViewportSize, newViewportSize)) {
             // TODO: buffer extent to query more data
@@ -156,34 +228,30 @@ export class MapService {
 
             newViewportSize.extent = newExtent;
 
-            this.viewportSize$.next(newViewportSize);
+            this._viewportSize.set(newViewportSize);
         }
     }
 
     /**
-     * Returns the current viewport of the map
+     * Adds a control to the registered map, e.g., a scale line, until `removeControl` removes it
      */
-    getViewportSize(): ViewportSize {
-        return this.viewportSize$.value;
+    addControl(control: OlControl): void {
+        this.mapComponent?.addControl(control);
+    }
+
+    removeControl(control: OlControl): void {
+        this.mapComponent?.removeControl(control);
     }
 
     /**
-     * Returns events that indicate the viewport upon changes of the map
-     * Initially emits the current viewport
+     * Trigger a zoom event at the map to an extent, animated over `duration` milliseconds if given
      */
-    getViewportSizeStream(): Observable<ViewportSize> {
-        return this.viewportSize$.pipe(distinctUntilChanged(viewPortsSizesAreSame));
-    }
-
-    /**
-     * Trigger a zoom event at the map to an extent
-     */
-    zoomTo(boundingBox: Extent): void {
+    zoomTo(boundingBox: Extent, duration?: number): void {
         if (!this.mapComponent) {
             return;
         }
 
-        this.mapComponent.zoomTo(boundingBox);
+        this.mapComponent.zoomTo(boundingBox, duration);
     }
 
     /**

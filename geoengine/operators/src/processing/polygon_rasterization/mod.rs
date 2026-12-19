@@ -217,10 +217,13 @@ impl PolygonRasterization {
         let spatial_bounds = in_desc
             .bbox
             .or_else(|| {
-                in_desc
-                    .spatial_reference
-                    .as_option()
-                    .and_then(|srs| srs.area_of_use_projected::<BoundingBox2D>().ok())
+                in_desc.spatial_reference.as_option().and_then(|srs| {
+                    context
+                        .crs_metadata()
+                        .lookup(srs)
+                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
+                        .ok()
+                })
             })
             .ok_or(Error::NoSpatialBoundsAvailable)?;
 
@@ -543,7 +546,7 @@ impl<T: Pixel> PolygonRasterizationQueryProcessor<T> {
         tile_info: TileInformation,
         ctx: &dyn QueryContext,
     ) -> Result<RasterTile2D<T>> {
-        let shape = tile_info.tile_size_in_pixels();
+        let shape = tile_info.tile_size.grid_shape();
 
         let (values, cache_hint) = self.shared.burn_value(time_slice, tile_info, ctx).await?;
 
@@ -870,7 +873,7 @@ fn burn_chunk<A: PixelAggregator<f64>>(
     ignore_no_data: bool,
 ) -> Result<Option<Vec<A::State>>> {
     let geo_transform = &tile_info.tile_geo_transform();
-    let shape = tile_info.tile_size_in_pixels;
+    let shape = tile_info.tile_size.grid_shape();
 
     let values: Option<Vec<Option<f64>>> = match column {
         Some(column) => Some(chunk.data(column)?.float_options_iter().collect()),

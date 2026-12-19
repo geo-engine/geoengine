@@ -11,7 +11,7 @@
       "name": "Apache-2.0",
       "url": "https://github.com/geo-engine/geoengine/blob/main/LICENSE"
     },
-    "version": "0.10.0"
+    "version": "0.11.0"
   },
   "servers": [
     {
@@ -5170,23 +5170,16 @@
         "parameters": [
           {
             "name": "filter",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/TaskFilter"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/TaskFilter"
             }
           },
           {
             "name": "offset",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -5196,8 +5189,8 @@
           },
           {
             "name": "limit",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -10798,6 +10791,14 @@
           }
         }
       },
+      "MlModelInputDimOrder": {
+        "type": "string",
+        "description": "The order of the dimensions of a model's input and output tensors, after an optional batch dimension:\n`[y, x, bands]` (`bandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`bandsFirst`, e.g. `PyTorch`).\nModels of single pixels always get `[pixels, bands]`.\n\nThe height and width of a model may be dynamic; the input and output shapes of the metadata then\ngive the tile size.",
+        "enum": [
+          "bandsLast",
+          "bandsFirst"
+        ]
+      },
       "MlModelInputNoDataHandling": {
         "type": "object",
         "required": [
@@ -10831,7 +10832,9 @@
           "inputShape",
           "outputShape",
           "inputNoDataHandling",
-          "outputNoDataHandling"
+          "outputNoDataHandling",
+          "outputMeasurement",
+          "inputDimOrder"
         ],
         "properties": {
           "inputType": {
@@ -10851,6 +10854,14 @@
           },
           "outputNoDataHandling": {
             "$ref": "#/components/schemas/MlModelOutputNoDataHandling"
+          },
+          "outputMeasurement": {
+            "$ref": "#/components/schemas/Measurement",
+            "description": "The measurement of the output band, e.g. the class names of a classification"
+          },
+          "inputDimOrder": {
+            "$ref": "#/components/schemas/MlModelInputDimOrder",
+            "description": "The order of the model's tensor dimensions"
           }
         }
       },
@@ -15822,115 +15833,123 @@
       "TaskStatus": {
         "oneOf": [
           {
-            "type": "object",
-            "title": "TaskStatusRunning",
-            "required": [
-              "status",
-              "taskType",
-              "pctComplete",
-              "estimatedTimeRemaining",
-              "timeStarted"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "running"
-                ]
-              },
-              "taskType": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "info": {},
-              "pctComplete": {
-                "type": "string"
-              },
-              "estimatedTimeRemaining": {
-                "type": "string"
-              },
-              "timeStarted": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/TaskStatusRunning"
           },
           {
-            "type": "object",
-            "title": "TaskStatusCompleted",
-            "required": [
-              "status",
-              "taskType",
-              "timeTotal",
-              "timeStarted"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "completed"
-                ]
-              },
-              "taskType": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "info": {},
-              "timeTotal": {
-                "type": "string"
-              },
-              "timeStarted": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/TaskStatusCompleted"
           },
           {
-            "type": "object",
-            "title": "TaskStatusAborted",
-            "required": [
-              "status",
-              "cleanUp"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "aborted"
-                ]
-              },
-              "cleanUp": {}
-            }
+            "$ref": "#/components/schemas/TaskStatusAborted"
           },
           {
-            "type": "object",
-            "title": "TaskStatusFailed",
-            "required": [
-              "status",
-              "error",
-              "cleanUp"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "failed"
-                ]
-              },
-              "error": {},
-              "cleanUp": {}
-            }
+            "$ref": "#/components/schemas/TaskStatusFailed"
           }
         ],
         "discriminator": {
           "propertyName": "status",
           "mapping": {
-            "aborted": "TaskStatusAborted",
-            "completed": "TaskStatusCompleted",
-            "failed": "TaskStatusFailed",
-            "running": "TaskStatusRunning"
+            "aborted": "#/components/schemas/TaskStatusAborted",
+            "completed": "#/components/schemas/TaskStatusCompleted",
+            "failed": "#/components/schemas/TaskStatusFailed",
+            "running": "#/components/schemas/TaskStatusRunning"
+          }
+        }
+      },
+      "TaskStatusAborted": {
+        "type": "object",
+        "required": [
+          "status",
+          "cleanUp"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "aborted"
+            ]
+          },
+          "cleanUp": {}
+        }
+      },
+      "TaskStatusCompleted": {
+        "type": "object",
+        "required": [
+          "status",
+          "taskType",
+          "timeTotal",
+          "timeStarted"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed"
+            ]
+          },
+          "taskType": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "info": {},
+          "timeTotal": {
+            "type": "string"
+          },
+          "timeStarted": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskStatusFailed": {
+        "type": "object",
+        "required": [
+          "status",
+          "error",
+          "cleanUp"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ]
+          },
+          "error": {},
+          "cleanUp": {}
+        }
+      },
+      "TaskStatusRunning": {
+        "type": "object",
+        "required": [
+          "status",
+          "taskType",
+          "pctComplete",
+          "estimatedTimeRemaining",
+          "timeStarted"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "running"
+            ]
+          },
+          "taskType": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "info": {},
+          "pctComplete": {
+            "type": "string"
+          },
+          "estimatedTimeRemaining": {
+            "type": "string"
+          },
+          "timeStarted": {
+            "type": "string"
           }
         }
       },

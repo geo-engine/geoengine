@@ -1115,7 +1115,7 @@ impl ResponseFeedback {
         };
         for index in 0..limits.len().max(remaining.len()) {
             let value = limits.get(index).and_then(|value| value.to_str().ok());
-            let policies = value.map(parse_limit_field).unwrap_or_default();
+            let policies = value.map_or_default(parse_limit_field);
             // A bare leading count identifies the binding policy only when it
             // matches one duration. Preserve malformed field positions, and do
             // not guess associations when repeated field counts differ.

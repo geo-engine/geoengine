@@ -1,7 +1,7 @@
-import {ChangeDetectionStrategy, Component, output} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, input, output} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
-import {MatTooltip} from '@angular/material/tooltip';
+import {MatTooltip, TooltipPosition} from '@angular/material/tooltip';
 
 @Component({
     selector: 'geoengine-zoom-handles',
@@ -11,6 +11,11 @@ import {MatTooltip} from '@angular/material/tooltip';
     imports: [MatIconButton, MatTooltip, MatIcon],
 })
 export class ZoomHandlesComponent {
+    /** A row, e.g., in a toolbar, or a column of buttons, e.g., in a group on the map. Projected buttons follow the zoom buttons. */
+    readonly orientation = input<'horizontal' | 'vertical'>('horizontal');
+
+    readonly tooltipPosition = computed<TooltipPosition>(() => (this.orientation() === 'vertical' ? 'before' : 'below'));
+
     readonly zoomIn = output<void>();
 
     readonly zoomOut = output<void>();

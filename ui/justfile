@@ -48,11 +48,29 @@ test ci="false" project="" include="" filter="": common::_clear
         {{ if include == "" { "" } else { "--include=" + include } }} \
         {{ if filter == "" { "" } else { '--filter="' + filter + '"' } }}
 
+# Run the tests against a Geo Engine (`*.integration.spec.ts`), which they start on a free port in a schema of its own. Needs PostgreSQL.
+[arg("filter", long="filter", help="Whether to only run the tests whose names match a regular expression.")]
+[arg("prebuilt", long="prebuilt", value="true", help="Whether to use the debug binaries that are already built, e.g. in CI, instead of building them with cargo.")]
+test-integration prebuilt="false" filter="": common::_clear
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # one backend for the tests of all projects
+    GEOENGINE_TEST_SKIP_BUILD={{ prebuilt }} node testing/with-geoengine.ts bash -c '
+        for project in common core eodyssey gis manager; do
+            # the test builder fails for a project without tests
+            if [ -z "$(find "projects/$project" -name "*.integration.spec.ts" -print -quit)" ]; then
+                continue
+            fi
+            GEOENGINE_TEST_PROJECT="$project" npx ng test "$project" --configuration=integration --watch=false --no-progress \
+                {{ if filter == "" { "" } else { "--filter=\"" + filter + "\"" } }} || exit 1
+        done'
+
 # Run a clean backend with the test data of the screenshots (`e2e/backend`), in its own schema `screenshots`.
 [arg("prebuilt", long="prebuilt", value="true", help="Whether to start the debug binary that is already built, e.g. in CI, instead of building it with cargo.")]
 [group("screenshots")]
 screenshot-backend prebuilt="false": common::_clear
     cd ../geoengine && \
+        GEOENGINE_JUST_NO_CLEAR=true \
         GEOENGINE__POSTGRES__SCHEMA=screenshots \
         GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START=true \
         GEOENGINE__WEB__EXTERNAL_ADDRESS=http://localhost:3030/api \
@@ -90,6 +108,13 @@ update-screenshots force="false" app="": common::_clear
         echo "Screenshots failed for:$failed (reports in playwright-report/<app>)"
         exit 1
     fi
+
+# Compare screenshots of apps (default `gis`) between the working tree and a git ref side by side, e.g. for a PR description. Needs `just ui screenshot-backend`.
+[arg("base", long="base", help="The git ref to compare with, e.g. `main` or a commit.")]
+[arg("only", long="only", help="Whether to take only some screenshots, e.g. `--only=start,time`.")]
+[group("screenshots")]
+compare-screenshots base="main" only="" *apps: common::_clear
+    node scripts/compare-screenshots.mjs --base {{ base }} {{ if only == "" { "" } else { "--only " + only } }} {{ if apps == "" { "gis" } else { apps } }}
 
 [group("update")]
 update-step1-angular: common::_clear install && (lint "true" "--quiet" "gis")

@@ -215,8 +215,8 @@ where
         };
 
         // Shift marker positions
-        for i in (idx + 1)..5 {
-            self.positions[i] += 1;
+        for position in &mut self.positions[idx + 1..] {
+            *position += 1;
         }
 
         // Update desired positions

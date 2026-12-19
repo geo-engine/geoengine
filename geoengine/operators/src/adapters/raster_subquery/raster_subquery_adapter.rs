@@ -187,9 +187,7 @@ fn descriptor_data_bounds(
 ) -> GridBoundingBox2D {
     descriptor
         .spatial_grid_descriptor()
-        .tiling_grid_definition(TilingSpecification::new(
-            tiling_strategy.tile_size_in_pixels,
-        ))
+        .tiling_grid_definition(TilingSpecification::new(tiling_strategy.tile_size))
         .tiling_spatial_grid_definition()
         .grid_bounds()
 }
@@ -543,7 +541,7 @@ where
             time,
             tile,
             band,
-            GridOrEmpty::new_empty_shape(tile.tile_size_in_pixels),
+            GridOrEmpty::new_empty_shape(tile.tile_size.grid_shape()),
             CacheHint::max_duration(),
         ));
     };
@@ -622,7 +620,7 @@ mod tests {
     use geoengine_datatypes::primitives::{BandSelection, Coordinate2D, TimeStep};
     use geoengine_datatypes::raster::{
         BoundedGrid, GeoTransform, GridBoundingBox2D, GridIdx2D, GridShape, SpatialGridDefinition,
-        TilingSpecification,
+        TileSize, TilingSpecification,
     };
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -796,7 +794,7 @@ mod tests {
                 self.time,
                 self.tile,
                 0,
-                GridOrEmpty::new_empty_shape(self.tile.tile_size_in_pixels),
+                GridOrEmpty::new_empty_shape(self.tile.tile_size.grid_shape()),
                 CacheHint::no_cache(),
             ))
         }
@@ -829,7 +827,7 @@ mod tests {
             query_rect: RasterQueryRectangle,
             pool: &Arc<ThreadPool>,
         ) -> Self::TileAccuFuture {
-            let delay = self.slow_head && tile.global_tile_position == [0, 0].into();
+            let delay = self.slow_head && tile.tile_position == [0, 0].into();
             let accu = IdentityAccu {
                 tile,
                 time: query_rect.time_interval(),
@@ -893,8 +891,9 @@ mod tests {
     }
 
     fn query_ctx(parallelism: usize) -> MockQueryContext {
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([2, 2].into()));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(2, 2),
+        ));
         let mut query_ctx = exe_ctx.mock_query_context_test_default();
         query_ctx.parallelism = QueryParallelism::new(parallelism);
         query_ctx
@@ -924,7 +923,7 @@ mod tests {
             .raster_query(query(4), &query_ctx)
             .await
             .unwrap()
-            .map(|tile| tile.unwrap().tile_position)
+            .map(|tile| tile.unwrap().tile_position.grid_idx())
             .collect::<Vec<_>>();
 
         (in_time(tiles).await, concurrency.max.load(Ordering::SeqCst))
@@ -1031,7 +1030,8 @@ mod tests {
             assert_eq!(started, 4);
             // the others are empty and cacheable, unlike the source's `no_cache` tiles
             for tile in &tiles {
-                let outside = tile.tile_position.x() >= 2 || tile.tile_position.y() >= 2;
+                let outside = tile.tile_position.grid_idx().x() >= 2
+                    || tile.tile_position.grid_idx().y() >= 2;
                 assert_eq!(
                     tile.cache_hint.may_cache(),
                     outside,

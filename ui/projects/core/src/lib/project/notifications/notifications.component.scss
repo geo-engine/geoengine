@@ -11,7 +11,7 @@
     transform: scale(0.75);
 }
 .no-notifications {
-    color: var(--geoengine-foreground-secondary-text-color, grey);
+    color: var(--mat-sys-on-surface-variant, grey);
     margin-top: 50%;
     text-align: center;
 }

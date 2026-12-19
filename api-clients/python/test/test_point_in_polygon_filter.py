@@ -36,7 +36,7 @@ class TestPointInPolygonFilter(unittest.TestCase):
         if include_optional:
             return PointInPolygonFilter(
                 type = 'PointInPolygonFilter',
-                params = None,
+                params = { },
                 sources = geoengine_api_client.models.point_in_polygon_filter_source.PointInPolygonFilterSource(
                     points = null, 
                     polygons = null, )
@@ -44,7 +44,7 @@ class TestPointInPolygonFilter(unittest.TestCase):
         else:
             return PointInPolygonFilter(
                 type = 'PointInPolygonFilter',
-                params = None,
+                params = { },
                 sources = geoengine_api_client.models.point_in_polygon_filter_source.PointInPolygonFilterSource(
                     points = null, 
                     polygons = null, ),

@@ -13,12 +13,14 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
 - Build: `just backend build`.
   Run the server: `just backend run`.
   This also builds the `gdalsource-process` binary the server needs.
-- Lint: `just backend lint` (rustfmt check + Cargo.toml format check + clippy + sqlfluff).
+- Lint: `just backend lint` (rustfmt check + Cargo.toml format check + clippy + sqlfluff + cargo-deny).
   CI-strict clippy: `just backend lint-clippy --deny-warnings`.
   - Format: `just backend lint-rustfmt --write`.
   - Cargo.toml: `just backend lint-toml --write` (taplo, configured in `.taplo.toml`).
     Every dependency is one line, and dependency tables are sorted alphabetically.
   - SQL only: `just backend lint-sql`.
+  - Dependencies: `just backend lint-deny [checks]` (cargo-deny, configured in `deny.toml`): security advisories, licenses, duplicate versions and sources.
+    Allow a new license or git source only if it is compatible, and ignore an advisory only with a `reason`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
   Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only).
@@ -42,7 +44,7 @@ If you hit `OS Error 12` / `WouldBlock`, propose to the user to increase `vm.max
 ## Running a clean instance for manual testing
 
 `just backend run` starts a server on `localhost:3030` (API under `/api`, initial user `admin@localhost`/`adminadmin`).
-The server always reads `Settings-default.toml` and `Settings.toml` from this directory; there is no option to pick another file.
+The server reads `Settings-default.toml` and `Settings.toml` from this directory; `GEOENGINE_SETTINGS_FILE=<file>` reads that file instead of `Settings.toml`.
 `Settings-test.toml` is only used by `cargo test`.
 To get a fresh instance in its own schema that does not touch the user's data, override the settings with env vars:
 
@@ -67,14 +69,15 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   A new operator needs a variant there; `.typed()` converts an operator into its enum.
   Variant names are the serialized `type` tags, which are persisted and hashed into processing graph ids, so never rename them.
   Implementations live in `source/` (GDAL, OGR, CSV), `processing/`, `plot/` and `adapters/` (stream combinators).
-  There is also `cache/` and `machine_learning/` (ONNX via `ort`).
+  There is also `cache/` and `machine_learning/` (the `Onnx` operator, which sends its tiles to the inference worker).
+  The server does not link ONNX Runtime.
   GDAL reads must run out-of-process through the `gdalsource-process` binary (`src/bin/`), managed by a process pool (`[gdal_process_pool]` settings).
 - **`expression`**: user expressions are compiled to Rust **at runtime** and dynamically linked.
   `expression/deps-workspace` pins the dependencies for that compilation and must stay in sync with the workspace (`geo`, `geo-types`, …).
   Update it with `.scripts/update-expression-deps.rs`.
   `expression/build.rs` builds these dependencies once into `$OUT_DIR/expression-deps`, so at runtime the server only needs `rustc` of the toolchain in `rust-toolchain.toml`, not `cargo`.
   A deployment copies this directory with `just backend export-expression-deps <dir>` and sets `[expression] dependencies_path`; dev runs and tests use the one in the build directory.
-- **`services`**: the actix-web server.
+- **`services`**: the axum server.
   - `api/handlers/`: REST endpoints.
     `api/ogc/`: WMS/WFS/WCS and OGC API.
     `api/apidoc.rs`: utoipa OpenAPI registration.
@@ -87,7 +90,10 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   - `datasets/` (internal datasets, uploads, `external/` data providers), `layers/` (layer collections, provider registry), `processing_graphs/`, `projects/`, `permissions/`, `users/` (incl. OIDC), `quota/`, `tasks/`, `machine_learning/`.
 - **`macros`** (`geoengine-macros`): `#[ge_context::test]` spins up a DB-backed app/context for service tests, with options like `user = "admin"`, `test_execution = "serial"`, `tiling_spec = …`.
   Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types.
-- **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
+- **`inference-worker`** (`geoengine-inference-worker`): a separate binary that loads and runs the ONNX models with `ort`.
+  The server pushes models to it and sends tiles over a subset of the KServe v2 REST protocol (`[inference_worker]` settings).
+  It depends on no other Geo Engine crate; `operators` and `services` use it only in tests (`test_worker`, feature `test-util`).
+- **`crs-constants`**: zero-dependency static CRS metadata (area of use, unit, axis order) for EPSG and ESRI codes, generated from PROJ's database by `scripts/generate_registry.py`.
 
 ## Processing internals
 
@@ -149,3 +155,19 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 - Serde JSON uses `#[serde(rename_all = "camelCase")]`.
 - Public items get `///` docs.
   Update `README.md` when adding developer-facing setup steps.
+
+### Errors
+
+These rules apply to new code; existing errors are migrated step by step.
+
+- Add no `From` impl and no `#[snafu(context(false))]` for errors from foreign crates.
+  Add context with `.context(...)` at the call site, naming the action and the affected values (path, address, id).
+- Every variant has a `display` text that describes only its own level.
+  It must not embed `{source}`, since the report assembles the chain.
+- Do not turn an underlying cause into a `reason: String` variant; keep it as `source`.
+- Errors belong to the module or operator where they arise; the crate-level enums only bundle them.
+- Log errors at the boundary (request, task, startup), not additionally along the way.
+- Every error is an enum variant, also in API handlers.
+  `anyhow` is only for the CLI, `build.rs` and tests.
+- Render errors for logs and humans with `ErrorReport` from `geoengine_datatypes::error`.
+  It walks the `source()` chain and prints one level per line, or all levels in one line with `single_line()`.

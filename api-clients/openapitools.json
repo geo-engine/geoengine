@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@openapitools/openapi-generator-cli/config.schema.json",
   "spaces": 2,
   "generator-cli": {
-    "version": "7.26.0",
+    "version": "7.28.0",
     "storageDir": "~/.cache/openapi-generator",
     "generators": {
       "typescript": {
@@ -15,7 +15,7 @@
         "additionalProperties": {
           "supportsES6": true,
           "npmName": "@geoengine/api-client",
-          "npmVersion": "0.10.0"
+          "npmVersion": "0.11.0"
         },
         "openapiNormalizer": {
           "REF_AS_PARENT_IN_ALLOF": true
@@ -31,7 +31,7 @@
         "additionalProperties": {
           "useOneOfDiscriminatorLookup": true,
           "packageName": "geoengine_api_client",
-          "packageVersion": "0.10.0",
+          "packageVersion": "0.11.0",
           "packageUrl": "https://github.com/geo-engine/geoengine"
         },
         "openapiNormalizer": {
@@ -47,7 +47,7 @@
         "gitRepoId": "geoengine",
         "additionalProperties": {
           "packageName": "geoengine-api-client",
-          "packageVersion": "0.10.0",
+          "packageVersion": "0.11.0",
           "homePageUrl": "https://www.geoengine.io",
           "repositoryUrl": "https://github.com/geo-engine/geoengine"
         }

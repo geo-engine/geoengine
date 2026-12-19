@@ -79,7 +79,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for EbvPortalDataProviderDefiniti
                 cache_ttl: self.cache_ttl,
                 priority: self.priority,
             })
-            ._initialize(id, db),
+            .into_provider(id, db),
         }))
     }
 

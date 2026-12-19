@@ -21,6 +21,7 @@ use crate::{
     users::{OidcManager, RoleDb, UserAuth, UserDb},
 };
 use async_trait::async_trait;
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use geoengine_datatypes::{
     dataset::{DataId, DataProviderId, ExternalDataId, LayerId},
     machine_learning::MlModelName,
@@ -40,7 +41,7 @@ use geoengine_operators::{
         QueryAbortTrigger, QueryContext, QueryParallelism, RasterResultDescriptor,
         VectorResultDescriptor,
     },
-    machine_learning::{MlModelLoadingInfo, onnx_util::OrtEnvironment},
+    machine_learning::{MlModelLoadingInfo, inference::InferenceEnvironment},
     meta::{
         quota::{QuotaCheck, QuotaChecker, QuotaTracking},
         wrapper::InitializedOperatorWrapper,
@@ -362,10 +363,11 @@ where
     gdal_process_pool: Arc<GdalProcessPool>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     default_cache_ttl: CacheTtlSeconds,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
     expression_environment: ExpressionEnvironment,
     warp_mode_max_memory_per_tile: usize,
     reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl<D> ExecutionContextImpl<D>
@@ -380,10 +382,11 @@ where
         gdal_process_pool: Arc<GdalProcessPool>,
         new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
         default_cache_ttl: CacheTtlSeconds,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
         warp_mode_max_memory_per_tile: usize,
         reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> Self {
         Self {
             db,
@@ -392,10 +395,11 @@ where
             gdal_process_pool,
             new_raster_cache,
             default_cache_ttl,
-            ort_environment,
+            inference_environment,
             expression_environment,
             warp_mode_max_memory_per_tile,
             reprojection_approximation_error,
+            crs_metadata,
         }
     }
 }
@@ -545,8 +549,8 @@ where
         })
     }
 
-    fn ort_environment(&self) -> &OrtEnvironment {
-        &self.ort_environment
+    fn inference_environment(&self) -> &InferenceEnvironment {
+        &self.inference_environment
     }
 
     fn expression_environment(&self) -> &ExpressionEnvironment {
@@ -559,6 +563,10 @@ where
 
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64 {
         self.reprojection_approximation_error
+    }
+
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup> {
+        &self.crs_metadata
     }
 }
 

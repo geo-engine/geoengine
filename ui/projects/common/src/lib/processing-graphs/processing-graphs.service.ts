@@ -1,8 +1,14 @@
 import {Injectable, inject} from '@angular/core';
-import {ReplaySubject, firstValueFrom} from 'rxjs';
-import {ProcessingGraph, ProcessingGraphsApi, ProvenanceEntry, TypedResultDescriptor} from '@geoengine/api-client';
+import {
+    GetProcessingGraphFootprintsHandlerRequest,
+    ProcessingGraph,
+    ProcessingGraphsApi,
+    ProvenanceEntry,
+    RasterFootprints,
+    TypedResultDescriptor,
+} from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
-import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
+import {UserService} from '../user/user.service';
 
 @Injectable({
     providedIn: 'root',
@@ -10,16 +16,8 @@ import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
 export class ProcessingGraphsService {
     private sessionService = inject(UserService);
 
-    processingGraphsApi = new ReplaySubject<ProcessingGraphsApi>(1);
-
-    constructor() {
-        this.sessionService.getSessionStream().subscribe({
-            next: (session) => this.processingGraphsApi.next(new ProcessingGraphsApi(apiConfigurationWithAccessKey(session.sessionToken))),
-        });
-    }
-
     async getProcessingGraph(id: UUID): Promise<ProcessingGraph> {
-        const processingGraphsApi = await firstValueFrom(this.processingGraphsApi);
+        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi.loadProcessingGraphHandler({
             id,
@@ -27,15 +25,25 @@ export class ProcessingGraphsService {
     }
 
     async getMetadata(id: UUID): Promise<TypedResultDescriptor> {
-        const processingGraphsApi = await firstValueFrom(this.processingGraphsApi);
+        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi.getProcessingGraphMetadataHandler({
             id,
         });
     }
 
+    async getFootprints(
+        id: UUID,
+        query: Omit<GetProcessingGraphFootprintsHandlerRequest, 'id'>,
+        signal?: AbortSignal,
+    ): Promise<RasterFootprints> {
+        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
+
+        return processingGraphsApi.getProcessingGraphFootprintsHandler({id, ...query}, {signal});
+    }
+
     async getProvenance(id: UUID): Promise<Array<ProvenanceEntry>> {
-        const processingGraphsApi = await firstValueFrom(this.processingGraphsApi);
+        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi.getProcessingGraphProvenanceHandler({
             id,
@@ -47,7 +55,7 @@ export class ProcessingGraphsService {
      * Returns the archive together with the response headers, e.g., to derive the filename.
      */
     async getMetadataZip(id: UUID): Promise<{blob: Blob; headers: Headers}> {
-        const processingGraphsApi = await firstValueFrom(this.processingGraphsApi);
+        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         const response = await processingGraphsApi.getProcessingGraphAllMetadataZipHandlerRaw({
             id,
@@ -57,7 +65,7 @@ export class ProcessingGraphsService {
     }
 
     async registerProcessingGraph(processingGraph: ProcessingGraph): Promise<UUID> {
-        const processingGraphsApi = await firstValueFrom(this.processingGraphsApi);
+        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi
             .registerProcessingGraphHandler({

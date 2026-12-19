@@ -18,4 +18,8 @@
 @import '@fontsource/poppins/800-italic.css';
 @import '@fontsource/poppins/900.css';
 @import '@fontsource/poppins/900-italic.css';
+/* labels of the Overture Lite basemap, cf. its style on basemap.geoengine.io */
+@import '@fontsource/noto-sans/400.css';
+@import '@fontsource/noto-sans/400-italic.css';
+@import '@fontsource/noto-sans/700.css';
 @import 'material-icons/iconfont/filled.css';

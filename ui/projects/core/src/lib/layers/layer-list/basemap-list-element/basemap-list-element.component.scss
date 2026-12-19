@@ -1,0 +1,47 @@
+// a row like a layer, with the attribution of the basemap as a second line
+:host {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 10px; // the icons 16px from the edge, as in the rows of the layers
+    color: var(--mat-sys-on-surface);
+
+    // a section of its own at the foot of the card: a tonal surface, which starts with a gap above the row, sets the basemap
+    // apart from the layers above it, which lie on the surface of the card
+    padding-top: 8px;
+    background-color: var(--mat-sys-surface-container-highest);
+
+    // the last row of the list: the touch target of its button, which reaches out of the row, doesn't make the list scroll
+    overflow: clip;
+}
+
+// in the place of the legend toggle of a layer, as wide as its icon button at the density of -1
+.basemap-icon {
+    flex: none;
+    width: 36px;
+    color: var(--mat-sys-on-surface-variant);
+    text-align: center;
+}
+
+.text {
+    flex: 1;
+    min-width: 0;
+    padding: 0.25rem 0;
+}
+
+.name,
+.attribution {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.name {
+    font-size: 14px;
+}
+
+// one line, the tooltip and the dialog of the menu show the full text
+.attribution {
+    color: var(--mat-sys-on-surface-variant);
+    font: var(--mat-sys-body-small);
+}
