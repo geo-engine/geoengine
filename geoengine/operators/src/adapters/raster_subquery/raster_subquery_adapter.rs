@@ -40,10 +40,21 @@ pub trait FoldTileAccuMut: FoldTileAccu {
     fn set_cache_hint(&mut self, new_cache_hint: CacheHint);
 }
 
-/// Generates tiles by running ordered sub-queries, concurrently while the query's
-/// [`QueryParallelism`] has permits left.
-pub struct RasterSubQueryAdapter<'a, PixelType: Pixel> {
-    stream: BoxStream<'a, Result<RasterTile2D<PixelType>>>,
+/// Runs sub-queries in order: the guaranteed one always, so every adapter makes progress,
+/// further ones while the query's [`QueryParallelism`] has permits. The outermost adapter
+/// asks first and gets most of them.
+///
+/// A permit is returned when its tile is yielded, not when the sub-query finishes, so
+/// finished tiles waiting behind a slow one still count against the available parallelism.
+pub struct RasterSubQueryAdapter<'a, P: Pixel> {
+    sub_queries: BoxStream<'a, Result<BoxFuture<'a, Result<RasterTile2D<P>>>>>,
+    in_flight: FuturesOrdered<BoxFuture<'a, Result<TileWithPermit<P>>>>,
+    parallelism: &'a QueryParallelism,
+    /// The next sub-query needs no permit. The slot is free again as soon as its tile is
+    /// yielded, not only once all parallel sub-queries are done; otherwise N parallelism would
+    /// run at N - 1.
+    guaranteed_slot_available: bool,
+    done: bool,
 }
 
 impl<'a, PixelType: Pixel> RasterSubQueryAdapter<'a, PixelType> {
@@ -61,73 +72,46 @@ impl<'a, PixelType: Pixel> RasterSubQueryAdapter<'a, PixelType> {
         SubQuery: SubQueryTileAggregator<'a, PixelType> + Sync + 'a,
         TimeStream: Stream<Item = Result<TimeInterval>> + Send + 'a,
     {
-        let descriptor_query = query_rect_to_answer.clone();
-        let descriptor_bands = query_rect_to_answer.attributes().clone();
+        let query_bounds = query_rect_to_answer.spatial_bounds();
+        let bands = query_rect_to_answer.attributes().clone();
         let sub_query = Arc::new(sub_query);
         let source_data_bounds = source_data_bounds(source_processor, tiling_strategy);
-        let descriptors = futures::stream::try_unfold(
-            (
-                time_stream.boxed(),
-                None::<(TimeInterval, TileInformationBandCrossProductIter)>,
-            ),
-            move |(mut time_stream, mut current)| {
-                let descriptor_query = descriptor_query.clone();
-                let descriptor_bands = descriptor_bands.clone();
-                async move {
-                    loop {
-                        if let Some((time, tile_band_iter)) = current.as_mut()
-                            && let Some((tile, band)) = tile_band_iter.next()
-                        {
-                            let time = *time;
-                            return Ok(Some(((time, tile, band), (time_stream, current))));
-                        }
-
-                        let Some(time) = time_stream.next().await.transpose()? else {
-                            return Ok(None);
-                        };
-                        let tile_iter = tiling_strategy
-                            .tile_information_iterator_from_pixel_bounds(
-                                descriptor_query.spatial_bounds(),
-                            );
-                        // order: time (outer loop), then tile, then band (inner)
-                        current = Some((
-                            time,
-                            TileInformationBandCrossProductIter::new(
-                                tile_iter,
-                                BandSelectionIter::new(descriptor_bands.clone()),
-                            ),
-                        ));
-                    }
-                }
-            },
-        )
-        .map_ok(move |descriptor| {
-            process_tile(
-                source_processor,
-                query_ctx,
-                sub_query.clone(),
-                query_rect_to_answer.clone(),
-                source_data_bounds,
-                descriptor,
-            )
-            .boxed()
-        })
-        .boxed();
+        // order: time, then tile, then band
+        let sub_queries = time_stream
+            .map_ok(move |time| {
+                let tiles_and_bands = TileInformationBandCrossProductIter::new(
+                    tiling_strategy.tile_information_iterator_from_pixel_bounds(query_bounds),
+                    BandSelectionIter::new(bands.clone()),
+                );
+                futures::stream::iter(
+                    tiles_and_bands.map(move |(tile, band)| Ok((time, tile, band))),
+                )
+            })
+            .try_flatten()
+            .map_ok(move |descriptor| {
+                process_tile(
+                    source_processor,
+                    query_ctx,
+                    sub_query.clone(),
+                    query_rect_to_answer.clone(),
+                    source_data_bounds,
+                    descriptor,
+                )
+                .boxed()
+            })
+            .boxed();
 
         Self {
-            stream: ParallelSubQueries {
-                descriptors,
-                in_flight: FuturesOrdered::new(),
-                parallelism: query_ctx.parallelism(),
-                guaranteed_slot_available: true,
-                done: false,
-            }
-            .boxed(),
+            sub_queries,
+            in_flight: FuturesOrdered::new(),
+            parallelism: query_ctx.parallelism(),
+            guaranteed_slot_available: true,
+            done: false,
         }
     }
 
     pub fn box_pin(self) -> BoxStream<'a, Result<RasterTile2D<PixelType>>> {
-        self.stream
+        self.boxed()
     }
 }
 
@@ -427,35 +411,10 @@ pub fn source_box_mapping(
     }
 }
 
-impl<PixelType: Pixel> Stream for RasterSubQueryAdapter<'_, PixelType> {
-    type Item = Result<RasterTile2D<PixelType>>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.get_mut().stream.poll_next_unpin(cx)
-    }
-}
-
 /// `None`: the adapter's guaranteed sub-query.
 type TileWithPermit<P> = (RasterTile2D<P>, Option<ParallelismPermit>);
 
-/// Runs sub-queries in order: the guaranteed one always, so every adapter makes progress,
-/// further ones while the query's [`QueryParallelism`] has permits. The outermost adapter
-/// asks first and gets most of them.
-///
-/// A permit is returned when its tile is yielded, not when the sub-query finishes, so
-/// finished tiles waiting behind a slow one still count against the available parallelism.
-struct ParallelSubQueries<'a, P: Pixel> {
-    descriptors: BoxStream<'a, Result<BoxFuture<'a, Result<RasterTile2D<P>>>>>,
-    in_flight: FuturesOrdered<BoxFuture<'a, Result<TileWithPermit<P>>>>,
-    parallelism: &'a QueryParallelism,
-    /// The next sub-query needs no permit. The slot is free again as soon as its tile is
-    /// yielded, not only once all parallel sub-queries are done; otherwise N parallelism would
-    /// run at N - 1.
-    guaranteed_slot_available: bool,
-    done: bool,
-}
-
-impl<P: Pixel> Stream for ParallelSubQueries<'_, P> {
+impl<P: Pixel> Stream for RasterSubQueryAdapter<'_, P> {
     type Item = Result<RasterTile2D<P>>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -474,7 +433,7 @@ impl<P: Pixel> Stream for ParallelSubQueries<'_, P> {
                 break;
             };
 
-            match this.descriptors.poll_next_unpin(cx) {
+            match this.sub_queries.poll_next_unpin(cx) {
                 // on an error the permit is returned before its tile is yielded, which is
                 // harmless: the stream ends with that error and starts no more sub-queries
                 Poll::Ready(Some(Ok(sub_query))) => {
