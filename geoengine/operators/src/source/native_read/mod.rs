@@ -3280,7 +3280,7 @@ mod tests {
         let target = native.target(&params).unwrap();
         let shown = format!("{target:?} {native:?}");
         for secret in ["worker-secret", "the-id", "the-token"] {
-            assert!(!shown.contains(secret), "{secret}");
+            assert!(!shown.contains(secret));
         }
     }
 }
