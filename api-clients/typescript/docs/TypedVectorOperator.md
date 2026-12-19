@@ -7,6 +7,7 @@
 Name | Type
 ------------ | -------------
 `operator` | [VectorOperator](VectorOperator.md)
+`parameters` | [Array&lt;ProcessingGraphParameter&gt;](ProcessingGraphParameter.md)
 `type` | string
 
 ## Example
@@ -17,6 +18,7 @@ import type { TypedVectorOperator } from '@geoengine/api-client'
 // TODO: Update the object below with actual values
 const example = {
   "operator": null,
+  "parameters": null,
   "type": null,
 } satisfies TypedVectorOperator
 

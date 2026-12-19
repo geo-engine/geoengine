@@ -13,6 +13,8 @@ import type { TypedRasterOperator } from './TypedRasterOperator';
 import type { TypedVectorOperator } from './TypedVectorOperator';
 /**
  * @type ProcessingGraph
+ * A processing graph: a root operator and the parameters that a request can bind.
+ *
  * Operator outputs are distinguished by their data type.
  * There are `raster`, `vector` and `plot` operators.
  * @export

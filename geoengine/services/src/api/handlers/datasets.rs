@@ -3718,6 +3718,7 @@ mod tests {
             ))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -3949,6 +3950,7 @@ mod tests {
             ))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = ctx

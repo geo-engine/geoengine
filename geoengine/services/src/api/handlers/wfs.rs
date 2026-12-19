@@ -729,6 +729,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let processing_graph_id = ctx
@@ -806,6 +807,7 @@ x;y
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -935,6 +937,7 @@ x;y
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let processing_graph_id = ctx

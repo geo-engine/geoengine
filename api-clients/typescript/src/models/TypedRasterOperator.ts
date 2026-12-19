@@ -19,6 +19,13 @@ import {
     RasterOperatorToJSON,
     RasterOperatorToJSONTyped,
 } from './RasterOperator';
+import type { ProcessingGraphParameter } from './ProcessingGraphParameter';
+import {
+    ProcessingGraphParameterFromJSON,
+    ProcessingGraphParameterFromJSONTyped,
+    ProcessingGraphParameterToJSON,
+    ProcessingGraphParameterToJSONTyped,
+} from './ProcessingGraphParameter';
 
 /**
  * 
@@ -30,6 +37,11 @@ export interface TypedRasterOperator {
      * 
      */
     operator: RasterOperator;
+    /**
+     * The parameters of the graph. Each one names the paths in this graph that a binding sets.
+     * A graph declares at most 64 parameters.
+     */
+    parameters?: Array<ProcessingGraphParameter>;
     /**
      * 
      */
@@ -68,6 +80,7 @@ export function TypedRasterOperatorFromJSONTyped(json: any, ignoreDiscriminator:
     return {
         
         'operator': RasterOperatorFromJSON(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : ((json['parameters'] as Array<any>).map(ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -84,6 +97,7 @@ export function TypedRasterOperatorToJSONTyped(value?: TypedRasterOperator | nul
     return {
         
         'operator': RasterOperatorToJSON(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : ((value['parameters'] as Array<any>).map(ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

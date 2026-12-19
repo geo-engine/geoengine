@@ -696,7 +696,7 @@ impl LayerCollectionProvider for GfbioCollectionsDataProvider {
                                 },
                             }
                             .typed(),
-                        ),
+                        ), parameters: Vec::new(),
                     },
                     symbology: None,
                     properties: layer.properties,

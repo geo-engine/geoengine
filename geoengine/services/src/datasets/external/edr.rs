@@ -1036,7 +1036,10 @@ impl LayerCollectionProvider for EdrDataProvider {
             },
             name: collection.title.unwrap_or(collection.id),
             description: String::new(),
-            processing_graph: ProcessingGraph { operator },
+            processing_graph: ProcessingGraph {
+                operator,
+                parameters: Vec::new(),
+            },
             symbology: None, // TODO
             properties: vec![],
             metadata: HashMap::new(),

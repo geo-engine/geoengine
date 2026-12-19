@@ -1,0 +1,1505 @@
+//! Binding of values to the declared parameters of a processing graph.
+//!
+//! A processing graph declares named parameters. Each declaration names one or more targets:
+//! JSON Pointers (RFC 6901) into the API form of the graph, i.e. the JSON that
+//! `GET /processingGraphs/{id}` returns. The value that stands at the targets is the default.
+//!
+//! [`bind`] writes the bound values at the targets and returns an ordinary concrete graph.
+//! The stored graph never changes. The id of the bound graph is computed by [`effective_id`]
+//! and is never stored by a query.
+
+use crate::api::model::processing_graphs::ProcessingGraph as ApiProcessingGraph;
+use crate::error::Result;
+use crate::processing_graphs::processing_graph::{
+    ParameterDeclaration, ParameterType, ParameterValue, ProcessingGraph, ProcessingGraphId,
+};
+use crate::processing_graphs::registry::ProcessingGraphRegistry;
+use serde::{Deserialize, Serialize};
+use snafu::Snafu;
+use std::collections::{BTreeMap, HashSet};
+use strum::IntoStaticStr;
+
+/// The prefix of query parameters that bind a processing graph parameter, e.g. `param.threshold=5`.
+pub const BINDING_QUERY_PREFIX: &str = "param.";
+
+/// The largest number of parameters that a processing graph may declare.
+///
+/// Declarations are written by graph authors for clients that render a control per parameter,
+/// so a handful is typical. The limit bounds the work of validating and binding user input.
+pub const MAX_PARAMETERS: usize = 64;
+
+/// The largest number of targets of one parameter, e.g. the sources of one large stack that share a value.
+pub const MAX_TARGETS_PER_PARAMETER: usize = 64;
+
+/// Errors of parameter declarations and bindings. All of them are client errors.
+#[derive(Debug, Snafu, IntoStaticStr)]
+#[snafu(visibility(pub(crate)), context(suffix(false)))]
+pub enum ParameterError {
+    #[snafu(display("The processing graph has no parameter `{name}`"))]
+    UnknownParameter { name: String },
+
+    #[snafu(display("Invalid value for parameter `{name}`: {reason}"))]
+    InvalidParameterValue { name: String, reason: String },
+
+    #[snafu(display("The required parameter `{name}` is not bound"))]
+    MissingRequiredParameter { name: String },
+
+    #[snafu(display("Invalid declaration of parameter `{name}`: {reason}"))]
+    InvalidParameterDeclaration { name: String, reason: String },
+
+    #[snafu(display("The processing graph with bound parameters is invalid: {reason}"))]
+    InvalidBoundProcessingGraph { reason: String },
+}
+
+/// Values bound to processing graph parameters, by parameter name.
+///
+/// The order is deterministic (sorted by name).
+/// A value is a JSON scalar. A string is parsed according to the declared type of the parameter,
+/// so values from a query string (always strings) and typed values from a JSON body both work.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Bindings(BTreeMap<String, serde_json::Value>);
+
+impl Bindings {
+    /// Creates empty bindings.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` if nothing is bound.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The number of bound parameters.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The bound values, sorted by parameter name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &serde_json::Value)> {
+        self.0.iter().map(|(name, value)| (name.as_str(), value))
+    }
+
+    /// The value bound to `name`, if any.
+    pub fn get(&self, name: &str) -> Option<&serde_json::Value> {
+        self.0.get(name)
+    }
+
+    /// Binds `value` to the parameter `name`.
+    ///
+    /// # Errors
+    /// Fails if `name` is already bound.
+    pub fn insert(
+        &mut self,
+        name: impl Into<String>,
+        value: impl Into<serde_json::Value>,
+    ) -> Result<(), ParameterError> {
+        let name = name.into();
+        if self.0.contains_key(&name) {
+            return Err(ParameterError::InvalidParameterValue {
+                name,
+                reason: "the parameter is bound more than once".to_string(),
+            });
+        }
+        self.0.insert(name, value.into());
+        Ok(())
+    }
+
+    /// Reads the bindings from a raw (URL-encoded) query string.
+    ///
+    /// Only keys with the prefix [`BINDING_QUERY_PREFIX`] (`param.`) are bindings; all other keys are ignored.
+    /// The values are kept as strings and parsed by the declared type when binding.
+    ///
+    /// # Errors
+    /// Fails if a parameter is bound more than once.
+    pub fn from_query_string(query: &str) -> Result<Self, ParameterError> {
+        Self::from_query_pairs(url::form_urlencoded::parse(query.as_bytes()))
+    }
+
+    /// Reads the bindings from decoded query key-value pairs, see [`Bindings::from_query_string`].
+    ///
+    /// # Errors
+    /// Fails if a parameter is bound more than once.
+    pub fn from_query_pairs<K, V>(
+        pairs: impl IntoIterator<Item = (K, V)>,
+    ) -> Result<Self, ParameterError>
+    where
+        K: AsRef<str>,
+        V: Into<String>,
+    {
+        let mut bindings = Self::new();
+        for (key, value) in pairs {
+            if let Some(name) = key.as_ref().strip_prefix(BINDING_QUERY_PREFIX) {
+                bindings.insert(name, serde_json::Value::String(value.into()))?;
+            }
+        }
+        Ok(bindings)
+    }
+
+    /// Reads the bindings from a JSON object that maps parameter names to values,
+    /// e.g. `{"threshold": 5, "expression": "A + 1"}`.
+    pub fn from_json_object(object: serde_json::Map<String, serde_json::Value>) -> Self {
+        Self(object.into_iter().collect())
+    }
+}
+
+/// Whether [`bind`] binds the whole graph or only some of its parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindMode {
+    /// Binds a graph for a query: all declarations are removed, unbound parameters keep their defaults
+    /// and every `required` parameter must be bound.
+    Full,
+    /// Fixes some parameters: only the declarations of the bound parameters are removed.
+    /// `required` is not checked.
+    Partial,
+}
+
+/// Checks the parameter declarations of a processing graph:
+///
+/// - names are unique and consist of letters, digits and underscores,
+/// - every target is a JSON Pointer into the operator that resolves to an existing value,
+/// - all targets of one parameter hold the same value, and it has the declared type and satisfies the constraints,
+/// - no target lies inside another target or is the same as another target,
+/// - the constraints are consistent (`minimum`/`maximum` only for numbers, `enum` values of the declared type),
+/// - at most [`MAX_PARAMETERS`] parameters with at most [`MAX_TARGETS_PER_PARAMETER`] targets each.
+///
+/// # Errors
+/// Returns [`ParameterError::InvalidParameterDeclaration`] for the first violation.
+pub fn validate_parameters(graph: &ProcessingGraph) -> Result<(), ParameterError> {
+    if graph.parameters.is_empty() {
+        return Ok(());
+    }
+    let json = graph_to_api_json(graph)?;
+    validate_declarations(&json, &graph.parameters)?;
+    Ok(())
+}
+
+/// Binds `bindings` to the parameters of `graph` and returns the concrete graph.
+///
+/// The values are parsed by the declared types and checked against the constraints,
+/// then written at the targets of the API form of the graph.
+/// The result is converted back to a graph through the same conversion as `POST /processingGraphs`.
+///
+/// A graph without parameters and empty bindings is returned unchanged.
+///
+/// # Errors
+/// - [`ParameterError::UnknownParameter`] for a binding to a name that the graph does not declare,
+/// - [`ParameterError::InvalidParameterValue`] for a value of the wrong type or outside the constraints,
+/// - [`ParameterError::MissingRequiredParameter`] for an unbound `required` parameter in [`BindMode::Full`],
+/// - [`ParameterError::InvalidParameterDeclaration`] if the declarations of the graph are invalid,
+/// - [`ParameterError::InvalidBoundProcessingGraph`] if the graph with the values is no valid graph.
+pub fn bind(
+    graph: &ProcessingGraph,
+    bindings: &Bindings,
+    mode: BindMode,
+) -> Result<ProcessingGraph, ParameterError> {
+    check_limits(&graph.parameters)?;
+
+    if let Some((name, _)) = bindings
+        .iter()
+        .find(|(name, _)| !graph.parameters.iter().any(|d| d.name == *name))
+    {
+        return Err(ParameterError::UnknownParameter {
+            name: name.to_string(),
+        });
+    }
+
+    if graph.parameters.is_empty() {
+        return Ok(graph.clone());
+    }
+
+    let mut values = Vec::with_capacity(bindings.len());
+    for declaration in &graph.parameters {
+        match bindings.get(&declaration.name) {
+            Some(value) => {
+                let value = parse_binding(declaration, value)?;
+                check_constraints(declaration, &value).map_err(|reason| {
+                    ParameterError::InvalidParameterValue {
+                        name: declaration.name.clone(),
+                        reason,
+                    }
+                })?;
+                values.push((declaration, value));
+            }
+            None if mode == BindMode::Full && declaration.required => {
+                return Err(ParameterError::MissingRequiredParameter {
+                    name: declaration.name.clone(),
+                });
+            }
+            None => {}
+        }
+    }
+
+    let mut json = graph_to_api_json(graph)?;
+    validate_declarations(&json, &graph.parameters)?;
+
+    for (declaration, value) in &values {
+        for target in &declaration.targets {
+            let slot = json.pointer_mut(target).ok_or_else(|| {
+                ParameterError::InvalidParameterDeclaration {
+                    name: declaration.name.clone(),
+                    reason: format!("target `{target}` does not exist"),
+                }
+            })?;
+            *slot = value_to_json(value, slot);
+        }
+    }
+
+    if let Some(object) = json.as_object_mut() {
+        object.remove("parameters");
+    }
+
+    let api_graph: ApiProcessingGraph =
+        serde_json::from_value(json).map_err(|e| ParameterError::InvalidBoundProcessingGraph {
+            reason: e.to_string(),
+        })?;
+    let mut bound = ProcessingGraph::try_from(api_graph).map_err(|e| {
+        ParameterError::InvalidBoundProcessingGraph {
+            reason: e.to_string(),
+        }
+    })?;
+
+    bound.parameters = match mode {
+        BindMode::Full => Vec::new(),
+        BindMode::Partial => graph
+            .parameters
+            .iter()
+            .filter(|d| bindings.get(&d.name).is_none())
+            .cloned()
+            .collect(),
+    };
+
+    Ok(bound)
+}
+
+/// The id of a (bound) processing graph: the hash of the graph, computed like the id of a registered graph.
+/// It is not written to the database.
+pub fn effective_id(graph: &ProcessingGraph) -> ProcessingGraphId {
+    ProcessingGraphId::from_hash(graph)
+}
+
+/// Fully binds an already loaded graph (e.g. the graph of a layer) and computes its effective id.
+///
+/// # Errors
+/// See [`bind`].
+pub fn resolve_graph(
+    graph: &ProcessingGraph,
+    bindings: &Bindings,
+) -> Result<(ProcessingGraph, ProcessingGraphId), ParameterError> {
+    let bound = bind(graph, bindings, BindMode::Full)?;
+    let id = effective_id(&bound);
+    Ok((bound, id))
+}
+
+/// Loads the graph `id` and fully binds it. Returns the bound graph and its effective id.
+///
+/// A graph without parameters and empty bindings keeps its id.
+///
+/// # Errors
+/// Fails if the graph cannot be loaded or bound, see [`bind`].
+pub async fn resolve<R: ProcessingGraphRegistry + ?Sized>(
+    registry: &R,
+    id: &ProcessingGraphId,
+    bindings: &Bindings,
+) -> Result<(ProcessingGraph, ProcessingGraphId)> {
+    let graph = registry.load_processing_graph(id).await?;
+    if graph.parameters.is_empty() && bindings.is_empty() {
+        return Ok((graph, *id));
+    }
+    Ok(resolve_graph(&graph, bindings)?)
+}
+
+fn graph_to_api_json(graph: &ProcessingGraph) -> Result<serde_json::Value, ParameterError> {
+    let api_graph = ApiProcessingGraph::try_from(graph).map_err(|e| {
+        ParameterError::InvalidBoundProcessingGraph {
+            reason: format!("the graph has no API form: {e}"),
+        }
+    })?;
+    serde_json::to_value(api_graph).map_err(|e| ParameterError::InvalidBoundProcessingGraph {
+        reason: e.to_string(),
+    })
+}
+
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Splits a JSON Pointer into its unescaped reference tokens.
+fn pointer_tokens(pointer: &str) -> Option<Vec<String>> {
+    let rest = pointer.strip_prefix('/')?;
+    rest.split('/')
+        .map(|token| {
+            let mut out = String::with_capacity(token.len());
+            let mut chars = token.chars();
+            while let Some(c) = chars.next() {
+                if c == '~' {
+                    match chars.next() {
+                        Some('0') => out.push('~'),
+                        Some('1') => out.push('/'),
+                        _ => return None,
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// Checks [`MAX_PARAMETERS`] and [`MAX_TARGETS_PER_PARAMETER`] before any further work on the declarations.
+fn check_limits(declarations: &[ParameterDeclaration]) -> Result<(), ParameterError> {
+    if declarations.len() > MAX_PARAMETERS {
+        return Err(ParameterError::InvalidParameterDeclaration {
+            name: declarations
+                .get(MAX_PARAMETERS)
+                .map_or_else(String::new, |d| d.name.clone()),
+            reason: format!("a processing graph declares at most {MAX_PARAMETERS} parameters"),
+        });
+    }
+    if let Some(declaration) = declarations
+        .iter()
+        .find(|d| d.targets.len() > MAX_TARGETS_PER_PARAMETER)
+    {
+        return Err(ParameterError::InvalidParameterDeclaration {
+            name: declaration.name.clone(),
+            reason: format!("a parameter has at most {MAX_TARGETS_PER_PARAMETER} targets"),
+        });
+    }
+    Ok(())
+}
+
+fn validate_declarations(
+    json: &serde_json::Value,
+    declarations: &[ParameterDeclaration],
+) -> Result<(), ParameterError> {
+    check_limits(declarations)?;
+
+    let mut names = HashSet::new();
+    let mut all_targets: Vec<(&str, &str, Vec<String>)> = Vec::new();
+
+    for declaration in declarations {
+        let invalid = |reason: String| ParameterError::InvalidParameterDeclaration {
+            name: declaration.name.clone(),
+            reason,
+        };
+
+        if !is_valid_name(&declaration.name) {
+            return Err(invalid(
+                "the name must be non-empty and consist of letters, digits and underscores"
+                    .to_string(),
+            ));
+        }
+        if !names.insert(declaration.name.as_str()) {
+            return Err(invalid("the name is declared more than once".to_string()));
+        }
+
+        validate_constraints(declaration).map_err(invalid)?;
+
+        if declaration.targets.is_empty() {
+            return Err(invalid("the parameter has no targets".to_string()));
+        }
+
+        let mut default: Option<ParameterValue> = None;
+        for target in &declaration.targets {
+            let tokens = pointer_tokens(target)
+                .ok_or_else(|| invalid(format!("target `{target}` is no valid JSON Pointer")))?;
+            if tokens.len() < 2 || tokens[0] != "operator" {
+                return Err(invalid(format!(
+                    "target `{target}` must point into the operator, i.e. start with `/operator/`"
+                )));
+            }
+
+            let value = json
+                .pointer(target)
+                .ok_or_else(|| invalid(format!("target `{target}` does not exist in the graph")))?;
+            let value = parse_default(declaration.r#type, value).ok_or_else(|| {
+                invalid(format!(
+                    "the value at target `{target}` is no {}",
+                    declaration.r#type
+                ))
+            })?;
+
+            match &default {
+                None => default = Some(value),
+                Some(first) if values_equal(first, &value) => {}
+                Some(first) => {
+                    return Err(invalid(format!(
+                        "the targets hold different values: {first} and {value} at `{target}`"
+                    )));
+                }
+            }
+
+            all_targets.push((declaration.name.as_str(), target.as_str(), tokens));
+        }
+
+        if let Some(default) = &default {
+            check_constraints(declaration, default)
+                .map_err(|reason| invalid(format!("the default value {default}: {reason}")))?;
+        }
+    }
+
+    check_overlaps(all_targets)
+}
+
+/// Fails if a target lies inside another target or equals it.
+/// Each entry is (parameter name, target, unescaped tokens of the target).
+fn check_overlaps(mut targets: Vec<(&str, &str, Vec<String>)>) -> Result<(), ParameterError> {
+    // Sorted lexicographically by tokens, a pointer sorts directly before the pointers inside it
+    // (anything between a pointer and one of its extensions is an extension as well),
+    // so comparing neighbours finds every overlap in O(n log n).
+    targets.sort_unstable_by(|(_, _, a), (_, _, b)| a.cmp(b));
+    for pair in targets.windows(2) {
+        let [(_, a, a_tokens), (name, b, b_tokens)] = pair else {
+            continue;
+        };
+        if b_tokens.starts_with(a_tokens) {
+            return Err(ParameterError::InvalidParameterDeclaration {
+                name: (*name).to_string(),
+                reason: format!("target `{b}` overlaps with target `{a}`"),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_constraints(declaration: &ParameterDeclaration) -> Result<(), String> {
+    let numeric = matches!(
+        declaration.r#type,
+        ParameterType::Number | ParameterType::Integer
+    );
+    for (bound, label) in [
+        (declaration.minimum, "minimum"),
+        (declaration.maximum, "maximum"),
+    ] {
+        if let Some(bound) = bound {
+            if !numeric {
+                return Err(format!(
+                    "`{label}` is only allowed for number and integer parameters"
+                ));
+            }
+            if !bound.is_finite() {
+                return Err(format!("`{label}` must be finite"));
+            }
+        }
+    }
+    if let (Some(minimum), Some(maximum)) = (declaration.minimum, declaration.maximum)
+        && minimum > maximum
+    {
+        return Err("`minimum` is greater than `maximum`".to_string());
+    }
+    if let Some(values) = &declaration.r#enum {
+        if values.is_empty() {
+            return Err("`enum` must not be empty".to_string());
+        }
+        for value in values {
+            if !value_has_type(value, declaration.r#type) {
+                return Err(format!(
+                    "the `enum` value {value} is no {}",
+                    declaration.r#type
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn value_has_type(value: &ParameterValue, parameter_type: ParameterType) -> bool {
+    match (parameter_type, value) {
+        (ParameterType::Number, ParameterValue::Number(v)) => v.is_finite(),
+        (ParameterType::Integer, ParameterValue::Number(v)) => {
+            ParameterValue::whole_number_as_integer(*v).is_some()
+        }
+        (ParameterType::Number | ParameterType::Integer, ParameterValue::Integer(_))
+        | (ParameterType::String, ParameterValue::String(_))
+        | (ParameterType::Boolean, ParameterValue::Boolean(_)) => true,
+        _ => false,
+    }
+}
+
+/// Reads the default value at a target. No conversion from strings.
+fn parse_default(
+    parameter_type: ParameterType,
+    value: &serde_json::Value,
+) -> Option<ParameterValue> {
+    match (parameter_type, value) {
+        (ParameterType::Number, serde_json::Value::Number(n)) => {
+            n.as_f64().map(ParameterValue::Number)
+        }
+        (ParameterType::Integer, serde_json::Value::Number(n)) => {
+            n.as_i64().map(ParameterValue::Integer)
+        }
+        (ParameterType::String, serde_json::Value::String(s)) => {
+            Some(ParameterValue::String(s.clone()))
+        }
+        (ParameterType::Boolean, serde_json::Value::Bool(b)) => Some(ParameterValue::Boolean(*b)),
+        _ => None,
+    }
+}
+
+/// Parses a bound value by the declared type. Strings are converted to the declared type.
+fn parse_binding(
+    declaration: &ParameterDeclaration,
+    value: &serde_json::Value,
+) -> Result<ParameterValue, ParameterError> {
+    let invalid = |reason: String| ParameterError::InvalidParameterValue {
+        name: declaration.name.clone(),
+        reason,
+    };
+    let expected = || invalid(format!("expected a {}, got `{value}`", declaration.r#type));
+
+    match (declaration.r#type, value) {
+        (ParameterType::Number, serde_json::Value::Number(n)) => n
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .map(ParameterValue::Number)
+            .ok_or_else(expected),
+        (ParameterType::Number, serde_json::Value::String(s)) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(ParameterValue::Number)
+            .ok_or_else(expected),
+        (ParameterType::Integer, serde_json::Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().and_then(ParameterValue::whole_number_as_integer))
+            .map(ParameterValue::Integer)
+            .ok_or_else(expected),
+        (ParameterType::Integer, serde_json::Value::String(s)) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .map(ParameterValue::Integer)
+            .ok_or_else(expected),
+        (ParameterType::String, serde_json::Value::String(s)) => {
+            Ok(ParameterValue::String(s.clone()))
+        }
+        (ParameterType::Boolean, serde_json::Value::Bool(b)) => Ok(ParameterValue::Boolean(*b)),
+        (ParameterType::Boolean, serde_json::Value::String(s)) => match s.trim() {
+            "true" => Ok(ParameterValue::Boolean(true)),
+            "false" => Ok(ParameterValue::Boolean(false)),
+            _ => Err(expected()),
+        },
+        _ => Err(expected()),
+    }
+}
+
+#[allow(clippy::cast_precision_loss)] // integers in parameter values are compared as numbers
+fn as_f64(value: &ParameterValue) -> Option<f64> {
+    match value {
+        ParameterValue::Integer(v) => Some(*v as f64),
+        ParameterValue::Number(v) => Some(*v),
+        ParameterValue::Boolean(_) | ParameterValue::String(_) => None,
+    }
+}
+
+#[allow(clippy::float_cmp)] // parameter values are compared exactly, like the JSON they come from
+fn values_equal(a: &ParameterValue, b: &ParameterValue) -> bool {
+    match (a, b) {
+        (ParameterValue::Integer(a), ParameterValue::Integer(b)) => a == b,
+        (ParameterValue::Boolean(a), ParameterValue::Boolean(b)) => a == b,
+        (ParameterValue::String(a), ParameterValue::String(b)) => a == b,
+        _ => match (as_f64(a), as_f64(b)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        },
+    }
+}
+
+/// Checks the value against `minimum`, `maximum` and `enum`.
+fn check_constraints(
+    declaration: &ParameterDeclaration,
+    value: &ParameterValue,
+) -> Result<(), String> {
+    if let Some(v) = as_f64(value) {
+        if let Some(minimum) = declaration.minimum
+            && v < minimum
+        {
+            return Err(format!("{value} is less than the minimum {minimum}"));
+        }
+        if let Some(maximum) = declaration.maximum
+            && v > maximum
+        {
+            return Err(format!("{value} is greater than the maximum {maximum}"));
+        }
+    }
+    if let Some(allowed) = &declaration.r#enum
+        && !allowed.iter().any(|a| values_equal(a, value))
+    {
+        let allowed = allowed
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!("{value} is not one of {allowed}"));
+    }
+    Ok(())
+}
+
+/// Converts a value to JSON for the target `current`.
+/// A whole number replaces an integer as an integer, so it also fits integer operator fields.
+fn value_to_json(value: &ParameterValue, current: &serde_json::Value) -> serde_json::Value {
+    match value {
+        ParameterValue::Boolean(b) => serde_json::Value::Bool(*b),
+        ParameterValue::Integer(i) => serde_json::Value::from(*i),
+        ParameterValue::Number(f) => {
+            let current_is_float = current.as_number().is_some_and(serde_json::Number::is_f64);
+            match ParameterValue::whole_number_as_integer(*f) {
+                Some(i) if !current_is_float => serde_json::Value::from(i),
+                _ => serde_json::Number::from_f64(*f).map_or(serde_json::Value::Null, Into::into),
+            }
+        }
+        ParameterValue::String(s) => serde_json::Value::String(s.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Converts an API graph in JSON through the same path as `POST /processingGraphs`.
+    fn graph(json: serde_json::Value) -> ProcessingGraph {
+        let api_graph: ApiProcessingGraph =
+            serde_json::from_value(json).expect("test graph should be a valid API graph");
+        ProcessingGraph::try_from(api_graph).expect("test graph should convert")
+    }
+
+    /// `TimeShift` (integer `value`) over `Expression` (string `expression`, boolean `mapNoData`) over `GdalSource`.
+    fn raster_operator() -> serde_json::Value {
+        json!({
+            "type": "TimeShift",
+            "params": {
+                "type": "relative",
+                "granularity": "months",
+                "value": 1
+            },
+            "sources": {
+                "source": {
+                    "type": "Expression",
+                    "params": {
+                        "expression": "A * 2",
+                        "outputType": "F32",
+                        "mapNoData": false
+                    },
+                    "sources": {
+                        "raster": {
+                            "type": "GdalSource",
+                            "params": { "data": "ndvi" }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn raster_graph(parameters: serde_json::Value) -> ProcessingGraph {
+        graph(json!({
+            "type": "Raster",
+            "operator": raster_operator(),
+            "parameters": parameters,
+        }))
+    }
+
+    /// `MockPointSource` with two points that share the same `x` (number).
+    #[allow(clippy::needless_pass_by_value)]
+    fn points_graph(parameters: serde_json::Value) -> ProcessingGraph {
+        graph(json!({
+            "type": "Vector",
+            "operator": {
+                "type": "MockPointSource",
+                "params": {
+                    "points": [{ "x": 1.5, "y": 0.0 }, { "x": 1.5, "y": 1.0 }]
+                }
+            },
+            "parameters": parameters,
+        }))
+    }
+
+    fn shift_declaration() -> serde_json::Value {
+        json!({
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "minimum": -12,
+            "maximum": 12
+        })
+    }
+
+    fn expression_declaration() -> serde_json::Value {
+        json!({
+            "name": "expression",
+            "type": "string",
+            "title": "Expression",
+            "targets": ["/operator/sources/source/params/expression"]
+        })
+    }
+
+    fn no_data_declaration() -> serde_json::Value {
+        json!({
+            "name": "map_no_data",
+            "type": "boolean",
+            "targets": ["/operator/sources/source/params/mapNoData"]
+        })
+    }
+
+    fn x_declaration() -> serde_json::Value {
+        json!({
+            "name": "x",
+            "type": "number",
+            "targets": ["/operator/params/points/0/x", "/operator/params/points/1/x"],
+            "minimum": 0,
+            "maximum": 10
+        })
+    }
+
+    fn all_raster_declarations() -> serde_json::Value {
+        json!([
+            shift_declaration(),
+            expression_declaration(),
+            no_data_declaration()
+        ])
+    }
+
+    fn bindings(object: serde_json::Value) -> Bindings {
+        serde_json::from_value(object).expect("test bindings should be a JSON object")
+    }
+
+    fn api_json(graph: &ProcessingGraph) -> serde_json::Value {
+        graph_to_api_json(graph).expect("graph should have an API form")
+    }
+
+    fn declaration_error(parameters: serde_json::Value) -> String {
+        match validate_parameters(&raster_graph(parameters)) {
+            Err(e @ ParameterError::InvalidParameterDeclaration { .. }) => e.to_string(),
+            other => panic!("expected an invalid declaration, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_accepts_valid_declarations() {
+        validate_parameters(&raster_graph(all_raster_declarations())).unwrap();
+        validate_parameters(&points_graph(json!([x_declaration()]))).unwrap();
+        validate_parameters(&raster_graph(json!([{
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "enum": [1, 2, 3],
+            "required": true,
+            "description": "Months to shift"
+        }])))
+        .unwrap();
+    }
+
+    #[test]
+    fn it_rejects_invalid_names() {
+        for name in ["", "a-b", "a.b", "a b", "ä"] {
+            let mut declaration = shift_declaration();
+            declaration["name"] = json!(name);
+            assert!(
+                declaration_error(json!([declaration])).contains("letters, digits and underscores"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_rejects_duplicate_names() {
+        let mut other = no_data_declaration();
+        other["name"] = json!("shift");
+        assert!(declaration_error(json!([shift_declaration(), other])).contains("more than once"));
+    }
+
+    #[test]
+    fn it_rejects_missing_and_invalid_targets() {
+        let mut declaration = shift_declaration();
+
+        declaration["targets"] = json!([]);
+        assert!(declaration_error(json!([declaration.clone()])).contains("no targets"));
+
+        declaration["targets"] = json!(["/operator/params/doesNotExist"]);
+        assert!(declaration_error(json!([declaration.clone()])).contains("does not exist"));
+
+        declaration["targets"] = json!(["operator/params/value"]);
+        assert!(declaration_error(json!([declaration.clone()])).contains("no valid JSON Pointer"));
+
+        declaration["targets"] = json!(["/operator/params/va~2lue"]);
+        assert!(declaration_error(json!([declaration.clone()])).contains("no valid JSON Pointer"));
+
+        for target in ["/parameters/0/name", "/type", "/operator", ""] {
+            declaration["targets"] = json!([target]);
+            let error = declaration_error(json!([declaration.clone()]));
+            assert!(
+                error.contains("must point into the operator") || error.contains("no valid"),
+                "{target}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_rejects_targets_that_are_no_scalar_of_the_type() {
+        let mut declaration = shift_declaration();
+        declaration["targets"] = json!(["/operator/params"]);
+        assert!(declaration_error(json!([declaration.clone()])).contains("is no integer"));
+
+        declaration["targets"] = json!(["/operator/params/granularity"]);
+        assert!(declaration_error(json!([declaration])).contains("is no integer"));
+
+        let mut declaration = expression_declaration();
+        declaration["type"] = json!("number");
+        assert!(declaration_error(json!([declaration])).contains("is no number"));
+    }
+
+    #[test]
+    fn it_rejects_targets_with_different_values() {
+        let declaration = json!({
+            "name": "x",
+            "type": "number",
+            "targets": ["/operator/params/points/0/x", "/operator/params/points/1/y"]
+        });
+        match validate_parameters(&points_graph(json!([declaration]))) {
+            Err(ParameterError::InvalidParameterDeclaration { name, reason }) => {
+                assert_eq!(name, "x");
+                assert!(reason.contains("different values"), "{reason}");
+            }
+            other => panic!("expected an invalid declaration, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_rejects_overlapping_targets() {
+        let mut other = no_data_declaration();
+        other["name"] = json!("shift2");
+        other["type"] = json!("integer");
+        other["targets"] = json!(["/operator/params/value"]);
+        assert!(declaration_error(json!([shift_declaration(), other])).contains("overlaps"));
+
+        let mut twice = shift_declaration();
+        twice["targets"] = json!(["/operator/params/value", "/operator/params/value"]);
+        assert!(declaration_error(json!([twice])).contains("overlaps"));
+
+        // a target inside another target: checked on the pointers, independent of the graph
+        let overlap = |targets: &[(&'static str, &'static str)]| {
+            check_overlaps(
+                targets
+                    .iter()
+                    .map(|(name, t)| (*name, *t, pointer_tokens(t).unwrap()))
+                    .collect(),
+            )
+            .err()
+            .map(|e| e.to_string())
+        };
+        assert_eq!(
+            overlap(&[
+                ("a", "/operator/params/a/x"),
+                ("b", "/operator/params/b"),
+                ("c", "/operator/params/a"),
+            ]),
+            Some(
+                "Invalid declaration of parameter `a`: target `/operator/params/a/x` overlaps with target `/operator/params/a`"
+                    .to_string()
+            )
+        );
+        // a sibling that sorts between a pointer and its extension
+        assert!(
+            overlap(&[
+                ("a", "/operator/params/a/b/c"),
+                ("b", "/operator/params/a/a"),
+                ("c", "/operator/params/a"),
+            ])
+            .is_some()
+        );
+        assert_eq!(
+            overlap(&[
+                ("a", "/operator/params/ab"),
+                ("b", "/operator/params/a"),
+                ("c", "/operator/params/a~1b"),
+                ("d", "/operator/params/b/0"),
+                ("e", "/operator/params/b/1"),
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn it_limits_parameters_and_targets() {
+        let many: Vec<_> = (0..=MAX_PARAMETERS)
+            .map(|i| {
+                let mut d = no_data_declaration();
+                d["name"] = json!(format!("p{i}"));
+                d
+            })
+            .collect();
+        assert!(
+            declaration_error(json!(many)).contains("at most 64 parameters"),
+            "{}",
+            declaration_error(json!(many))
+        );
+
+        let mut declaration = shift_declaration();
+        declaration["targets"] = json!(vec![
+            "/operator/params/value";
+            MAX_TARGETS_PER_PARAMETER + 1
+        ]);
+        assert!(declaration_error(json!([declaration])).contains("at most 64 targets"));
+
+        // the limits are checked before the bindings
+        let graph = ProcessingGraph {
+            parameters: vec![
+                serde_json::from_value(no_data_declaration()).unwrap();
+                MAX_PARAMETERS + 1
+            ],
+            ..raster_graph(json!([]))
+        };
+        assert!(matches!(
+            bind(&graph, &bindings(json!({ "nope": 1 })), BindMode::Full),
+            Err(ParameterError::InvalidParameterDeclaration { .. })
+        ));
+    }
+
+    #[test]
+    fn it_accepts_escaped_pointers() {
+        let graph = graph(json!({
+            "type": "Vector",
+            "operator": {
+                "type": "VisualPointClustering",
+                "params": {
+                    "minRadiusPx": 8.0,
+                    "deltaPx": 1.0,
+                    "resolution": 1.0,
+                    "radiusColumn": "__radius",
+                    "countColumn": "__count",
+                    "columnAggregates": {
+                        "a/b~c": {
+                            "columnName": "population",
+                            "aggregateType": "meanNumber"
+                        }
+                    }
+                },
+                "sources": {
+                    "vector": {
+                        "type": "MockPointSource",
+                        "params": { "points": [{ "x": 0.0, "y": 0.0 }] }
+                    }
+                }
+            },
+            "parameters": [{
+                "name": "column",
+                "type": "string",
+                "targets": ["/operator/params/columnAggregates/a~1b~0c/columnName"]
+            }]
+        }));
+        validate_parameters(&graph).unwrap();
+
+        let bound = bind(
+            &graph,
+            &bindings(json!({ "column": "area" })),
+            BindMode::Full,
+        )
+        .unwrap();
+        assert_eq!(
+            api_json(&bound)["operator"]["params"]["columnAggregates"]["a/b~c"]["columnName"],
+            json!("area")
+        );
+    }
+
+    #[test]
+    fn it_rejects_non_canonical_array_indices() {
+        for index in ["00", "-", "+1", "01", " 1", "1 ", "0x1"] {
+            let target = format!("/operator/params/points/{index}/x");
+            let declaration = json!({
+                "name": "x",
+                "type": "number",
+                "targets": [target]
+            });
+            match validate_parameters(&points_graph(json!([declaration]))) {
+                Err(ParameterError::InvalidParameterDeclaration { reason, .. }) => {
+                    assert!(reason.contains("does not exist"), "{target}: {reason}");
+                }
+                other => panic!("{target}: expected an invalid declaration, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn it_normalizes_whole_floats_for_integer_parameters() {
+        // clients that only know floats (e.g. the generated Rust client) send `1.0` for an integer
+        let with_floats = raster_graph(json!([{
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "enum": [1.0, 2.0, 3],
+            "minimum": 1.0,
+            "maximum": 3.0
+        }]));
+        let with_integers = raster_graph(json!([{
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "enum": [1, 2, 3],
+            "minimum": 1,
+            "maximum": 3
+        }]));
+        validate_parameters(&with_floats).unwrap();
+        assert_eq!(with_floats, with_integers);
+        assert_eq!(
+            ProcessingGraphId::from_hash(&with_floats),
+            ProcessingGraphId::from_hash(&with_integers)
+        );
+        assert_eq!(
+            with_floats.parameters[0].r#enum,
+            Some(vec![
+                ParameterValue::Integer(1),
+                ParameterValue::Integer(2),
+                ParameterValue::Integer(3)
+            ])
+        );
+        bind(
+            &with_floats,
+            &bindings(json!({ "shift": 2.0 })),
+            BindMode::Full,
+        )
+        .unwrap();
+
+        // non-whole floats stay invalid for an integer parameter
+        let mut declaration = shift_declaration();
+        declaration["enum"] = json!([1.0, 2.5]);
+        assert!(declaration_error(json!([declaration])).contains("is no integer"));
+
+        // a number parameter keeps floats
+        let points = points_graph(json!([{
+            "name": "x",
+            "type": "number",
+            "targets": ["/operator/params/points/0/x", "/operator/params/points/1/x"],
+            "enum": [1.5, 2.0]
+        }]));
+        assert_eq!(
+            points.parameters[0].r#enum,
+            Some(vec![
+                ParameterValue::Number(1.5),
+                ParameterValue::Number(2.0)
+            ])
+        );
+    }
+
+    #[test]
+    fn it_rejects_defaults_that_violate_constraints() {
+        let mut declaration = shift_declaration();
+        declaration["minimum"] = json!(2);
+        assert!(declaration_error(json!([declaration])).contains("less than the minimum"));
+
+        let mut declaration = shift_declaration();
+        declaration["maximum"] = json!(0);
+        assert!(declaration_error(json!([declaration])).contains("greater than the maximum"));
+
+        let mut declaration = shift_declaration();
+        declaration["enum"] = json!([2, 3]);
+        assert!(declaration_error(json!([declaration])).contains("is not one of"));
+
+        let mut declaration = expression_declaration();
+        declaration["enum"] = json!(["A", "A + 1"]);
+        assert!(declaration_error(json!([declaration])).contains("is not one of"));
+    }
+
+    #[test]
+    fn it_rejects_inconsistent_constraints() {
+        let mut declaration = shift_declaration();
+        declaration["minimum"] = json!(5);
+        declaration["maximum"] = json!(4);
+        assert!(declaration_error(json!([declaration])).contains("greater than `maximum`"));
+
+        let mut declaration = expression_declaration();
+        declaration["minimum"] = json!(0);
+        assert!(declaration_error(json!([declaration])).contains("only allowed for number"));
+
+        let mut declaration = shift_declaration();
+        declaration["enum"] = json!([1, "two"]);
+        assert!(declaration_error(json!([declaration])).contains("is no integer"));
+
+        let mut declaration = shift_declaration();
+        declaration["enum"] = json!([1, 1.5]);
+        assert!(declaration_error(json!([declaration])).contains("is no integer"));
+
+        let mut declaration = shift_declaration();
+        declaration["enum"] = json!([]);
+        assert!(declaration_error(json!([declaration])).contains("must not be empty"));
+    }
+
+    #[test]
+    fn it_returns_a_graph_without_parameters_unchanged() {
+        let graph = raster_graph(json!([]));
+        let bound = bind(&graph, &Bindings::new(), BindMode::Full).unwrap();
+        assert_eq!(bound, graph);
+        assert_eq!(effective_id(&bound), ProcessingGraphId::from_hash(&graph));
+
+        let (bound, id) = resolve_graph(&graph, &Bindings::new()).unwrap();
+        assert_eq!(bound, graph);
+        assert_eq!(id, ProcessingGraphId::from_hash(&graph));
+    }
+
+    #[test]
+    fn it_round_trips_through_the_api_form() {
+        // a graph with parameters is converted to the API form and back;
+        // binding nothing gives the same graph as the one without declarations
+        for (with_parameters, without_parameters) in [
+            (
+                raster_graph(all_raster_declarations()),
+                raster_graph(json!([])),
+            ),
+            (
+                points_graph(json!([x_declaration()])),
+                points_graph(json!([])),
+            ),
+        ] {
+            let (bound, id) = resolve_graph(&with_parameters, &Bindings::new()).unwrap();
+            assert_eq!(bound, without_parameters);
+            assert_eq!(id, ProcessingGraphId::from_hash(&without_parameters));
+        }
+    }
+
+    #[test]
+    fn it_rejects_unknown_parameters() {
+        let unknown = bindings(json!({ "nope": 1 }));
+
+        for graph in [
+            raster_graph(json!([])),
+            raster_graph(all_raster_declarations()),
+        ] {
+            for mode in [BindMode::Full, BindMode::Partial] {
+                match bind(&graph, &unknown, mode) {
+                    Err(ParameterError::UnknownParameter { name }) => assert_eq!(name, "nope"),
+                    other => panic!("expected an unknown parameter, got {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn it_parses_values_from_strings() {
+        let graph = raster_graph(all_raster_declarations());
+        let bindings = Bindings::from_query_string(
+            "param.shift=-3&param.expression=A%20%2B%201&param.map_no_data=true&other=1",
+        )
+        .unwrap();
+
+        let bound = bind(&graph, &bindings, BindMode::Full).unwrap();
+        let json = api_json(&bound);
+
+        assert_eq!(json["operator"]["params"]["value"], json!(-3));
+        assert_eq!(
+            json["operator"]["sources"]["source"]["params"]["expression"],
+            json!("A + 1")
+        );
+        assert_eq!(
+            json["operator"]["sources"]["source"]["params"]["mapNoData"],
+            json!(true)
+        );
+        assert!(json.get("parameters").is_none());
+
+        let graph = points_graph(json!([x_declaration()]));
+        let bound = bind(
+            &graph,
+            &Bindings::from_query_string("param.x=2.25").unwrap(),
+            BindMode::Full,
+        )
+        .unwrap();
+        let json = api_json(&bound);
+        assert_eq!(json["operator"]["params"]["points"][0]["x"], json!(2.25));
+        assert_eq!(json["operator"]["params"]["points"][1]["x"], json!(2.25));
+    }
+
+    #[test]
+    fn it_accepts_typed_json_values() {
+        let graph = raster_graph(all_raster_declarations());
+        let bound = bind(
+            &graph,
+            &bindings(json!({ "shift": 4.0, "expression": "A", "map_no_data": false })),
+            BindMode::Full,
+        )
+        .unwrap();
+        assert_eq!(api_json(&bound)["operator"]["params"]["value"], json!(4));
+
+        let graph = points_graph(json!([x_declaration()]));
+        let bound = bind(&graph, &bindings(json!({ "x": 3 })), BindMode::Full).unwrap();
+        assert_eq!(
+            api_json(&bound)["operator"]["params"]["points"][1]["x"],
+            json!(3.0)
+        );
+    }
+
+    #[test]
+    fn it_rejects_values_of_the_wrong_type() {
+        let raster = raster_graph(all_raster_declarations());
+        let points = points_graph(json!([x_declaration()]));
+
+        for (graph, name, value) in [
+            (&raster, "shift", json!("1.5")),
+            (&raster, "shift", json!("one")),
+            (&raster, "shift", json!(1.5)),
+            (&raster, "shift", json!(true)),
+            (&raster, "expression", json!(5)),
+            (&raster, "expression", json!(null)),
+            (&raster, "map_no_data", json!("yes")),
+            (&raster, "map_no_data", json!(1)),
+            (&points, "x", json!("abc")),
+            (&points, "x", json!("NaN")),
+            (&points, "x", json!("inf")),
+            (&points, "x", json!([1])),
+            (&points, "x", json!({ "value": 1 })),
+        ] {
+            let mut b = Bindings::new();
+            b.insert(name, value.clone()).unwrap();
+            match bind(graph, &b, BindMode::Full) {
+                Err(ParameterError::InvalidParameterValue { name: n, .. }) => assert_eq!(n, name),
+                other => panic!("{name}={value}: expected an invalid value, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn it_checks_range_and_enum() {
+        let points = points_graph(json!([x_declaration()]));
+        for (value, ok) in [("0", true), ("10", true), ("-0.1", false), ("10.5", false)] {
+            let result = bind(
+                &points,
+                &Bindings::from_query_string(&format!("param.x={value}")).unwrap(),
+                BindMode::Full,
+            );
+            assert_eq!(result.is_ok(), ok, "{value}: {result:?}");
+        }
+
+        let mut declaration = expression_declaration();
+        declaration["enum"] = json!(["A * 2", "A + 1"]);
+        let raster = raster_graph(json!([declaration]));
+        bind(
+            &raster,
+            &bindings(json!({ "expression": "A + 1" })),
+            BindMode::Full,
+        )
+        .unwrap();
+        match bind(
+            &raster,
+            &bindings(json!({ "expression": "A - 1" })),
+            BindMode::Full,
+        ) {
+            Err(ParameterError::InvalidParameterValue { reason, .. }) => {
+                assert!(reason.contains("is not one of"), "{reason}");
+            }
+            other => panic!("expected an invalid value, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_requires_required_parameters_in_full_binding() {
+        let mut declaration = shift_declaration();
+        declaration["required"] = json!(true);
+        let graph = raster_graph(json!([declaration, expression_declaration()]));
+
+        match bind(&graph, &Bindings::new(), BindMode::Full) {
+            Err(ParameterError::MissingRequiredParameter { name }) => assert_eq!(name, "shift"),
+            other => panic!("expected a missing parameter, got {other:?}"),
+        }
+
+        bind(&graph, &bindings(json!({ "shift": 2 })), BindMode::Full).unwrap();
+
+        let partial = bind(
+            &graph,
+            &bindings(json!({ "expression": "A" })),
+            BindMode::Partial,
+        )
+        .unwrap();
+        assert_eq!(partial.parameters.len(), 1);
+        assert_eq!(partial.parameters[0].name, "shift");
+        assert!(partial.parameters[0].required);
+    }
+
+    #[test]
+    fn it_keeps_unbound_declarations_in_partial_binding() {
+        let graph = raster_graph(all_raster_declarations());
+        let partial = bind(&graph, &bindings(json!({ "shift": 5 })), BindMode::Partial).unwrap();
+
+        let names: Vec<_> = partial.parameters.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["expression", "map_no_data"]);
+        assert_eq!(api_json(&partial)["operator"]["params"]["value"], json!(5));
+        validate_parameters(&partial).unwrap();
+
+        // binding the rest of a partially bound graph equals binding everything at once
+        let rest = bindings(json!({ "expression": "A + 3" }));
+        let all = bindings(json!({ "shift": 5, "expression": "A + 3" }));
+        assert_eq!(
+            resolve_graph(&partial, &rest).unwrap(),
+            resolve_graph(&graph, &all).unwrap()
+        );
+
+        // a partial binding of nothing keeps the graph
+        let unchanged = bind(&graph, &Bindings::new(), BindMode::Partial).unwrap();
+        assert_eq!(unchanged, graph);
+    }
+
+    #[test]
+    fn it_gives_the_same_id_for_no_binding_and_the_defaults() {
+        let graph = raster_graph(all_raster_declarations());
+        let (_, nothing) = resolve_graph(&graph, &Bindings::new()).unwrap();
+        let (_, defaults) = resolve_graph(
+            &graph,
+            &bindings(json!({ "shift": 1, "expression": "A * 2", "map_no_data": false })),
+        )
+        .unwrap();
+        let (_, defaults_from_strings) = resolve_graph(
+            &graph,
+            &Bindings::from_query_string(
+                "param.shift=1&param.expression=A%20*%202&param.map_no_data=false",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(nothing, defaults);
+        assert_eq!(nothing, defaults_from_strings);
+        assert_ne!(nothing, ProcessingGraphId::from_hash(&graph));
+
+        let points = points_graph(json!([x_declaration()]));
+        let (_, nothing) = resolve_graph(&points, &Bindings::new()).unwrap();
+        let (_, default) = resolve_graph(
+            &points,
+            &Bindings::from_query_string("param.x=1.5").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(nothing, default);
+    }
+
+    #[test]
+    fn it_gives_different_ids_for_different_values() {
+        let graph = raster_graph(all_raster_declarations());
+        let (_, a) = resolve_graph(&graph, &bindings(json!({ "shift": 2 }))).unwrap();
+        let (_, b) = resolve_graph(&graph, &bindings(json!({ "shift": 3 }))).unwrap();
+        let (_, a_again) = resolve_graph(&graph, &bindings(json!({ "shift": "2" }))).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a, a_again);
+    }
+
+    #[test]
+    fn it_rejects_values_that_the_operator_rejects() {
+        // `value` of `TimeShift` is an `i32`
+        let graph = raster_graph(all_raster_declarations());
+        let mut declaration = shift_declaration();
+        declaration
+            .as_object_mut()
+            .unwrap()
+            .remove("maximum")
+            .unwrap();
+        let unbounded = raster_graph(json!([declaration]));
+        assert!(matches!(
+            bind(
+                &unbounded,
+                &bindings(json!({ "shift": 1_i64 << 40 })),
+                BindMode::Full
+            ),
+            Err(ParameterError::InvalidBoundProcessingGraph { .. })
+        ));
+        assert!(bind(&graph, &bindings(json!({ "shift": 12 })), BindMode::Full).is_ok());
+    }
+
+    #[test]
+    fn it_keeps_the_ids_of_existing_graphs() {
+        // ids of graphs without parameters must not change, because they are stored and referenced
+        let cases = [
+            (
+                json!({
+                    "type": "Vector",
+                    "operator": {
+                        "type": "MockPointSource",
+                        "params": { "points": [{ "x": 0.0, "y": 0.1 }, { "x": 1.0, "y": 1.1 }] }
+                    }
+                }),
+                r#"{"type":"Vector","operator":{"type":"MockPointSource","params":{"points":[{"x":0.0,"y":0.1},{"x":1.0,"y":1.1}],"spatialBounds":{"type":"none"}}}}"#,
+                "46b213f5-fa26-5a2b-bcd9-9c85f2d1dc0c",
+            ),
+            (
+                json!({ "type": "Raster", "operator": raster_operator() }),
+                r#"{"type":"Raster","operator":{"type":"TimeShift","params":{"type":"relative","granularity":"months","value":1},"sources":{"source":{"type":"Expression","params":{"expression":"A * 2","outputType":"F32","outputBand":null,"mapNoData":false},"sources":{"raster":{"type":"GdalSource","params":{"data":"ndvi"}}}}}}}"#,
+                "04f72a64-4e6e-5fad-87ca-59e3ed8cfd36",
+            ),
+        ];
+
+        for (api_json, serialized, id) in cases {
+            let graph = graph(api_json);
+            assert_eq!(serde_json::to_string(&graph).unwrap(), serialized);
+            assert_eq!(ProcessingGraphId::from_hash(&graph).to_string(), id);
+        }
+    }
+
+    #[test]
+    fn it_serializes_declarations() {
+        let graph = raster_graph(json!([{
+            "name": "shift",
+            "type": "integer",
+            "targets": ["/operator/params/value"],
+            "enum": [1, 2],
+            "required": true
+        }, {
+            "name": "x",
+            "type": "number",
+            "targets": ["/operator/sources/source/params/expression"],
+            "minimum": 0.5
+        }]));
+        let json = serde_json::to_value(&graph).unwrap();
+        assert_eq!(
+            json["parameters"],
+            json!([{
+                "name": "shift",
+                "type": "integer",
+                "targets": ["/operator/params/value"],
+                "required": true,
+                "enum": [1, 2]
+            }, {
+                "name": "x",
+                "type": "number",
+                "targets": ["/operator/sources/source/params/expression"],
+                "minimum": 0.5
+            }])
+        );
+        let back: ProcessingGraph = serde_json::from_value(json).unwrap();
+        assert_eq!(back, graph);
+    }
+
+    #[test]
+    fn it_reads_bindings_from_query_strings_and_bodies() {
+        let b = Bindings::from_query_string(
+            "service=WMS&param.a=1&param.b=x%20y&param.=z&paramc=2&param.c=",
+        )
+        .unwrap();
+        assert_eq!(
+            b.iter().collect::<Vec<_>>(),
+            [
+                ("", &json!("z")),
+                ("a", &json!("1")),
+                ("b", &json!("x y")),
+                ("c", &json!(""))
+            ]
+        );
+
+        assert!(matches!(
+            Bindings::from_query_string("param.a=1&param.a=2"),
+            Err(ParameterError::InvalidParameterValue { name, .. }) if name == "a"
+        ));
+
+        let body: Bindings = serde_json::from_str(r#"{"b": 2, "a": "x", "c": true}"#).unwrap();
+        assert_eq!(
+            body.iter().map(|(k, _)| k).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            body,
+            Bindings::from_json_object(
+                json!({"a": "x", "b": 2, "c": true})
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            )
+        );
+        assert!(serde_json::from_str::<Bindings>("[1]").is_err());
+    }
+}

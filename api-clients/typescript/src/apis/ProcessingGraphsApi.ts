@@ -669,6 +669,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
     }
 
     /**
+     * The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
      * Registers a new processing graph.
      */
     async registerProcessingGraphHandlerRaw(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<IdResponse>> {
@@ -679,6 +680,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
     }
 
     /**
+     * The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
      * Registers a new processing graph.
      */
     async registerProcessingGraphHandler(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse> {

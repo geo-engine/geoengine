@@ -3763,6 +3763,7 @@
           "Processing Graphs"
         ],
         "summary": "Registers a new processing graph.",
+        "description": "The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph;\nthe values there are the defaults. The declarations are validated on registration.",
         "operationId": "register_processing_graph_handler",
         "requestBody": {
           "content": {
@@ -3771,6 +3772,43 @@
                 "$ref": "#/components/schemas/ProcessingGraph"
               },
               "examples": {
+                "Expression with a parameter": {
+                  "value": {
+                    "type": "Raster",
+                    "operator": {
+                      "type": "Expression",
+                      "params": {
+                        "expression": "A * 2",
+                        "outputType": "F32",
+                        "outputBand": {
+                          "name": "result",
+                          "measurement": {
+                            "type": "unitless"
+                          }
+                        },
+                        "mapNoData": false
+                      },
+                      "sources": {
+                        "raster": {
+                          "type": "GdalSource",
+                          "params": {
+                            "data": "ndvi"
+                          }
+                        }
+                      }
+                    },
+                    "parameters": [
+                      {
+                        "name": "expression",
+                        "type": "string",
+                        "title": "Expression",
+                        "targets": [
+                          "/operator/params/expression"
+                        ]
+                      }
+                    ]
+                  }
+                },
                 "MockPointSource": {
                   "value": {
                     "type": "Vector",
@@ -12960,6 +12998,14 @@
               "operator": {
                 "$ref": "#/components/schemas/VectorOperator"
               },
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProcessingGraphParameter"
+                },
+                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets.\nA graph declares at most 64 parameters.",
+                "maxItems": 64
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -12978,6 +13024,14 @@
             "properties": {
               "operator": {
                 "$ref": "#/components/schemas/RasterOperator"
+              },
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProcessingGraphParameter"
+                },
+                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets.\nA graph declares at most 64 parameters.",
+                "maxItems": 64
               },
               "type": {
                 "type": "string",
@@ -12998,6 +13052,14 @@
               "operator": {
                 "$ref": "#/components/schemas/PlotOperator"
               },
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProcessingGraphParameter"
+                },
+                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets.\nA graph declares at most 64 parameters.",
+                "maxItems": 64
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -13007,11 +13069,114 @@
             }
           }
         ],
-        "description": "Operator outputs are distinguished by their data type.\nThere are `raster`, `vector` and `plot` operators."
+        "description": "A processing graph: a root operator and the parameters that a request can bind.\n\nOperator outputs are distinguished by their data type.\nThere are `raster`, `vector` and `plot` operators."
       },
       "ProcessingGraphId": {
         "type": "string",
         "format": "uuid"
+      },
+      "ProcessingGraphParameter": {
+        "type": "object",
+        "description": "A named parameter of a processing graph.\n\nA request binds a value to the parameter by its `name`.\nThe value is written at every path in `targets`.\nThe value that stands at the targets in the graph is the default,\nso the graph without bindings is the graph with all defaults bound.",
+        "required": [
+          "name",
+          "type",
+          "targets"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the parameter, unique in the graph.\nIt consists of letters, digits and underscores, so it is safe in a query string.",
+            "example": "threshold",
+            "pattern": "^[A-Za-z0-9_]+$"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ProcessingGraphParameterType",
+            "description": "The type of the value. It decides how a value from a query string is parsed."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "JSON Pointers (RFC 6901) into the processing graph as the API serializes it,\ne.g. `/operator/params/expression`.\nThe value is written at each of them, and all of them must hold the same default value.\nA parameter has at most 64 targets.",
+            "example": [
+              "/operator/params/expression"
+            ],
+            "maxItems": 64,
+            "minItems": 1
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short title for clients that render a control."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A description for clients that render a control."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "If `true`, a data query without a binding for this parameter fails.",
+            "default": false
+          },
+          "minimum": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The smallest allowed value of a `number` or `integer` parameter."
+          },
+          "maximum": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The largest allowed value of a `number` or `integer` parameter."
+          },
+          "enum": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProcessingGraphParameterValue"
+            },
+            "description": "The allowed values. Each must be of the parameter's type."
+          }
+        }
+      },
+      "ProcessingGraphParameterType": {
+        "type": "string",
+        "description": "The type of a processing graph parameter.",
+        "enum": [
+          "number",
+          "integer",
+          "string",
+          "boolean"
+        ]
+      },
+      "ProcessingGraphParameterValue": {
+        "oneOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number",
+            "format": "double"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A scalar value of a processing graph parameter."
       },
       "ProcessingGraphReadStatus": {
         "type": "object",
@@ -17209,68 +17374,6 @@
             }
           }
         ]
-      },
-      "TypedOperator": {
-        "oneOf": [
-          {
-            "type": "object",
-            "title": "TypedVectorOperator",
-            "required": [
-              "operator",
-              "type"
-            ],
-            "properties": {
-              "operator": {
-                "$ref": "#/components/schemas/VectorOperator"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "Vector"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "title": "TypedRasterOperator",
-            "required": [
-              "operator",
-              "type"
-            ],
-            "properties": {
-              "operator": {
-                "$ref": "#/components/schemas/RasterOperator"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "Raster"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "title": "TypedPlotOperator",
-            "required": [
-              "operator",
-              "type"
-            ],
-            "properties": {
-              "operator": {
-                "$ref": "#/components/schemas/PlotOperator"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "Plot"
-                ]
-              }
-            }
-          }
-        ],
-        "description": "Operator outputs are distinguished by their data type.\nThere are `raster`, `vector` and `plot` operators."
       },
       "TypedPlotResultDescriptor": {
         "allOf": [

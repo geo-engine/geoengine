@@ -484,6 +484,7 @@ impl LayerCollectionProvider for StacDataProvider {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: None,
             properties: vec![],

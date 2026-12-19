@@ -36,6 +36,20 @@ class TestTypedRasterOperator(unittest.TestCase):
         if include_optional:
             return TypedRasterOperator(
                 operator = None,
+                parameters = [
+                    geoengine_api_client.models.processing_graph_parameter.ProcessingGraphParameter(
+                        name = 'threshold', 
+                        type = null, 
+                        targets = [/operator/params/expression], 
+                        title = '', 
+                        description = '', 
+                        required = True, 
+                        minimum = 1.337, 
+                        maximum = 1.337, 
+                        enum = [
+                            null
+                            ], )
+                    ],
                 type = 'Raster'
             )
         else:

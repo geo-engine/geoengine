@@ -681,6 +681,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),

@@ -265,6 +265,9 @@ docs/PolygonRasterizationValueConstant.md
 docs/PolygonRasterizationValueCount.md
 docs/PolygonSymbology.md
 docs/ProcessingGraph.md
+docs/ProcessingGraphParameter.md
+docs/ProcessingGraphParameterType.md
+docs/ProcessingGraphParameterValue.md
 docs/ProcessingGraphReadStatus.md
 docs/ProcessingGraphsApi.md
 docs/Project.md
@@ -426,7 +429,6 @@ docs/TypedGeometryMultiLineString.md
 docs/TypedGeometryMultiPoint.md
 docs/TypedGeometryMultiPolygon.md
 docs/TypedGeometryNoGeometry.md
-docs/TypedOperator.md
 docs/TypedPlotOperator.md
 docs/TypedPlotResultDescriptor.md
 docs/TypedRasterOperator.md
@@ -757,6 +759,9 @@ geoengine_api_client/models/polygon_rasterization_value_constant.py
 geoengine_api_client/models/polygon_rasterization_value_count.py
 geoengine_api_client/models/polygon_symbology.py
 geoengine_api_client/models/processing_graph.py
+geoengine_api_client/models/processing_graph_parameter.py
+geoengine_api_client/models/processing_graph_parameter_type.py
+geoengine_api_client/models/processing_graph_parameter_value.py
 geoengine_api_client/models/processing_graph_read_status.py
 geoengine_api_client/models/project.py
 geoengine_api_client/models/project_layer.py
@@ -913,7 +918,6 @@ geoengine_api_client/models/typed_geometry_multi_line_string.py
 geoengine_api_client/models/typed_geometry_multi_point.py
 geoengine_api_client/models/typed_geometry_multi_polygon.py
 geoengine_api_client/models/typed_geometry_no_geometry.py
-geoengine_api_client/models/typed_operator.py
 geoengine_api_client/models/typed_plot_operator.py
 geoengine_api_client/models/typed_plot_result_descriptor.py
 geoengine_api_client/models/typed_raster_operator.py
@@ -1237,6 +1241,9 @@ test/test_polygon_rasterization_value_constant.py
 test/test_polygon_rasterization_value_count.py
 test/test_polygon_symbology.py
 test/test_processing_graph.py
+test/test_processing_graph_parameter.py
+test/test_processing_graph_parameter_type.py
+test/test_processing_graph_parameter_value.py
 test/test_processing_graph_read_status.py
 test/test_processing_graphs_api.py
 test/test_project.py
@@ -1398,7 +1405,6 @@ test/test_typed_geometry_multi_line_string.py
 test/test_typed_geometry_multi_point.py
 test/test_typed_geometry_multi_polygon.py
 test/test_typed_geometry_no_geometry.py
-test/test_typed_operator.py
 test/test_typed_plot_operator.py
 test/test_typed_plot_result_descriptor.py
 test/test_typed_raster_operator.py

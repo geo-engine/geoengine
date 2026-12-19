@@ -11,6 +11,7 @@
  * Do not edit the class manually.
  */
 import { PlotOperatorFromJSON, PlotOperatorToJSON, } from './PlotOperator';
+import { ProcessingGraphParameterFromJSON, ProcessingGraphParameterToJSON, } from './ProcessingGraphParameter';
 /**
  * @export
  */
@@ -38,6 +39,7 @@ export function TypedPlotOperatorFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'operator': PlotOperatorFromJSON(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : (json['parameters'].map(ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -50,6 +52,7 @@ export function TypedPlotOperatorToJSONTyped(value, ignoreDiscriminator = false)
     }
     return {
         'operator': PlotOperatorToJSON(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : (value['parameters'].map(ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

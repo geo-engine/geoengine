@@ -6,7 +6,7 @@ import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
 import * as d3 from 'd3';
 import * as dagreD3 from 'dagre-d3';
-import {ProcessingGraph, TypedOperator} from '@geoengine/api-client';
+import {ProcessingGraph} from '@geoengine/api-client';
 import {createIconDataUrl, Layer, FxLayoutDirective, FxFlexDirective, NotificationService, GeoEngineError} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {DialogSectionHeadingComponent} from '../../dialogs/dialog-section-heading/dialog-section-heading.component';
@@ -30,10 +30,10 @@ const GRAPH_STYLE = {
 };
 
 /**
- * An operator of the processing graph. Only the root of a processing graph is wrapped in a `TypedOperator`
+ * An operator of the processing graph. Only the root of a processing graph is wrapped in a `ProcessingGraph`
  * (`{type: 'Raster', operator: …}`), its sources are plain operators like this one.
  */
-type GraphOperator = TypedOperator['operator'];
+type GraphOperator = ProcessingGraph['operator'];
 
 /** The label of a graph node, as set in `addOperatorsToGraph` and `addLayerToGraph`. graphlib types it as `any`. */
 interface LineageNodeLabel {

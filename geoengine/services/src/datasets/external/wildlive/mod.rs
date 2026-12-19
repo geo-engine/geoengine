@@ -536,6 +536,7 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
                     }
                     .typed()
                     .into(),
+                    parameters: Vec::new(),
                 },
                 symbology: Some(Symbology::Point(PointSymbology {
                     r#type: Default::default(),
@@ -592,6 +593,7 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
                     }
                     .typed()
                     .into(),
+                    parameters: Vec::new(),
                 },
                 symbology: None,
                 properties: Vec::new(),
@@ -622,6 +624,7 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
                         }
                         .typed()
                         .into(),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     properties: Vec::new(),
@@ -653,6 +656,7 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
                         }
                         .typed()
                         .into(),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     properties: Vec::new(),
@@ -1446,6 +1450,7 @@ mod tests {
                     }
                     .typed()
                     .into(),
+                    parameters: Vec::new(),
                 },
                 symbology: None,
                 properties: Vec::new(),
@@ -1488,6 +1493,7 @@ mod tests {
                     }
                     .typed()
                     .into(),
+                    parameters: Vec::new(),
                 },
                 symbology: Some(Symbology::Point(PointSymbology {
                     r#type: Default::default(),
@@ -2113,6 +2119,7 @@ mod tests {
                     }
                     .typed()
                     .into(),
+                    parameters: Vec::new(),
                 },
                 symbology: None,
                 properties: Vec::new(),

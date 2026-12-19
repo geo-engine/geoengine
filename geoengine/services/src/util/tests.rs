@@ -158,6 +158,7 @@ pub async fn register_project_layer_processing_graph_helper<D: ProcessingGraphRe
             }
             .typed(),
         ),
+        parameters: Vec::new(),
     })
     .await
     .unwrap()
@@ -225,6 +226,7 @@ pub async fn register_ndvi_processing_graph_helper_with_cache_ttl(
             }
             .typed(),
         ),
+        parameters: Vec::new(),
     };
 
     let session = admin_login(app_ctx).await;
@@ -474,6 +476,7 @@ pub async fn register_ne2_multiband_processing_graph(
             }
             .typed(),
         ),
+        parameters: Vec::new(),
     };
 
     let id = ctx
@@ -608,7 +611,10 @@ pub async fn add_file_definition_to_datasets_and_return_layer<D: GeoEngineDb>(
         AddLayer {
             name: dataset_metadata.display_name,
             description: dataset_metadata.description,
-            processing_graph: ProcessingGraph { operator },
+            processing_graph: ProcessingGraph {
+                operator,
+                parameters: Vec::new(),
+            },
             symbology,
             properties: vec![],
             metadata: Default::default(),
@@ -1351,6 +1357,7 @@ pub async fn add_ndvi_to_layers<C: ApplicationContext<Session = UserSession>>(
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: Some(Symbology::Raster(RasterSymbology {
                 r#type: Default::default(),
@@ -1705,6 +1712,7 @@ pub async fn add_ndvi_reprojected_to_layers<C: ApplicationContext<Session = User
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: Some(Symbology::Raster(RasterSymbology {
                 r#type: Default::default(),
