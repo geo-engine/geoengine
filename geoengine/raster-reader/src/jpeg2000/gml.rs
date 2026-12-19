@@ -11,7 +11,7 @@
 //! them; which CRS does is taken from the EPSG registry of `crs-constants`.
 
 use super::geojp2::GeoJp2;
-use crs_constants::{AxisOrder, EpsgBounds};
+use crs_constants::{Authority, AxisOrder, CrsBounds};
 use quick_xml::events::Event;
 
 /// The geo transform and EPSG code of a file; no code if it has no CRS.
@@ -184,7 +184,7 @@ fn parse(xml: &str) -> Option<Georeference> {
         axes.iter().any(named)
     };
     let says_order = named(["east", "long"]) || named(["north", "lat"]);
-    match EpsgBounds::from_code(u16::try_from(epsg).ok()?)?.axis_order? {
+    match CrsBounds::lookup(Authority::Epsg, epsg)?.axis_order? {
         AxisOrder::EastNorth => {}
         AxisOrder::NorthEast if srs.starts_with("urn:ogc:def:crs:EPSG:") && !says_order => {
             for pair in [&mut origin, &mut x, &mut y] {

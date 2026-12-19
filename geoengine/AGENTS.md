@@ -94,7 +94,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
 - **`inference-worker`** (`geoengine-inference-worker`): a separate binary that loads and runs the ONNX models with `ort`.
   The server pushes models to it and sends tiles over a subset of the KServe v2 REST protocol (`[inference_worker]` settings).
   It depends on no other Geo Engine crate; `operators` and `services` use it only in tests (`test_worker`, feature `test-util`).
-- **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
+- **`crs-constants`**: zero-dependency static CRS metadata (area of use, unit, axis order) for EPSG and ESRI codes, generated from PROJ's database by `scripts/generate_registry.py`.
 - **`raster-reader`** (`geoengine-raster-reader`): reads whole blocks of remote COG and JPEG 2000 files without GDAL, in the server process.
   Of the other Geo Engine crates it depends only on `crs-constants`, and not on GDAL (only its tests compare against GDAL).
   A byte source on `object_store` downloads ranges once for concurrent reads, caches them in chunks and limits the connections per host; `async-tiff` reads COGs; JPEG 2000 tiles are cut out by the crate's own index and decoded by the system's OpenJPEG (`libopenjp2`).

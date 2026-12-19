@@ -6,7 +6,9 @@ use geoengine_datatypes::{
     dataset::DataProviderId,
     primitives::{AxisAlignedRectangle, BoundingBox2D, SpatialResolution},
     raster::{GeoTransform, GridBoundingBox2D, GridIdx2D, RasterDataType},
-    spatial_reference::{SpatialReference, SpatialReferenceAuthority},
+    spatial_reference::{
+        CrsMetadataLookup, MixedCrsMetadataProvider, SpatialReference, SpatialReferenceAuthority,
+    },
     util::{Identifier, NonZeroFiniteF64, PositiveFiniteF64},
 };
 use tracing::{info, warn};
@@ -702,8 +704,9 @@ fn zero_size_grid() -> GridBoundingBox2D {
 /// The extent is taken from PROJ's area of use for the CRS, projected into the
 /// CRS's own coordinates, so no per-CRS coordinates are hard-coded here.
 fn projection_grid_bounds(gt: GeoTransform, epsg: u32) -> Option<GridBoundingBox2D> {
-    let extent: BoundingBox2D = SpatialReference::new(SpatialReferenceAuthority::Epsg, epsg)
-        .area_of_use_projected()
+    let extent: BoundingBox2D = MixedCrsMetadataProvider::default()
+        .lookup(SpatialReference::new(SpatialReferenceAuthority::Epsg, epsg))
+        .and_then(|metadata| metadata.area_of_use_projected())
         .ok()?;
 
     let ox = gt.origin_coordinate.x;
@@ -1024,11 +1027,10 @@ fn merge_dataset_bands(
 fn get_unit_suffix(epsg: u32) -> &'static str {
     let spatial_reference = SpatialReference::new(SpatialReferenceAuthority::Epsg, epsg);
 
-    if spatial_reference.uses_meters().unwrap_or(false) {
-        "m"
-    } else {
-        "deg"
-    }
+    let uses_meters = MixedCrsMetadataProvider::default()
+        .lookup(spatial_reference)
+        .is_ok_and(|metadata| metadata.uses_meters());
+    if uses_meters { "m" } else { "deg" }
 }
 
 fn parse_time_granularity(value: &str) -> Result<TimeGranularity, String> {
@@ -1113,8 +1115,12 @@ mod tests {
     fn full_projection_grid_covers_projection_area_of_use() {
         let geo_transform =
             GeoTransform::new_with_coordinate_x_y_unchecked(363_600., 30., 4_105_800., -30.);
-        let extent: BoundingBox2D = SpatialReference::new(SpatialReferenceAuthority::Epsg, 32632)
-            .area_of_use_projected()
+        let extent: BoundingBox2D = MixedCrsMetadataProvider::default()
+            .lookup(SpatialReference::new(
+                SpatialReferenceAuthority::Epsg,
+                32632,
+            ))
+            .and_then(|metadata| metadata.area_of_use_projected())
             .expect("EPSG:32632 should have a projected area of use");
 
         let bounds = projection_grid_bounds(geo_transform, 32632)
@@ -1140,8 +1146,12 @@ mod tests {
         const NORTH: f64 = 9_329_005.18;
         const TOL: f64 = 1.0;
 
-        let extent: BoundingBox2D = SpatialReference::new(SpatialReferenceAuthority::Epsg, 32632)
-            .area_of_use_projected()
+        let extent: BoundingBox2D = MixedCrsMetadataProvider::default()
+            .lookup(SpatialReference::new(
+                SpatialReferenceAuthority::Epsg,
+                32632,
+            ))
+            .and_then(|metadata| metadata.area_of_use_projected())
             .expect("EPSG:32632 should have a projected area of use");
         assert!(approx_eq!(f64, extent.lower_left().x, WEST, epsilon = TOL));
         assert!(approx_eq!(f64, extent.upper_right().x, EAST, epsilon = TOL));
@@ -1189,8 +1199,9 @@ mod tests {
         const NORTH: f64 = 90.0;
         const TOL: f64 = 1e-6;
 
-        let extent: BoundingBox2D = SpatialReference::new(SpatialReferenceAuthority::Epsg, 4326)
-            .area_of_use_projected()
+        let extent: BoundingBox2D = MixedCrsMetadataProvider::default()
+            .lookup(SpatialReference::new(SpatialReferenceAuthority::Epsg, 4326))
+            .and_then(|metadata| metadata.area_of_use_projected())
             .expect("EPSG:4326 should have a projected area of use");
         assert!(approx_eq!(f64, extent.lower_left().x, WEST, epsilon = TOL));
         assert!(approx_eq!(f64, extent.upper_right().x, EAST, epsilon = TOL));

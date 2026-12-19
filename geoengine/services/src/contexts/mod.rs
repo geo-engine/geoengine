@@ -21,6 +21,7 @@ use crate::{
     users::{OidcManager, RoleDb, UserAuth, UserDb},
 };
 use async_trait::async_trait;
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use geoengine_datatypes::{
     dataset::{DataId, DataProviderId, ExternalDataId, LayerId},
     machine_learning::MlModelName,
@@ -357,6 +358,7 @@ where
     expression_environment: ExpressionEnvironment,
     warp_mode_max_memory_per_tile: usize,
     reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl<D> ExecutionContextImpl<D>
@@ -375,6 +377,7 @@ where
         expression_environment: ExpressionEnvironment,
         warp_mode_max_memory_per_tile: usize,
         reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> Self {
         Self {
             db,
@@ -387,6 +390,7 @@ where
             expression_environment,
             warp_mode_max_memory_per_tile,
             reprojection_approximation_error,
+            crs_metadata,
         }
     }
 }
@@ -550,6 +554,10 @@ where
 
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64 {
         self.reprojection_approximation_error
+    }
+
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup> {
+        &self.crs_metadata
     }
 }
 
