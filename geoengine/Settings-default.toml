@@ -149,18 +149,20 @@ header_kb = 64
 # the least a miss of a JPEG 2000 read fetches; more is fewer requests for more bytes. Hosts often
 # limit requests, not bytes.
 fetch_kb = 4096
-# The decoder of JPEG 2000 tiles: "openjpeg" (OpenJPEG, which GDAL uses; C code, so only for files
-# of `trusted_hosts`) or "j2k-native" (Rust without unsafe code, for files of every host). GDAL reads
-# files that j2k-native refuses: those of the 9/7 wavelet, whose pixels it would round differently.
-decoder = "openjpeg"
-# threads of one tile decode with OpenJPEG, like GDAL_NUM_THREADS of the workers. j2k-native always
-# uses one thread, so compare the decoders with decode_threads = 1.
+# The decoder of JPEG 2000 tiles: "j2k-native" (Rust without unsafe code, for files of every host)
+# or "openjpeg" (OpenJPEG, which GDAL uses, to compare with; C code, so only for files of
+# `trusted_hosts`). GDAL reads files that j2k-native refuses: those of the 9/7 wavelet, whose
+# pixels it would round differently. "openjpeg" needs the server built with the cargo feature
+# `openjpeg` (on by default); without it, the server warns at start and uses j2k-native.
+decoder = "j2k-native"
+# Only with "openjpeg": threads of one tile decode, like GDAL_NUM_THREADS of the workers. j2k-native
+# always uses one thread, so compare the decoders with decode_threads = 1.
 decode_threads = 4
-# With "openjpeg", the hosts whose JPEG 2000 files the server decodes, as "host" or "host:port",
-# "s3://bucket" for S3 without an endpoint, "*" for every remote host, "local" for local files ("*"
-# does not include them: user uploads are local files). GDAL workers read the files of other hosts,
-# because a crash of OpenJPEG on a crafted file would end the server, not only a worker. COGs and
-# "j2k-native" are decoded in Rust and need no trust.
+# Only with "openjpeg": the hosts whose JPEG 2000 files the server decodes, as "host" or
+# "host:port", "s3://bucket" for S3 without an endpoint, "*" for every remote host, "local" for
+# local files ("*" does not include them: user uploads are local files). GDAL workers read the
+# files of other hosts, because a crash of OpenJPEG on a crafted file would end the server, not
+# only a worker. COGs and "j2k-native" are decoded in Rust and need no trust.
 trusted_hosts = []
 
 [query_context]

@@ -283,6 +283,7 @@ mod tests {
 
     /// A COG and JPEG 2000 files with a `GMLJP2` or `GeoJP2` box are probed natively, without
     /// workers, as the workers probe them, also in a reference system that lists northing first.
+    #[cfg(feature = "openjpeg")]
     #[tokio::test]
     async fn it_probes_cogs_and_jpeg_2000_without_workers_where_it_reads_the_georeference() {
         use crate::config::{NativeRasterReader, get_config_element};
@@ -315,6 +316,8 @@ mod tests {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         settings.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
         settings.local_files = true;
+        // the files are of the 9/7 wavelet, which j2k-native refuses
+        settings.jp2.decoder = geoengine_operators::source::native_read::Jp2Decoder::OpenJpeg;
         settings.jp2.trusted_hosts = vec!["local".to_string()];
         let native = settings.reader(&Default::default());
 
@@ -371,6 +374,7 @@ mod tests {
     /// A JPEG 2000 file whose georeference only GDAL reads is probed with the georeference as the
     /// workers read it, and its tiles stay with the native reader. A file without any
     /// georeference costs one header read of the workers and fails as before.
+    #[cfg(feature = "openjpeg")]
     #[tokio::test]
     async fn it_probes_jpeg_2000_with_the_georeference_of_the_workers_where_it_reads_none() {
         use crate::config::{NativeRasterReader, get_config_element};
@@ -399,6 +403,8 @@ mod tests {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         settings.formats = vec![NativeFormat::Jp2];
         settings.local_files = true;
+        // the files are of the 9/7 wavelet, which j2k-native refuses
+        settings.jp2.decoder = geoengine_operators::source::native_read::Jp2Decoder::OpenJpeg;
         settings.jp2.trusted_hosts = vec!["local".to_string()];
         let ttl = Some(CacheTtlSeconds::new(60));
         let with_native = |pool| {

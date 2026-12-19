@@ -1744,6 +1744,7 @@ mod tests {
         };
         let mut native = get_config_element::<NativeRasterReader>().unwrap();
         native.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
+        native.jp2.decoder = Jp2Decoder::OpenJpeg;
         let refused = || Err("OpenJPEG 2.1.0".to_string());
         let error = pool(0, 16, 8)
             .validate_with(&block_reads, &native, refused)
@@ -1852,9 +1853,9 @@ mod tests {
             |value| native_settings(&[("JP2__DECODER", value)]).map(|reader| reader.jp2.decoder);
         assert_eq!(
             native_settings(&[]).unwrap().jp2.decoder,
-            Jp2Decoder::OpenJpeg
+            Jp2Decoder::J2kNative
         );
-        assert_eq!(decoder("j2k-native").unwrap(), Jp2Decoder::J2kNative);
+        assert_eq!(decoder("openjpeg").unwrap(), Jp2Decoder::OpenJpeg);
         assert!(decoder("grok").is_err());
     }
 
