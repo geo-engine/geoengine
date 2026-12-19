@@ -1,3 +1,4 @@
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::marker::PhantomData;
@@ -49,6 +50,8 @@ pub struct TileReprojectionSubQuery<T, F> {
     /// the largest error in input pixels of the approximate projection, 0 to project exactly (see
     /// [`ApproxProjection`])
     pub approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// the metadata of the spatial references, e.g., their areas of use
+    pub crs_metadata: Arc<dyn CrsMetadataLookup>,
     pub _phantom_data: PhantomData<T>,
 }
 
@@ -129,20 +132,23 @@ where
             // output query rectangle is not valid in source projection => produce empty tile
             return Ok(None);
         };
-        Ok(
-            reproject_tile_bounds(bounds, self.out_srs, self.in_srs, &self.state.poles)?.map(
-                |pb| {
-                    RasterQueryRectangle::new(
-                        self.state
-                            .in_spatial_grid
-                            .geo_transform()
-                            .spatial_to_grid_bounds(&pb),
-                        time,
-                        band_idx.into(),
-                    )
-                },
-            ),
-        )
+        Ok(reproject_tile_bounds(
+            bounds,
+            self.out_srs,
+            self.in_srs,
+            &self.state.poles,
+            self.crs_metadata.as_ref(),
+        )?
+        .map(|pb| {
+            RasterQueryRectangle::new(
+                self.state
+                    .in_spatial_grid
+                    .geo_transform()
+                    .spatial_to_grid_bounds(&pb),
+                time,
+                band_idx.into(),
+            )
+        }))
     }
 
     fn fold_method(&self) -> Self::FoldMethod {
@@ -159,6 +165,7 @@ pub fn reproject_tile_bounds(
     out_srs: SpatialReference,
     in_srs: SpatialReference,
     poles: &PoleBounds,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<SpatialPartition2D>> {
     let projected = with_projector(out_srs, in_srs, |proj| match bounds.reproject(proj) {
         Ok(projected) => Ok(Some(projected)),
@@ -167,7 +174,7 @@ pub fn reproject_tile_bounds(
         Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
         // a tile at the edge of the world, e.g. below -90° in a grid that reaches the South Pole:
         // only its part within the areas of use has pixels, as GDAL ignores the failed points
-        Err(_) => match bounds.reproject_clipped(proj) {
+        Err(_) => match bounds.reproject_clipped(proj, crs_metadata) {
             Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
             clipped => clipped,
         },
@@ -690,6 +697,7 @@ mod tests {
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 poles: PoleBounds::none(),
             },
+            crs_metadata: exe_ctx.crs_metadata.clone(),
             _phantom_data: PhantomData,
         };
 
@@ -790,6 +798,7 @@ mod tests {
                 out_spatial_grid,
                 poles: PoleBounds::none(),
             },
+            crs_metadata: exe_ctx.crs_metadata.clone(),
             _phantom_data: PhantomData,
         };
 
@@ -903,6 +912,7 @@ mod tests {
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 poles: PoleBounds::none(),
             },
+            crs_metadata: exe_ctx.crs_metadata.clone(),
             _phantom_data: PhantomData,
         };
 
@@ -1020,6 +1030,7 @@ mod tests {
                 out_spatial_grid,
                 poles: PoleBounds::none(),
             },
+            crs_metadata: exe_ctx.crs_metadata.clone(),
             _phantom_data: PhantomData,
         };
 

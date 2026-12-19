@@ -22,7 +22,8 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, GridIdx2D};
 use geoengine_datatypes::spatial_reference::{
-    CoordinateProjection, DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
+    CoordinateProjection, CrsMetadataLookup, DefaultCoordinateProjector, MixedCrsMetadataProvider,
+    SpatialReference, SpatialReferenceAuthority,
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_error::ClassifiedBox;
@@ -625,10 +626,11 @@ impl StacMultiBandMetaData {
         &self,
         spatial_bounds: SpatialPartition2D,
     ) -> geoengine_operators::util::Result<(ProjectedStacGrid, StacGridCells)> {
-        let projected_extent = self
-            .dataset
-            .projection
-            .area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+        let projected_extent = MixedCrsMetadataProvider::default()
+            .lookup(self.dataset.projection)
+            .and_then(|metadata| {
+                metadata.area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+            })
             .map_err(
                 |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
                     reason: format!("could not get STAC CRS projected area of use: {e}"),
@@ -1845,11 +1847,13 @@ fn stac_query_bbox(
         },
     )?;
 
-    bounds.reproject_clipped(&projector).map_err(|e| {
-        geoengine_operators::error::Error::InvalidDataProviderConfig {
-            reason: format!("could not reproject query bounds to STAC coordinates: {e}"),
-        }
-    })
+    bounds
+        .reproject_clipped(&projector, &MixedCrsMetadataProvider::default())
+        .map_err(
+            |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
+                reason: format!("could not reproject query bounds to STAC coordinates: {e}"),
+            },
+        )
 }
 
 /// Lazily converts the datatype time-step iterator into STAC query intervals.
@@ -3789,6 +3793,7 @@ mod grid_request_tests {
     use super::{FirstPart as _, StacMultiBandMetaData, stac_query_bbox};
     use futures::{StreamExt as _, TryStreamExt as _};
     use geoengine_datatypes::primitives::QueryRectangle;
+    use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
     use geoengine_datatypes::{
         dataset::{DataId, DataProviderId, ExternalDataId, LayerId},
         primitives::{
@@ -5773,8 +5778,11 @@ mod grid_request_tests {
             GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([9, 19])).unwrap(),
         );
         let projection = provider.datasets[0].projection;
-        let projected_extent = projection
-            .area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+        let projected_extent = MixedCrsMetadataProvider::default()
+            .lookup(projection)
+            .and_then(|metadata| {
+                metadata.area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+            })
             .unwrap();
         let grid = StacGrid::default().for_extent(projected_extent).unwrap();
         let area =

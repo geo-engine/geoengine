@@ -10,7 +10,7 @@ use crate::{
         BoundedGrid, GeoTransform, GridBoundingBox, GridBounds, GridIdx, GridIdx2D, GridShape,
         GridSize, SamplePoints, SpatialGridDefinition,
     },
-    spatial_reference::{CoordinateProjection, SpatialReference},
+    spatial_reference::{CoordinateProjection, CrsMetadataLookup, SpatialReference},
     util::Result,
 };
 use num_traits::Zero;
@@ -202,8 +202,12 @@ impl PoleBounds {
     fn in_area_of_use<P: CoordinateProjection>(
         from: SpatialReference,
         to: SpatialReference,
+        metadata: &dyn CrsMetadataLookup,
     ) -> Self {
-        let Ok(area) = to.area_of_use::<SpatialPartition2D>() else {
+        let Ok(area) = metadata
+            .lookup(to)
+            .and_then(|to| to.area_of_use::<SpatialPartition2D>())
+        else {
             return Self::none();
         };
         let (lower_left, upper_right) = (area.lower_left(), area.upper_right());
@@ -292,8 +296,13 @@ impl PoleBounds {
 
 pub trait ReprojectClipped<P: CoordinateProjection> {
     type Out;
-    /// Reproject and clip with respect to the area of use of the projection
-    fn reproject_clipped(&self, projector: &P) -> Result<Option<Self::Out>>;
+    /// Reproject and clip with respect to the area of use of the projection, which `metadata`
+    /// knows
+    fn reproject_clipped(
+        &self,
+        projector: &P,
+        metadata: &dyn CrsMetadataLookup,
+    ) -> Result<Option<Self::Out>>;
 }
 
 impl<P, A> ReprojectClipped<P> for A
@@ -302,14 +311,22 @@ where
     A: AxisAlignedRectangle,
 {
     type Out = A;
-    fn reproject_clipped(&self, projector: &P) -> Result<Option<A>> {
+    fn reproject_clipped(
+        &self,
+        projector: &P,
+        metadata: &dyn CrsMetadataLookup,
+    ) -> Result<Option<A>> {
         const POINTS_PER_LINE: i32 = 7;
 
         // clip bbox to the area of use of the target projection
         let area_of_use_projector =
             P::from_known_srs(SpatialReference::epsg_4326(), projector.source_srs())?;
-        let source_area_of_use = projector.source_srs().area_of_use::<A>()?;
-        let target_area_of_use = projector.target_srs().area_of_use::<A>()?;
+        let source_area_of_use = metadata
+            .lookup(projector.source_srs())?
+            .area_of_use::<A>()?;
+        let target_area_of_use = metadata
+            .lookup(projector.target_srs())?
+            .area_of_use::<A>()?;
         let area_of_use = source_area_of_use.intersection(&target_area_of_use);
         let area_of_use_proj = area_of_use
             .map(|use_area| use_area.reproject(&area_of_use_projector))
@@ -349,8 +366,12 @@ where
 
         let out = MultiPoint::new(proj_outline_coordinates)?.spatial_bounds();
         // the outline misses a pole inside the bounds
-        let out = PoleBounds::in_area_of_use::<P>(projector.source_srs(), projector.target_srs())
-            .extend(&clipped_bbox, out)?;
+        let out = PoleBounds::in_area_of_use::<P>(
+            projector.source_srs(),
+            projector.target_srs(),
+            metadata,
+        )
+        .extend(&clipped_bbox, out)?;
 
         ensure!(
             out.size_x() > 0. && out.size_y() > 0.,
@@ -408,10 +429,11 @@ pub fn suggest_pixel_size_like_gdal_helper<B: AxisAlignedRectangle, P: Coordinat
     spatial_resolution: SpatialResolution,
     source_srs: SpatialReference,
     target: SpatialReference,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialResolution> {
     let projector = P::from_known_srs(source_srs, target)?;
 
-    suggest_pixel_size_like_gdal(bbox, spatial_resolution, &projector)
+    suggest_pixel_size_like_gdal(bbox, spatial_resolution, &projector, metadata)
 }
 
 /// This method calculates a suggested pixel size for the translation of a raster into a different projection.
@@ -430,6 +452,7 @@ pub fn suggest_pixel_size_like_gdal<P: CoordinateProjection, B>(
     bbox: B,
     spatial_resolution: SpatialResolution,
     projector: &P,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialResolution>
 where
     B: AxisAlignedRectangle + ReprojectClipped<P, Out = B>,
@@ -439,9 +462,9 @@ where
     let corners_valid = (|| {
         let ul = bbox.upper_left().reproject(projector).ok()?;
         let lr = bbox.lower_right().reproject(projector).ok()?;
-        let target_area = projector
-            .target_srs()
-            .area_of_use_projected::<BoundingBox2D>()
+        let target_area = metadata
+            .lookup(projector.target_srs())
+            .and_then(|target| target.area_of_use_projected::<BoundingBox2D>())
             .ok()?;
         let valid = target_area.contains_coordinate(&ul) && target_area.contains_coordinate(&lr);
         valid.then_some((ul, lr))
@@ -457,7 +480,7 @@ where
     // The corners are invalid or span poles: derive the suggestion from the clipped,
     // edge-sampled extent instead of trusting the raw corners. Like GDAL, the pixel size
     // is always related to the diagonal of the *full* source raster, not the clipped part.
-    let Some(clipped_bbox) = bbox.reproject_clipped(projector)? else {
+    let Some(clipped_bbox) = bbox.reproject_clipped(projector, metadata)? else {
         // the bbox lies completely outside of what the target projection can represent
         return Err(crate::error::Error::NoIntersectionWithTargetProjection {
             srs_in: projector.source_srs(),
@@ -478,20 +501,23 @@ pub fn suggest_output_spatial_grid_like_gdal_helper<P: CoordinateProjection>(
     spatial_grid: &SpatialGridDefinition,
     source_srs: SpatialReference,
     target_srs: SpatialReference,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialGridDefinition> {
     let projector = P::from_known_srs(source_srs, target_srs)?;
 
-    suggest_output_spatial_grid_like_gdal(spatial_grid, &projector)
+    suggest_output_spatial_grid_like_gdal(spatial_grid, &projector, metadata)
 }
 
 pub fn reproject_spatial_grid_bounds<P: CoordinateProjection, A: AxisAlignedRectangle>(
     spatial_grid: &SpatialGridDefinition,
     projector: &P,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<A>> {
     const SAMPLE_POINT_STEPS: usize = 2;
 
     // the outline and the sample points miss a pole inside the grid
-    let poles = PoleBounds::in_area_of_use::<P>(projector.source_srs(), projector.target_srs());
+    let poles =
+        PoleBounds::in_area_of_use::<P>(projector.source_srs(), projector.target_srs(), metadata);
     let spatial_partition = spatial_grid.spatial_partition();
 
     // First, try to reproject the bounds:
@@ -546,6 +572,7 @@ pub fn reproject_spatial_grid_bounds<P: CoordinateProjection, A: AxisAlignedRect
 pub fn suggest_output_spatial_grid_like_gdal<P: CoordinateProjection>(
     spatial_grid: &SpatialGridDefinition,
     projector: &P,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialGridDefinition> {
     const ROUND_UP_SIZE: bool = false;
 
@@ -553,7 +580,7 @@ pub fn suggest_output_spatial_grid_like_gdal<P: CoordinateProjection>(
     let in_y_pixels = spatial_grid.grid_bounds().axis_size_y();
 
     let proj_bbox_option: Option<BoundingBox2D> =
-        reproject_spatial_grid_bounds(spatial_grid, projector)?;
+        reproject_spatial_grid_bounds(spatial_grid, projector, metadata)?;
 
     let Some(proj_bbox) = proj_bbox_option else {
         return Err(error::Error::NoIntersectionWithTargetProjection {
@@ -714,9 +741,15 @@ pub fn reproject_spatial_query<S: AxisAlignedRectangle, P: CoordinateProjection>
     source: SpatialReference,
     target: SpatialReference,
     force_clipping: bool,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<S>> {
-    let (Some(_s_bbox), Some(p_bbox)) =
-        reproject_and_unify_bbox_internal::<_, P>(spatial_bounds, target, source, force_clipping)?
+    let (Some(_s_bbox), Some(p_bbox)) = reproject_and_unify_bbox_internal::<_, P>(
+        spatial_bounds,
+        target,
+        source,
+        force_clipping,
+        metadata,
+    )?
     else {
         return Ok(None);
     };
@@ -731,8 +764,9 @@ pub fn reproject_and_unify_bbox<T: AxisAlignedRectangle, P: CoordinateProjection
     source_bbox: T,
     source: SpatialReference,
     target: SpatialReference,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<(Option<T>, Option<T>)> {
-    reproject_and_unify_bbox_internal::<T, P>(source_bbox, source, target, true)
+    reproject_and_unify_bbox_internal::<T, P>(source_bbox, source, target, true, metadata)
 }
 
 fn reproject_and_unify_bbox_internal<T: AxisAlignedRectangle, P: CoordinateProjection>(
@@ -740,11 +774,12 @@ fn reproject_and_unify_bbox_internal<T: AxisAlignedRectangle, P: CoordinateProje
     source: SpatialReference,
     target: SpatialReference,
     force_clipping: bool,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<(Option<T>, Option<T>)> {
     let proj_from_to = P::from_known_srs(source, target)?;
     let proj_to_from = P::from_known_srs(target, source)?;
 
-    let target_bbox_clipped = source_bbox.reproject_clipped(&proj_from_to)?;
+    let target_bbox_clipped = source_bbox.reproject_clipped(&proj_from_to, metadata)?;
 
     if force_clipping {
         if let Some(target_b_clipped) = target_bbox_clipped {
@@ -784,13 +819,15 @@ fn reproject_and_unify_bbox_internal<T: AxisAlignedRectangle, P: CoordinateProje
 pub fn reproject_and_unify_proj_bounds<T: AxisAlignedRectangle, P: CoordinateProjection>(
     source: SpatialReference,
     target: SpatialReference,
+    metadata: &dyn CrsMetadataLookup,
 ) -> Result<(Option<T>, Option<T>)> {
     let proj_from_to = P::from_known_srs(source, target)?;
     let proj_to_from = P::from_known_srs(target, source)?;
 
-    let target_bbox_clipped = source
+    let target_bbox_clipped = metadata
+        .lookup(source)?
         .area_of_use_projected::<T>()?
-        .reproject_clipped(&proj_from_to)?; // TODO: can we intersect areas of use first?
+        .reproject_clipped(&proj_from_to, metadata)?; // TODO: can we intersect areas of use first?
 
     if let Some(target_b) = target_bbox_clipped {
         let source_bbox_clipped = target_b.reproject(&proj_to_from)?;
@@ -805,8 +842,8 @@ mod tests {
 
     use crate::primitives::{BoundingBox2D, SpatialPartition2D};
     use crate::spatial_reference::{
-        DefaultCoordinateProjector, GeodesyCoordinateProjector, ProjCoordinateProjector,
-        SpatialReferenceAuthority,
+        DefaultCoordinateProjector, GeodesyCoordinateProjector, MixedCrsMetadataProvider,
+        ProjCoordinateProjector, SpatialReferenceAuthority,
     };
     use crate::util::well_known_data::{
         COLOGNE_EPSG_3857, COLOGNE_EPSG_4326, HAMBURG_EPSG_3857, HAMBURG_EPSG_4326,
@@ -828,6 +865,7 @@ mod tests {
             around_pole
                 .reproject_clipped(
                     &DefaultCoordinateProjector::from_known_srs(ups_north, to).unwrap(),
+                    &MixedCrsMetadataProvider::default(),
                 )
                 .unwrap()
                 .unwrap()
@@ -1051,7 +1089,10 @@ mod tests {
         )
         .unwrap();
 
-        let projected = bbox.reproject_clipped(&p).unwrap().unwrap();
+        let projected = bbox
+            .reproject_clipped(&p, &MixedCrsMetadataProvider::default())
+            .unwrap()
+            .unwrap();
         let expected = BoundingBox2D::new_unchecked(
             (-20_037_508.342_789_244, -20_048_966.104_014_6).into(),
             (20_037_508.342_789_244, 20_048_966.104_014_594).into(),
@@ -1077,7 +1118,10 @@ mod tests {
         )
         .unwrap();
 
-        let projected = bbox.reproject_clipped(&p).unwrap().unwrap();
+        let projected = bbox
+            .reproject_clipped(&p, &MixedCrsMetadataProvider::default())
+            .unwrap()
+            .unwrap();
         let expected = BoundingBox2D::new_unchecked(
             (-20_037_508.342_789_244, -20_048_966.104_014_6).into(),
             (20_037_508.342_789_244, 20_048_966.104_014_594).into(),
@@ -1123,8 +1167,13 @@ mod tests {
         )
         .unwrap();
 
-        let sugg_pixel_size =
-            suggest_pixel_size_like_gdal(bbox, spatial_resolution, &projector).unwrap();
+        let sugg_pixel_size = suggest_pixel_size_like_gdal(
+            bbox,
+            spatial_resolution,
+            &projector,
+            &MixedCrsMetadataProvider::default(),
+        )
+        .unwrap();
 
         assert!(approx_eq!(
             f64,
@@ -1211,15 +1260,33 @@ mod tests {
 
         let proj_suggestion = {
             let projector = ProjCoordinateProjector::from_known_srs(src, tgt).unwrap();
-            suggest_pixel_size_like_gdal(bbox, spatial_resolution, &projector).unwrap()
+            suggest_pixel_size_like_gdal(
+                bbox,
+                spatial_resolution,
+                &projector,
+                &MixedCrsMetadataProvider::default(),
+            )
+            .unwrap()
         };
         let geodesy_suggestion = {
             let projector = GeodesyCoordinateProjector::from_known_srs(src, tgt).unwrap();
-            suggest_pixel_size_like_gdal(bbox, spatial_resolution, &projector).unwrap()
+            suggest_pixel_size_like_gdal(
+                bbox,
+                spatial_resolution,
+                &projector,
+                &MixedCrsMetadataProvider::default(),
+            )
+            .unwrap()
         };
         let default_suggestion = {
             let projector = DefaultCoordinateProjector::from_known_srs(src, tgt).unwrap();
-            suggest_pixel_size_like_gdal(bbox, spatial_resolution, &projector).unwrap()
+            suggest_pixel_size_like_gdal(
+                bbox,
+                spatial_resolution,
+                &projector,
+                &MixedCrsMetadataProvider::default(),
+            )
+            .unwrap()
         };
 
         // Whatever the projector, the suggestion must be finite and positive and in a
@@ -1274,6 +1341,7 @@ mod tests {
             SpatialReference::epsg_4326(),
             SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857),
             true,
+            &MixedCrsMetadataProvider::default(),
         )
         .unwrap();
 

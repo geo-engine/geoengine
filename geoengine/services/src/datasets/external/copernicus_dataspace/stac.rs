@@ -1,7 +1,10 @@
 use geoengine_datatypes::{
     operations::reproject::ReprojectClipped,
     primitives::{BoundingBox2D, DateTime, Duration, QueryRectangle},
-    spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
+    spatial_reference::{
+        CoordinateProjection, DefaultCoordinateProjector, MixedCrsMetadataProvider,
+        SpatialReference,
+    },
 };
 use geoengine_error::classified_error;
 use snafu::ResultExt;
@@ -56,7 +59,7 @@ fn bbox_time_query(
 
     // TODO: query the whole zone instead? (for Sentinel-2)
     let bbox = bbox
-        .reproject_clipped(&projector)
+        .reproject_clipped(&projector, &MixedCrsMetadataProvider::default())
         .context(CannotReprojectBbox)?
         .ok_or(CopernicusStacError::BboxNotInsideUtmZone)?;
 
