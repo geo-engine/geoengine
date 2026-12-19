@@ -24,6 +24,7 @@ use snafu::OptionExt;
 use std::{
     f64,
     num::{NonZeroU16, NonZeroU64},
+    sync::Arc,
 };
 use tracing::warn;
 
@@ -170,10 +171,10 @@ impl TypedTileMatrixSetProvider {
     /// The layer's result descriptor as `tile_matrix_set_id` sees it, computed without operators:
     /// for `CustomWebMercator` and a layer in another spatial reference, on the grid that a
     /// `Reprojection` to EPSG:3857 with `DataBounds` derives; otherwise the layer's.
-    pub fn layer_descriptor(
+    pub async fn layer_descriptor(
         tile_matrix_set_id: &TileMatrixSetId,
         result_descriptor: &RasterResultDescriptor,
-        crs_metadata: &dyn CrsMetadataLookup,
+        crs_metadata: Arc<dyn CrsMetadataLookup>,
     ) -> OgcApiResult<RasterResultDescriptor> {
         let spatial_reference = result_descriptor
             .spatial_reference()
@@ -183,15 +184,20 @@ impl TypedTileMatrixSetProvider {
         let custom = matches!(tile_matrix_set_id, TileMatrixSetId::Custom(_));
         match Self::required_srs(tile_matrix_set_id) {
             Some(web_mercator) if custom && spatial_reference != web_mercator => {
-                let projector =
-                    DefaultCoordinateProjector::from_known_srs(spatial_reference, web_mercator)
-                        .map_err(crate::error::Error::from)?;
-                let spatial_grid = result_descriptor
-                    .spatial_grid_descriptor()
-                    .reproject_clipped(&projector, crs_metadata)
-                    .map_err(crate::error::Error::from)?
-                    .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
-                    .map_err(crate::error::Error::from)?;
+                let grid = *result_descriptor.spatial_grid_descriptor();
+                // PROJ work, which does not run on the async runtime
+                let spatial_grid = crate::util::spawn_blocking(move || {
+                    let projector = DefaultCoordinateProjector::from_known_srs(
+                        spatial_reference,
+                        web_mercator,
+                    )?;
+                    grid.reproject_clipped(&projector, crs_metadata.as_ref())
+                })
+                .await
+                .map_err(crate::error::Error::from)?
+                .map_err(crate::error::Error::from)?
+                .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
+                .map_err(crate::error::Error::from)?;
                 Ok(RasterResultDescriptor {
                     spatial_reference: web_mercator.into(),
                     spatial_grid,
@@ -1550,8 +1556,9 @@ mod tests {
         let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
             &tms_id,
             initialized_operator.result_descriptor(),
-            execution_context.crs_metadata().as_ref(),
+            execution_context.crs_metadata().clone(),
         )
+        .await
         .unwrap();
 
         // the grid of a `Reprojection` with `DataBounds`, as the tile path reprojected the layer before
