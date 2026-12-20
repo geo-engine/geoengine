@@ -391,18 +391,10 @@ where
         }
     };
 
-    // ipc-channel calls a second connect to a one-shot server unpredictable, so kill the child first
+    // kill the child first, since ipc-channel calls a second connect to a one-shot server
+    // unpredictable; then connect ourselves to end the `accept`
     drop(child);
-    // the child is gone, so connect ourselves with dummy channels to end the `accept`
-    let unblocked = accept.is_finished()
-        || ipc::channel::<S>()
-            .and_then(|(sender, _)| Ok((sender, ipc::channel::<R>()?.1)))
-            .and_then(|pair| Ok((pair, IpcSender::connect(token.to_owned())?)))
-            .is_ok_and(|(pair, server)| server.send(pair).is_ok());
-    // else leave the blocked thread behind rather than block the caller forever
-    if unblocked {
-        let _ = accept.join();
-    }
+    let _ = setup_client::<S, R>(token.to_owned());
     Err(failure)
 }
 
