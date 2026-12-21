@@ -360,7 +360,7 @@ where
             .collect();
 
         let mut proj_outline_coordinates: Vec<Coordinate2D> =
-            project_coordinates_fail_tolerant(&outline_coordinates, projector)
+            project_finite_coordinates(&outline_coordinates, projector)
                 .into_iter()
                 .flatten()
                 .collect();
@@ -415,7 +415,7 @@ fn project_up_to_the_domain<A: AxisAlignedRectangle, P: CoordinateProjection>(
             })
         })
         .collect();
-    let projected = project_coordinates_fail_tolerant(&grid, projector);
+    let projected = project_finite_coordinates(&grid, projector);
     let index = |row: usize, column: usize| row * (INTERVALS + 1) + column;
 
     // the edge of the domain between a point inside and one outside of it
@@ -423,12 +423,12 @@ fn project_up_to_the_domain<A: AxisAlignedRectangle, P: CoordinateProjection>(
         let (mut inside, mut outside, mut projected_inside) = (inside, outside, None);
         for _ in 0..BISECTIONS {
             let middle = (inside + outside) / 2.;
-            match projector.project_coordinate(middle) {
-                Ok(projected) if projected.x.is_finite() && projected.y.is_finite() => {
+            match project_finite_coordinates(&[middle], projector)[0] {
+                Some(projected) => {
                     inside = middle;
                     projected_inside = Some(projected);
                 }
-                _ => outside = middle,
+                None => outside = middle,
             }
         }
         projected_inside
@@ -850,6 +850,19 @@ pub fn project_coordinates_fail_tolerant<P: CoordinateProjection>(
     //    i.len()
     //);
     individual_projected
+}
+
+/// As [`project_coordinates_fail_tolerant`], but a coordinate that projects to infinity counts as
+/// failed: for some projections, PROJ returns infinite coordinates instead of an error outside of
+/// their domain, e.g., the inverse of Mollweide (ESRI:54009) outside of its ellipse.
+fn project_finite_coordinates<P: CoordinateProjection>(
+    coordinates: &[Coordinate2D],
+    projector: &P,
+) -> Vec<Option<Coordinate2D>> {
+    project_coordinates_fail_tolerant(coordinates, projector)
+        .into_iter()
+        .map(|projected| projected.filter(|c| c.x.is_finite() && c.y.is_finite()))
+        .collect()
 }
 
 /// this method performs the transformation of a query rectangle in `target` projection
@@ -1601,16 +1614,22 @@ mod tests {
             .reproject_clipped(&projector, &metadata)
             .unwrap()
             .unwrap();
-        // the horizon of the satellite
+        // up to the horizon of the satellite at 81.2995° and 81.3282°, which the bisection of the
+        // samples approaches from the inside
+        let horizon = Coordinate2D::new(81.299_48, 81.328_2);
         assert!(approx_eq!(
-            BoundingBox2D,
-            wgs84,
-            BoundingBox2D::new_unchecked(
-                (-81.298_585_670_886_48, -81.326_200_202_277_12).into(),
-                (81.298_585_670_886_48, 81.326_200_202_277_12).into()
-            ),
-            epsilon = 0.000_001
+            Coordinate2D,
+            wgs84.upper_right(),
+            horizon,
+            epsilon = 0.01
         ));
+        assert!(approx_eq!(
+            Coordinate2D,
+            wgs84.lower_left(),
+            horizon * -1.,
+            epsilon = 0.01
+        ));
+        assert!(wgs84.upper_right().x <= horizon.x && wgs84.upper_right().y <= horizon.y);
 
         // a query in the satellite view on a source in WGS 84
         let query = reproject_spatial_query::<_, CoordinateProjector>(
@@ -1675,5 +1694,30 @@ mod tests {
         // the earth inside of the bounds reaches 59° E, the outline only 43° E
         assert!(projected.upper_right().x > 59., "{projected:?}");
         assert!(projected.upper_right().x < 81.3, "{projected:?}");
+    }
+
+    /// PROJ returns infinite coordinates for points outside of the ellipse of Mollweide, which
+    /// count as outside of the domain
+    #[test]
+    fn it_reprojects_bounds_over_the_edge_of_mollweide() {
+        let projector = CoordinateProjector::new(
+            SpatialReference::new(SpatialReferenceAuthority::Esri, 54009),
+            SpatialReference::epsg_4326(),
+        )
+        .unwrap();
+        let over_the_edge = BoundingBox2D::new_unchecked(
+            (12_000_000., 5_000_000.).into(),
+            (18_000_000., 9_000_000.).into(),
+        );
+
+        let projected = over_the_edge
+            .reproject_clipped(&projector, &MixedCrsMetadataProvider::default())
+            .unwrap()
+            .unwrap();
+
+        for c in [projected.lower_left(), projected.upper_right()] {
+            assert!(c.x.is_finite() && c.y.is_finite(), "{projected:?}");
+        }
+        assert!(projected.upper_right().x <= 180. && projected.upper_right().y <= 90.);
     }
 }
