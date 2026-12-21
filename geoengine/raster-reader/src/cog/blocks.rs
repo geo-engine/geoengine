@@ -16,6 +16,7 @@ use async_tiff::tags::{Compression, PhotometricInterpretation, Predictor};
 use async_tiff::{DataType, ImageFileDirectory, Tile, TileByteRange, TypedArray};
 use bytes::{Buf, Bytes};
 use futures::TryFutureExt;
+use rayon::ThreadPool;
 use std::io::Read;
 use std::sync::Arc;
 
@@ -164,10 +165,11 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
 }
 
 /// Fetches `blocks` of `ifd`, a level of one band or its mask, with one read of the byte source
-/// and decodes each on a blocking thread. Blocks without bytes (a sparse file) are left out.
+/// and decodes each in `pool`. Blocks without bytes (a sparse file) are left out.
 pub(super) async fn fetch_and_decode(
     reader: &TiffReader,
     decode: &DecodePool,
+    pool: &Arc<ThreadPool>,
     ifd: &ImageFileDirectory,
     blocks: &[(u64, u64)],
     location: &str,
@@ -176,7 +178,7 @@ pub(super) async fn fetch_and_decode(
     let decoders = Arc::new(decoders(ifd, 1));
     let decodes = tiles.into_iter().map(|tile| {
         let block = (tile.x() as u64, tile.y() as u64);
-        decode_block(decode, decoders.clone(), tile, 1, location)
+        decode_block(decode, pool, decoders.clone(), tile, 1, location)
             .map_ok(move |mut decoded| (block, decoded.swap_remove(0)))
     });
     futures::future::try_join_all(decodes).await
@@ -205,17 +207,18 @@ async fn fetch(
         .map_err(|e| from_tiff(location, e))
 }
 
-/// Decodes `tile`, whose pixels hold `bands` samples each, on a blocking thread, into one
+/// Decodes `tile`, whose pixels hold `bands` samples each, in `pool`, into one
 /// `Pixels` per band.
 async fn decode_block(
     decode: &DecodePool,
+    pool: &Arc<ThreadPool>,
     decoders: Arc<DecoderRegistry>,
     tile: Tile,
     bands: u16,
     location: &str,
 ) -> Result<Vec<Pixels>> {
     decode
-        .run("cog", 1, move || {
+        .run("cog", pool, move || {
             tile.decode(&decoders)
                 .map(|array| into_bands(array.into_inner().0, bands))
         })
@@ -261,6 +264,7 @@ impl Kept<'_> {
 pub(super) async fn fetch_and_decode_shared(
     reader: &TiffReader,
     decode: &DecodePool,
+    pool: &Arc<ThreadPool>,
     ifd: &ImageFileDirectory,
     blocks: &[(u64, u64)],
     location: &str,
@@ -273,7 +277,7 @@ pub(super) async fn fetch_and_decode_shared(
     let bands = ifd.samples_per_pixel();
     let decoders = Arc::new(decoders(ifd, usize::from(bands)));
     let decode_tile = |tile| {
-        decode_block(decode, decoders.clone(), tile, bands, location).map_ok(move |bands| {
+        decode_block(decode, pool, decoders.clone(), tile, bands, location).map_ok(move |bands| {
             Arc::new(DecodedTile {
                 width,
                 height,
@@ -323,6 +327,7 @@ pub(super) struct Band {
 pub(super) async fn fetch_and_decode_band(
     reader: &TiffReader,
     decode: &DecodePool,
+    pool: &Arc<ThreadPool>,
     ifd: &ImageFileDirectory,
     band: &Band,
     blocks: &[(u64, u64)],
@@ -384,7 +389,7 @@ pub(super) async fn fetch_and_decode_band(
         let decoders = decoders.clone();
         async move {
             let decoded = decode
-                .run("cog", 1, move || {
+                .run("cog", pool, move || {
                     let unsupported =
                         |what| AsyncTiffError::General(format!("a block of a band with {what}"));
                     let decoder = (*decoders)

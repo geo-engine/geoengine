@@ -22,7 +22,7 @@
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
-use crate::test_data::{difference, gdal_levels, gdal_window, location};
+use crate::test_data::{difference, gdal_levels, gdal_window, location, pool};
 use crate::test_server::RangeServer;
 use crate::{Cog, Error, J2kNative, Jp2, RasterFile, RasterStore, RasterStoreConfig, TileDecoder};
 use futures::StreamExt;
@@ -248,7 +248,7 @@ async fn compare_bands<F: RasterFile>(
             for (n, (columns, rows)) in windows.into_iter().enumerate() {
                 let place = format!("band {band} level {index} blocks {columns:?} x {rows:?}");
                 let read = ours
-                    .read_blocks(store, band, index, columns.clone(), rows.clone())
+                    .read_blocks(store, pool(), band, index, columns.clone(), rows.clone())
                     .await;
                 let compared = match read {
                     Ok((read, _)) => {

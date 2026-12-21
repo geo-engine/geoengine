@@ -14,6 +14,7 @@ use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel};
 use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
 use num::FromPrimitive;
+use rayon::ThreadPool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -162,8 +163,8 @@ impl LevelSources {
 
     /// The pixels `window` of the level `factor` times coarser than the full resolution, at
     /// native size and without resampling, read by `reader`, who read the header that planned
-    /// the read. `window` is in the level's pixels, in stored row order. `None` if the file is
-    /// missing and its dataset counts that as no data.
+    /// the read; the native reader decodes in `thread_pool`. `window` is in the level's pixels,
+    /// in stored row order. `None` if the file is missing and its dataset counts that as no data.
     ///
     /// # Errors
     /// [`LevelReadError::Declined`] if the native reader refuses the read after all; the caller
@@ -174,6 +175,7 @@ impl LevelSources {
         reader: &HeaderReader,
         factor: NonZeroUsize,
         window: GridBoundingBox2D,
+        thread_pool: &Arc<ThreadPool>,
     ) -> Result<LevelRead<T>, LevelReadError> {
         // a header the native reader read, in a cache shared with block reads without it
         if let (HeaderReader::Native(target), Some(native)) = (reader, self.native.as_deref()) {
@@ -186,7 +188,7 @@ impl LevelSources {
             }
             let listener = &*self.listener;
             // boxed: the futures of block reads that hold it stay small
-            let read = Box::pin(native.read_level(target, file, factor, window));
+            let read = Box::pin(native.read_level(target, file, factor, window, thread_pool));
             // a refusal goes to who planned the read: it reads the header again
             return native.reporting_rate_limits(target, listener, read).await;
         }

@@ -25,8 +25,8 @@ pub struct RasterStoreConfig {
     pub limits: HeaderLimits,
     /// bytes of headers kept in memory, per format
     pub header_cache_bytes: u64,
-    /// The threads that decode blocks at the same time, over all reads; 0 is one per core. A
-    /// JPEG 2000 decode counts with the threads its decoder uses.
+    /// The decodes in flight at once, over all reads, which bounds the memory they hold; 0 is one
+    /// per core. Each decode runs in the rayon pool its read passes, and uses its threads.
     pub decode_threads: usize,
     /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
     /// bands, a COG's mask, and the reads of a JPEG 2000 tile; 0 keeps none.
@@ -59,7 +59,7 @@ impl Default for RasterStoreConfig {
 /// [`RasterFile::read_blocks`] of it. One per server; share it through the query context.
 ///
 /// What all formats share is here once: the byte source (one cache, one connection limit per
-/// host, one download budget), the decode threads and the decoded blocks that reads share. Each
+/// host, one download budget), the limit of decodes and the decoded blocks that reads share. Each
 /// format adds its open files and, for JPEG 2000, the tile decoder.
 pub struct RasterStore {
     pub(crate) source: Arc<ByteSource>,
@@ -208,8 +208,8 @@ pub trait RasterFile: Send + Sync + Sized + 'static {
     /// The raster's header.
     fn header(&self) -> &Header;
 
-    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded, and what reading
-    /// them cost. A read downloads only the blocks of its band.
+    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded in `pool`, and
+    /// what reading them cost. A read downloads only the blocks of its band.
     ///
     /// # Errors
     /// Fails if the band or the blocks are outside the file, exceed a limit, or cannot be read or
@@ -217,6 +217,7 @@ pub trait RasterFile: Send + Sync + Sized + 'static {
     fn read_blocks(
         &self,
         store: &RasterStore,
+        pool: &Arc<rayon::ThreadPool>,
         band: u16,
         level: usize,
         x: Range<u64>,

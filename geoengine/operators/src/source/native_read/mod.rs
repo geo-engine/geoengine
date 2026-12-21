@@ -55,6 +55,7 @@ pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
 };
 use num::FromPrimitive;
+use rayon::ThreadPool;
 use serde::Deserialize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -320,7 +321,8 @@ impl NativeRasterReader {
     }
 
     /// The pixels `window` of the level `factor` times coarser than the full resolution, at
-    /// native size and without resampling. `window` is in the level's pixels, in stored row order.
+    /// native size and without resampling, decoded in `thread_pool`, the query's. `window` is in
+    /// the level's pixels, in stored row order.
     ///
     /// # Errors
     /// [`LevelReadError::Declined`] for a file the reader finds it does not read after all (a
@@ -331,6 +333,7 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
         factor: NonZeroUsize,
         window: GridBoundingBox2D,
+        thread_pool: &Arc<ThreadPool>,
     ) -> Result<LevelRead<T>, LevelReadError> {
         let span = tracing::info_span!(
             "native_raster_read",
@@ -357,8 +360,14 @@ impl NativeRasterReader {
                 };
                 async move {
                     match target.format {
-                        NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
-                        NativeFormat::Jp2 => self.read_in::<Jp2>(params, location, request).await,
+                        NativeFormat::Tif => {
+                            self.read_in::<Cog>(params, location, request, thread_pool)
+                                .await
+                        }
+                        NativeFormat::Jp2 => {
+                            self.read_in::<Jp2>(params, location, request, thread_pool)
+                                .await
+                        }
                     }
                 }
             });
@@ -474,6 +483,7 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
         location: Location,
         request: ReadRequest,
+        thread_pool: &Arc<ThreadPool>,
     ) -> Result<Option<WindowRead>, LevelReadError> {
         // a file replaced since it was opened is opened once more
         for _ in 0..2 {
@@ -492,7 +502,14 @@ impl NativeRasterReader {
             alpha_mask_allowed(file.header(), params)?;
             let plan = plan(file.header(), params, &request)?;
             let (columns, rows) = (plan.columns.clone(), plan.rows.clone());
-            let read = file.read_blocks(&self.store, plan.band, plan.level, columns, rows);
+            let read = file.read_blocks(
+                &self.store,
+                thread_pool,
+                plan.band,
+                plan.level,
+                columns,
+                rows,
+            );
             let (block, stats) = match read.await {
                 Ok(read) => read,
                 Err(ReaderError::Changed { .. }) => continue,
@@ -795,6 +812,7 @@ mod tests {
         GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolAccess,
         GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
     };
+    use crate::util::create_rayon_thread_pool;
     use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
     use geoengine_datatypes::raster::{
         GeoTransform, GridOrEmpty2D, RasterPropertiesKey, RasterTile2D, TileInformation, TileSize,
@@ -948,8 +966,13 @@ mod tests {
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
-            .with_native_reader(native);
+        let blocks = BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        )
+        .with_native_reader(native);
         let grid = params.spatial_grid_definition();
         let size = 0.1 * level as f64;
         let mut tiles = Vec::new();
@@ -1479,7 +1502,13 @@ mod tests {
         let native = native();
         let target = native.target(&params).unwrap();
         let read = native
-            .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            .read_level::<u8>(
+                &target,
+                &params,
+                NonZeroUsize::MIN,
+                window,
+                &create_rayon_thread_pool(4),
+            )
             .await;
         assert!(
             matches!(read, Err(LevelReadError::Declined { .. })),
@@ -1533,8 +1562,15 @@ mod tests {
             .unwrap();
     }
 
+    /// Also the guard of the decodes' pool: the server has no global rayon pool, so a decode
+    /// outside the query's would panic and the read would not be native.
     #[tokio::test]
     async fn it_reads_jpeg_2000_as_the_gdal_workers_do() {
+        create_rayon_thread_pool(1);
+        assert!(
+            std::panic::catch_unwind(rayon::current_num_threads).is_err(),
+            "a global rayon pool"
+        );
         let dir = tempfile::tempdir().unwrap();
         // tiles of one tile-part, and of one per resolution
         write_jp2(dir.path(), "tiles.jp2", "TILEPARTS=DISABLED", 1);
@@ -1620,7 +1656,13 @@ mod tests {
         let native = native();
         let target = native.target(&params).unwrap();
         let read = native
-            .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            .read_level::<u8>(
+                &target,
+                &params,
+                NonZeroUsize::MIN,
+                window,
+                &create_rayon_thread_pool(4),
+            )
             .await;
         assert!(
             matches!(read, Err(LevelReadError::Declined { .. })),
@@ -1763,7 +1805,8 @@ mod tests {
         let target = native.target(&params).unwrap();
         let mut rate_limits = native.store.rate_limits(&target.location);
         let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
-        let first = native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window);
+        let pool = create_rayon_thread_pool(4);
+        let first = native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window, &pool);
         let listener = CountingListener::default();
         let second = async {
             rate_limits.changed().await.unwrap();
@@ -1819,8 +1862,13 @@ mod tests {
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
-            .with_native_reader(Some(native.clone()));
+        let blocks = BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        )
+        .with_native_reader(Some(native.clone()));
         let plan = TilePlan {
             tile: TileInformation::new(
                 [0, 0].into(),
@@ -1870,7 +1918,9 @@ mod tests {
                 let target = native.target(&params).unwrap();
                 let window =
                     GridBoundingBox2D::new([corner, corner], [corner + 87, corner + 87]).unwrap();
-                let read = native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window);
+                let pool = create_rayon_thread_pool(4);
+                let read =
+                    native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window, &pool);
                 read.await.unwrap().unwrap().grid
             }
         };
@@ -1931,8 +1981,13 @@ mod tests {
             });
             async move {
                 let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-                let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(0))
-                    .with_native_reader(Some(native()));
+                let blocks = BlockIo::new(
+                    cache,
+                    gdal_worker.clone(),
+                    CacheTtlSeconds::new(0),
+                    create_rayon_thread_pool(4),
+                )
+                .with_native_reader(Some(native()));
                 assemble_tile::<u8>(plan, mode, &gdal_worker, Some(&blocks)).await
             }
         };
@@ -1987,7 +2042,13 @@ mod tests {
         let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
         let target = native.target(&params).unwrap();
         let read = native
-            .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            .read_level::<u8>(
+                &target,
+                &params,
+                NonZeroUsize::MIN,
+                window,
+                &create_rayon_thread_pool(4),
+            )
             .await;
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         touch.join().unwrap();
@@ -2018,9 +2079,10 @@ mod tests {
         config.store.limits.max_decoded_bytes_per_read = 300_000;
         let native = NativeRasterReader::new(&config);
         let target = native.target(&params).unwrap();
+        let pool = create_rayon_thread_pool(4);
         let read = |side: isize| {
             let window = GridBoundingBox2D::new([0, 0], [side - 1, side - 1]).unwrap();
-            native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window, &pool)
         };
 
         let large = read(600).await;
@@ -2039,8 +2101,13 @@ mod tests {
         native: Option<Arc<NativeRasterReader>>,
     ) -> BlockIo {
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
-            .with_native_reader(native)
+        BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        )
+        .with_native_reader(native)
     }
 
     /// The full-resolution tile at `at`, 256 pixels a side, of the file of `params` through

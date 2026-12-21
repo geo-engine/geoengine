@@ -240,6 +240,7 @@ impl Cog {
     async fn fetch_band(
         &self,
         store: &RasterStore,
+        pool: &Arc<rayon::ThreadPool>,
         reader: &TiffReader,
         level: usize,
         band: u16,
@@ -250,14 +251,21 @@ impl Cog {
         let ifd = &ifds.data;
         let bands = self.header.bands;
         if bands == 1 {
-            return fetch_and_decode(reader, decode, ifd, blocks, &location).await;
+            return fetch_and_decode(reader, decode, pool, ifd, blocks, &location).await;
         }
         if ifd.planar_configuration() != PlanarConfiguration::Planar {
             // a block holds all bands: the reads of the bands share its decode
             let kept = self.kept(store, level, false);
-            let decoded =
-                fetch_and_decode_shared(reader, decode, ifd, blocks, &location, kept.as_ref())
-                    .await?;
+            let decoded = fetch_and_decode_shared(
+                reader,
+                decode,
+                pool,
+                ifd,
+                blocks,
+                &location,
+                kept.as_ref(),
+            )
+            .await?;
             return Ok(decoded
                 .into_iter()
                 .map(|(block, all)| (block, all.bands[usize::from(band)].clone()))
@@ -268,7 +276,7 @@ impl Cog {
             endianness: self.files[ifds.data_file].endianness,
             data_type: self.header.data_type,
         };
-        fetch_and_decode_band(reader, decode, ifd, &band, blocks, &location).await
+        fetch_and_decode_band(reader, decode, pool, ifd, &band, blocks, &location).await
     }
 
     /// Where the decoded blocks of the data or of the mask of `level` are kept, if the file has
@@ -303,6 +311,7 @@ impl RasterFile for Cog {
     async fn read_blocks(
         &self,
         store: &RasterStore,
+        pool: &Arc<rayon::ThreadPool>,
         band: u16,
         level: usize,
         x: Range<u64>,
@@ -338,7 +347,7 @@ impl RasterFile for Cog {
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
-        let data = self.fetch_band(store, &reader, level, band, &blocks);
+        let data = self.fetch_band(store, pool, &reader, level, band, &blocks);
         // the alpha band, the last one, is the mask of the others and has none itself
         let alpha = self.header.bands - 1;
         let mask = async {
@@ -348,14 +357,15 @@ impl RasterFile for Cog {
                     let reader = mask_reader.as_ref().unwrap_or(&reader);
                     let kept = self.kept(store, level, true);
                     let kept = kept.as_ref();
-                    let shared =
-                        fetch_and_decode_shared(reader, decode, ifd, &blocks, &location, kept);
+                    let shared = fetch_and_decode_shared(
+                        reader, decode, pool, ifd, &blocks, &location, kept,
+                    );
                     let first =
                         |(block, mask): (_, Arc<DecodedTile>)| (block, mask.bands[0].clone());
                     Ok(Some(shared.await?.into_iter().map(first).collect()))
                 }
                 None if self.header.mask_is_alpha && band != alpha => {
-                    let alpha = self.fetch_band(store, &reader, level, alpha, &blocks);
+                    let alpha = self.fetch_band(store, pool, &reader, level, alpha, &blocks);
                     alpha.await.map(Some)
                 }
                 None => Ok(None),

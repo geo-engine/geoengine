@@ -139,7 +139,7 @@ image = { version = "0.25", default-features = false, features = ["png", "rayon"
 indoc = "2.0"
 ipc-channel = "0.23.2"
 itertools = "0.15"
-j2k-native = { version = "=0.15.0", default-features = false, features = ["std"] } # pinned: its pixels are checked against GDAL's; `Image::new_with_reduction` is `#[doc(hidden)]` in 0.15, check it on an upgrade
+j2k-native = { version = "=0.15.0", default-features = false, features = ["std", "parallel"] } # pinned: its pixels are checked against GDAL's; `Image::new_with_reduction` is `#[doc(hidden)]` in 0.15, check it on an upgrade
 libloading = "0.9"
 lru = "0.19"
 lz4_flex = "0.14"

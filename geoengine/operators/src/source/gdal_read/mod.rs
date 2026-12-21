@@ -613,6 +613,7 @@ mod tests {
         FileNotFoundHandling, GdalDatasetGeoTransform, GdalMetadataMapping, GdalProcessPool,
         GdalProcessPoolAccess, OverviewReaderState, ReaderState, WorkerConfig,
     };
+    use crate::util::create_rayon_thread_pool;
     use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{
         GeoTransform, Grid, MaskedGrid, RasterPropertiesEntry, RasterPropertiesEntryType,
@@ -846,7 +847,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache.clone(),
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
 
         for (above, level) in [
             (&above, 2_usize),
@@ -1374,7 +1380,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache.clone(),
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
 
         // the 64 px file is one unit, and one piece, of the 16 px blocks grouped to 512 px
         let tiles = (0..2)
@@ -1421,7 +1432,12 @@ mod tests {
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         // no minimum lifetime and a tile that must not be cached, as in the mock query contexts
-        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(0));
+        let blocks = BlockIo::new(
+            cache.clone(),
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(0),
+            create_rayon_thread_pool(4),
+        );
 
         let plan = TilePlan {
             tile: TileInformation::new(
@@ -1458,7 +1474,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
 
         let read = || {
             let plan = TilePlan {
@@ -1501,7 +1522,12 @@ mod tests {
 
         for level in [4_usize, 8] {
             let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-            let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+            let blocks = BlockIo::new(
+                cache.clone(),
+                gdal_worker.clone(),
+                CacheTtlSeconds::new(60),
+                create_rayon_thread_pool(4),
+            );
             let size = 64 / level;
             let plan = TilePlan {
                 tile: TileInformation::new(
@@ -1551,7 +1577,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(20_000));
-        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
 
         let plan = TilePlan {
             tile: TileInformation::new(
@@ -1585,7 +1616,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
 
         let plan = TilePlan {
             tile: TileInformation::new(
@@ -1627,7 +1663,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache.clone(),
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
         let reader_mode = GdalReaderMode::OverviewLevel(OverviewReaderState {
             original_dataset_grid: file_grid,
             overview_level: std::num::NonZeroUsize::new(4).unwrap(),
@@ -1715,7 +1756,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache.clone(),
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
         let plan = |level: u32, tile_size: usize, position: [isize; 2]| TilePlan {
             tile: TileInformation::new(
                 position.into(),
@@ -1804,6 +1850,7 @@ mod tests {
                 cache.clone(),
                 block_worker.clone(),
                 CacheTtlSeconds::new(60),
+                create_rayon_thread_pool(4),
             );
 
             for (overview_level, tile_size) in levels
@@ -1935,6 +1982,7 @@ mod tests {
             cache.clone(),
             block_worker.clone(),
             CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
         );
 
         for (level, level_index, level_factor) in [(4_usize, 0, 1), (8, 1, 2), (16, 2, 4)] {
@@ -2010,6 +2058,7 @@ mod tests {
             cache.clone(),
             block_worker.clone(),
             CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
         );
         // as MGRS tiles: the file starts 3 px right of and below a pixel edge of the level-4 tile grid
         let reader_mode = GdalReaderMode::OverviewLevel(OverviewReaderState {
@@ -2066,7 +2115,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache.clone(),
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
 
         for (overview_level, tile_size) in [(0_u32, 8_usize), (0, 12), (2, 8), (2, 12), (4, 12)] {
             let reader_mode = {
@@ -2172,7 +2226,12 @@ mod tests {
         let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
-        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let blocks = BlockIo::new(
+            cache,
+            gdal_worker.clone(),
+            CacheTtlSeconds::new(60),
+            create_rayon_thread_pool(4),
+        );
         let (plan, mode) = tile_of(&params, [1, 1]);
         let expected = assemble_tile::<u16>(plan.clone(), mode, &gdal_worker, None)
             .await
@@ -2203,7 +2262,12 @@ mod tests {
         let block_io = |block: usize| {
             let (cache, gdal_worker, params) = (cache.clone(), gdal_worker.clone(), params.clone());
             async move {
-                let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+                let blocks = BlockIo::new(
+                    cache,
+                    gdal_worker.clone(),
+                    CacheTtlSeconds::new(60),
+                    create_rayon_thread_pool(4),
+                );
                 let info = header_with_blocks(&params, &gdal_worker, block).await;
                 blocks
                     .headers()

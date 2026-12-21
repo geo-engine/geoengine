@@ -13,8 +13,8 @@ use crate::error::{Error, Result};
 use crate::jpeg2000::{DecodedTile, TileDecoder, data_type};
 use j2k_native::{CpuDecodeParallelism, DecodeSettings, DecoderContext, Image};
 
-/// Decodes tiles with `j2k-native`, one thread per decode. Each call has its own image and
-/// context, so calls share no state.
+/// Decodes tiles with `j2k-native` on the threads of the rayon pool it is called in. Each call
+/// has its own image and context, so calls share no state.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct J2kNative;
 
@@ -54,9 +54,8 @@ impl TileDecoder for J2kNative {
         let rect = tile_rect(&header, tile, reduce)
             .ok_or_else(|| invalid("a tile outside the grid".to_string()))?;
         let mut context = DecoderContext::default();
-        // Serial: the crate's `parallel` feature is off, and `Auto` would use a whole rayon pool,
-        // which the limit of decode threads does not see.
-        context.set_cpu_decode_parallelism(CpuDecodeParallelism::Serial);
+        // the threads of the rayon pool the decode runs in
+        context.set_cpu_decode_parallelism(CpuDecodeParallelism::Auto);
         let decoded = image
             .decode_native_region_components_with_context(rect, &mut context)
             .map_err(|e| invalid(e.to_string()))?;
@@ -145,7 +144,7 @@ mod tests {
     use super::*;
     use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
     use crate::raster::HeaderLimits;
-    use crate::test_data::{difference, gdal_window, write_jpeg2000};
+    use crate::test_data::{difference, gdal_window, pool, write_jpeg2000};
     use crate::{Jp2, RasterFile, RasterStore, RasterStoreConfig};
     use gdal::Dataset;
     use std::path::{Path, PathBuf};
@@ -284,7 +283,7 @@ mod tests {
                         path.display()
                     );
                     let (block, _) = jp2
-                        .read_blocks(&store, band, level, x..x + 1, y..y + 1)
+                        .read_blocks(&store, pool(), band, level, x..x + 1, y..y + 1)
                         .await
                         .unwrap_or_else(|e| panic!("{place}: {e}"));
                     let origin = (x * info.block_width, y * info.block_height);
@@ -366,7 +365,9 @@ mod tests {
         let path = &written(dir.path())[0];
         let store = store(Arc::new(J2kNative));
         let jp2 = Jp2::open(&store, &local(path)).await.unwrap();
-        jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap();
+        jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+            .await
+            .unwrap();
 
         let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         assert!(
@@ -393,7 +394,9 @@ mod tests {
         let recording = Arc::new(Recording::default());
         let store = store(recording.clone());
         let jp2 = Jp2::open(&store, &local(path)).await.unwrap();
-        jp2.read_blocks(&store, 0, 1, 1..2, 1..2).await.unwrap();
+        jp2.read_blocks(&store, pool(), 0, 1, 1..2, 1..2)
+            .await
+            .unwrap();
         let cuts = std::mem::take(&mut *recording.0.lock().unwrap());
         cuts.into_iter()
             .find(|cut| cut.tile == 4 && cut.reduce == 1)
@@ -410,7 +413,7 @@ mod tests {
         let jp2 = Jp2::open(&store, &local(&path)).await?;
         let (x, y) = (u64::from(cut.tile % 3), u64::from(cut.tile / 3));
         let level = cut.reduce as usize;
-        jp2.read_blocks(&store, 0, level, x..x + 1, y..y + 1)
+        jp2.read_blocks(&store, pool(), 0, level, x..x + 1, y..y + 1)
             .await
             .map(drop)
     }

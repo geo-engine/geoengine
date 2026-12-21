@@ -3,7 +3,7 @@
 use super::Jp2;
 use super::index::{self, MainHeader, Parse};
 use crate::bytes::{ByteSourceConfig, Fetch};
-use crate::test_data::{gdal_levels, location, serve, write_jpeg2000};
+use crate::test_data::{gdal_levels, location, pool, serve, write_jpeg2000};
 use crate::{
     DecodedTile, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result,
     TileDecoder,
@@ -273,7 +273,10 @@ async fn it_refuses_tiles_whose_parts_it_cannot_find() {
     let store = store(Arc::new(NoDecoder));
     for name in ["open.jp2", "interleaved.jp2"] {
         let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
-        let error = jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap_err();
+        let error = jp2
+            .read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+            .await
+            .unwrap_err();
         assert!(
             matches!(error, Error::Unsupported { .. }),
             "{name}: {error}"
@@ -309,7 +312,10 @@ async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
     let jp2 = Jp2::open(&store, &location(&server, "parts.jp2"))
         .await
         .unwrap();
-    let error = jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap_err();
+    let error = jp2
+        .read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+        .await
+        .unwrap_err();
     // the decoder's panic is an invalid file, too
     assert!(
         error.to_string().contains("number of tile-parts"),
@@ -439,7 +445,10 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     let jp2 = Jp2::open(&store, &location(&server, "moved.jp2"))
         .await
         .unwrap();
-    let error = jp2.read_blocks(&store, 0, 0, 3..4, 4..5).await.unwrap_err();
+    let error = jp2
+        .read_blocks(&store, pool(), 0, 0, 3..4, 4..5)
+        .await
+        .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
     let read = server.totals().1;
     assert!(read < size / 2, "{read} of {size} bytes read");
@@ -471,7 +480,7 @@ mod decoded {
             for (level, info) in jp2.header().levels.iter().enumerate() {
                 let (columns, rows) = info.blocks();
                 let (block, _) = jp2
-                    .read_blocks(store, band, level, 0..columns, 0..rows)
+                    .read_blocks(store, pool(), band, level, 0..columns, 0..rows)
                     .await
                     .unwrap();
                 assert_eq!(
@@ -742,14 +751,16 @@ mod decoded {
                 .await
                 .unwrap();
             let (r, g, b) = tokio::join!(
-                jp2.read_blocks(&store, 0, 0, 0..1, 0..1),
-                jp2.read_blocks(&store, 1, 0, 0..1, 0..1),
-                jp2.read_blocks(&store, 2, 0, 0..1, 0..1),
+                jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1),
+                jp2.read_blocks(&store, pool(), 1, 0, 0..1, 0..1),
+                jp2.read_blocks(&store, pool(), 2, 0, 0..1, 0..1),
             );
             assert_ne!(r.unwrap().0.pixels, g.unwrap().0.pixels, "bands differ");
             b.unwrap();
             assert_eq!(decodes(), per_tile, "cache of {cache_bytes} bytes");
-            jp2.read_blocks(&store, 0, 0, 1..2, 0..1).await.unwrap();
+            jp2.read_blocks(&store, pool(), 0, 0, 1..2, 0..1)
+                .await
+                .unwrap();
             assert_eq!(decodes(), per_tile + 1, "cache of {cache_bytes} bytes");
         }
 
@@ -760,9 +771,11 @@ mod decoded {
             .await
             .unwrap();
         // the windows of a view, at once and after each other
-        let windows = (0..4).map(|_| jp2.read_blocks(&store, 0, 0, 0..1, 0..1));
+        let windows = (0..4).map(|_| jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1));
         futures::future::try_join_all(windows).await.unwrap();
-        jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap();
+        jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+            .await
+            .unwrap();
         assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
@@ -780,7 +793,7 @@ mod decoded {
         for ty in (0..rows).rev() {
             for tx in (0..columns).rev().step_by(3) {
                 let (block, _) = jp2
-                    .read_blocks(store, 0, 0, tx..tx + 1, ty..ty + 1)
+                    .read_blocks(store, pool(), 0, 0, tx..tx + 1, ty..ty + 1)
                     .await
                     .unwrap();
                 let place = format!("{name} tile {tx}, {ty}");
@@ -851,10 +864,13 @@ mod decoded {
             .await
             .unwrap();
         // the search for tile 40 (column 0, row 5) finds tile 20 among tiles 37 to 43
-        let _ = jp2.read_blocks(&store, 0, 0, 0..1, 5..6).await;
+        let _ = jp2.read_blocks(&store, pool(), 0, 0, 0..1, 5..6).await;
         // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
         // nearest known tile above
-        let (block, _) = jp2.read_blocks(&store, 0, 0, 1..2, 3..4).await.unwrap();
+        let (block, _) = jp2
+            .read_blocks(&store, pool(), 0, 0, 1..2, 3..4)
+            .await
+            .unwrap();
         assert_eq!(
             tile_difference(&path, &block, (128, 3 * 128)),
             None,
@@ -889,7 +905,7 @@ mod decoded {
         // tile 11, which the window found, then tile 50, which it did not
         for (tx, ty) in [(3, 1), (2, 6)] {
             let (block, _) = jp2
-                .read_blocks(&store, 0, 0, tx..tx + 1, ty..ty + 1)
+                .read_blocks(&store, pool(), 0, 0, tx..tx + 1, ty..ty + 1)
                 .await
                 .unwrap();
             assert_eq!(
@@ -1011,7 +1027,7 @@ mod decoded {
                 let store = store(Arc::new(J2kNative));
                 let jp2 = Jp2::open(&store, &location).await.unwrap();
                 let (_, stats) = jp2
-                    .read_blocks(&store, 0, level, tile..tile + 1, tile..tile + 1)
+                    .read_blocks(&store, pool(), 0, level, tile..tile + 1, tile..tile + 1)
                     .await
                     .unwrap();
                 stats
@@ -1071,7 +1087,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
             .await
             .unwrap();
         let (_, stats) = jp2
-            .read_blocks(&store, 0, 0, column..column + 1, row..row + 1)
+            .read_blocks(&store, pool(), 0, 0, column..column + 1, row..row + 1)
             .await
             .unwrap();
         assert!(stats.requests <= 5, "tile {column}, {row}: {stats:?}");
@@ -1124,7 +1140,7 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     let coarsest = jp2.header().levels.len() - 1;
     let (columns, rows) = jp2.header().levels[coarsest].blocks();
     let result = jp2
-        .read_blocks(&store_of_level, 0, coarsest, 0..columns, 0..rows)
+        .read_blocks(&store_of_level, pool(), 0, coarsest, 0..columns, 0..rows)
         .await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
@@ -1135,7 +1151,7 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     let store_of_tile = store();
     let jp2 = Jp2::open(&store_of_tile, &place).await.unwrap();
     let (_, stats) = jp2
-        .read_blocks(&store_of_tile, 0, 0, 2..3, 1..2)
+        .read_blocks(&store_of_tile, pool(), 0, 0, 2..3, 1..2)
         .await
         .unwrap();
     assert!(stats.bytes < size / 2, "{stats:?}");
@@ -1166,7 +1182,7 @@ async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
         .unwrap();
     store.source.clear();
     let gets = server.gets();
-    let result = jp2.read_blocks(&store, 0, 0, 0..2, 0..2).await;
+    let result = jp2.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
@@ -1217,5 +1233,7 @@ async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
         .unwrap();
     assert!(jp2.main.tile_parts.is_none(), "a tile index");
     assert_eq!(jp2.header().levels[4].blocks(), (16, 16));
-    jp2.read_blocks(&store, 0, 4, 0..16, 0..16).await.unwrap();
+    jp2.read_blocks(&store, pool(), 0, 4, 0..16, 0..16)
+        .await
+        .unwrap();
 }

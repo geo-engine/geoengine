@@ -4,7 +4,7 @@
 use crate::bytes::{ByteSourceConfig, Fetch, Location, ReadStats, StoreOptions};
 use crate::raster::Block;
 use crate::raster::HeaderLimits;
-use crate::test_data::{difference, gdal_window, location, serve, values};
+use crate::test_data::{difference, gdal_window, location, pool, serve, values};
 use crate::test_server::RangeServer;
 use crate::{Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
@@ -45,7 +45,7 @@ fn test_data(path: &str) -> PathBuf {
 /// All blocks of `band` (from 0) of `level`.
 async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> Block {
     let (columns, rows) = cog.header().levels[level].blocks();
-    cog.read_blocks(store, band, level, 0..columns, 0..rows)
+    cog.read_blocks(store, pool(), band, level, 0..columns, 0..rows)
         .await
         .unwrap()
         .0
@@ -123,7 +123,7 @@ async fn assert_band_equal_to_gdal(
 
         // one block alone, which is the decoded block itself where it is a whole one
         let (single, _) = cog
-            .read_blocks(store, band, level, 0..1, 0..1)
+            .read_blocks(store, pool(), band, level, 0..1, 0..1)
             .await
             .unwrap();
         let single_values = values(&single.pixels);
@@ -722,7 +722,7 @@ async fn it_counts_a_mask_file_into_the_limit_of_the_read() {
         let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
         let cog = Cog::open(&store, &local).await.unwrap();
         assert_eq!(cog.header().has_mask, path == masked);
-        match cog.read_blocks(&store, 0, 0, 0..2, 0..2).await {
+        match cog.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await {
             Ok(_) => true,
             Err(Error::LimitExceeded { .. }) => false,
             Err(error) => panic!("{error}"),
@@ -1001,14 +1001,17 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
         .unwrap();
     assert_eq!(cog.header().bands, 4);
 
-    let (_, stats) = cog.read_blocks(&store, 2, 0, 0..4, 0..4).await.unwrap();
+    let (_, stats) = cog
+        .read_blocks(&store, pool(), 2, 0, 0..4, 0..4)
+        .await
+        .unwrap();
     let downloaded = stats.bytes + stats.joined_bytes;
     // a quarter of the file, and the fetch size around it
     assert!(
         downloaded < file_size * 2 / 5,
         "{downloaded} of {file_size} bytes"
     );
-    let result = cog.read_blocks(&store, 4, 0, 0..1, 0..1).await;
+    let result = cog.read_blocks(&store, pool(), 4, 0, 0..1, 0..1).await;
     assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
 }
 
@@ -1038,12 +1041,18 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
     });
     let cog_alone = Cog::open(&alone, &location).await.unwrap();
 
-    let (first, stats) = cog.read_blocks(&store, 0, 0, 0..4, 0..3).await.unwrap();
+    let (first, stats) = cog
+        .read_blocks(&store, pool(), 0, 0, 0..4, 0..3)
+        .await
+        .unwrap();
     assert!(stats.requests > 0 && first.mask.is_some());
     // the downloaded bytes are gone: what the next bands read is decoded blocks
     store.source.clear();
     for band in 1..3 {
-        let (shared, stats) = cog.read_blocks(&store, band, 0, 0..4, 0..3).await.unwrap();
+        let (shared, stats) = cog
+            .read_blocks(&store, pool(), band, 0, 0..4, 0..3)
+            .await
+            .unwrap();
         assert_eq!(stats, ReadStats::default(), "band {band}");
         assert_eq!(shared, read_level(&alone, &cog_alone, band, 0).await);
         assert_ne!(shared.pixels, first.pixels);
@@ -1108,7 +1117,10 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     assert_eq!(cog.header().levels.len(), 4);
 
     server.reset();
-    let (block, stats) = cog.read_blocks(&store, 0, 0, 2..4, 2..4).await.unwrap();
+    let (block, stats) = cog
+        .read_blocks(&store, pool(), 0, 0, 2..4, 2..4)
+        .await
+        .unwrap();
     assert_eq!((block.width, block.height), (512, 512));
     assert!(server.totals().0 <= 2, "{} requests", server.totals().0);
     assert_eq!(stats.requests, server.totals().0);
@@ -1244,7 +1256,7 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
     )
     .await
     .unwrap();
-    let result = cog.read_blocks(&store, 0, 0, 0..1, 0..1).await;
+    let result = cog.read_blocks(&store, pool(), 0, 0, 0..1, 0..1).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
@@ -1279,7 +1291,7 @@ async fn it_counts_all_bands_of_shared_blocks_for_the_decoded_limit() {
             ..HeaderLimits::default()
         });
         let cog = Cog::open(&store, &location(&server, &name)).await.unwrap();
-        let result = cog.read_blocks(&store, 0, 0, 0..1, 0..1).await;
+        let result = cog.read_blocks(&store, pool(), 0, 0, 0..1, 0..1).await;
         assert_eq!(result.is_ok(), fits, "{name}: {:?}", result.err());
     }
 }
@@ -1373,7 +1385,7 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
 
     let (columns, rows) = cog.header().levels[coarsest].blocks();
     let (_, stats) = cog
-        .read_blocks(&store, 0, coarsest, 0..columns, 0..rows)
+        .read_blocks(&store, pool(), 0, coarsest, 0..columns, 0..rows)
         .await
         .unwrap();
     let downloaded = stats.bytes + stats.joined_bytes;
@@ -1446,7 +1458,7 @@ async fn it_refuses_a_cog_with_a_short_block_in_a_composed_read() {
     for name in ["data.tif", "mask.tif"] {
         let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
         assert_eq!(cog.header().levels[0].blocks(), (2, 2));
-        let result = cog.read_blocks(&store, 0, 0, 0..2, 0..2).await;
+        let result = cog.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await;
         assert!(
             matches!(result, Err(Error::Invalid { .. } | Error::Tiff { .. })),
             "{name}: {result:?}"

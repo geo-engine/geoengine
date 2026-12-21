@@ -10,6 +10,7 @@ use geoengine_operators::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
 use geoengine_operators::source::native_read::{NativeRasterReader, NativeReaderConfig};
+use geoengine_operators::util::create_rayon_thread_pool;
 use geoengine_raster_reader::test_server::RangeServer;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
@@ -81,7 +82,13 @@ async fn it_reports_reads_requests_and_decodes_as_spans() {
     let header = header.unwrap();
     let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
     let read = reader
-        .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
+        .read_level::<u8>(
+            &target,
+            &params,
+            NonZeroUsize::MIN,
+            window,
+            &create_rayon_thread_pool(4),
+        )
         .await
         .unwrap();
     assert!(read.is_some() && !header.levels.is_empty());

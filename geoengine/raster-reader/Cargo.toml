@@ -23,6 +23,7 @@ lzma-rust2 = { workspace = true }
 moka = { workspace = true, features = ["sync"] }
 object_store = { workspace = true }
 quick-xml = { workspace = true }
+rayon = { workspace = true }
 snafu = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

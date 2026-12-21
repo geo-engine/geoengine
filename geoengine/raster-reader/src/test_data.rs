@@ -160,3 +160,17 @@ pub(crate) fn write_jpeg2000<T: GdalType + Copy>(
         .unwrap();
     path
 }
+
+/// The rayon pool of the tests' decodes, of several threads as a server's.
+pub(crate) fn pool() -> &'static std::sync::Arc<rayon::ThreadPool> {
+    static POOL: std::sync::LazyLock<std::sync::Arc<rayon::ThreadPool>> =
+        std::sync::LazyLock::new(|| {
+            std::sync::Arc::new(
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(4)
+                    .build()
+                    .unwrap(),
+            )
+        });
+    &POOL
+}

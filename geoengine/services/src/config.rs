@@ -963,7 +963,8 @@ impl ConfigElement for OpenTelemetry {
 pub struct NativeRasterReader {
     /// the formats of the remote files read without GDAL, e.g. `["tif"]`; empty: none
     pub formats: Vec<NativeFormat>,
-    /// threads that decode blocks at the same time, over all reads; 0 is one per core
+    /// decodes in flight at once, over all reads; 0 is one per core. Each uses threads of the
+    /// query's rayon pool (`[query_context] rayon_threads`).
     pub decode_threads: usize,
     /// decoded blocks that several reads need, kept so that they are decoded once
     pub decoded_cache_mb: u64,

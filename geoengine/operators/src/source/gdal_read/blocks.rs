@@ -45,6 +45,7 @@ use geoengine_datatypes::raster::{
     GridOrEmpty, GridShape2D, GridSize, MaskedGrid, Pixel, RasterTile2D, TileIdx,
 };
 use num::FromPrimitive;
+use rayon::ThreadPool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -71,6 +72,8 @@ pub struct BlockIo {
     min_ttl: CacheTtlSeconds,
     /// read only remote files through blocks, see [`BlockReadMode::Auto`]
     remote_only: bool,
+    /// the query's, in which the native reader decodes
+    thread_pool: Arc<ThreadPool>,
 }
 
 /// The part of one level of a file that a read covers at native size.
@@ -113,11 +116,12 @@ pub enum UnitRead {
 impl BlockIo {
     /// Block reads with the GDAL workers alone and a header cache of their own, for tests; a
     /// server builds them [`Self::from_query_context`]. `min_ttl` is the least time blocks and
-    /// headers live.
+    /// headers live; the native reader decodes in `thread_pool`.
     pub fn new(
         cache: Arc<NewRasterCacheEnum>,
         gdal_worker: GdalPoolDispatcher,
         min_ttl: CacheTtlSeconds,
+        thread_pool: Arc<ThreadPool>,
     ) -> Self {
         let gdal = GdalPoolReader::from(gdal_worker);
         let listener = gdal.read_status_listener().clone();
@@ -127,6 +131,7 @@ impl BlockIo {
             headers: Arc::default(),
             min_ttl,
             remote_only: false,
+            thread_pool,
         }
     }
 
@@ -164,6 +169,7 @@ impl BlockIo {
             headers: io.headers.clone(),
             min_ttl,
             remote_only: mode == BlockReadMode::Auto,
+            thread_pool: ctx.thread_pool().clone(),
         })
     }
 
@@ -593,7 +599,13 @@ impl BlockIo {
         let unit_bounds = level_window.unit_bounds(piece);
         let Some(data) = self
             .sources
-            .read_level::<T>(&params, &reader, level_window.factor, unit_bounds)
+            .read_level::<T>(
+                &params,
+                &reader,
+                level_window.factor,
+                unit_bounds,
+                &self.thread_pool,
+            )
             .await?
         else {
             return Ok(None);

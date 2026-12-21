@@ -66,8 +66,8 @@ tile_shape_pixels_y = 512
 # the formats read this way: "tif" (COG, .tif or .tiff) and "jp2" (JPEG 2000, .jp2, .j2k or
 # .j2c). Empty: GDAL reads every file. GDAL reads a file of these formats that the reader cannot.
 formats = []
-# threads that decode blocks, over all reads; 0 = one per core. Lower it to leave cores to the
-# operators.
+# decodes in flight at once, over all reads, which bounds the memory they hold; 0 = one per core.
+# Each decode uses threads of the query's rayon pool ([query_context] rayon_threads).
 decode_threads = 0
 # decoded blocks that several reads share (bands, masks, a JPEG 2000 tile's windows); 0 keeps none
 decoded_cache_mb = 128

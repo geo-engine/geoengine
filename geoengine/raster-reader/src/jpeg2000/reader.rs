@@ -3,7 +3,7 @@
 //!
 //! A read finds where its tiles are (from the tile index in TLM markers, else by searching), reads
 //! their tile-part headers, then only the bytes of the resolutions it needs, cuts each tile out
-//! and decodes it on a blocking thread.
+//! and decodes it in the read's rayon pool.
 //!
 //! # Tiles of several tile-parts
 //!
@@ -290,6 +290,7 @@ impl RasterFile for Jp2 {
     async fn read_blocks(
         &self,
         store: &RasterStore,
+        pool: &Arc<rayon::ThreadPool>,
         band: u16,
         level: usize,
         x: Range<u64>,
@@ -343,7 +344,7 @@ impl RasterFile for Jp2 {
         }
 
         let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
-            let decoded = self.decode_tile(store, decoder, &location, parts, block, level);
+            let decoded = self.decode_tile(store, pool, decoder, &location, parts, block, level);
             async move { Ok::<_, Error>((block, decoded.await?)) }
         });
         let decoded = futures::future::try_join_all(decodes).await?;
@@ -355,9 +356,11 @@ impl RasterFile for Jp2 {
 impl Jp2 {
     /// The tile at `block` of `level`, decoded from `parts`. The reads of a tile share one decode:
     /// those of its bands, and those of the windows of a tile larger than a read's unit.
+    #[allow(clippy::too_many_arguments)]
     async fn decode_tile(
         &self,
         store: &RasterStore,
+        pool: &Arc<rayon::ThreadPool>,
         decoder: &Arc<dyn TileDecoder>,
         location: &str,
         parts: &[ReadPart],
@@ -378,7 +381,7 @@ impl Jp2 {
             let (decoder, location_owned) = (decoder.clone(), location.to_string());
             let decoded = store
                 .decode
-                .run(decoder.name(), decoder.threads(), move || {
+                .run(decoder.name(), pool, move || {
                     decoder.decode(&location_owned, &cut, tile, reduce)
                 })
                 .await

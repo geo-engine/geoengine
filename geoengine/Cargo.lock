@@ -2717,6 +2717,7 @@ dependencies = [
  "moka",
  "object_store",
  "quick-xml",
+ "rayon",
  "snafu",
  "tempfile",
  "tokio",
@@ -3764,6 +3765,7 @@ dependencies = [
  "j2k-profile",
  "j2k-types",
  "libm",
+ "rayon",
 ]
 
 [[package]]

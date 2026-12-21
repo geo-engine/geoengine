@@ -5,7 +5,7 @@
 
 use crate::bytes::Location;
 use crate::gdal_corpus::{Format, gdal_open};
-use crate::test_data::{difference, gdal_levels, gdal_window, location, values};
+use crate::test_data::{difference, gdal_levels, gdal_window, location, pool, values};
 use crate::test_server::RangeServer;
 use crate::{
     Block, ByteSourceConfig, Cog, J2kNative, Jp2, RasterFile, RasterStore, RasterStoreConfig,
@@ -114,7 +114,10 @@ async fn read_file<F: RasterFile>(
         .collect();
     let mut reads = Vec::new();
     for &(level, x, y) in fixture.reads {
-        reads.push(file.read_blocks(store, 0, level, x..x + 1, y..y + 1).await);
+        reads.push(
+            file.read_blocks(store, pool(), 0, level, x..x + 1, y..y + 1)
+                .await,
+        );
     }
     Ok((levels, reads))
 }
