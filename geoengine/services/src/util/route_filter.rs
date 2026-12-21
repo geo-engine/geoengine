@@ -187,6 +187,7 @@ pub struct ApiRoute<'a> {
     /// The path template, e.g. `/ml/models/{model_name}`.
     pub path: &'a str,
     pub tags: &'a [String],
+    pub operation_id: Option<&'a str>,
 }
 
 /// All routes of `paths`.
@@ -199,6 +200,7 @@ pub fn routes_of(paths: &Paths) -> impl Iterator<Item = ApiRoute<'_>> {
                     method,
                     path,
                     tags: operation.tags.as_deref().unwrap_or_default(),
+                    operation_id: operation.operation_id.as_deref(),
                 })
             })
     })
@@ -234,7 +236,12 @@ mod tests {
     }
 
     fn route<'a>(method: &'static Method, path: &'a str, tags: &'a [String]) -> ApiRoute<'a> {
-        ApiRoute { method, path, tags }
+        ApiRoute {
+            method,
+            path,
+            tags,
+            operation_id: None,
+        }
     }
 
     /// The paths of the main spec the server serves with `filter`.
