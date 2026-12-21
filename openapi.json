@@ -14455,17 +14455,13 @@
       "ReTileParameters": {
         "type": "object",
         "description": "Parameters for the `ReTile` operator.",
+        "required": [
+          "tileSize"
+        ],
         "properties": {
           "tileSize": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/TileSize",
-                "description": "Override the output tile size.\nIf `None`, the configured default tile size is used.\nA size smaller than the input's reads each input tile once per output tile that overlaps it."
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/TileSize",
+            "description": "The output tile size.\nA size that is not a multiple of the input's reads input tiles once per output tile that overlaps them."
           }
         }
       },
@@ -16955,10 +16951,9 @@
         "type": "array",
         "items": {
           "type": "integer",
-          "maximum": 4096,
-          "minimum": 64
+          "minimum": 1
         },
-        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
+        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be within the limits of the server's settings (`min_tile_size_pixels` and `max_tile_size_pixels` in `[raster.tiling_specification]`), by default 64 to 2048.\nAny size within the limits works. The server's own tile size (by default 512) times or divided by a power of two reads best, as such tiles nest and each one is read once. Other sizes read tiles at the borders several times.\nTiles start at the pixel edge nearest to (0, 0), not at the corner of a file or of the data, so a tile size equal to a file's size does not give one tile per file.",
         "examples": [
           [
             512,

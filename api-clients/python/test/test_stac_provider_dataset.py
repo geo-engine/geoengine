@@ -70,7 +70,7 @@ class TestStacProviderDataset(unittest.TestCase):
                             ], )
                     ],
                 tile_size = [
-                    64
+                    1
                     ]
             )
         else:
