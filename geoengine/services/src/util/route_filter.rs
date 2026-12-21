@@ -12,8 +12,9 @@ use std::fmt;
 use utoipa::openapi::PathItem;
 use utoipa::openapi::path::{Operation, Paths};
 
-/// Routes with this tag cannot be switched off, since every client needs them to get a session.
-pub const ESSENTIAL_TAG: &str = "Session";
+/// Routes these patterns match cannot be switched off, since every client needs them: the UI
+/// checks with `/available` whether the backend is up, and the `Session` routes give it a session.
+pub const ESSENTIAL_PATTERNS: [&str; 2] = ["Session", "/available"];
 
 /// A pattern of `[web.routes]`: with a leading `/` on the path of a route as in the OpenAPI spec,
 /// e.g. `/ml/*`, otherwise on its tags, e.g. `OGC *`. `*` matches any characters, also none; all
@@ -29,12 +30,24 @@ impl RoutePattern {
 
     /// Whether this pattern matches `route`, whose path is the full path as in the spec.
     fn matches(&self, route: &ApiRoute) -> bool {
-        if self.0.starts_with('/') {
-            wildcard_matches(&self.0, route.path)
-        } else {
-            route.tags.iter().any(|tag| wildcard_matches(&self.0, tag))
-        }
+        pattern_matches(&self.0, route)
     }
+}
+
+/// Whether the `[web.routes]` pattern `pattern` matches `route`, see [`RoutePattern`].
+fn pattern_matches(pattern: &str, route: &ApiRoute) -> bool {
+    if pattern.starts_with('/') {
+        wildcard_matches(pattern, route.path)
+    } else {
+        route.tags.iter().any(|tag| wildcard_matches(pattern, tag))
+    }
+}
+
+/// Whether `route` cannot be switched off, see [`ESSENTIAL_PATTERNS`].
+fn is_essential(route: &ApiRoute) -> bool {
+    ESSENTIAL_PATTERNS
+        .iter()
+        .any(|pattern| pattern_matches(pattern, route))
 }
 
 impl fmt::Display for RoutePattern {
@@ -88,7 +101,7 @@ pub enum RouteFilterError {
     #[snafu(display("No route matches {patterns}"))]
     UnmatchedPatterns { patterns: String },
     /// The filter would switch off routes every client needs.
-    #[snafu(display("The {ESSENTIAL_TAG} routes {routes} cannot be switched off"))]
+    #[snafu(display("The essential routes {routes} cannot be switched off"))]
     EssentialRoutes { routes: String },
     /// Routes were registered without the filter, e.g. past the `routes!` macro.
     #[snafu(display("The routes {routes} are served although they are switched off"))]
@@ -147,7 +160,7 @@ impl RouteFilter {
 
         let essential_routes = routes
             .iter()
-            .filter(|route| route.tags.iter().any(|tag| tag == ESSENTIAL_TAG))
+            .filter(|route| is_essential(route))
             .filter(|route| !self.is_active(route))
             .map(|route| format!("{} {}", route.method, route.path))
             .collect::<Vec<_>>();
@@ -297,7 +310,10 @@ mod tests {
             "denny": ["ML"],
         }))
         .expect_err("`denny` is a typo of `deny`");
-        assert!(error.to_string().contains("unknown field `denny`"), "{error}");
+        assert!(
+            error.to_string().contains("unknown field `denny`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -330,25 +346,20 @@ mod tests {
     }
 
     #[test]
-    fn it_serves_only_the_session_routes_if_only_they_are_allowed() {
-        let only_session = filter(&[ESSENTIAL_TAG], &[]);
+    fn it_serves_only_the_essential_routes_if_only_they_are_allowed() {
+        let only_essential = filter(&ESSENTIAL_PATTERNS, &[]);
         for version_api in [true, false] {
             let served =
-                crate::server::api::<PostgresContext<NoTls>>(version_api, &only_session).specs;
+                crate::server::api::<PostgresContext<NoTls>>(version_api, &only_essential).specs;
 
-            only_session
+            only_essential
                 .check_served(&served)
                 .expect("every route goes through the filter");
             let routes = routes_of(&served.openapi.paths)
                 .chain(routes_of(&served.ebv.paths))
                 .collect::<Vec<_>>();
             assert!(!routes.is_empty());
-            assert!(
-                routes
-                    .iter()
-                    .all(|route| route.tags.iter().any(|tag| tag == ESSENTIAL_TAG)),
-                "{routes:?}"
-            );
+            assert!(routes.iter().all(is_essential), "{routes:?}");
         }
     }
 
@@ -375,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn it_does_not_switch_off_the_session_routes() {
+    fn it_does_not_switch_off_the_essential_routes() {
         let specs = api_specs();
 
         let error = filter(&["*"], &["Session"])
@@ -388,6 +399,18 @@ mod tests {
             .check(&specs)
             .expect_err("allowing only ML switches off the session routes");
         assert!(matches!(error, RouteFilterError::EssentialRoutes { .. }));
+
+        let error = filter(&["*"], &["General"])
+            .check(&specs)
+            .expect_err("`/available` is essential");
+        assert_eq!(
+            error.to_string(),
+            "The essential routes GET /available cannot be switched off"
+        );
+
+        filter(&["*"], &["/info"])
+            .check(&specs)
+            .expect("`/info` can be switched off");
 
         filter(&["*"], &["ML"])
             .check(&specs)

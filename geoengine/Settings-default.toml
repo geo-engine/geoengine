@@ -18,7 +18,7 @@ max_blocking_threads = 512
 # in the OpenAPI spec (e.g. "/ml/*"), any other pattern one of its tags (e.g. "ML" or "OGC *"); * matches any
 # characters. A route is served if a pattern of `allow` matches it and none of `deny` does. Switched-off routes
 # answer 404 and are missing from the served OpenAPI spec. The server does not start if a pattern matches no
-# route or if a "Session" route would be switched off.
+# route or if a "Session" route or "/available" would be switched off.
 [web.routes]
 allow = ["*"]
 deny = []
