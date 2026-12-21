@@ -125,11 +125,11 @@ pub enum Error {
     #[snafu(display("Failed to delete the project."))]
     ProjectDeleteFailed,
     PermissionFailed,
-    #[snafu(display("A permission error occurred: {source}."))]
+    #[snafu(display("A permission error occurred: {source}"))]
     PermissionDb {
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("A role error occurred: {source}."))]
+    #[snafu(display("A role error occurred: {source}"))]
     RoleDb {
         source: Box<dyn ErrorSource>,
     },
@@ -394,7 +394,7 @@ pub enum Error {
 
     BaseUrlMustEndWithSlash,
 
-    #[snafu(context(false))]
+    #[snafu(context(false), display("{source}"))]
     LayerDb {
         source: crate::layers::LayerDbError,
     },

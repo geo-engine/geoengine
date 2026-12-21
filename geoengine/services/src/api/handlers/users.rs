@@ -2210,6 +2210,90 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_refuses_to_remove_default_roles(app_ctx: PostgresContext<NoTls>) {
+        let admin_session = admin_login(&app_ctx).await;
+
+        for role_id in Role::default_role_ids() {
+            let req = TestRequest::delete()
+                .uri(&format!("/roles/{role_id}"))
+                .append_header((
+                    header::AUTHORIZATION,
+                    Bearer::new(admin_session.id.to_string()),
+                ));
+            let res = send_test_request(req, app_ctx.clone()).await;
+
+            ErrorResponse::assert(
+                res,
+                400,
+                "RoleDb",
+                &format!(
+                    "A role error occurred: Cannot remove role {role_id}, because it is a default role."
+                ),
+            )
+            .await;
+        }
+
+        let anonymous_session = app_ctx.create_anonymous_session().await.unwrap();
+        assert_eq!(anonymous_session.roles.len(), 2);
+    }
+
+    #[ge_context::test]
+    async fn it_refuses_to_revoke_default_roles(app_ctx: PostgresContext<NoTls>) {
+        let admin_session = admin_login(&app_ctx).await;
+        let admin_user_id = admin_session.user.id;
+
+        let user_id = app_ctx
+            .register_user(UserRegistration {
+                email: "foo@example.com".to_string(),
+                password: "secret123".to_string(),
+                real_name: "Foo Bar".to_string(),
+            })
+            .await
+            .unwrap();
+        let anonymous_user_id = app_ctx.create_anonymous_session().await.unwrap().user.id;
+
+        let revoke = |user_id: UserId, role_id: RoleId| {
+            TestRequest::delete()
+                .uri(&format!("/users/{user_id}/roles/{role_id}"))
+                .append_header((
+                    header::AUTHORIZATION,
+                    Bearer::new(admin_session.id.to_string()),
+                ))
+        };
+
+        for (user_id, role_id) in [
+            (admin_user_id, Role::admin_role_id()),
+            (user_id, Role::registered_user_role_id()),
+            (anonymous_user_id, Role::anonymous_role_id()),
+        ] {
+            let res = send_test_request(revoke(user_id, role_id), app_ctx.clone()).await;
+
+            ErrorResponse::assert(
+                res,
+                400,
+                "RoleDb",
+                &format!(
+                    "A role error occurred: Cannot revoke role {role_id} from user {user_id}, because it is a default role assignment."
+                ),
+            )
+            .await;
+        }
+
+        // other users can lose the admin role again
+        let req = TestRequest::post()
+            .uri(&format!("/users/{user_id}/roles/{}", Role::admin_role_id()))
+            .append_header((
+                header::AUTHORIZATION,
+                Bearer::new(admin_session.id.to_string()),
+            ));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+
+        let res = send_test_request(revoke(user_id, Role::admin_role_id()), app_ctx).await;
+        assert_eq!(res.status(), 200);
+    }
+
+    #[ge_context::test]
     async fn it_gets_role_descriptions(app_ctx: PostgresContext<NoTls>) {
         let admin_session = admin_login(&app_ctx).await;
         let admin_db = app_ctx.session_context(admin_session.clone()).db();

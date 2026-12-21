@@ -306,7 +306,8 @@ schema_info_table!(
     "table_name ASC, unique_constraint_name ASC, constraint_name ASC",
     (table_name, String),
     (constraint_name, String),
-    (unique_constraint_name, String),
+    // `NULL` if the foreign key references a unique index instead of a unique constraint
+    (unique_constraint_name, Option<String>),
     (match_option, String),
     (update_rule, String),
     (delete_rule, String),

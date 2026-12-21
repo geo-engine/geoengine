@@ -10,7 +10,8 @@ use crate::{
         UserRegistration, UserSession,
         oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
-            Bb8RoleDbError, CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
+            Bb8RoleDbError, CannotRemoveDefaultRoleRoleDbError, CannotRevokeDefaultRoleRoleDbError,
+            CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
             PostgresRoleDbError, RoleDb, RoleDbError, RoleIdDoesNotExistRoleDbError, UserAuth,
         },
     },
@@ -1176,6 +1177,11 @@ where
             .await
             .context(PermissionDbRoleDbError)?;
 
+        ensure!(
+            !Role::is_default_role(*role_id),
+            CannotRemoveDefaultRoleRoleDbError { role_id: *role_id }
+        );
+
         let deleted = tx
             .execute("DELETE FROM roles WHERE id = $1;", &[&role_id])
             .await
@@ -1228,6 +1234,14 @@ where
         self.ensure_admin_in_tx(&tx)
             .await
             .context(PermissionDbRoleDbError)?;
+
+        ensure!(
+            !Role::is_default_assignment(*role_id, *user_id),
+            CannotRevokeDefaultRoleRoleDbError {
+                role_id: *role_id,
+                user_id: *user_id,
+            }
+        );
 
         let deleted = tx
             .execute(

@@ -5,8 +5,10 @@ use super::{
 use crate::contexts::PostgresDb;
 use crate::error::Result;
 use crate::permissions::{
-    CannotGrantOwnerPermissionPermissionDbError, CannotRevokeOwnPermissionPermissionDbError,
+    CannotGrantOwnerPermissionPermissionDbError, CannotRevokeDefaultPermissionPermissionDbError,
+    CannotRevokeDefaultPermissionsPermissionDbError, CannotRevokeOwnPermissionPermissionDbError,
     MustBeAdminPermissionDbError, PermissionDeniedPermissionDbError, Role,
+    is_default_layer_collection, is_default_permission,
 };
 use async_trait::async_trait;
 use snafu::{ResultExt, ensure};
@@ -280,6 +282,15 @@ where
             CannotRevokeOwnPermissionPermissionDbError,
         );
 
+        ensure!(
+            !is_default_permission(role, &resource, &permission),
+            CannotRevokeDefaultPermissionPermissionDbError {
+                role_id: role,
+                resource_id: resource.clone(),
+                permission,
+            }
+        );
+
         let stmt = tx
             .prepare(&format!(
                 "
@@ -304,6 +315,13 @@ where
 
         self.ensure_permission_in_tx(resource.clone(), Permission::Owner, tx)
             .await?;
+
+        ensure!(
+            !is_default_layer_collection(&resource),
+            CannotRevokeDefaultPermissionsPermissionDbError {
+                resource_id: resource.clone(),
+            }
+        );
 
         let stmt = tx
             .prepare(&format!(

@@ -6,7 +6,7 @@ use crate::{
         external::{DataProviderDefinition, TypedDataProviderDefinition},
         layer::{AddLayer, AddLayerCollection, LayerCollectionDefinition, LayerDefinition},
         listing::{LayerCollectionId, LayerCollectionProvider},
-        storage::{LayerDb, LayerProviderDb},
+        storage::{LayerDb, LayerProviderDb, UNSORTED_COLLECTION_ID},
     },
     permissions::{Permission, PermissionDb, Role},
 };
@@ -21,9 +21,6 @@ use std::{
     path::PathBuf,
 };
 use tracing::{error, info, warn};
-use uuid::Uuid;
-
-pub const UNSORTED_COLLECTION_ID: Uuid = Uuid::from_u128(0xffb2_dd9e_f5ad_427c_b7f1_c9a0_c7a0_ae3f);
 
 pub async fn add_layers_from_directory<L: LayerDb + PermissionDb>(db: &mut L, file_path: PathBuf) {
     async fn add_layer_from_dir_entry<L: LayerDb + PermissionDb>(

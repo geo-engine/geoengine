@@ -1,6 +1,7 @@
 use crate::error::{self, Error, Result};
 use crate::identifier;
 use crate::layers::listing::LayerCollectionId;
+use crate::layers::storage::DEFAULT_LAYER_COLLECTION_IDS;
 use crate::machine_learning::MlModelId;
 use crate::projects::ProjectId;
 use crate::users::UserId;
@@ -56,6 +57,82 @@ impl Role {
     pub fn is_admin(&self) -> bool {
         self.id == Self::admin_role_id()
     }
+
+    /// The roles that every database has from its creation on.
+    ///
+    /// Code and migrations rely on them, so they cannot be removed.
+    /// The table `default_roles` enforces this in the database as well.
+    pub fn default_role_ids() -> [RoleId; 3] {
+        [
+            Self::admin_role_id(),
+            Self::registered_user_role_id(),
+            Self::anonymous_role_id(),
+        ]
+    }
+
+    /// Whether the role is one of the [`Self::default_role_ids`].
+    pub fn is_default_role(role_id: RoleId) -> bool {
+        Self::default_role_ids().contains(&role_id)
+    }
+
+    /// Whether revoking the role from the user would break an assignment that code relies on.
+    ///
+    /// The admin user keeps the admin role, so that there is always an admin.
+    /// Registered and anonymous users keep the role of their kind of user, which gives them access to shared data.
+    pub fn is_default_assignment(role_id: RoleId, user_id: UserId) -> bool {
+        let is_admin_users_admin_role =
+            role_id == Self::admin_role_id() && RoleId::from(user_id) == Self::admin_role_id();
+
+        is_admin_users_admin_role
+            || role_id == Self::registered_user_role_id()
+            || role_id == Self::anonymous_role_id()
+    }
+}
+
+/// A permission that every database has on each of the default layer collections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultCollectionPermission {
+    pub role_id: RoleId,
+    pub permission: Permission,
+}
+
+impl DefaultCollectionPermission {
+    /// The admin owns the default layer collections, and registered and anonymous users can read them.
+    ///
+    /// The table `default_permissions` protects them in the database as well.
+    pub fn all() -> [Self; 3] {
+        [
+            Self {
+                role_id: Role::admin_role_id(),
+                permission: Permission::Owner,
+            },
+            Self {
+                role_id: Role::registered_user_role_id(),
+                permission: Permission::Read,
+            },
+            Self {
+                role_id: Role::anonymous_role_id(),
+                permission: Permission::Read,
+            },
+        ]
+    }
+}
+
+fn is_default_permission(role_id: RoleId, resource: &ResourceId, permission: &Permission) -> bool {
+    is_default_layer_collection(resource)
+        && DefaultCollectionPermission::all().contains(&DefaultCollectionPermission {
+            role_id,
+            permission: permission.clone(),
+        })
+}
+
+fn is_default_layer_collection(resource: &ResourceId) -> bool {
+    let ResourceId::LayerCollection(collection) = resource else {
+        return false;
+    };
+
+    Uuid::from_str(&collection.0)
+        .is_ok_and(|collection_id| DEFAULT_LAYER_COLLECTION_IDS.contains(&collection_id))
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, Hash, ToSchema, ToSql, FromSql)]
@@ -213,6 +290,18 @@ pub enum PermissionDbError {
     CannotRevokeOwnPermission,
     #[snafu(display("Cannot grant Owner permission, because there can only be one owner."))]
     CannotGrantOwnerPermission,
+    #[snafu(display(
+        "Cannot revoke permission {permission} of role {role_id} for resource {resource_id}, because it is a default permission."
+    ))]
+    CannotRevokeDefaultPermission {
+        role_id: RoleId,
+        resource_id: ResourceId,
+        permission: Permission,
+    },
+    #[snafu(display(
+        "Cannot revoke all permissions for resource {resource_id}, because it has default permissions."
+    ))]
+    CannotRevokeDefaultPermissions { resource_id: ResourceId },
     #[snafu(display("Resource Id {resource_id} is not a valid Uuid."))]
     ResourceIdIsNotAValidUuid { resource_id: String },
     #[snafu(display("An unexpected database error occurred."))]

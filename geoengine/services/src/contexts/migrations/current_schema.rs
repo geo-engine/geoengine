@@ -5,9 +5,7 @@ use super::{
 use crate::permissions::Role;
 use crate::{
     error::Result,
-    layers::{
-        add_from_directory::UNSORTED_COLLECTION_ID, storage::INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
-    },
+    layers::storage::{INTERNAL_LAYER_DB_ROOT_COLLECTION_ID, UNSORTED_COLLECTION_ID},
 };
 use async_trait::async_trait;
 use pwhash::bcrypt;
@@ -196,6 +194,18 @@ impl CurrentSchemaMigration {
                 &INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
                 &UNSORTED_COLLECTION_ID,
             ],
+        )
+        .await?;
+
+        // Everything above is a default entry that code and migrations rely on, so protect all of it.
+        tx.batch_execute(
+            "
+            INSERT INTO default_roles (role_id) SELECT id FROM roles;
+            INSERT INTO default_user_roles (user_id, role_id) SELECT user_id, role_id FROM user_roles;
+            INSERT INTO default_layer_collections (layer_collection_id) SELECT id FROM layer_collections;
+            INSERT INTO default_permissions (role_id, permission, layer_collection_id)
+                SELECT role_id, permission, layer_collection_id FROM permissions;
+            ",
         )
         .await?;
 

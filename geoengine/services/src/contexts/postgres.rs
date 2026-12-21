@@ -834,7 +834,6 @@ mod tests {
         },
         ge_context,
         layers::{
-            add_from_directory::UNSORTED_COLLECTION_ID,
             layer::{
                 AddLayer, AddLayerCollection, CollectionItem, LayerCollection,
                 LayerCollectionListOptions, LayerCollectionListing, LayerListing,
@@ -843,7 +842,7 @@ mod tests {
             listing::{LayerCollectionId, LayerCollectionProvider, SearchParameters, SearchType},
             storage::{
                 INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb, LayerProviderListing,
-                LayerProviderListingOptions,
+                LayerProviderListingOptions, UNSORTED_COLLECTION_ID,
             },
         },
         machine_learning::{MlModel, MlModelDb, MlModelIdAndName},
@@ -4262,6 +4261,66 @@ mod tests {
                     limit: 20,
                 },
             )
+            .await
+            .unwrap();
+    }
+
+    #[ge_context::test]
+    async fn it_keeps_the_default_collections_and_their_permissions(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+
+        let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let unsorted_collection_id = LayerCollectionId(UNSORTED_COLLECTION_ID.to_string());
+
+        let error = db
+            .remove_layer_collection(&unsorted_collection_id)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Cannot remove collection {unsorted_collection_id}, because it is a default collection."
+            )
+        );
+
+        // detaching the unsorted collection from the root collection is allowed, but keeps it
+        db.remove_layer_collection_from_parent(&unsorted_collection_id, &root_collection_id)
+            .await
+            .unwrap();
+        db.load_layer_collection(
+            &unsorted_collection_id,
+            LayerCollectionListOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        for collection_id in [&root_collection_id, &unsorted_collection_id] {
+            let error = db
+                .remove_permission(
+                    Role::anonymous_role_id(),
+                    collection_id.clone(),
+                    Permission::Read,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    crate::permissions::PermissionDbError::CannotRevokeDefaultPermission { .. }
+                ),
+                "unexpected error: {error:?}"
+            );
+        }
+
+        // other permissions on the default collections can be revoked
+        let role_id = db.add_role("foo").await.unwrap();
+        db.add_permission(role_id, unsorted_collection_id.clone(), Permission::Read)
+            .await
+            .unwrap();
+        db.remove_permission(role_id, unsorted_collection_id, Permission::Read)
             .await
             .unwrap();
     }

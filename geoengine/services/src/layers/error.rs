@@ -26,6 +26,6 @@ pub enum LayerDbError {
         parent: LayerCollectionId,
     },
 
-    #[snafu(display("You must not remove the root collection"))]
-    CannotRemoveRootCollection,
+    #[snafu(display("Cannot remove collection {collection}, because it is a default collection."))]
+    CannotRemoveDefaultCollection { collection: LayerCollectionId },
 }

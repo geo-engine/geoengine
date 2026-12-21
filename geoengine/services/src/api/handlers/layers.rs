@@ -2469,7 +2469,7 @@ mod tests {
 
         assert_eq!(
             read_body_json_as::<ErrorResponse>(response).await.message,
-            "A permission error occurred: Permission Owner for resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 denied..".to_string()
+            "A permission error occurred: Permission Owner for resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 denied.".to_string()
         );
     }
 
