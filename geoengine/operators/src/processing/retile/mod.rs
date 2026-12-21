@@ -366,7 +366,7 @@ pub fn re_tile_fold<T: Pixel>(
     mut accu: ReTileAccu<T>,
     tile: RasterTile2D<T>,
 ) -> BoxFuture<'static, Result<ReTileAccu<T>>> {
-    crate::util::spawn_blocking_with_thread_pool(accu.pool.clone(), move || {
+    crate::util::spawn_blocking(move || {
         accu.set_time(tile.time);
         accu.cache_hint.merge_with(&tile.cache_hint);
 

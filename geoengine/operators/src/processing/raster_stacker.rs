@@ -173,8 +173,7 @@ fn stacked_spatial_grid(
     let tile_size = in_descriptors
         .iter()
         .map(|descriptor| descriptor.spatial_grid.tile_size())
-        .reduce(TileSize::max_per_axis)
-        .expect("there must be at least one input");
+        .fold(first_spatial_grid.tile_size(), TileSize::max_per_axis);
     // a source only if all inputs are sources of the same grid, with their common overview levels
     let result_spatial_grid =
         SpatialGridDescriptor::new_source(result_grid).with_tile_size(tile_size);
