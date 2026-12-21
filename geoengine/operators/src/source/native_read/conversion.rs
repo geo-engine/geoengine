@@ -134,9 +134,9 @@ pub(super) fn grid<T: Pixel>(
             MaskedGrid::new(data, valid).map_err(mismatch)?,
         ));
     }
-    // GDAL does not mask by a file's value that the type cannot hold; the dataset's own is cast,
-    // as the workers do
-    let of_file = read.nodata.filter(|&value| holds::<T>(value));
+    // GDAL does not mask by a file's value outside the type's range
+    // (`GDALNoDataMaskBand::IsNoDataInRange`); the dataset's own is cast, as the workers do
+    let of_file = read.nodata.filter(|&value| T::is_in_value_range(value));
     Ok(match params.no_data_value.or(of_file) {
         // converts all-nodata grids to empty ones
         Some(value) => NoDataValueGrid::new(data, Some(T::from_(value))).into(),
@@ -144,21 +144,15 @@ pub(super) fn grid<T: Pixel>(
     })
 }
 
-/// Whether rasters of `T` can hold `value`, by GDAL's rule for nodata values
-/// (`GDALNoDataMaskBand::IsNoDataInRange`): float types also hold what is not a finite number.
-pub(super) fn holds<T: Pixel>(value: f64) -> bool {
-    let (min, max): (f64, f64) = (T::min_value().as_(), T::max_value().as_());
-    let float = matches!(T::TYPE, RasterDataType::F32 | RasterDataType::F64);
-    (min..=max).contains(&value) || (float && !value.is_finite())
-}
-
 /// The properties by the workers' rules (`read_raster_properties`): the scale, offset and
 /// description (empty if it has none), then the mapped metadata items, of the dataset and then
 /// of the band.
 ///
-/// The items of the `GDAL_METADATA` tag and `AREA_OR_POINT` are mapped. Files with mappings of
-/// other metadata GDAL reports (`TIFFTAG_*`, other domains) are not read by this reader, see
-/// [`NativeRasterReader::target`].
+/// Only a COG has items to map: those of its `GDAL_METADATA` tag and `AREA_OR_POINT`, in the
+/// default domain. What GDAL reports besides is not in the header: the `TIFFTAG_*` items, the
+/// other domains (`IMAGE_STRUCTURE`, `RPC`, `xml:XMP`, …) and all metadata of a JPEG 2000 file.
+/// A dataset that maps one of those is read by the workers, see `cog_left_to_gdal` and
+/// `jp2_left_to_gdal`.
 pub(super) fn properties(
     header: &Header,
     band: u16,

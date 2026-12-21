@@ -48,6 +48,14 @@ pub trait Pixel:
     + SaturatingOps
     + bytemuck::Pod
 {
+    /// Whether `value` lies between the smallest and the largest value of the type; for float
+    /// types also what is not a finite number. Unlike [`RasterDataType::is_valid`], the type
+    /// need not hold the value exactly: 1.5 is in the range of `u8`, 0.1 in that of `f32`.
+    fn is_in_value_range(value: f64) -> bool {
+        let (min, max): (f64, f64) = (Self::min_value().as_(), Self::max_value().as_());
+        let float = matches!(Self::TYPE, RasterDataType::F32 | RasterDataType::F64);
+        (min..=max).contains(&value) || (float && !value.is_finite())
+    }
 }
 
 pub trait FromPrimitive<T>
