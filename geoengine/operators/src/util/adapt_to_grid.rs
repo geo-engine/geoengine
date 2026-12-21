@@ -128,7 +128,11 @@ impl AdaptToGrid {
             ..WarpParams::default()
         };
 
-        let target_spatial_grid = warped_spatial_grid(&self.result_descriptor, &params)?;
+        let target_spatial_grid = warped_spatial_grid(
+            &self.result_descriptor,
+            &params,
+            exe_ctx.crs_metadata().as_ref(),
+        )?;
         if target_sref == result_sref
             && self
                 .result_descriptor
@@ -173,8 +177,11 @@ impl AdaptToGrid {
         };
 
         // the source is initialized already, so the `Warp` is built around it instead of initializing the graph again
-        let out_grid =
-            warped_spatial_grid(source.initialized_operator.result_descriptor(), &params)?;
+        let out_grid = warped_spatial_grid(
+            source.initialized_operator.result_descriptor(),
+            &params,
+            exe_ctx.crs_metadata().as_ref(),
+        )?;
         let warp = Warp {
             params,
             sources: source.operator.into(),
@@ -219,7 +226,9 @@ impl AdaptToGrid {
     ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
         let mut params = *params;
         loop {
-            let Some(optimized) = source_at_overview_level(operator, &params)? else {
+            let Some(optimized) =
+                source_at_overview_level(operator, &params, exe_ctx.crs_metadata().as_ref())?
+            else {
                 return Ok(None);
             };
             match optimized

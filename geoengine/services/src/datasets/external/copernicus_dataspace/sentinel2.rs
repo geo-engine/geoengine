@@ -763,7 +763,10 @@ mod tests {
                     (area.lower_right().x + grow, area.lower_right().y - grow).into(),
                 )
                 .as_bbox()
-                .reproject_clipped(&projector)
+                .reproject_clipped(
+                    &projector,
+                    &geoengine_datatypes::spatial_reference::MixedCrsMetadataProvider::default(),
+                )
                 .unwrap()
                 .unwrap()
             };

@@ -5,7 +5,7 @@ All URIs are relative to *https://geoengine.io/api*
 | Method | HTTP request | Description |
 |------------- | ------------- | -------------|
 | [**addCollection**](LayersApi.md#addcollection) | **POST** /layerDb/collections/{collection}/collections | Add a new collection to an existing collection |
-| [**addExistingCollectionToCollection**](LayersApi.md#addexistingcollectiontocollection) | **POST** /layerDb/collections/{parent}/collections/{collection} | Add an existing collection to a collection |
+| [**addExistingCollectionToCollection**](LayersApi.md#addexistingcollectiontocollection) | **POST** /layerDb/collections/{collection}/collections/{sub_collection} | Add an existing collection to a collection |
 | [**addExistingLayerToCollection**](LayersApi.md#addexistinglayertocollection) | **POST** /layerDb/collections/{collection}/layers/{layer} | Add an existing layer to a collection |
 | [**addLayer**](LayersApi.md#addlayer) | **POST** /layerDb/collections/{collection}/layers | Add a new layer to a collection |
 | [**addProvider**](LayersApi.md#addprovider) | **POST** /layerDb/providers | Add a new provider |
@@ -20,7 +20,7 @@ All URIs are relative to *https://geoengine.io/api*
 | [**listRootCollectionsHandler**](LayersApi.md#listrootcollectionshandler) | **GET** /layers/collections | List all layer collections |
 | [**providerCapabilitiesHandler**](LayersApi.md#providercapabilitieshandler) | **GET** /layers/{provider}/capabilities | Returns the capabilities of the given provider, e.g., whether it supports listing and search. |
 | [**removeCollection**](LayersApi.md#removecollection) | **DELETE** /layerDb/collections/{collection} | Remove a collection |
-| [**removeCollectionFromCollection**](LayersApi.md#removecollectionfromcollection) | **DELETE** /layerDb/collections/{parent}/collections/{collection} | Delete a collection from a collection |
+| [**removeCollectionFromCollection**](LayersApi.md#removecollectionfromcollection) | **DELETE** /layerDb/collections/{collection}/collections/{sub_collection} | Delete a collection from a collection |
 | [**removeLayer**](LayersApi.md#removelayer) | **DELETE** /layerDb/layers/{layer} | Remove a collection |
 | [**removeLayerFromCollection**](LayersApi.md#removelayerfromcollection) | **DELETE** /layerDb/collections/{collection}/layers/{layer} | Remove a layer from a collection |
 | [**searchHandler**](LayersApi.md#searchhandler) | **GET** /layers/collections/search/{provider}/{collection} | Searches the contents of the collection of the given provider |
@@ -104,7 +104,7 @@ example().catch(console.error);
 
 ## addExistingCollectionToCollection
 
-> addExistingCollectionToCollection(parent, collection)
+> addExistingCollectionToCollection(collection, subCollection)
 
 Add an existing collection to a collection
 
@@ -127,9 +127,9 @@ async function example() {
 
   const body = {
     // string | Parent layer collection id
-    parent: 05102bb3-a855-4a37-8a8a-30026a91fef1,
+    collection: 05102bb3-a855-4a37-8a8a-30026a91fef1,
     // string | Layer collection id
-    collection: collection_example,
+    subCollection: subCollection_example,
   } satisfies AddExistingCollectionToCollectionRequest;
 
   try {
@@ -149,8 +149,8 @@ example().catch(console.error);
 
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
-| **parent** | `string` | Parent layer collection id | [Defaults to `undefined`] |
-| **collection** | `string` | Layer collection id | [Defaults to `undefined`] |
+| **collection** | `string` | Parent layer collection id | [Defaults to `undefined`] |
+| **subCollection** | `string` | Layer collection id | [Defaults to `undefined`] |
 
 ### Return type
 
@@ -1187,7 +1187,7 @@ example().catch(console.error);
 
 ## removeCollectionFromCollection
 
-> removeCollectionFromCollection(parent, collection)
+> removeCollectionFromCollection(collection, subCollection)
 
 Delete a collection from a collection
 
@@ -1210,9 +1210,9 @@ async function example() {
 
   const body = {
     // string | Parent layer collection id
-    parent: 05102bb3-a855-4a37-8a8a-30026a91fef1,
+    collection: 05102bb3-a855-4a37-8a8a-30026a91fef1,
     // string | Layer collection id
-    collection: collection_example,
+    subCollection: subCollection_example,
   } satisfies RemoveCollectionFromCollectionRequest;
 
   try {
@@ -1232,8 +1232,8 @@ example().catch(console.error);
 
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
-| **parent** | `string` | Parent layer collection id | [Defaults to `undefined`] |
-| **collection** | `string` | Layer collection id | [Defaults to `undefined`] |
+| **collection** | `string` | Parent layer collection id | [Defaults to `undefined`] |
+| **subCollection** | `string` | Layer collection id | [Defaults to `undefined`] |
 
 ### Return type
 

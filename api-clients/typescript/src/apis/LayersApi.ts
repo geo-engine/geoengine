@@ -88,11 +88,11 @@ export interface AddExistingCollectionToCollectionRequest {
     /**
      * Parent layer collection id
      */
-    parent: string;
+    collection: string;
     /**
      * Layer collection id
      */
-    collection: string;
+    subCollection: string;
 }
 
 export interface AddExistingLayerToCollectionRequest {
@@ -257,11 +257,11 @@ export interface RemoveCollectionFromCollectionRequest {
     /**
      * Parent layer collection id
      */
-    parent: string;
+    collection: string;
     /**
      * Layer collection id
      */
-    collection: string;
+    subCollection: string;
 }
 
 export interface RemoveLayerRequest {
@@ -414,17 +414,17 @@ export class LayersApi extends runtime.BaseAPI {
      * Creates request options for addExistingCollectionToCollection without sending the request
      */
     async addExistingCollectionToCollectionRequestOpts(requestParameters: AddExistingCollectionToCollectionRequest): Promise<runtime.RequestOpts> {
-        if (requestParameters['parent'] == null) {
-            throw new runtime.RequiredError(
-                'parent',
-                'Required parameter "parent" was null or undefined when calling addExistingCollectionToCollection().'
-            );
-        }
-
         if (requestParameters['collection'] == null) {
             throw new runtime.RequiredError(
                 'collection',
                 'Required parameter "collection" was null or undefined when calling addExistingCollectionToCollection().'
+            );
+        }
+
+        if (requestParameters['subCollection'] == null) {
+            throw new runtime.RequiredError(
+                'subCollection',
+                'Required parameter "subCollection" was null or undefined when calling addExistingCollectionToCollection().'
             );
         }
 
@@ -441,9 +441,9 @@ export class LayersApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/layerDb/collections/{parent}/collections/{collection}`;
-        urlPath = urlPath.replace('{parent}', encodeURIComponent(String(requestParameters['parent'])));
+        let urlPath = `/layerDb/collections/{collection}/collections/{sub_collection}`;
         urlPath = urlPath.replace('{collection}', encodeURIComponent(String(requestParameters['collection'])));
+        urlPath = urlPath.replace('{sub_collection}', encodeURIComponent(String(requestParameters['subCollection'])));
 
         return {
             path: urlPath,
@@ -1367,17 +1367,17 @@ export class LayersApi extends runtime.BaseAPI {
      * Creates request options for removeCollectionFromCollection without sending the request
      */
     async removeCollectionFromCollectionRequestOpts(requestParameters: RemoveCollectionFromCollectionRequest): Promise<runtime.RequestOpts> {
-        if (requestParameters['parent'] == null) {
-            throw new runtime.RequiredError(
-                'parent',
-                'Required parameter "parent" was null or undefined when calling removeCollectionFromCollection().'
-            );
-        }
-
         if (requestParameters['collection'] == null) {
             throw new runtime.RequiredError(
                 'collection',
                 'Required parameter "collection" was null or undefined when calling removeCollectionFromCollection().'
+            );
+        }
+
+        if (requestParameters['subCollection'] == null) {
+            throw new runtime.RequiredError(
+                'subCollection',
+                'Required parameter "subCollection" was null or undefined when calling removeCollectionFromCollection().'
             );
         }
 
@@ -1394,9 +1394,9 @@ export class LayersApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/layerDb/collections/{parent}/collections/{collection}`;
-        urlPath = urlPath.replace('{parent}', encodeURIComponent(String(requestParameters['parent'])));
+        let urlPath = `/layerDb/collections/{collection}/collections/{sub_collection}`;
         urlPath = urlPath.replace('{collection}', encodeURIComponent(String(requestParameters['collection'])));
+        urlPath = urlPath.replace('{sub_collection}', encodeURIComponent(String(requestParameters['subCollection'])));
 
         return {
             path: urlPath,

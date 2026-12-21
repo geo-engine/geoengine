@@ -10,8 +10,8 @@ use crate::{
                 TypedTileMatrixSetProvider, WebMercatorQuadTMS,
             },
             util::{
-                crs_from_spatial_reference_option, link_creator, load_layer, parse_datetime_option,
-                raster_processing_graph_metadata,
+                link_creator, load_layer, parse_datetime_option, raster_processing_graph_metadata,
+                tiles_crs_from_spatial_reference_option,
             },
         },
         model::datatypes::{DataProviderId, LayerId},
@@ -93,7 +93,7 @@ impl TileDataType {
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles",
 	responses(
 		(status = 200, description = "OK", body = TileSets),
 		(status = 404, description = "Collection not found")
@@ -101,6 +101,7 @@ impl TileDataType {
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 	),
 	security(
 		("session_token" = [])
@@ -121,7 +122,7 @@ pub async fn collection_tilesets<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles",
 	responses(
 		(status = 200, description = "OK", body = TileSets),
 		(status = 404, description = "Collection not found")
@@ -129,6 +130,7 @@ pub async fn collection_tilesets<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 	),
 	security(
 		("session_token" = [])
@@ -169,9 +171,10 @@ async fn tilesets<C: ApplicationContext>(
             TileSetItem {
                 title: Some(CustomNativeTMS::TILE_MATRIX_SET_TITLE.to_string()),
                 data_type: tile_data_type.data_type(),
-                crs: TilesCrs::Simple(crs_from_spatial_reference_option(
+                crs: tiles_crs_from_spatial_reference_option(
                     descriptor.spatial_reference,
-                )?),
+                    app_ctx.spatial_reference_cache(),
+                )?,
                 tile_matrix_set_uri: None,
                 links: vec![create_link(
                     &format!(
@@ -234,7 +237,7 @@ async fn tilesets<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}",
 	responses(
 		(status = 200, description = "OK", body = TileSet),
 		(status = 404, description = "Collection or tile matrix set not found")
@@ -242,6 +245,7 @@ async fn tilesets<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
 	),
 	security(
@@ -263,7 +267,7 @@ pub async fn collection_tileset<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}",
 	responses(
 		(status = 200, description = "OK", body = TileSet),
 		(status = 404, description = "Collection or tile matrix set not found")
@@ -271,6 +275,7 @@ pub async fn collection_tileset<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
 	),
 	security(
@@ -314,7 +319,7 @@ async fn tileset<C: ApplicationContext>(
     )?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
-    let crs = provider.tiles_crs()?;
+    let crs = provider.tiles_crs(app_ctx.spatial_reference_cache())?;
     let spatial_bounds = descriptor.spatial_bounds();
     let tileset_path = format!(
         "{tilesets_path}/{tile_matrix_set_id}",
@@ -465,7 +470,7 @@ impl TileQuery {
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
 	responses(
 		(status = 200, response = crate::api::model::responses::PngResponse),
 		(status = 400, description = "Invalid tile coordinates or datetime"),
@@ -474,6 +479,7 @@ impl TileQuery {
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
@@ -538,7 +544,7 @@ pub async fn tile<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
 	responses(
 		(status = 200, response = crate::api::model::responses::GeoTiffResponse),
 		(status = 400, description = "Invalid tile coordinates, datetime or field selection"),
@@ -547,6 +553,7 @@ pub async fn tile<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
@@ -677,8 +684,8 @@ mod tests {
         api::handlers::ogc::test_util::{
             session_and_3857_layer_id, session_and_4326_layer_id,
             session_and_4326_project_layer_id, session_and_4326_rgb_layer_id,
-            session_and_native_3857_layer_id, session_and_ndvi_multi_band_layer_id,
-            session_and_utm32n_layer_id,
+            session_and_esri_102033_layer_id, session_and_native_3857_layer_id,
+            session_and_ndvi_multi_band_layer_id, session_and_utm32n_layer_id,
         },
         contexts::PostgresContext,
         ge_context,
@@ -769,6 +776,38 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[ge_context::test]
+    async fn it_lists_tilesets_of_a_collection_in_a_non_epsg_crs(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        for tile_matrix_set in ["", "/Custom"] {
+            let req = TestRequest::get()
+                .uri(&format!(
+                    "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/map/tiles{tile_matrix_set}"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+            let res = send_test_request(req, app_ctx.clone()).await;
+            let status = res.status();
+            let body = read_body_json(res).await;
+
+            assert_eq!(status, 200, "{body}");
+
+            let crs = if tile_matrix_set.is_empty() {
+                &body["tilesets"][0]["crs"]
+            } else {
+                &body["crs"]
+            };
+            // the OGC CRS register has no URI for ESRI:102033, so it is a definition as PROJJSON
+            assert_eq!(crs["wkt"]["type"], "ProjectedCRS", "{body}");
+            assert_eq!(
+                crs["wkt"]["id"],
+                serde_json::json!({ "authority": "ESRI", "code": 102_033 })
+            );
+        }
     }
 
     #[ge_context::test]

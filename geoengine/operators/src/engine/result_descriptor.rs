@@ -13,7 +13,7 @@ use geoengine_datatypes::raster::{
     GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridShape2D, GridShapeAccess,
     SpatialGridDefinition, TileSize, TilingSpatialGridDefinition, TilingSpecification,
 };
-use geoengine_datatypes::spatial_reference::CoordinateProjection;
+use geoengine_datatypes::spatial_reference::{CoordinateProjection, CrsMetadataLookup};
 use geoengine_datatypes::util::ByteSize;
 use geoengine_datatypes::{
     collections::VectorDataType, raster::RasterDataType, spatial_reference::SpatialReferenceOption,
@@ -267,8 +267,9 @@ impl SpatialGridDescriptor {
     pub fn reproject_clipped<P: CoordinateProjection>(
         &self,
         projector: &P,
+        metadata: &dyn CrsMetadataLookup,
     ) -> Result<Option<Self>> {
-        let projected = self.spatial_grid.reproject_clipped(projector)?;
+        let projected = self.spatial_grid.reproject_clipped(projector, metadata)?;
         match projected {
             Some(p) => Ok(Some(Self {
                 spatial_grid: p,

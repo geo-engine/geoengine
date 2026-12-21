@@ -500,6 +500,17 @@ max_entries = 256
 # maximum idle time in seconds before evicting a cached provider
 max_idle_secs = 1800
 
+[spatial_reference_cache]
+# memory for the metadata (area of use, unit, axis order) that PROJ resolved for spatial references
+# outside the static registry of EPSG and ESRI codes: 1 MB holds about 2,800 spatial references
+crs_metadata_size_in_mb = 1
+# memory for the definitions (PROJJSON, PROJ string) that PROJ resolved, e.g., for OGC API tiles and
+# the spatial reference specification: 1 MB holds about 170 to 330 spatial references
+proj_definitions_size_in_mb = 4
+# memory for the extents of data bounds in WGS 84 longitude/latitude (CRS84), e.g., of OGC API
+# collections in a CRS without an EPSG code: 1 MB holds about 3,000 bounds
+crs84_bounds_size_in_mb = 1
+
 [wildlive]
 api_endpoint = "https://wildlive.senckenberg.de/api/"
 

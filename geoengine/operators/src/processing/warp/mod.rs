@@ -40,8 +40,10 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::raster::{
     DynamicRasterDataType, GeoTransform, NearestNeighbor, RasterDataType,
 };
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use geoengine_datatypes::spatial_reference::{DefaultCoordinateProjector, SpatialReference};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub mod kernels;
 
@@ -155,6 +157,7 @@ impl RasterOperator for Warp {
 pub fn warped_spatial_grid(
     in_descriptor: &RasterResultDescriptor,
     params: &WarpParams,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<SpatialGridDescriptor> {
     let in_srs = source_srs(in_descriptor)?;
     let in_grid = *in_descriptor.spatial_grid_descriptor();
@@ -168,6 +171,7 @@ pub fn warped_spatial_grid(
                 target_spatial_reference: target_srs,
                 derive_out_spec: params.derive_out_spec,
             },
+            crs_metadata,
         )?,
         _ => in_grid,
     };
@@ -215,8 +219,9 @@ pub fn warped_spatial_grid(
 pub fn source_at_overview_level(
     source: &dyn InitializedRasterOperator,
     params: &WarpParams,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<TypedRasterOperator>> {
-    let Some(overview_resolution) = overview_level_resolution(source, params)? else {
+    let Some(overview_resolution) = overview_level_resolution(source, params, crs_metadata)? else {
         return Ok(None);
     };
     source
@@ -234,6 +239,7 @@ pub fn source_at_overview_level(
 fn overview_level_resolution(
     source: &dyn InitializedRasterOperator,
     params: &WarpParams,
+    crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<SpatialResolution>> {
     let Some(output_resolution) = params.output_resolution else {
         return Ok(None);
@@ -246,6 +252,7 @@ fn overview_level_resolution(
             output_origin_reference: None,
             ..*params
         },
+        crs_metadata,
     )?
     .spatial_resolution();
 
@@ -298,6 +305,8 @@ pub struct InitializedWarp<O: InitializedRasterOperator> {
     kernel_in_resolution: SpatialResolution,
     /// the limit for the memory of `mode` per output tile
     mode_memory_budget: usize,
+    /// the metadata of the spatial references, e.g., their areas of use
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
     /// the largest error in input pixels of the approximate projection, 0 to project exactly
     approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
 }
@@ -315,7 +324,11 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
         params: WarpParams,
         context: &dyn ExecutionContext,
     ) -> Result<Self> {
-        let out_grid = warped_spatial_grid(source.result_descriptor(), &params)?;
+        let out_grid = warped_spatial_grid(
+            source.result_descriptor(),
+            &params,
+            context.crs_metadata().as_ref(),
+        )?;
         Self::with_output_grid(
             WarpOrigin {
                 name,
@@ -386,6 +399,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                     output_origin_reference: None,
                     ..params
                 },
+                context.crs_metadata().as_ref(),
             )?
             .spatial_resolution()
         } else {
@@ -426,6 +440,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             kernel,
             kernel_in_resolution: in_resolution,
             mode_memory_budget: context.warp_mode_max_memory_per_tile(),
+            crs_metadata: context.crs_metadata().clone(),
             approximation_error,
         };
         warp.ensure_mode_fits_memory_budget(context.thread_pool().current_num_threads())?;
@@ -568,6 +583,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                     self.target_srs,
                     self.state,
                     self.approximation_error,
+                    self.crs_metadata.clone(),
                 ).boxed().into()
             } else if finer {
                 // the same spatial reference: look up the input pixel by its index, without
@@ -650,6 +666,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
             out_srs: self.target_srs,
             grids: self.state,
             approximation_error: self.approximation_error,
+            crs_metadata: self.crs_metadata.clone(),
         });
         let warped = call_on_generic_raster_processor!(source, p => WarpKernelProcessor::new(
             p,
@@ -699,20 +716,21 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
             ..self.params
         };
 
-        let in_resolution = match overview_level_resolution(&self.source, &params) {
-            Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
-                self.source
-                    .result_descriptor()
-                    .spatial_grid
-                    .spatial_resolution()
-            }),
-            // the output grid cannot be computed for the optimized source
-            Err(error) => {
-                return Err(OptimizationError::ProjectionOptimizationFailed {
-                    source: Box::new(error),
-                });
-            }
-        };
+        let in_resolution =
+            match overview_level_resolution(&self.source, &params, self.crs_metadata.as_ref()) {
+                Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
+                    self.source
+                        .result_descriptor()
+                        .spatial_grid
+                        .spatial_resolution()
+                }),
+                // the output grid cannot be computed for the optimized source
+                Err(error) => {
+                    return Err(OptimizationError::ProjectionOptimizationFailed {
+                        source: Box::new(error),
+                    });
+                }
+            };
         let source = self.source.optimize(in_resolution)?;
 
         // the optimized source is already on the output grid: nothing to warp
@@ -1641,6 +1659,7 @@ mod tests {
         let optimized = source_at_overview_level(
             initialized.as_ref(),
             &resample_params(SpatialResolution::new_unchecked(0.5, 0.3)),
+            exe_ctx.crs_metadata.as_ref(),
         )
         .unwrap();
         let Some(TypedRasterOperator::GdalSource(gdal_source)) = optimized else {
@@ -1656,6 +1675,7 @@ mod tests {
             source_at_overview_level(
                 initialized.as_ref(),
                 &resample_params(SpatialResolution::new_unchecked(0.5, 0.05)),
+                exe_ctx.crs_metadata.as_ref(),
             )
             .unwrap()
             .is_none()
