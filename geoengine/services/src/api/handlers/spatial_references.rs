@@ -13,7 +13,8 @@ use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, CrsMetadata, CrsMetadataLookup, DefaultCoordinateProjector,
-    MixedCrsMetadataProvider, ProjCrsMetadataProvider, ProjDefinition, ProjJsonCrs,
+    GEOSTATIONARY_SATELLITE_HALF_DISK, MixedCrsMetadataProvider, ProjCrsMetadataProvider,
+    ProjDefinition, ProjJsonCrs,
 };
 use geoengine_datatypes::util::FiniteF64;
 use geoengine_error::ErrorReport;
@@ -435,12 +436,12 @@ fn custom_spatial_reference_specification(
             .ok()?,
             extent: BoundingBox2D {
                 lower_left_coordinate: Coordinate2D {
-                    x: -5_568_748.276,
-                    y: -5_568_748.276,
+                    x: -GEOSTATIONARY_SATELLITE_HALF_DISK,
+                    y: -GEOSTATIONARY_SATELLITE_HALF_DISK,
                 },
                 upper_right_coordinate: Coordinate2D {
-                    x: 5_568_748.276,
-                    y: 5_568_748.276,
+                    x: GEOSTATIONARY_SATELLITE_HALF_DISK,
+                    y: GEOSTATIONARY_SATELLITE_HALF_DISK,
                 },
             },
             axis_labels: None,
@@ -566,7 +567,12 @@ mod tests {
                 "SR-ORG:81",
                 "GEOS - GEOstationary Satellite",
                 "+proj=geos +lon_0=0 +h=35785831 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs +type=crs",
-                [-5_568_748.276, -5_568_748.276, 5_568_748.276, 5_568_748.276],
+                [
+                    -5_570_248.477_339_745,
+                    -5_570_248.477_339_745,
+                    5_570_248.477_339_745,
+                    5_570_248.477_339_745,
+                ],
                 None,
                 Some(AxisOrder::EastNorth),
             ),
@@ -1064,8 +1070,8 @@ mod tests {
                     .into(),
                 proj_string: "+proj=geos +lon_0=0 +h=35785831 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs +type=crs".into(),
                 extent: BoundingBox2D::new_unchecked(
-                    (-5_568_748.276, -5_568_748.276).into(),
-                    (5_568_748.276, 5_568_748.276).into()
+                    (-5_570_248.477_339_745, -5_570_248.477_339_745).into(),
+                    (5_570_248.477_339_745, 5_570_248.477_339_745).into()
                 )
                 .into(),
                 axis_labels: None,
