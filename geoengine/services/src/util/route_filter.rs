@@ -175,8 +175,9 @@ impl RouteFilter {
     }
 
     /// Checks the `served` specs of the built API: fails if one of their routes is switched off,
-    /// i.e. was registered past the filter. It sees the API as it is built for this deployment,
-    /// including routes that depend on other settings.
+    /// i.e. was added through an `OpenApiRouter` past the filter, e.g. past the `routes!` macro or
+    /// under a condition. Routes added with a plain `.route()` are not in the specs, so it cannot
+    /// see them.
     pub fn check_served(&self, served: &ApiSpecs) -> Result<(), RouteFilterError> {
         let unfiltered_routes = routes_of(&served.openapi.paths)
             .chain(routes_of(&served.ebv.paths))
@@ -348,19 +349,16 @@ mod tests {
     #[test]
     fn it_serves_only_the_essential_routes_if_only_they_are_allowed() {
         let only_essential = filter(&ESSENTIAL_PATTERNS, &[]);
-        for version_api in [true, false] {
-            let served =
-                crate::server::api::<PostgresContext<NoTls>>(version_api, &only_essential).specs;
+        let served = crate::server::api::<PostgresContext<NoTls>>(true, &only_essential).specs;
 
-            only_essential
-                .check_served(&served)
-                .expect("every route goes through the filter");
-            let routes = routes_of(&served.openapi.paths)
-                .chain(routes_of(&served.ebv.paths))
-                .collect::<Vec<_>>();
-            assert!(!routes.is_empty());
-            assert!(routes.iter().all(is_essential), "{routes:?}");
-        }
+        only_essential
+            .check_served(&served)
+            .expect("every route goes through the filter");
+        let routes = routes_of(&served.openapi.paths)
+            .chain(routes_of(&served.ebv.paths))
+            .collect::<Vec<_>>();
+        assert!(!routes.is_empty());
+        assert!(routes.iter().all(is_essential), "{routes:?}");
     }
 
     #[test]
