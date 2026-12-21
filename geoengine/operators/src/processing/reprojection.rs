@@ -647,16 +647,20 @@ mod tests {
     use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
     use geoengine_datatypes::hashmap;
     use geoengine_datatypes::operations::reproject::suggest_output_spatial_grid_like_gdal;
+    use geoengine_datatypes::primitives::AxisAlignedRectangle;
     use geoengine_datatypes::primitives::{
         CacheHint, DateTimeParseFormat, SpatialResolution, TimeGranularity, TimeInstance,
     };
     use geoengine_datatypes::primitives::{Coordinate2D, TimeStep};
+    use geoengine_datatypes::raster::GridOrEmpty;
     use geoengine_datatypes::raster::TilingSpecification;
     use geoengine_datatypes::raster::{
         GeoTransform, GridBoundingBox2D, GridSize, SpatialGridDefinition, TileIdx, TileSize,
         TilesEqualIgnoringCacheHint,
     };
-    use geoengine_datatypes::spatial_reference::MixedCrsMetadataProvider;
+    use geoengine_datatypes::spatial_reference::{
+        GEOSTATIONARY_SATELLITE, GEOSTATIONARY_SATELLITE_HALF_DISK, MixedCrsMetadataProvider,
+    };
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use geoengine_datatypes::{
         collections::{
@@ -1810,5 +1814,161 @@ mod tests {
             optimized.result_descriptor().spatial_grid.as_parts().1,
             grid.as_parts().1
         );
+    }
+
+    /// A source with all pixels set to one on `spatial_grid`, reprojected into `target`: the grid
+    /// and the pixels of the output, `Some(1)` or no data.
+    async fn reproject_ones(
+        spatial_reference: SpatialReference,
+        spatial_grid: SpatialGridDefinition,
+        target: SpatialReference,
+    ) -> (SpatialGridDescriptor, Vec<Option<u8>>) {
+        let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(4, 4));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
+        let query_ctx = exe_ctx.mock_query_context(TestDefault::test_default());
+        let time = TimeInterval::new_unchecked(0, 10);
+
+        let result_descriptor = RasterResultDescriptor {
+            data_type: RasterDataType::U8,
+            spatial_reference: spatial_reference.into(),
+            time: crate::engine::TimeDescriptor::new_regular_with_epoch(
+                Some(time),
+                TimeStep::millis(10).unwrap(),
+            ),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(
+                spatial_grid.geo_transform(),
+                spatial_grid.grid_bounds(),
+            ),
+            bands: RasterBandDescriptors::new_single_band(),
+        };
+        let tiling = result_descriptor.tiling_grid_definition(tiling_specification);
+        let data = tiling
+            .generate_data_tiling_strategy()
+            .tile_information_iterator_from_pixel_bounds(tiling.tiling_grid_bounds())
+            .map(|tile| RasterTile2D {
+                time,
+                tile_position: tile.tile_position,
+                band: 0,
+                global_geo_transform: tile.global_geo_transform,
+                grid_array: Grid::new(tile.tile_size.into(), vec![1_u8; 16])
+                    .unwrap()
+                    .into(),
+                properties: Default::default(),
+                cache_hint: CacheHint::no_cache(),
+            })
+            .collect();
+
+        let reprojection = RasterOperator::typed(Reprojection {
+            params: ReprojectionParams {
+                target_spatial_reference: target,
+                derive_out_spec: DeriveOutRasterSpecsSource::ProjectionBounds,
+            },
+            sources: SingleRasterOrVectorSource {
+                source: MockRasterSource {
+                    params: MockRasterSourceParams {
+                        data,
+                        result_descriptor,
+                    },
+                }
+                .typed()
+                .into(),
+            },
+        })
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+
+        let out_tiling = initialized_tiling(&*reprojection, tiling_specification);
+        let tiles = reprojection
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    out_tiling.tiling_grid_bounds(),
+                    time,
+                    BandSelection::first(),
+                ),
+                &query_ctx,
+            )
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<RasterTile2D<u8>>>()
+            .await;
+
+        let pixels = tiles
+            .iter()
+            .flat_map(|tile| match &tile.grid_array {
+                GridOrEmpty::Grid(grid) => grid.masked_element_deref_iterator().collect(),
+                GridOrEmpty::Empty(_) => vec![None; 16],
+            })
+            .collect();
+        (reprojection.result_descriptor().spatial_grid, pixels)
+    }
+
+    fn initialized_tiling(
+        operator: &dyn InitializedRasterOperator,
+        tiling_specification: TilingSpecification,
+    ) -> geoengine_datatypes::raster::TilingSpatialGridDefinition {
+        operator
+            .result_descriptor()
+            .tiling_grid_definition(tiling_specification)
+    }
+
+    /// The bounds of `grid` lie within ±`limit` and a pixel, which the grid snaps to
+    fn assert_within(grid: SpatialGridDescriptor, limit: f64) {
+        let (bounds, resolution) = (grid.spatial_partition(), grid.spatial_resolution());
+        let (limit_x, limit_y) = (limit + resolution.x().get(), limit + resolution.y().get());
+        assert!(bounds.lower_left().x >= -limit_x && bounds.upper_right().x <= limit_x);
+        assert!(bounds.lower_left().y >= -limit_y && bounds.upper_right().y <= limit_y);
+    }
+
+    /// The full disk of Meteosat, coarsened to 8 × 8 pixels
+    fn msg_full_disk() -> SpatialGridDefinition {
+        let half_disk = GEOSTATIONARY_SATELLITE_HALF_DISK;
+        SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(
+                Coordinate2D::new(-half_disk, half_disk),
+                half_disk / 4.,
+                -half_disk / 4.,
+            ),
+            GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn it_reprojects_rasters_out_of_a_geostationary_satellite_view() {
+        let (grid, pixels) = reproject_ones(
+            GEOSTATIONARY_SATELLITE,
+            msg_full_disk(),
+            SpatialReference::epsg_4326(),
+        )
+        .await;
+
+        assert_within(grid, 81.3);
+        // the disk and the corners beyond the horizon
+        assert!(pixels.contains(&Some(1)));
+        assert!(pixels.contains(&None));
+    }
+
+    #[tokio::test]
+    async fn it_reprojects_rasters_into_a_geostationary_satellite_view() {
+        let world = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(-180., 90.), 22.5, -22.5),
+            GridBoundingBox2D::new_min_max(0, 7, 0, 15).unwrap(),
+        );
+        let (grid, pixels) = reproject_ones(
+            SpatialReference::epsg_4326(),
+            world,
+            GEOSTATIONARY_SATELLITE,
+        )
+        .await;
+
+        assert_within(grid, GEOSTATIONARY_SATELLITE_HALF_DISK);
+        // the disk and the corners beyond the horizon
+        assert!(pixels.contains(&Some(1)));
+        assert!(pixels.contains(&None));
     }
 }
