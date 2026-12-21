@@ -29,7 +29,7 @@ use std::{
     str::FromStr,
     sync::Arc,
 };
-use tracing::warn;
+use tracing::{debug, warn};
 
 /// Cf. <https://docs.ogc.org/is/17-083r4/17-083r4.html#6-1-1-1-%C2%A0-tile-matrix-in-a-two-dimensional-space>
 const STANDARD_PIXEL_SIZE_METERS: f64 = 0.28e-3;
@@ -259,10 +259,10 @@ impl TypedTileMatrixSetProvider {
     /// layer's own, as `WebMercatorQuad` has fixed tile matrices.
     ///
     /// A layer outside of the area of use of that spatial reference has no grid in it, so it gets
-    /// [`LayerInTileMatrixSet::OutsideOfSpatialReference`]. If PROJ cannot reproject between the
-    /// layer's and the tile matrix set's spatial reference, or one of them has no area of use,
-    /// e.g., SR-ORG:81, the tile matrix set is not offered for the layer, so that a client can
-    /// request the tiles in the layer's spatial reference.
+    /// [`LayerInTileMatrixSet::OutsideOfSpatialReference`]. If the layer cannot be reprojected
+    /// into that spatial reference for any other reason, e.g., no projector, no area of use or
+    /// no projected area of use, the tile matrix set is not offered for the layer, so that a
+    /// client can request the tiles in the layer's spatial reference.
     pub async fn layer_descriptor(
         tile_matrix_set: &KnownTileMatrixSet,
         result_descriptor: &RasterResultDescriptor,
@@ -285,48 +285,55 @@ impl TypedTileMatrixSetProvider {
         let result_descriptor = result_descriptor.clone();
         // PROJ work, which does not run on the async runtime
         crate::util::spawn_blocking(move || {
-            let not_offered = || OgcApiError::TileMatrixSetNotFound {
-                tile_matrix_set_id: tile_matrix_set_id.to_string(),
-            };
-            let projector =
-                match DefaultCoordinateProjector::from_known_srs(spatial_reference, target) {
-                    Ok(projector) => projector,
-                    // e.g. PROJ knows SR-ORG:81 only by its PROJ string
-                    Err(geoengine_datatypes::error::Error::NoCoordinateProjector { .. }) => {
-                        return Err(not_offered());
-                    }
-                    Err(error) => return Err(crate::error::Error::from(error).into()),
-                };
-            let reprojected_grid = match result_descriptor
-                .spatial_grid_descriptor()
-                .reproject_clipped(&projector, crs_metadata.as_ref())
-            {
-                Ok(reprojected_grid) => reprojected_grid,
-                Err(geoengine_operators::error::Error::DataType {
-                    source: geoengine_datatypes::error::Error::NoAreaOfUseDefined { .. },
-                }) => return Err(not_offered()),
-                Err(error) => return Err(crate::error::Error::from(error).into()),
-            };
-            Ok(match reprojected_grid {
-                Some(spatial_grid) => LayerInTileMatrixSet::Data(RasterResultDescriptor {
-                    spatial_reference: target.into(),
-                    spatial_grid,
-                    ..result_descriptor
-                }),
-                None => LayerInTileMatrixSet::OutsideOfSpatialReference(RasterResultDescriptor {
-                    spatial_reference: target.into(),
-                    spatial_grid: one_tile_over_area_of_use(
-                        target,
-                        tiling_specification,
-                        crs_metadata.as_ref(),
-                    )?,
-                    ..result_descriptor
-                }),
+            layer_in_spatial_reference(
+                result_descriptor,
+                spatial_reference,
+                target,
+                tiling_specification,
+                crs_metadata.as_ref(),
+            )
+            .map_err(|error| {
+                debug!(%error, %tile_matrix_set_id, "tile matrix set not offered for the layer");
+                OgcApiError::TileMatrixSetNotFound {
+                    tile_matrix_set_id: tile_matrix_set_id.to_string(),
+                }
             })
         })
         .await
         .map_err(crate::error::Error::from)?
     }
+}
+
+/// The layer with `result_descriptor` in `target`, see
+/// [`TypedTileMatrixSetProvider::layer_descriptor`].
+///
+/// # Errors
+/// If the layer cannot be reprojected into `target`, e.g., if PROJ has no projector for SR-ORG:81
+/// yet (<https://trello.com/c/vCjzd8vV>), or one of the spatial references has no (projected)
+/// area of use.
+fn layer_in_spatial_reference(
+    result_descriptor: RasterResultDescriptor,
+    spatial_reference: SpatialReference,
+    target: SpatialReference,
+    tiling_specification: TilingSpecification,
+    crs_metadata: &dyn CrsMetadataLookup,
+) -> crate::error::Result<LayerInTileMatrixSet> {
+    let projector = DefaultCoordinateProjector::from_known_srs(spatial_reference, target)?;
+    let reprojected_grid = result_descriptor
+        .spatial_grid_descriptor()
+        .reproject_clipped(&projector, crs_metadata)?;
+    Ok(match reprojected_grid {
+        Some(spatial_grid) => LayerInTileMatrixSet::Data(RasterResultDescriptor {
+            spatial_reference: target.into(),
+            spatial_grid,
+            ..result_descriptor
+        }),
+        None => LayerInTileMatrixSet::OutsideOfSpatialReference(RasterResultDescriptor {
+            spatial_reference: target.into(),
+            spatial_grid: one_tile_over_area_of_use(target, tiling_specification, crs_metadata)?,
+            ..result_descriptor
+        }),
+    })
 }
 
 /// A layer as a tile matrix set sees it, see [`TypedTileMatrixSetProvider::layer_descriptor`]
@@ -356,17 +363,15 @@ fn one_tile_over_area_of_use(
     spatial_reference: SpatialReference,
     tiling_specification: TilingSpecification,
     crs_metadata: &dyn CrsMetadataLookup,
-) -> OgcApiResult<SpatialGridDescriptor> {
+) -> crate::error::Result<SpatialGridDescriptor> {
     let tile_shape = tiling_specification.grid_shape();
     let tile_size_in_pixels = tile_shape.axis_size_x().max(tile_shape.axis_size_y());
     let area_of_use: SpatialPartition2D = crs_metadata
         .lookup(spatial_reference)
-        .and_then(|metadata| metadata.area_of_use_projected())
-        .map_err(crate::error::Error::from)?;
+        .and_then(|metadata| metadata.area_of_use_projected())?;
     // the larger axis is exactly one tile; float noise at the edges adds no pixel
     let resolution = area_of_use.size_x().max(area_of_use.size_y()) / tile_size_in_pixels as f64;
-    let geo_transform = GeoTransform::new(area_of_use.upper_left(), resolution, -resolution)
-        .map_err(crate::error::Error::from)?;
+    let geo_transform = GeoTransform::new(area_of_use.upper_left(), resolution, -resolution)?;
     let grid_bounds = geo_transform.spatial_to_grid_bounds(&area_of_use);
 
     Ok(SpatialGridDescriptor::source_from_parts(geo_transform, grid_bounds).as_derived())
