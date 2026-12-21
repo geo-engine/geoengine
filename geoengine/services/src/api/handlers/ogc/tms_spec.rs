@@ -314,9 +314,8 @@ impl TypedTileMatrixSetProvider {
 /// [`TypedTileMatrixSetProvider::layer_descriptor`].
 ///
 /// # Errors
-/// If the layer cannot be reprojected into `target`, e.g., if PROJ has no projector for SR-ORG:81
-/// yet (<https://trello.com/c/vCjzd8vV>), or one of the spatial references has no (projected)
-/// area of use.
+/// If the layer cannot be reprojected into `target`, e.g., if PROJ has no projector between the
+/// spatial references, or one of them has no (projected) area of use.
 fn layer_in_spatial_reference(
     result_descriptor: RasterResultDescriptor,
     spatial_reference: SpatialReference,
@@ -1867,9 +1866,8 @@ mod tests {
         let north = (0., 10.);
         let south = (0., -10.);
         for (layer, upper_left, tile_matrix_set_id) in [
-            // PROJ has no projector for SR-ORG:81 in either direction
-            ("SR-ORG:81", north, "Custom:EPSG:4326"),
-            ("EPSG:4326", north, "Custom:SR-ORG:81"),
+            // PROJ has no projector from the Earth to the Moon
+            ("EPSG:4326", north, "Custom:IAU2000:30100"),
             // the area of use of EPSG:4269 crosses the antimeridian, so there is none
             ("EPSG:4326", north, "Custom:EPSG:4269"),
             // the layer lies outside of the area of use of EPSG:32600, which has no projected
@@ -1897,6 +1895,52 @@ mod tests {
                         if id == tile_matrix_set_id
                 ),
                 "{layer} at {upper_left:?} in {tile_matrix_set_id}: {result:?}"
+            );
+        }
+    }
+
+    /// A layer in the view of a geostationary satellite, a spatial reference that only PROJ strings
+    /// define, gets tile matrix sets in other spatial references, and the other way round
+    #[tokio::test]
+    async fn it_offers_tile_matrix_sets_into_and_out_of_a_geostationary_satellite_view() {
+        let descriptor = |spatial_reference: &str, upper_left: (f64, f64), pixel_size: f64| {
+            RasterResultDescriptor {
+                spatial_reference: SpatialReference::from_str(spatial_reference)
+                    .unwrap()
+                    .into(),
+                ..RasterResultDescriptor::with_datatype_and_num_bands(
+                    geoengine_datatypes::raster::RasterDataType::U8,
+                    1,
+                    GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+                    GeoTransform::new(upper_left.into(), pixel_size, -pixel_size).unwrap(),
+                    geoengine_operators::engine::TimeDescriptor::new_irregular(None),
+                )
+            }
+        };
+        for (layer, tile_matrix_set_id) in [
+            // Europe
+            (descriptor("EPSG:4326", (0., 50.), 1.), "Custom:SR-ORG:81"),
+            // around the sub-satellite point, 1000 km × 1000 km
+            (
+                descriptor("SR-ORG:81", (-500_000., 500_000.), 100_000.),
+                "Custom:EPSG:4326",
+            ),
+        ] {
+            let tile_matrix_set =
+                KnownTileMatrixSet::parse(&TileMatrixSetId::Custom(tile_matrix_set_id.to_owned()))
+                    .unwrap();
+            let result = TypedTileMatrixSetProvider::layer_descriptor(
+                &tile_matrix_set,
+                &layer,
+                TilingSpecification::new(geoengine_datatypes::raster::TileSize::new_unchecked(
+                    512, 512,
+                )),
+                Arc::new(SpatialReferenceCache::default()),
+            )
+            .await;
+            assert!(
+                matches!(&result, Ok(LayerInTileMatrixSet::Data(_))),
+                "{tile_matrix_set_id}: {result:?}"
             );
         }
     }
