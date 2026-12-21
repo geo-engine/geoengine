@@ -67,7 +67,10 @@ pub struct RasterStore {
     pub(crate) limits: HeaderLimits,
     pub(crate) cogs: OpenFiles<Cog>,
     pub(crate) jp2s: OpenFiles<Jp2>,
-    /// decodes JPEG 2000 tiles
+    /// Decodes JPEG 2000 tiles: always [`J2kNative`] in the server. A trait object only so that
+    /// tests can put a fake in its place, which refuses or blocks chosen tiles, panics, or
+    /// counts and records its calls. A COG needs no such seam: a few bytes changed in a file
+    /// break a block, while no file has a tile that this reader refuses and GDAL still reads.
     pub(crate) jp2_decoder: Arc<dyn TileDecoder>,
     /// Decoded blocks that several reads need, so that they decode them once. It bridges the
     /// reads of one view; the raster cache keeps finished tiles.

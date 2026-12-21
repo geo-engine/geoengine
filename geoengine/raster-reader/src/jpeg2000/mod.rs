@@ -20,7 +20,8 @@ pub use reader::Jp2;
 use crate::error::Result;
 use crate::{DataType, Pixels};
 
-/// Decodes one tile of a JPEG 2000 codestream: [`J2kNative`], or a fake of the tests.
+/// Decodes one tile of a JPEG 2000 codestream. [`J2kNative`] is the only decoder; the trait is
+/// there for the fakes of the tests, see `RasterStore::jp2_decoder`.
 pub trait TileDecoder: Send + Sync {
     /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
     /// resolutions, i.e. at 1 / 2^`reduce` of its size, where it covers `rect` (`x`, `y`, width
