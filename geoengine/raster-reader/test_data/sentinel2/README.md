@@ -1,7 +1,17 @@
 # Recorded Sentinel-2 files
 
-Contains modified Copernicus Sentinel data 2025/2026.
-Sentinel-2 data is free and open under the [Copernicus licence](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice), which asks for this attribution.
+## Licence
+
+Each fixture holds parts of a Sentinel-2 file, so each is modified Copernicus Sentinel data:
+
+- `B08.jp2.recorded`: contains modified Copernicus Sentinel data 2026.
+- `T32UMG_20250718T104619_B04_10m.jp2.recorded`: contains modified Copernicus Sentinel data 2025.
+- `B04.tif.recorded`: contains modified Copernicus Sentinel data 2026.
+  Its source, Element 84's COG of the Level-2A product, is itself derived (modified) Copernicus Sentinel data.
+
+Copernicus Sentinel data is free and open under the [Legal Notice on the use of Copernicus Sentinel Data and Service Information](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice), which asks for these attributions.
+
+## Fixtures
 
 The test `it_reads_recorded_sentinel_2_files_as_gdal_did` (`src/sentinel2.rs`) reads parts of three real Sentinel-2 files natively and compares them with what GDAL read from the whole files.
 Each `<file>.recorded` holds only the 64 KiB chunks of its file that the reads of the test need, not the whole file.
