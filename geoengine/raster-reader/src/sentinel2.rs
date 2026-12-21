@@ -90,7 +90,7 @@ async fn read_all(
     server: &RangeServer,
     fixture: &Fixture,
 ) -> (Location, Result<Reads>) {
-    let location = location(server, fixture.name).alone();
+    let location = location(server, fixture.name).without_sidecar_files();
     let opened = async {
         if fixture.format == Format::Jp2 {
             read_file(Jp2::open(store, &location).await?, store, fixture).await

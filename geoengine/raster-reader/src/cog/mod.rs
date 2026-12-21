@@ -139,8 +139,8 @@ impl Cog {
         fetch: Fetch,
     ) -> Result<Vec<(Role, OpenFile)>> {
         let mut opened = vec![(Role::Raster, source.open(location, fetch).await?)];
-        for (suffix, role) in SIDECARS.iter().filter(|_| location.with_neighbours()) {
-            let Some(sidecar) = location.with_suffix(suffix) else {
+        for (suffix, role) in SIDECARS.iter().filter(|_| location.reads_sidecar_files()) {
+            let Some(sidecar) = location.sidecar_file(suffix) else {
                 continue;
             };
             match source.open(&sidecar, fetch).await {

@@ -69,8 +69,8 @@ pub(crate) struct StoreKey {
 pub struct Location {
     pub(crate) store: Arc<StoreKey>,
     pub(crate) path: Path,
-    /// read without the files next to it, see [`Location::alone`]
-    alone: bool,
+    /// see [`Location::without_sidecar_files`]
+    ignore_sidecar_files: bool,
 }
 
 impl Location {
@@ -125,31 +125,31 @@ impl Location {
         Self {
             store: Arc::new(StoreKey { kind, options }),
             path,
-            alone: false,
+            ignore_sidecar_files: false,
         }
     }
 
-    /// The file, read without the files next to it that are part of the raster (the overviews
-    /// and masks of a local TIFF), as GDAL reads it with `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`.
+    /// The file, read without its sidecar files (the overviews and masks next to a local TIFF),
+    /// as GDAL reads it with `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`.
     #[must_use]
-    pub fn alone(mut self) -> Self {
-        self.alone = true;
+    pub fn without_sidecar_files(mut self) -> Self {
+        self.ignore_sidecar_files = true;
         self
     }
 
-    /// Whether the files next to this one are read as part of its raster: those of a local file,
-    /// unless it is read [alone](Self::alone).
-    pub fn with_neighbours(&self) -> bool {
-        self.is_local() && !self.alone
+    /// Whether the sidecar files of this file are read as part of its raster: those of a local
+    /// file, unless they are [ignored](Self::without_sidecar_files).
+    pub fn reads_sidecar_files(&self) -> bool {
+        self.is_local() && !self.ignore_sidecar_files
     }
 
-    /// The file whose name is this one's with `suffix` after it, in the same store.
-    pub(crate) fn with_suffix(&self, suffix: &str) -> Option<Self> {
+    /// The sidecar file whose name is this one's with `suffix` after it, in the same store.
+    pub(crate) fn sidecar_file(&self, suffix: &str) -> Option<Self> {
         let path = Path::parse(format!("{}{suffix}", self.path)).ok()?;
         Some(Self {
             store: self.store.clone(),
             path,
-            alone: self.alone,
+            ignore_sidecar_files: self.ignore_sidecar_files,
         })
     }
 

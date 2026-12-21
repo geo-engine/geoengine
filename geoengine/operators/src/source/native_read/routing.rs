@@ -157,15 +157,15 @@ impl NativeRasterReader {
         let mut location = Location::parse(&url, store)
             .map_err(|_| "a URL it does not read, e.g. one with a query")?;
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
-        let alone = self
+        let ignore_sidecar_files = self
             .option(params, READDIR_ON_OPEN)
             .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
-        if alone {
-            location = location.alone();
+        if ignore_sidecar_files {
+            location = location.without_sidecar_files();
         } else if remote {
             // looking for them costs requests per file, which this reader does not send
             return Err(
-                "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone",
+                "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it without them",
             );
         }
         let left = match format {
@@ -258,7 +258,7 @@ pub(super) async fn without_sidecars(
     const FOR_EXTENSION: [&str; 10] = [
         "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
     ];
-    if !target.location.with_neighbours() {
+    if !target.location.reads_sidecar_files() {
         return Ok(());
     }
     // this reader reads them only with a COG

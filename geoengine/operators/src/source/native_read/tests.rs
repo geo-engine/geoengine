@@ -2232,7 +2232,7 @@ fn it_says_why_it_leaves_a_file_to_gdal() {
     )]);
     assert_eq!(
         why(&readdir),
-        "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it alone"
+        "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it without them"
     );
     let s3 = GdalDatasetParameters {
         properties_mapping: None,
@@ -2280,7 +2280,7 @@ fn it_says_why_it_leaves_a_file_to_gdal() {
         };
         Location::parse("s3://data.example.org/a.tif", options)
             .unwrap()
-            .alone()
+            .without_sidecar_files()
     };
     let dotted = keys("/vsis3/data.example.org/a.tif", &region);
     let (location, _) = native.target_or_reason(&dotted).ok().unwrap();
@@ -2340,7 +2340,7 @@ fn it_takes_the_s3_options_as_gdal_does() {
     let expected = |options| {
         Location::parse("s3://bucket/a.tif", options)
             .unwrap()
-            .alone()
+            .without_sidecar_files()
     };
     let of_workers = StoreOptions {
         endpoint: Some("http://127.0.0.1:9000".to_string()),
