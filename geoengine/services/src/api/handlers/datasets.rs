@@ -349,7 +349,7 @@ async fn validate_tile(
     if let Some(overview_level) = dataset_descriptor
         .spatial_grid
         .max_overview_level()
-        .and_then(|declared| rd.missing_overview_level(declared))
+        .and_then(|declared| rd.missing_power_of_two_overview_level(declared))
     {
         return Err(AddDatasetTilesError::TileFileMissingOverviewLevel {
             overview_level: overview_level.get(),

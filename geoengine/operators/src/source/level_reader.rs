@@ -88,10 +88,15 @@ impl RasterInfo {
     }
 
     /// The first of the power-of-two overview levels `2..=max_overview_level` the band lacks.
-    /// `max_overview_level` 1 declares no overview.
-    pub fn missing_overview_level(&self, max_overview_level: NonZeroU32) -> Option<NonZeroU32> {
+    /// `max_overview_level` 1 declares no overview. Only powers of two are checked, because a
+    /// dataset declares its levels that way and queries ask for no other. Overviews of other
+    /// factors stay in `levels` and are read when they are the coarsest finer level.
+    pub fn missing_power_of_two_overview_level(
+        &self,
+        max_overview_level: NonZeroU32,
+    ) -> Option<NonZeroU32> {
         let two = NonZeroU32::MIN.saturating_add(1);
-        let missing = largest_overview_level(&self.levels).checked_mul(two)?;
+        let missing = largest_power_of_two_overview_level(&self.levels).checked_mul(two)?;
         (missing <= max_overview_level).then_some(missing)
     }
 }
@@ -118,7 +123,7 @@ pub fn level_of_factor(levels: &[RasterLevelLayout], factor: NonZeroUsize) -> Op
 
 /// The largest power-of-two level `f` such that `levels` has all the overviews `2, 4, …, f`. 1 if
 /// it has none.
-pub fn largest_overview_level(levels: &[RasterLevelLayout]) -> NonZeroU32 {
+pub fn largest_power_of_two_overview_level(levels: &[RasterLevelLayout]) -> NonZeroU32 {
     let two = NonZeroU32::MIN.saturating_add(1);
     std::iter::successors(Some(two), |level| level.checked_mul(two))
         .take_while(|level| {

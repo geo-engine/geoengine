@@ -2739,11 +2739,11 @@ mod tests {
         );
 
         assert_eq!(
-            layout.missing_overview_level(std::num::NonZeroU32::new(4).unwrap()),
+            layout.missing_power_of_two_overview_level(std::num::NonZeroU32::new(4).unwrap()),
             None
         );
         assert_eq!(
-            layout.missing_overview_level(std::num::NonZeroU32::new(8).unwrap()),
+            layout.missing_power_of_two_overview_level(std::num::NonZeroU32::new(8).unwrap()),
             std::num::NonZeroU32::new(8)
         );
 
