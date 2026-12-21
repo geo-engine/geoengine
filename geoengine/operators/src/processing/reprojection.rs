@@ -213,6 +213,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
         let target_srs = self.target_srs;
         let crs_metadata = self.crs_metadata.clone();
         match self.source.query_processor()? {
+            // PROJ work, which `MapQueryProcessor` does not run on the async runtime
             TypedVectorQueryProcessor::Data(source) => Ok(TypedVectorQueryProcessor::Data(
                 MapQueryProcessor::new(source, move |query: VectorQueryRectangle| {
                     reproject_spatial_query::<_, DefaultCoordinateProjector>(
