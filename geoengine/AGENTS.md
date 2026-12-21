@@ -103,7 +103,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   What both sources share is not owned by either: the header cache (in `RasterIo`, which the application context creates once, with the native reader and the raster cache, and hands out as `QueryContext::raster_io` and `GeoEngineDb::raster_io`; one `clear` for all three) and the read status listener (`source/read_status.rs`) are handed to `LevelSources` when it is built from the query context, and block reads report `LevelReadError`, in which an error of the workers stays what it was (`Workers`).
   It is off unless `[raster.native_reader] formats` lists a format.
   Its rule: a file is read as GDAL reads it, or left to GDAL, never read differently.
-  So a change to what it reads needs a test that compares with the GDAL workers (`assert_reads_as_gdal` in `source/native_read/mod.rs`, or the crate's `assert_equal_to_gdal`), and a GDAL option it should follow is added to `followed` in `routing.rs`.
+  So a change to what it reads needs a test that compares with the GDAL workers (`assert_reads_as_gdal` in `source/native_read/tests.rs`, or the crate's `assert_equal_to_gdal`), and a GDAL option it should follow is added to `followed` in `routing.rs`.
 
 ## Processing internals
 
