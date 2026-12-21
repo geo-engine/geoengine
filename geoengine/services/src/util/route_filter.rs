@@ -9,89 +9,62 @@ use axum::http::Method;
 use serde::Deserialize;
 use snafu::Snafu;
 use std::fmt;
-use std::str::FromStr;
 use utoipa::openapi::PathItem;
 use utoipa::openapi::path::{Operation, Paths};
 
 /// Routes with this tag cannot be switched off, since every client needs them to get a session.
 pub const ESSENTIAL_TAG: &str = "Session";
 
-/// A pattern in which `*` matches any characters, also none. All other characters match
-/// themselves, case-sensitively.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Wildcard(String);
+/// A pattern of `[web.routes]`: with a leading `/` on the path of a route as in the OpenAPI spec,
+/// e.g. `/ml/*`, otherwise on its tags, e.g. `OGC *`. `*` matches any characters, also none; all
+/// other characters match themselves, case-sensitively.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct RoutePattern(String);
 
-impl Wildcard {
+impl RoutePattern {
     pub fn new(pattern: impl Into<String>) -> Self {
         Self(pattern.into())
     }
 
-    pub fn matches(&self, text: &str) -> bool {
-        let mut parts = self.0.split('*');
-        let first = parts.next().unwrap_or_default();
-        let Some(mut rest) = text.strip_prefix(first) else {
-            return false;
-        };
-
-        let mut parts = parts.collect::<Vec<_>>();
-        let Some(last) = parts.pop() else {
-            // no `*` at all
-            return rest.is_empty();
-        };
-
-        for part in parts {
-            let Some(start) = rest.find(part) else {
-                return false;
-            };
-            rest = &rest[start + part.len()..];
-        }
-
-        rest.ends_with(last)
-    }
-}
-
-impl fmt::Display for Wildcard {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// A pattern of `[web.routes]`: with a leading `/` on the path of a route as in the OpenAPI spec,
-/// e.g. `/ml/*`, otherwise on its tags, e.g. `OGC *`.
-#[derive(Debug, Clone, PartialEq, Eq, serde_with::DeserializeFromStr)]
-pub enum RoutePattern {
-    Tag(Wildcard),
-    Path(Wildcard),
-}
-
-impl RoutePattern {
     /// Whether this pattern matches `route`, whose path is the full path as in the spec.
     fn matches(&self, route: &ApiRoute) -> bool {
-        match self {
-            Self::Tag(pattern) => route.tags.iter().any(|tag| pattern.matches(tag)),
-            Self::Path(pattern) => pattern.matches(route.path),
-        }
-    }
-}
-
-impl FromStr for RoutePattern {
-    type Err = std::convert::Infallible;
-
-    fn from_str(pattern: &str) -> Result<Self, Self::Err> {
-        Ok(if pattern.starts_with('/') {
-            Self::Path(Wildcard::new(pattern))
+        if self.0.starts_with('/') {
+            wildcard_matches(&self.0, route.path)
         } else {
-            Self::Tag(Wildcard::new(pattern))
-        })
+            route.tags.iter().any(|tag| wildcard_matches(&self.0, tag))
+        }
     }
 }
 
 impl fmt::Display for RoutePattern {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Tag(pattern) | Self::Path(pattern) => pattern.fmt(f),
-        }
+        f.write_str(&self.0)
     }
+}
+
+/// Whether `text` matches `pattern`, in which `*` matches any characters.
+fn wildcard_matches(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+
+    let mut parts = parts.collect::<Vec<_>>();
+    let Some(last) = parts.pop() else {
+        // no `*` at all
+        return rest.is_empty();
+    };
+
+    for part in parts {
+        let Some(start) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[start + part.len()..];
+    }
+
+    rest.ends_with(last)
 }
 
 /// Which routes of the API a deployment serves: a route is active if a pattern of `allow`
@@ -125,7 +98,7 @@ impl RouteFilter {
     /// Lets every route through.
     pub fn all() -> Self {
         Self {
-            allow: vec![RoutePattern::Tag(Wildcard::new("*"))],
+            allow: vec![RoutePattern::new("*")],
             deny: vec![],
             prefix: String::new(),
         }
@@ -252,12 +225,7 @@ mod tests {
     use tokio_postgres::NoTls;
 
     fn filter(allow: &[&str], deny: &[&str]) -> RouteFilter {
-        let parse = |patterns: &[&str]| {
-            patterns
-                .iter()
-                .map(|pattern| pattern.parse().expect("parsing is infallible"))
-                .collect()
-        };
+        let parse = |patterns: &[&str]| patterns.iter().copied().map(RoutePattern::new).collect();
         RouteFilter {
             allow: parse(allow),
             deny: parse(deny),
@@ -282,40 +250,24 @@ mod tests {
 
     #[test]
     fn it_matches_wildcards() {
-        let ogc = Wildcard::new("OGC *");
-        assert!(ogc.matches("OGC API"));
-        assert!(ogc.matches("OGC WCS"));
-        assert!(!ogc.matches("ML"));
-        assert!(!ogc.matches("ogc API"));
+        let ogc = |text| wildcard_matches("OGC *", text);
+        assert!(ogc("OGC API"));
+        assert!(ogc("OGC WCS"));
+        assert!(!ogc("ML"));
+        assert!(!ogc("ogc API"));
 
-        let ml = Wildcard::new("/ml/*");
-        assert!(ml.matches("/ml/models/{model_name}"));
-        assert!(ml.matches("/ml/"));
-        assert!(!ml.matches("/ml"));
+        let ml = |text| wildcard_matches("/ml/*", text);
+        assert!(ml("/ml/models/{model_name}"));
+        assert!(ml("/ml/"));
+        assert!(!ml("/ml"));
 
-        assert!(Wildcard::new("*").matches(""));
-        assert!(Wildcard::new("*").matches("anything"));
-        assert!(Wildcard::new("/a*b*c").matches("/abc"));
-        assert!(Wildcard::new("/a*b*c").matches("/a-b-b-c"));
-        assert!(!Wildcard::new("/a*b*c").matches("/a-c-b"));
-        assert!(Wildcard::new("ML").matches("ML"));
-        assert!(!Wildcard::new("ML").matches("MLX"));
-    }
-
-    #[test]
-    fn it_parses_tag_and_path_patterns() {
-        assert_eq!(
-            "/ml/*"
-                .parse::<RoutePattern>()
-                .expect("parsing is infallible"),
-            RoutePattern::Path(Wildcard::new("/ml/*"))
-        );
-        assert_eq!(
-            "OGC *"
-                .parse::<RoutePattern>()
-                .expect("parsing is infallible"),
-            RoutePattern::Tag(Wildcard::new("OGC *"))
-        );
+        assert!(wildcard_matches("*", ""));
+        assert!(wildcard_matches("*", "anything"));
+        assert!(wildcard_matches("/a*b*c", "/abc"));
+        assert!(wildcard_matches("/a*b*c", "/a-b-b-c"));
+        assert!(!wildcard_matches("/a*b*c", "/a-c-b"));
+        assert!(wildcard_matches("ML", "ML"));
+        assert!(!wildcard_matches("ML", "MLX"));
     }
 
     #[test]
