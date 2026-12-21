@@ -18,7 +18,6 @@ use crate::util::extractors::{Json, Path, Query};
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{contexts::SessionContext, datasets::external::netcdfcf::NetCdfCfDataProvider};
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::response::IntoResponse;
 use futures::channel::oneshot;
@@ -31,6 +30,7 @@ use std::sync::Arc;
 use tracing::debug;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{IntoParams, Modify, OpenApi, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
 pub const EBV_OVERVIEW_TASK_TYPE: &str = "ebv-overview";
 pub const EBV_MULTI_OVERVIEW_TASK_TYPE: &str = "ebv-multi-overview";
@@ -38,12 +38,6 @@ pub const EBV_REMOVE_OVERVIEW_TASK_TYPE: &str = "ebv-remove-overview";
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        create_overviews,
-        create_overview,
-        remove_overview,
-        refresh_overview
-    ),
     components(
         schemas(
             TaskId,
@@ -110,16 +104,17 @@ impl Modify for ApiDocInfo {
 /// # Panics
 /// This route initializer panics if `base_url` is `None` and the `ebv` config is not defined.
 ///
-pub(crate) fn init_ebv_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_ebv_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        PUT "/ebv/overviews/all" -> create_overviews::<C>,
-        PUT "/ebv/overviews/{path}" -> create_overview::<C>,
-        DELETE "/ebv/overviews/{path}" -> remove_overview::<C>,
-        PUT "/ebv/overviews/{path}/refresh" -> refresh_overview::<C>,
+    routes!(
+        OpenApiRouter::with_openapi(ApiDoc::openapi()),
+        create_overviews,
+        create_overview,
+        remove_overview,
+        refresh_overview,
     )
 }
 

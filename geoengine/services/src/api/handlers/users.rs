@@ -16,7 +16,6 @@ use crate::{
     util::extractors::{Json, Path, Query, ValidatedJson},
     util::server::AppState,
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::IntoResponse;
@@ -25,36 +24,38 @@ use serde::{Deserialize, Serialize};
 use snafu::{ResultExt, ensure};
 use std::num::NonZeroU64;
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_user_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_user_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        POST "/user" -> register_user_handler::<C>,
-        POST "/anonymous" -> anonymous_handler::<C>,
-        POST "/login" -> login_handler::<C>,
-        POST "/logout" -> logout_handler::<C>,
-        GET "/session" -> session_handler::<C>,
-        POST "/session/project/{project}" -> session_project_handler::<C>,
-        POST "/session/view" -> session_view_handler::<C>,
-        GET "/session/readStatus" -> read_status_handler::<C>,
-        GET "/quota" -> quota_handler::<C>,
-        GET "/quota/computations" -> computations_quota_handler::<C>,
-        GET "/quota/computations/{computation}" -> computation_quota_handler::<C>,
-        GET "/quota/dataUsage" -> data_usage_handler::<C>,
-        GET "/quota/dataUsage/summary" -> data_usage_summary_handler::<C>,
-        GET "/quotas/{user}" -> get_user_quota_handler::<C>,
-        POST "/quotas/{user}" -> update_user_quota_handler::<C>,
-        POST "/oidcInit" -> oidc_init::<C>,
-        POST "/oidcLogin" -> oidc_login::<C>,
-        PUT "/roles" -> add_role_handler::<C>,
-        GET "/roles/byName/{name}" -> get_role_by_name_handler::<C>,
-        DELETE "/roles/{role}" -> remove_role_handler::<C>,
-        POST "/users/{user}/roles/{role}" -> assign_role_handler::<C>,
-        DELETE "/users/{user}/roles/{role}" -> revoke_role_handler::<C>,
-        GET "/user/roles/descriptions" -> get_role_descriptions::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        register_user_handler,
+        anonymous_handler,
+        login_handler,
+        logout_handler,
+        session_handler,
+        session_project_handler,
+        session_view_handler,
+        read_status_handler,
+        quota_handler,
+        computations_quota_handler,
+        computation_quota_handler,
+        data_usage_handler,
+        data_usage_summary_handler,
+        get_user_quota_handler,
+        update_user_quota_handler,
+        oidc_init,
+        oidc_login,
+        add_role_handler,
+        get_role_by_name_handler,
+        remove_role_handler,
+        assign_role_handler,
+        revoke_role_handler,
+        get_role_descriptions,
     )
 }
 
@@ -171,9 +172,7 @@ pub(crate) async fn logout_handler<C: ApplicationContext<Session = UserSession>>
         ("session_token" = [])
     )
 )]
-pub(crate) async fn session_handler<C: ApplicationContext>(
-    session: C::Session,
-) -> impl IntoResponse {
+pub(crate) async fn session_handler(session: UserSession) -> axum::Json<UserSession> {
     axum::Json(session)
 }
 

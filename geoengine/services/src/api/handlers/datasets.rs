@@ -29,10 +29,10 @@ use crate::{
         server::AppState,
     },
 };
+use axum::Extension;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::{Extension, Router};
 use gdal::{
     DatasetOptions,
     vector::{Layer, LayerAccess, OGRFieldType},
@@ -67,6 +67,7 @@ use std::{
     path::PathBuf,
 };
 use utoipa::{ToResponse, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
 /// Errors while the files of an upload are inspected, to create a dataset from them or to
 /// suggest their metadata.
@@ -90,7 +91,7 @@ pub enum UploadInspectionError {
     },
 }
 
-pub(crate) fn init_dataset_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_dataset_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
@@ -99,26 +100,25 @@ where
         .expect("DatasetService config element not found")
         .json_size_limit;
 
-    let dataset_routes = routes!(Router::new(),
-        POST "/dataset/suggest" -> suggest_meta_data_handler::<C>,
-        POST "/dataset/auto" -> auto_create_dataset_handler::<C>,
-        GET "/dataset/volumes/{volume_name}/files/{file_name}/layers" -> list_volume_file_layers_handler::<C>,
-        GET "/dataset/volumes" -> list_volumes_handler::<C>,
-        GET "/dataset/{dataset}/loadingInfo" -> get_loading_info_handler::<C>,
-        PUT "/dataset/{dataset}/loadingInfo" -> update_loading_info_handler::<C>,
-        PUT "/dataset/{dataset}/symbology" -> update_dataset_symbology_handler::<C>,
-        PUT "/dataset/{dataset}/provenance" -> update_dataset_provenance_handler::<C>,
-        POST "/dataset/{dataset}/tiles" -> add_dataset_tiles_handler::<C>,
-        GET "/dataset/{dataset}" -> get_dataset_handler::<C>,
-        POST "/dataset/{dataset}" -> update_dataset_handler::<C>,
-        DELETE "/dataset/{dataset}" -> delete_dataset_handler::<C>,
-        POST "/dataset" -> create_dataset_handler::<C>,
+    let dataset_routes = routes!(
+        OpenApiRouter::new(),
+        suggest_meta_data_handler,
+        auto_create_dataset_handler,
+        list_volume_file_layers_handler,
+        list_volumes_handler,
+        get_loading_info_handler,
+        update_loading_info_handler,
+        update_dataset_symbology_handler,
+        update_dataset_provenance_handler,
+        add_dataset_tiles_handler,
+        get_dataset_handler,
+        update_dataset_handler,
+        delete_dataset_handler,
+        create_dataset_handler,
     )
     .layer(Extension(JsonLimit(config_dataset_json_limit)));
 
-    routes!(dataset_routes,
-        GET "/datasets" -> list_datasets_handler::<C>,
-    )
+    routes!(dataset_routes, list_datasets_handler,)
 }
 
 /// Lists available volumes.

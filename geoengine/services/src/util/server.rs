@@ -13,29 +13,143 @@ pub struct AppState<C> {
     pub server_info: ServerInfo,
 }
 
-/// Builds the routes of a router, one line per method and path, e.g.
+/// Registers handlers with their route and OpenAPI path, both taken from their `#[utoipa::path]`
+/// attribute, e.g.
 ///
 /// ```ignore
-/// routes!(Router::new(),
-///     GET "/datasets" -> list_datasets_handler::<C>,
-///     POST "/dataset" -> create_dataset_handler::<C>,
+/// routes!(OpenApiRouter::new(),
+///     list_datasets_handler,
+///     create_dataset_handler,
+///     collections_handler: also_with_trailing_slash,
+///     landing_page_handler: also_without_trailing_slash + head(landing_page_head_handler),
 /// )
 /// ```
 ///
-/// The methods of the same path are merged into one route, like `get(a).post(b)`.
-/// With `prefix = "/…"` after the router, every path starts with it.
+/// The options after a handler are the methods of [`RouteOptions`], joined with `+`.
+///
+/// Each handler goes to [`utoipa_axum::routes!`] on its own, since that macro needs all handlers of
+/// one call to share a path. The router merges the methods of the same path into one route.
+/// Generic handlers are listed without `::<C>`; axum infers it from the state of the router.
 macro_rules! routes {
-    ($router:expr, prefix = $prefix:literal, $($method:ident $path:literal -> $handler:expr),* $(,)?) => {
-        $router$(.route(
-            concat!($prefix, $path),
-            paste::paste!(axum::routing::[<$method:lower>]($handler)),
-        ))*
-    };
-    ($router:expr, $($method:ident $path:literal -> $handler:expr),* $(,)?) => {
-        $crate::util::server::routes!($router, prefix = "", $($method $path -> $handler),*)
-    };
+    ($router:expr, $(
+        $handler:path $(: $option:ident $(($argument:path))? $(+ $options:ident $(($arguments:path))?)*)?
+    ),* $(,)?) => {{
+        let router = $router;
+        $(let router = $crate::util::server::add_routes(
+            router,
+            utoipa_axum::routes!($handler),
+            $crate::util::server::RouteOptions::new()
+                $(.$option($($argument)?) $(.$options($($arguments)?))*)?,
+        );)*
+        router
+    }};
 }
 pub(crate) use routes;
+
+/// How a handler is served besides its documented route: options of [`routes!`]. Neither the
+/// extra path nor `HEAD` is part of the spec.
+pub struct RouteOptions<S> {
+    extra_path: Option<ExtraPath>,
+    head: Option<axum::routing::MethodRouter<S>>,
+}
+
+/// A path the handler is served under besides its documented one.
+#[derive(Debug, Clone, Copy)]
+enum ExtraPath {
+    WithTrailingSlash,
+    WithoutTrailingSlash,
+}
+
+impl ExtraPath {
+    fn of(self, path: &str) -> String {
+        match self {
+            Self::WithTrailingSlash => format!("{path}/"),
+            Self::WithoutTrailingSlash => path.strip_suffix('/').unwrap_or(path).to_owned(),
+        }
+    }
+}
+
+impl<S> Default for RouteOptions<S> {
+    fn default() -> Self {
+        Self {
+            extra_path: None,
+            head: None,
+        }
+    }
+}
+
+impl<S> RouteOptions<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Also serves the handler under its path with a trailing slash, which some OGC clients request.
+    #[must_use]
+    pub fn also_with_trailing_slash(mut self) -> Self {
+        self.extra_path = Some(ExtraPath::WithTrailingSlash);
+        self
+    }
+
+    /// Also serves the handler under its path without the trailing slash it is documented with.
+    #[must_use]
+    pub fn also_without_trailing_slash(mut self) -> Self {
+        self.extra_path = Some(ExtraPath::WithoutTrailingSlash);
+        self
+    }
+
+    /// Answers `HEAD` with `handler`, instead of `405`.
+    #[must_use]
+    pub fn head<H, T>(mut self, handler: H) -> Self
+    where
+        H: axum::handler::Handler<T, S>,
+        T: 'static,
+    {
+        self.head = Some(axum::routing::head(handler));
+        self
+    }
+}
+
+/// Adds a handler, which `utoipa_axum::routes!` turned into a route and its OpenAPI path, to
+/// `router`, as the `routes!` macro does.
+///
+/// A `GET` route answers `HEAD` with `405`, unless [`RouteOptions::head`] gives it a handler:
+/// axum would answer `HEAD` with the `GET` handler, which computes the whole response, e.g. a map
+/// tile, only to drop its body.
+pub fn add_routes<S>(
+    router: utoipa_axum::router::OpenApiRouter<S>,
+    (schemas, paths, method_router): utoipa_axum::router::UtoipaMethodRouter<S>,
+    options: RouteOptions<S>,
+) -> utoipa_axum::router::OpenApiRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let serves_get = paths.paths.values().any(|item| item.get.is_some());
+    let method_router = match options.head {
+        Some(head) => method_router.merge(head),
+        None if serves_get => method_router.head(method_not_allowed),
+        None => method_router,
+    };
+
+    let extra_paths = options.extra_path.map_or_else(Vec::new, |extra_path| {
+        paths
+            .paths
+            .keys()
+            .map(|path| extra_path.of(path))
+            .collect::<Vec<_>>()
+    });
+
+    extra_paths.into_iter().fold(
+        router.routes((schemas, paths, method_router.clone())),
+        |router, path| router.route(&path, method_router.clone()),
+    )
+}
+
+async fn method_not_allowed() -> axum::http::StatusCode {
+    axum::http::StatusCode::METHOD_NOT_ALLOWED
+}
 
 /// The root span of a request: carries the request id, so every log line of the request has it,
 /// and logs the request at its start.

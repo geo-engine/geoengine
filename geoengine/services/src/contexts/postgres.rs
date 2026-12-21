@@ -2480,6 +2480,47 @@ mod tests {
         );
     }
 
+    /// The order follows the collation of the database.
+    #[ge_context::test]
+    async fn it_lists_collections_in_en_us_order(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let layer_db = app_ctx.session_context(session).db();
+        let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
+
+        for name in ["Natural", "NDVI"] {
+            layer_db
+                .add_layer_collection(
+                    AddLayerCollection {
+                        name: name.to_string(),
+                        description: String::new(),
+                        properties: Default::default(),
+                    },
+                    &root_collection_id,
+                )
+                .await
+                .unwrap();
+        }
+
+        let names = layer_db
+            .load_layer_collection(
+                &root_collection_id,
+                LayerCollectionListOptions {
+                    offset: 0,
+                    limit: 20,
+                },
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| match item {
+                CollectionItem::Collection(c) => c.name,
+                CollectionItem::Layer(l) => l.name,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Natural", "NDVI", "Unsorted"]);
+    }
+
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
     async fn it_searches_layers(app_ctx: PostgresContext<NoTls>) {
