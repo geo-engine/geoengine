@@ -1,13 +1,17 @@
 use crate::{
-    api::{apidoc::ApiDoc, handlers},
+    api::{
+        apidoc::{ApiDoc, ApiSpecs},
+        handlers,
+    },
     config::{self, get_config_element},
     contexts::{ApplicationContext, PostgresContext},
     error::{self, Result},
     users::UserSession,
     util::{
+        apidoc::{CollapseInlinedFieldDescriptions, DeriveDiscriminatorMapping},
         middleware::{error_boundary, finish_write_requests, reject_head_requests},
         postgres::DatabaseConnectionConfig,
-        server::{AppState, ServerInfo, log_server_info, not_found_handler, request_span},
+        server::{AppState, ServerInfo, log_server_info, not_found_handler, request_span, routes},
     },
 };
 use bb8_postgres::tokio_postgres::NoTls;
@@ -21,7 +25,8 @@ use geoengine_operators::{
 use snafu::ResultExt;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
-use utoipa::OpenApi;
+use utoipa::{Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
 
 /// Logged once the server accepts requests; `check-successful-startup` waits for it.
 pub const STARTUP_MESSAGE: &str = "✅ Server accepts requests";
@@ -68,7 +73,8 @@ where
         "HTTP runtime"
     );
 
-    let mut api = api_routes::<C>(web_config.version_api).merge(api_docs_routes());
+    let Api { router, specs } = api::<C>(web_config.version_api);
+    let mut api = router.merge(api_docs_routes(specs));
     if let Some(static_files_dir) = static_files_dir {
         api = api.nest_service(
             "/static",
@@ -237,13 +243,10 @@ fn swagger_ui_file(
 }
 
 /// The OpenAPI documents and the Swagger UI.
-fn api_docs_routes<S>() -> axum::Router<S>
+fn api_docs_routes<S>(ApiSpecs { openapi, ebv }: ApiSpecs) -> axum::Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    let api_doc = ApiDoc::openapi();
-    let ebv_api_doc = handlers::ebv::ApiDoc::openapi();
-
     // relative URLs, so the Swagger UI also finds the documents behind a proxy
     let swagger_config = Arc::new(utoipa_swagger_ui::Config::new([
         utoipa_swagger_ui::Url::new("Geo Engine", "../api-docs/openapi.json"),
@@ -253,11 +256,11 @@ where
     axum::Router::new()
         .route(
             "/api-docs/openapi.json",
-            axum::routing::get(move || std::future::ready(axum::Json(api_doc))),
+            axum::routing::get(move || std::future::ready(axum::Json(openapi))),
         )
         .route(
             "/api-docs/ebv/openapi.json",
-            axum::routing::get(move || std::future::ready(axum::Json(ebv_api_doc))),
+            axum::routing::get(move || std::future::ready(axum::Json(ebv))),
         )
         .route(
             "/swagger-ui",
@@ -282,46 +285,72 @@ where
         .route_layer(axum::middleware::from_fn(reject_head_requests))
 }
 
-/// The API routes on axum, without prefix and middleware, so tests can use them as well.
-pub fn api_routes<C>(version_api: bool) -> axum::Router<AppState<C>>
+/// The API: its routes and its OpenAPI documents, both built from the `#[utoipa::path]` attributes
+/// of the handlers.
+pub struct Api<C> {
+    /// The routes, without prefix and middleware, so tests can use them as well.
+    pub router: axum::Router<AppState<C>>,
+    pub specs: ApiSpecs,
+}
+
+/// Builds the [`Api`]. `version_api` only decides whether `/info` is routed; the spec always has it,
+/// so it does not depend on the configuration.
+pub fn api<C>(version_api: bool) -> Api<C>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
-    let routes = axum::Router::new()
-        .merge(handlers::cache::init_cache_routes::<C>())
-        .merge(handlers::wcs::init_wcs_routes::<C>())
-        .merge(handlers::wfs::init_wfs_routes::<C>())
-        .merge(handlers::wms::init_wms_routes::<C>())
-        .merge(handlers::users::init_user_routes::<C>())
-        .merge(handlers::projects::init_project_routes::<C>())
-        .merge(handlers::layers::init_layer_routes::<C>())
-        .merge(handlers::datasets::init_dataset_routes::<C>())
-        .merge(handlers::upload::init_upload_routes::<C>())
-        .merge(handlers::plots::init_plot_routes::<C>())
-        .merge(handlers::machine_learning::init_ml_routes::<C>())
-        .merge(handlers::permissions::init_permissions_routes::<C>())
-        .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
-        .merge(handlers::tasks::init_task_routes::<C>())
-        .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
-        .merge(handlers::ebv::init_ebv_routes::<C>())
-        .route(
-            "/available",
-            axum::routing::get(crate::util::server::available_handler),
-        );
-    let routes = if version_api {
-        routes.route(
-            "/info",
-            axum::routing::get(crate::util::server::server_info_handler::<C>),
-        )
+    let (router, mut openapi) = routes!(
+        OpenApiRouter::with_openapi(ApiDoc::openapi()),
+        crate::util::server::available_handler
+    )
+    .merge(handlers::cache::init_cache_routes::<C>())
+    .merge(handlers::wcs::init_wcs_routes::<C>())
+    .merge(handlers::wfs::init_wfs_routes::<C>())
+    .merge(handlers::wms::init_wms_routes::<C>())
+    .merge(handlers::users::init_user_routes::<C>())
+    .merge(handlers::projects::init_project_routes::<C>())
+    .merge(handlers::layers::init_layer_routes::<C>())
+    .merge(handlers::datasets::init_dataset_routes::<C>())
+    .merge(handlers::upload::init_upload_routes::<C>())
+    .merge(handlers::plots::init_plot_routes::<C>())
+    .merge(handlers::machine_learning::init_ml_routes::<C>())
+    .merge(handlers::permissions::init_permissions_routes::<C>())
+    .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
+    .merge(handlers::tasks::init_task_routes::<C>())
+    .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
+    .split_for_parts();
+
+    let (info_router, info_openapi) = routes!(
+        OpenApiRouter::<AppState<C>>::new(),
+        crate::util::server::server_info_handler
+    )
+    .split_for_parts();
+    openapi.merge(info_openapi);
+
+    let (ogc_router, ogc_openapi) = OpenApiRouter::new()
+        .nest("/ogc", handlers::ogc::init_ogc_routes::<C>())
+        .split_for_parts();
+    openapi.merge(ogc_openapi);
+
+    // they work on the schemas, which the router only collects from the handlers
+    DeriveDiscriminatorMapping.modify(&mut openapi);
+    CollapseInlinedFieldDescriptions.modify(&mut openapi);
+
+    // EBV is served with the API, but documented separately
+    let (ebv_router, ebv) = handlers::ebv::init_ebv_routes::<C>().split_for_parts();
+
+    let router = router.merge(ebv_router);
+    let router = if version_api {
+        router.merge(info_router)
     } else {
-        routes
+        router
     };
 
-    routes
-        // `HEAD` only where a route has its own, cheap handler for it, see `reject_head_requests`
-        .route_layer(axum::middleware::from_fn(reject_head_requests))
-        .merge(handlers::ogc::init_ogc_routes::<C>())
+    Api {
+        router: router.merge(ogc_router),
+        specs: ApiSpecs { openapi, ebv },
+    }
 }
 
 /// The whole app: `api` under `api_prefix`, with all middleware.
@@ -509,7 +538,7 @@ mod tests {
                     .uri("/tasks/no-uuid/status")
                     .append_header(auth.clone()),
                 status: 400,
-                body: r#"{"type":"https://geoengine.io/errors/#invalid-path","title":"Invalid path","status":400,"detail":"The path is invalid","causes":["Cannot parse `task_id` with value `no-uuid`: UUID parsing failed: invalid character: found `n` at 0"],"retryable":false}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-path","title":"Invalid path","status":400,"detail":"The path is invalid","causes":["Cannot parse `id` with value `no-uuid`: UUID parsing failed: invalid character: found `n` at 0"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid path parameter before missing session",
@@ -597,7 +626,7 @@ mod tests {
 
         let app = super::app(
             "/api",
-            super::api_docs_routes(),
+            super::api_docs_routes(crate::api::apidoc::api_specs()),
             crate::util::server::AppState {
                 app_ctx: (),
                 server_info: crate::util::tests::TEST_SERVER_INFO,

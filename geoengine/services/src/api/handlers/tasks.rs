@@ -4,21 +4,23 @@ use crate::tasks::{TaskId, TaskListOptions, TaskManager, TaskStatus, TaskStatusW
 use crate::util::extractors::{Path, Query, ValidatedQuery};
 use crate::util::server::AppState;
 use crate::util::server::routes;
+use axum::Json;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
-use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_task_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_task_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/tasks/list" -> list_handler::<C>,
-        GET "/tasks/{task_id}/status" -> status_handler::<C>,
-        DELETE "/tasks/{task_id}" -> abort_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        list_handler,
+        status_handler,
+        abort_handler,
     )
 }
 

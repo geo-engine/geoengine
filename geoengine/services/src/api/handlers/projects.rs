@@ -10,7 +10,6 @@ use crate::projects::{
 use crate::util::extractors::{Path, ValidatedJson, ValidatedQuery};
 use crate::util::server::AppState;
 use crate::util::server::routes;
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -19,20 +18,22 @@ use geoengine_error::classified_error;
 use snafu::ResultExt;
 use std::fmt;
 use strum::IntoStaticStr;
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_project_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_project_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/projects" -> list_projects_handler::<C>,
-        POST "/project" -> create_project_handler::<C>,
-        GET "/project/{project}" -> load_project_latest_handler::<C>,
-        PATCH "/project/{project}" -> update_project_handler::<C>,
-        DELETE "/project/{project}" -> delete_project_handler::<C>,
-        GET "/project/{project}/versions" -> project_versions_handler::<C>,
-        GET "/project/{project}/{version}" -> load_project_version_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        list_projects_handler,
+        create_project_handler,
+        load_project_latest_handler,
+        update_project_handler,
+        delete_project_handler,
+        project_versions_handler,
+        load_project_version_handler,
     )
 }
 

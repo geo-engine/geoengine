@@ -734,7 +734,7 @@ where
 pub fn create_test_app(app_ctx: PostgresContext<NoTls>) -> axum::Router {
     crate::server::app(
         "",
-        crate::server::api_routes(true),
+        crate::server::api(true).router,
         AppState {
             app_ctx,
             server_info: TEST_SERVER_INFO,

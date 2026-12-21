@@ -38,12 +38,12 @@ use crate::{
         server::AppState,
     },
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use geoengine_datatypes::dataset::DataProviderId;
 use std::sync::Arc;
+use utoipa_axum::router::OpenApiRouter;
 
 use serde::{Deserialize, Serialize};
 use utoipa::IntoParams;
@@ -54,35 +54,36 @@ pub const ROOT_PROVIDER_ID: DataProviderId =
 pub const ROOT_COLLECTION_ID: DataProviderId =
     DataProviderId::from_u128(0xf242_4474_ef24_4c18_ab84_6859_2e12_ce48);
 
-pub(crate) fn init_layer_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_layer_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/layers/collections/search/autocomplete/{provider}/{collection}" -> autocomplete_handler::<C>,
-        GET "/layers/collections/search/{provider}/{collection}" -> search_handler::<C>,
-        GET "/layers/collections" -> list_root_collections_handler::<C>,
-        GET "/layers/collections/{provider}/{collection}" -> list_collection_handler::<C>,
-        GET "/layers/{provider}/capabilities" -> provider_capabilities_handler::<C>,
-        POST "/layers/{provider}/{layer}/processingGraphId" -> layer_to_processing_graph_id_handler::<C>,
-        POST "/layers/{provider}/{layer}/dataset" -> layer_to_dataset::<C>,
-        GET "/layers/{provider}/{layer}" -> layer_handler::<C>,
-        PUT "/layerDb/layers/{layer}" -> update_layer::<C>,
-        DELETE "/layerDb/layers/{layer}" -> remove_layer::<C>,
-        POST "/layerDb/collections/{collection}/layers" -> add_layer::<C>,
-        POST "/layerDb/collections/{collection}/layers/{layer}" -> add_existing_layer_to_collection::<C>,
-        DELETE "/layerDb/collections/{collection}/layers/{layer}" -> remove_layer_from_collection::<C>,
-        POST "/layerDb/collections/{collection}/collections" -> add_collection::<C>,
-        POST "/layerDb/collections/{collection}/collections/{sub_collection}" -> add_existing_collection_to_collection::<C>,
-        DELETE "/layerDb/collections/{collection}/collections/{sub_collection}" -> remove_collection_from_collection::<C>,
-        PUT "/layerDb/collections/{collection}" -> update_collection::<C>,
-        DELETE "/layerDb/collections/{collection}" -> remove_collection::<C>,
-        POST "/layerDb/providers" -> add_provider::<C>,
-        GET "/layerDb/providers" -> list_providers::<C>,
-        GET "/layerDb/providers/{provider}" -> get_provider_definition::<C>,
-        PUT "/layerDb/providers/{provider}" -> update_provider_definition::<C>,
-        DELETE "/layerDb/providers/{provider}" -> delete_provider::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        autocomplete_handler,
+        search_handler,
+        list_root_collections_handler,
+        list_collection_handler,
+        provider_capabilities_handler,
+        layer_to_processing_graph_id_handler,
+        layer_to_dataset,
+        layer_handler,
+        update_layer,
+        remove_layer,
+        add_layer,
+        add_existing_layer_to_collection,
+        remove_layer_from_collection,
+        add_collection,
+        add_existing_collection_to_collection,
+        remove_collection_from_collection,
+        update_collection,
+        remove_collection,
+        add_provider,
+        list_providers,
+        get_provider_definition,
+        update_provider_definition,
+        delete_provider,
     )
 }
 
@@ -1010,10 +1011,10 @@ struct CollectionAndSubCollectionParams {
 #[utoipa::path(
     tag = "Layers",
     post,
-    path = "/layerDb/collections/{parent}/collections/{collection}",
+    path = "/layerDb/collections/{collection}/collections/{sub_collection}",
     params(
-        ("parent" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
-        ("collection" = LayerId, description = "Layer collection id"),
+        ("collection" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
+        ("sub_collection" = LayerId, description = "Layer collection id"),
     ),
     responses(
         (status = 200, description = "OK")
@@ -1040,10 +1041,10 @@ async fn add_existing_collection_to_collection<C: ApplicationContext>(
 #[utoipa::path(
     tag = "Layers",
     delete,
-    path = "/layerDb/collections/{parent}/collections/{collection}",
+    path = "/layerDb/collections/{collection}/collections/{sub_collection}",
     params(
-        ("parent" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
-        ("collection" = LayerId, description = "Layer collection id"),
+        ("collection" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
+        ("sub_collection" = LayerId, description = "Layer collection id"),
     ),
     responses(
         (status = 200, description = "OK")

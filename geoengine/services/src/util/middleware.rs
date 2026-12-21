@@ -35,9 +35,8 @@ impl std::fmt::Display for RequestId {
     }
 }
 
-/// Answers `HEAD` requests with `405`. axum would answer them with the `GET` handler, which
-/// computes the whole response, e.g. a map tile, only to drop its body. Routes with a cheap
-/// `HEAD` handler of their own are registered outside of this layer.
+/// Answers `HEAD` requests with `405`, for the routes of the API documentation, which are not
+/// registered with `routes!`. The API routes get the same behavior per route, see `add_routes`.
 pub async fn reject_head_requests(
     request: axum::extract::Request,
     next: axum::middleware::Next,
