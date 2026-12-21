@@ -23,7 +23,8 @@ use crate::{DataType, Pixels};
 /// Decodes one tile of a JPEG 2000 codestream: [`J2kNative`], or a fake of the tests.
 pub trait TileDecoder: Send + Sync {
     /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
-    /// resolutions, i.e. at 1 / 2^`reduce` of its size. `location` names the file in errors.
+    /// resolutions, i.e. at 1 / 2^`reduce` of its size, where it covers `rect` (`x`, `y`, width
+    /// and height in the image). `location` names the file in errors.
     /// All components at once, as a multiple component transform needs them all.
     ///
     /// Fails with `Unsupported` for samples the reader does not handle, and `Invalid` if the
@@ -33,6 +34,7 @@ pub trait TileDecoder: Send + Sync {
         location: &str,
         codestream: &[u8],
         tile: u32,
+        rect: (u32, u32, u32, u32),
         reduce: u32,
     ) -> Result<DecodedTile>;
 }

@@ -19,7 +19,14 @@ const KIB: u64 = 1024;
 struct NoDecoder;
 
 impl TileDecoder for NoDecoder {
-    fn decode(&self, _: &str, _: &[u8], _: u32, _: u32) -> Result<DecodedTile> {
+    fn decode(
+        &self,
+        _: &str,
+        _: &[u8],
+        _: u32,
+        _: (u32, u32, u32, u32),
+        _: u32,
+    ) -> Result<DecodedTile> {
         panic!("this test decodes nothing")
     }
 }
@@ -718,10 +725,11 @@ mod decoded {
             location: &str,
             codestream: &[u8],
             tile: u32,
+            rect: (u32, u32, u32, u32),
             reduce: u32,
         ) -> Result<DecodedTile> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            J2kNative.decode(location, codestream, tile, reduce)
+            J2kNative.decode(location, codestream, tile, rect, reduce)
         }
     }
 

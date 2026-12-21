@@ -6,8 +6,6 @@
 //! (`Unsupported`, see `Coding::supported`), which GDAL then reads; the cut-outs it hands over
 //! hold only headers it parsed.
 
-use super::index::{self, MainHeader, Parse};
-use crate::HeaderLimits;
 use crate::Pixels;
 use crate::error::{Error, Result};
 use crate::jpeg2000::{DecodedTile, TileDecoder, data_type};
@@ -24,6 +22,7 @@ impl TileDecoder for J2kNative {
         location: &str,
         codestream: &[u8],
         tile: u32,
+        rect: (u32, u32, u32, u32),
         reduce: u32,
     ) -> Result<DecodedTile> {
         let invalid = |message: String| Error::Invalid {
@@ -31,17 +30,6 @@ impl TileDecoder for J2kNative {
             message: format!("j2k-native could not decode tile {tile}: {message}"),
         };
         // the reader checked the tile's size against its limits and its coding
-        let limits = HeaderLimits {
-            max_block_pixels: u64::MAX,
-            max_decoded_bytes_per_read: u64::MAX,
-            max_tiles_per_read: u64::MAX,
-            max_header_values: u64::MAX,
-        };
-        let Parse::Done(header) = index::main_header(location, codestream, 0, 0, limits)? else {
-            return Err(invalid(
-                "a cut-out that ends inside its main header".to_string(),
-            ));
-        };
         let reduce = u8::try_from(reduce).map_err(|_| invalid(format!("reduce {reduce}")))?;
         // A cut-out ends after the packets of the kept resolutions. Its completeness report is no
         // check: with the cut length stated, it reports every tile complete; the decode fails
@@ -51,8 +39,6 @@ impl TileDecoder for J2kNative {
             .map_err(|e| invalid(e.to_string()))?;
         // a raw codestream has no channel definitions; keep every component, as GDAL does
         image.keep_ignored_components();
-        let rect = tile_rect(&header, tile, reduce)
-            .ok_or_else(|| invalid("a tile outside the grid".to_string()))?;
         let mut context = DecoderContext::default();
         // the threads of the rayon pool the decode runs in
         context.set_cpu_decode_parallelism(CpuDecodeParallelism::Auto);
@@ -107,19 +93,6 @@ fn pixels(data: &[u8], n: usize, bits: u8, signed: bool) -> Option<Pixels> {
     Some(Pixels::cast(data_type(bits.into(), signed)?, values))
 }
 
-/// `(x, y, width, height)` of `tile` in the image at `reduce` (T.800 B.5: `ceil(x / 2^reduce)`).
-fn tile_rect(header: &MainHeader, tile: u32, reduce: u8) -> Option<(u32, u32, u32, u32)> {
-    let (x0, y0, x1, y1) = header.tile_area(tile);
-    let s = 1_u64 << reduce.min(32);
-    let (rx0, ry0) = (x0.div_ceil(s), y0.div_ceil(s));
-    Some((
-        u32::try_from(rx0).ok()?,
-        u32::try_from(ry0).ok()?,
-        u32::try_from(x1.div_ceil(s).checked_sub(rx0)?).ok()?,
-        u32::try_from(y1.div_ceil(s).checked_sub(ry0)?).ok()?,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +122,7 @@ mod tests {
             location: &str,
             codestream: &[u8],
             tile: u32,
+            rect: (u32, u32, u32, u32),
             reduce: u32,
         ) -> Result<DecodedTile> {
             self.0.lock().unwrap().push(Cut {
@@ -156,7 +130,7 @@ mod tests {
                 tile,
                 reduce,
             });
-            J2kNative.decode(location, codestream, tile, reduce)
+            J2kNative.decode(location, codestream, tile, rect, reduce)
         }
     }
 

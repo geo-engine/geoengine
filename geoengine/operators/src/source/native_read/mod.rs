@@ -2515,6 +2515,7 @@ mod tests {
             location: &str,
             codestream: &[u8],
             tile: u32,
+            rect: (u32, u32, u32, u32),
             reduce: u32,
         ) -> geoengine_raster_reader::Result<geoengine_raster_reader::DecodedTile> {
             if let Some(gate) = self.gate.as_ref().filter(|gate| gate.tile == tile) {
@@ -2527,7 +2528,7 @@ mod tests {
                 });
             }
             geoengine_raster_reader::TileDecoder::decode(
-                &J2kNative, location, codestream, tile, reduce,
+                &J2kNative, location, codestream, tile, rect, reduce,
             )
         }
     }

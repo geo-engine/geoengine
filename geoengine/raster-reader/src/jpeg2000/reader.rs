@@ -357,8 +357,11 @@ impl Jp2 {
     ) -> Result<Arc<DecodedTile>> {
         let (columns, _) = self.main.tiles();
         let tile = u32::try_from(block.1 * u64::from(columns) + block.0).unwrap_or(u32::MAX);
-        let reduce = u32::try_from(level).unwrap_or(u32::MAX);
+        let reduce = u8::try_from(level).unwrap_or(u8::MAX);
         let decoded = async move {
+            let Some(rect) = self.main.tile_rect(tile, reduce) else {
+                return invalid(location, &format!("tile {tile} outside the grid"));
+            };
             let cut = index::cut_out(
                 location,
                 &self.main,
@@ -370,7 +373,7 @@ impl Jp2 {
             let decoded = store
                 .decode
                 .run("j2k-native", pool, move || {
-                    decoder.decode(&location_owned, &cut, tile, reduce)
+                    decoder.decode(&location_owned, &cut, tile, rect, reduce.into())
                 })
                 .await
                 .ok_or_else(|| Error::Invalid {
