@@ -139,6 +139,7 @@ pub struct InitializedGridRasterization {
     tiling_specification: TilingSpecification,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedGridRasterization {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -167,7 +168,7 @@ impl InitializedRasterOperator for InitializedGridRasterization {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -195,7 +196,7 @@ impl InitializedRasterOperator for InitializedGridRasterization {
                 density_params: None,
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?, // TODO: use `rasterization_resolution` here instead?
+                vector: self.source.optimize(target_resolution).await?, // TODO: use `rasterization_resolution` here instead?
             },
         }
         .typed())
@@ -253,6 +254,7 @@ impl InitializedDensityRasterization {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedDensityRasterization {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -283,7 +285,7 @@ impl InitializedRasterOperator for InitializedDensityRasterization {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -314,7 +316,7 @@ impl InitializedRasterOperator for InitializedDensityRasterization {
                 }),
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?, // TODO: use `rasterization_resolution` here instead?
+                vector: self.source.optimize(target_resolution).await?, // TODO: use `rasterization_resolution` here instead?
             },
         }
         .typed())

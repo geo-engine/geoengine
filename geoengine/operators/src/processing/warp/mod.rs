@@ -275,6 +275,7 @@ pub async fn source_at_overview_level(
     };
     source
         .optimize(overview_resolution)
+        .await
         .map(Some)
         .map_err(|source| Error::Optimization { source })
 }
@@ -664,6 +665,7 @@ pub struct WarpOrigin {
     pub always_reproject: bool,
 }
 
+#[async_trait::async_trait]
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp<O> {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source = self.source.query_processor()?;
@@ -747,7 +749,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -765,11 +767,18 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
             ..self.params
         };
 
-        let in_resolution = match overview_level_resolution(
-            self.source.result_descriptor(),
-            &params,
-            self.crs_metadata.as_ref(),
-        ) {
+        // PROJ work, which does not run on the async runtime
+        let overview_resolution = {
+            let in_descriptor = self.source.result_descriptor().clone();
+            let crs_metadata = self.crs_metadata.clone();
+            crate::util::spawn_blocking(move || {
+                overview_level_resolution(&in_descriptor, &params, crs_metadata.as_ref())
+            })
+            .await
+            .map_err(Error::from)
+            .flatten()
+        };
+        let in_resolution = match overview_resolution {
             Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
                 self.source
                     .result_descriptor()
@@ -783,7 +792,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
                 });
             }
         };
-        let source = self.source.optimize(in_resolution)?;
+        let source = self.source.optimize(in_resolution).await?;
 
         // the optimized source is already on the output grid: nothing to warp
         if self.is_output_grid(in_resolution, target_resolution) {
@@ -1696,6 +1705,7 @@ mod tests {
 
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.4, 0.2))
+            .await
             .unwrap();
 
         let TypedRasterOperator::Warp(optimized) = optimized else {
@@ -1731,6 +1741,7 @@ mod tests {
             .await
             .unwrap()
             .optimize(target)
+            .await
             .unwrap();
         let TypedRasterOperator::GdalSource(gdal_source) = &optimized else {
             panic!(
@@ -1750,6 +1761,7 @@ mod tests {
         .await
         .unwrap()
         .optimize(target)
+        .await
         .unwrap();
         let TypedRasterOperator::Warp(converting) = &converting else {
             panic!("the warp should stay to convert the data type, was {converting:?}");

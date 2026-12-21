@@ -203,6 +203,7 @@ impl VectorOperator for Reprojection {
     span_fn!(Reprojection);
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedVectorReprojection {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -283,12 +284,13 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         self.source
             .optimize(target_resolution)
+            .await
             .map(|optimized_source| {
                 VectorOperator::typed(Reprojection {
                     params: self.params,
@@ -1798,7 +1800,10 @@ mod tests {
                 .1
         );
 
-        let optimized = data_bounds.optimize(grid.spatial_resolution()).unwrap();
+        let optimized = data_bounds
+            .optimize(grid.spatial_resolution())
+            .await
+            .unwrap();
         let optimized = initialize(optimized).await.unwrap();
 
         assert_eq!(

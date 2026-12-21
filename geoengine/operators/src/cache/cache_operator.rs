@@ -37,6 +37,7 @@ impl<S> InitializedCacheOperator<S> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedRasterOperator>> {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         self.source.result_descriptor()
@@ -100,14 +101,15 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<crate::engine::TypedRasterOperator, crate::optimization::OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedCacheOperator<Box<dyn InitializedVectorOperator>> {
     fn result_descriptor(&self) -> &crate::engine::VectorResultDescriptor {
         self.source.result_descriptor()
@@ -162,11 +164,11 @@ impl InitializedVectorOperator for InitializedCacheOperator<Box<dyn InitializedV
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<crate::engine::TypedVectorOperator, crate::optimization::OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 

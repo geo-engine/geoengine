@@ -367,6 +367,7 @@ pub struct InitializedRasterTimeShift<Shift: TimeShiftOperation> {
     shift: Shift,
 }
 
+#[async_trait::async_trait]
 impl<Shift: TimeShiftOperation + 'static> InitializedVectorOperator
     for InitializedVectorTimeShift<Shift>
 {
@@ -398,19 +399,22 @@ impl<Shift: TimeShiftOperation + 'static> InitializedVectorOperator
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(VectorOperator::typed(TimeShift {
             params: self.params.clone(),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Vector(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Vector(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }))
     }
 }
 
+#[async_trait::async_trait]
 impl<Shift: TimeShiftOperation + 'static> InitializedRasterOperator
     for InitializedRasterTimeShift<Shift>
 {
@@ -442,14 +446,16 @@ impl<Shift: TimeShiftOperation + 'static> InitializedRasterOperator
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(RasterOperator::typed(TimeShift {
             params: self.params.clone(),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Raster(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Raster(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }))
     }
