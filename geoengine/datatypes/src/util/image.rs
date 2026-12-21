@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use image::{DynamicImage, GenericImageView};
+use image::{DynamicImage, GenericImageView, Luma, Rgba};
 
 /// Compare two images
 ///
@@ -91,8 +91,11 @@ pub fn image_has_data(bytes: &[u8], format: ImageFormat) -> bool {
     let image = image::load_from_memory_with_format(bytes, format.into())
         .expect("Failed to make image from bytes");
     match format {
-        ImageFormat::Png => image.to_rgba8().pixels().any(|pixel| pixel[3] > 0),
-        ImageFormat::Tiff => image.to_luma8().pixels().any(|pixel| pixel[0] > 0),
+        ImageFormat::Png => image
+            .to_rgba8()
+            .pixels()
+            .any(|Rgba([_, _, _, alpha])| *alpha > 0),
+        ImageFormat::Tiff => image.to_luma8().pixels().any(|Luma([value])| *value > 0),
     }
 }
 

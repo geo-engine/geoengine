@@ -1138,35 +1138,35 @@ where
 
         Ok(match source_qp {
             TypedRasterQueryProcessor::U8(s) => {
-                TypedRasterQueryProcessor::U8(RasterCacheQueryProcessor::boxed_new(s, name.clone()))
+                TypedRasterQueryProcessor::U8(RasterCacheQueryProcessor::boxed_new(s, name))
             }
-            TypedRasterQueryProcessor::U16(s) => TypedRasterQueryProcessor::U16(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::U32(s) => TypedRasterQueryProcessor::U32(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::U64(s) => TypedRasterQueryProcessor::U64(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
+            TypedRasterQueryProcessor::U16(s) => {
+                TypedRasterQueryProcessor::U16(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::U32(s) => {
+                TypedRasterQueryProcessor::U32(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::U64(s) => {
+                TypedRasterQueryProcessor::U64(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
             TypedRasterQueryProcessor::I8(s) => {
-                TypedRasterQueryProcessor::I8(RasterCacheQueryProcessor::boxed_new(s, name.clone()))
+                TypedRasterQueryProcessor::I8(RasterCacheQueryProcessor::boxed_new(s, name))
             }
-            TypedRasterQueryProcessor::I16(s) => TypedRasterQueryProcessor::I16(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::I32(s) => TypedRasterQueryProcessor::I32(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::I64(s) => TypedRasterQueryProcessor::I64(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::F32(s) => TypedRasterQueryProcessor::F32(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::F64(s) => TypedRasterQueryProcessor::F64(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
+            TypedRasterQueryProcessor::I16(s) => {
+                TypedRasterQueryProcessor::I16(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::I32(s) => {
+                TypedRasterQueryProcessor::I32(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::I64(s) => {
+                TypedRasterQueryProcessor::I64(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::F32(s) => {
+                TypedRasterQueryProcessor::F32(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::F64(s) => {
+                TypedRasterQueryProcessor::F64(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
         })
     }
 

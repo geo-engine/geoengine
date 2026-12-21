@@ -43,7 +43,6 @@ impl OperatorName for RasterStacker {
 }
 
 #[async_trait]
-#[allow(clippy::too_many_lines)]
 impl RasterOperator for RasterStacker {
     async fn _initialize(
         self: Box<Self>,
@@ -84,63 +83,7 @@ impl RasterOperator for RasterStacker {
             }
         );
 
-        // All inputs must share the same resolution and be pixel-aligned to the first input's
-        // grid, whose origin the output has. Inputs that need a different resolution or a
-        // non-aligned origin must be resampled before stacking.
-        let first_spatial_grid = in_descriptors[0].spatial_grid_descriptor();
-        let mut result_grid = first_spatial_grid.spatial_grid_definition();
-        let output_origin = result_grid.geo_transform().origin_coordinate;
-        let not_on_one_grid = |index| crate::error::Error::RasterStackerInputsNotOnOneGrid {
-            origin: output_origin,
-            index,
-        };
-        let mut same_bounds = true;
-
-        for (idx, descriptor) in in_descriptors.iter().enumerate() {
-            let aligned_grid = descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition()
-                .with_moved_origin_exact_grid(output_origin)
-                .ok_or_else(|| not_on_one_grid(idx))?;
-            same_bounds &= aligned_grid.grid_bounds() == result_grid.grid_bounds();
-            result_grid = result_grid
-                .merge(&aligned_grid)
-                .ok_or_else(|| not_on_one_grid(idx))?;
-        }
-
-        // the largest tile size of each axis, so no input is read in narrower tiles than its own; the
-        // tiles of the other inputs are re-tiled up
-        let tile_size = in_descriptors
-            .iter()
-            .map(|descriptor| descriptor.spatial_grid.tile_size())
-            .reduce(|largest, tile_size| {
-                TileSize::new_unchecked(
-                    largest.axis_size_y().max(tile_size.axis_size_y()),
-                    largest.axis_size_x().max(tile_size.axis_size_x()),
-                )
-            })
-            .expect("there must be at least one input");
-        // a source only if all inputs are sources of the same grid, with their common overview levels
-        let result_spatial_grid =
-            SpatialGridDescriptor::new_source(result_grid).with_tile_size(tile_size);
-        let result_spatial_grid = if in_descriptors
-            .iter()
-            .all(|descriptor| descriptor.spatial_grid.is_source())
-            && same_bounds
-        {
-            let max_overview_level = first_spatial_grid.max_overview_level();
-            result_spatial_grid.with_max_overview_level(
-                in_descriptors
-                    .iter()
-                    .all(|descriptor| {
-                        descriptor.spatial_grid.max_overview_level() == max_overview_level
-                    })
-                    .then_some(max_overview_level)
-                    .flatten(),
-            )
-        } else {
-            result_spatial_grid.as_derived()
-        };
+        let result_spatial_grid = stacked_spatial_grid(&in_descriptors)?;
 
         let time = in_descriptors.iter().skip(1).map(|rd| rd.time).fold(
             in_descriptors
@@ -192,6 +135,67 @@ impl RasterOperator for RasterStacker {
     }
 
     span_fn!(RasterStacker);
+}
+
+/// The grid of the stack: the union of the grids of its inputs, in tiles of the largest size per axis.
+///
+/// # Errors
+/// If the inputs differ in resolution or are not pixel-aligned.
+fn stacked_spatial_grid(
+    in_descriptors: &[&RasterResultDescriptor],
+) -> Result<SpatialGridDescriptor> {
+    // All inputs must share the same resolution and be pixel-aligned to the first input's
+    // grid, whose origin the output has. Inputs that need a different resolution or a
+    // non-aligned origin must be resampled before stacking.
+    let first_spatial_grid = in_descriptors[0].spatial_grid_descriptor();
+    let mut result_grid = first_spatial_grid.spatial_grid_definition();
+    let output_origin = result_grid.geo_transform().origin_coordinate;
+    let not_on_one_grid = |index| crate::error::Error::RasterStackerInputsNotOnOneGrid {
+        origin: output_origin,
+        index,
+    };
+    let mut same_bounds = true;
+
+    for (idx, descriptor) in in_descriptors.iter().enumerate() {
+        let aligned_grid = descriptor
+            .spatial_grid_descriptor()
+            .spatial_grid_definition()
+            .with_moved_origin_exact_grid(output_origin)
+            .ok_or_else(|| not_on_one_grid(idx))?;
+        same_bounds &= aligned_grid.grid_bounds() == result_grid.grid_bounds();
+        result_grid = result_grid
+            .merge(&aligned_grid)
+            .ok_or_else(|| not_on_one_grid(idx))?;
+    }
+
+    // the largest tile size of each axis, so no input is read in narrower tiles than its own; the
+    // tiles of the other inputs are re-tiled up
+    let tile_size = in_descriptors
+        .iter()
+        .map(|descriptor| descriptor.spatial_grid.tile_size())
+        .reduce(TileSize::max_per_axis)
+        .expect("there must be at least one input");
+    // a source only if all inputs are sources of the same grid, with their common overview levels
+    let result_spatial_grid =
+        SpatialGridDescriptor::new_source(result_grid).with_tile_size(tile_size);
+    if in_descriptors
+        .iter()
+        .all(|descriptor| descriptor.spatial_grid.is_source())
+        && same_bounds
+    {
+        let max_overview_level = first_spatial_grid.max_overview_level();
+        Ok(result_spatial_grid.with_max_overview_level(
+            in_descriptors
+                .iter()
+                .all(|descriptor| {
+                    descriptor.spatial_grid.max_overview_level() == max_overview_level
+                })
+                .then_some(max_overview_level)
+                .flatten(),
+        ))
+    } else {
+        Ok(result_spatial_grid.as_derived())
+    }
 }
 
 pub struct InitializedRasterStacker {

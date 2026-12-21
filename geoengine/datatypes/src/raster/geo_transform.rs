@@ -19,6 +19,9 @@ pub type GdalGeoTransform = [f64; 6];
 /// pixel edge.
 pub const PIXEL_EDGE_TOLERANCE: f64 = 1e-6;
 
+/// The distance from a pixel's edge to its centre, in pixels.
+const HALF_PIXEL: f64 = 0.5;
+
 /// The `GeoTransform` specifies the relation between pixel coordinates and geographic coordinates.
 /// The pixel sizes are always finite and non-zero, which is enforced by their type.
 /// Usually, the x pixel size is positive and the y pixel size is negative, but upside-down datasets
@@ -188,10 +191,10 @@ impl GeoTransform {
     #[inline]
     pub fn grid_idx_to_pixel_center_coordinate_2d(&self, grid_index: GridIdx2D) -> Coordinate2D {
         let GridIdx([.., grid_index_y, grid_index_x]) = grid_index;
-        let coord_x =
-            self.origin_coordinate.x + (grid_index_x as f64 + 0.5) * self.x_pixel_size().get();
-        let coord_y =
-            self.origin_coordinate.y + (grid_index_y as f64 + 0.5) * self.y_pixel_size().get();
+        let coord_x = self.origin_coordinate.x
+            + (grid_index_x as f64 + HALF_PIXEL) * self.x_pixel_size().get();
+        let coord_y = self.origin_coordinate.y
+            + (grid_index_y as f64 + HALF_PIXEL) * self.y_pixel_size().get();
         Coordinate2D::new(coord_x, coord_y)
     }
 
@@ -324,7 +327,7 @@ impl GeoTransform {
     /// If `coordinate` lies on a pixel centre, the tie goes to the larger index, independent of float noise.
     pub fn nearest_pixel_edge(&self, coordinate: Coordinate2D) -> GridIdx2D {
         let nearest = |value: f64, origin: f64, pixel_size: f64| {
-            ((value - origin) / pixel_size + 0.5 + PIXEL_EDGE_TOLERANCE).floor() as isize
+            ((value - origin) / pixel_size + HALF_PIXEL + PIXEL_EDGE_TOLERANCE).floor() as isize
         };
         [
             nearest(

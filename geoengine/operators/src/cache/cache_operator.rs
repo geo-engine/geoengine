@@ -53,34 +53,34 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
             Ok(p) => {
                 let res_processor = match p {
                     TypedRasterQueryProcessor::U8(p) => TypedRasterQueryProcessor::U8(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::U16(p) => TypedRasterQueryProcessor::U16(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::U32(p) => TypedRasterQueryProcessor::U32(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::U64(p) => TypedRasterQueryProcessor::U64(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I8(p) => TypedRasterQueryProcessor::I8(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I16(p) => TypedRasterQueryProcessor::I16(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I32(p) => TypedRasterQueryProcessor::I32(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I64(p) => TypedRasterQueryProcessor::I64(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::F32(p) => TypedRasterQueryProcessor::F32(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::F64(p) => TypedRasterQueryProcessor::F64(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                 };
                 tracing::debug!(event = "query processor created");
