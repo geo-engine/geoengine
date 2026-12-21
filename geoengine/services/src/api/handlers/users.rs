@@ -2303,7 +2303,6 @@ mod tests {
                 operator_name: "Foo",
                 operator_path: ProcessingGraphOperatorPath::initialize_root(),
                 data: None,
-                count: 1,
             }])
             .await
             .unwrap();
@@ -2368,7 +2367,6 @@ mod tests {
                 operator_name: "GdalSource",
                 operator_path: ProcessingGraphOperatorPath::initialize_root(),
                 data: Some("foo".to_string()),
-                count: 1,
             }])
             .await
             .unwrap();
@@ -2381,7 +2379,6 @@ mod tests {
                 operator_name: "GdalSource",
                 operator_path: ProcessingGraphOperatorPath::initialize_root(),
                 data: Some("foo".to_string()),
-                count: 1,
             }])
             .await
             .unwrap();
@@ -2394,7 +2391,6 @@ mod tests {
                 operator_name: "OgrSource",
                 operator_path: ProcessingGraphOperatorPath::initialize_root(),
                 data: Some("bar".to_string()),
-                count: 1,
             }])
             .await
             .unwrap();
@@ -2407,7 +2403,6 @@ mod tests {
                 operator_name: "GdalSource",
                 operator_path: ProcessingGraphOperatorPath::initialize_root(),
                 data: Some("foo".to_string()),
-                count: 1,
             }])
             .await
             .unwrap();
