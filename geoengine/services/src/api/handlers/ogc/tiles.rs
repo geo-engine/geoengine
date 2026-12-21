@@ -304,7 +304,8 @@ async fn tileset<C: ApplicationContext>(
     let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
         &tile_matrix_set_id,
         app_ctx.spatial_reference_cache(),
-    )?;
+    )
+    .await?;
 
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
@@ -422,7 +423,7 @@ type TilePath = (
 );
 
 impl TileQuery {
-    fn from_params(
+    async fn from_params(
         path: TilePath,
         datetime: Option<OgcDatetime>,
         spatial_reference_cache: &SpatialReferenceCache,
@@ -438,10 +439,9 @@ impl TileQuery {
         ) = path;
 
         ensure_matching_collection(&layer_id, collection_id)?;
-        let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
-            &tile_matrix_set_id,
-            spatial_reference_cache,
-        )?;
+        let tile_matrix_set =
+            TypedTileMatrixSetProvider::ensure_exists(&tile_matrix_set_id, spatial_reference_cache)
+                .await?;
 
         Ok(Self {
             data_connector_id,
@@ -516,7 +516,8 @@ pub async fn tile<C: ApplicationContext>(
     Path(path): Path<TilePath>,
     Query(query): Query<TileQueryParams>,
 ) -> OgcApiResult<Response> {
-    let query = TileQuery::from_params(path, query.datetime, app_ctx.spatial_reference_cache())?;
+    let query =
+        TileQuery::from_params(path, query.datetime, app_ctx.spatial_reference_cache()).await?;
 
     let ctx = app_ctx.session_context(session);
 
@@ -605,7 +606,7 @@ pub async fn coverage_tile<C: ApplicationContext>(
     } = query;
     let field_selection =
         FieldSelection::from_query_params(properties.as_deref(), exclude_properties.as_deref())?;
-    let query = TileQuery::from_params(path, datetime, app_ctx.spatial_reference_cache())?;
+    let query = TileQuery::from_params(path, datetime, app_ctx.spatial_reference_cache()).await?;
 
     let ctx = app_ctx.session_context(session);
 

@@ -234,7 +234,7 @@ impl TypedTileMatrixSetProvider {
     /// The tile matrix set that `tile_matrix_set_id` names. Returns an error if it does not
     /// exist, also for `Custom:{srs}` with a spatial reference that is well-formed, but unknown,
     /// e.g., `Custom:EPSG:1`.
-    pub fn ensure_exists(
+    pub async fn ensure_exists(
         tile_matrix_set_id: &TileMatrixSetId,
         spatial_reference_cache: &SpatialReferenceCache,
     ) -> OgcApiResult<KnownTileMatrixSet> {
@@ -243,12 +243,18 @@ impl TypedTileMatrixSetProvider {
             spatial_reference, ..
         } = &tile_matrix_set
         {
-            // the axis order needs no PROJ for an EPSG code and is cached for any other reference
-            spatial_reference_cache
-                .axis_order((*spatial_reference).into())
-                .map_err(|_| OgcApiError::TileMatrixSetNotFound {
-                    tile_matrix_set_id: tile_matrix_set_id.to_string(),
-                })?;
+            // the axis order can need PROJ, e.g., for EPSG:3031 or an unknown code, whose failed
+            // lookups are not cached, and PROJ does not run on the async runtime
+            let spatial_reference = (*spatial_reference).into();
+            let spatial_reference_cache = spatial_reference_cache.clone();
+            crate::util::spawn_blocking(move || {
+                spatial_reference_cache.axis_order(spatial_reference)
+            })
+            .await
+            .map_err(crate::error::Error::from)?
+            .map_err(|_| OgcApiError::TileMatrixSetNotFound {
+                tile_matrix_set_id: tile_matrix_set_id.to_string(),
+            })?;
         }
         Ok(tile_matrix_set)
     }
@@ -1667,7 +1673,8 @@ mod tests {
         let result_invalid_tms = TypedTileMatrixSetProvider::ensure_exists(
             &TileMatrixSetId::Custom("NonExistent".to_string()),
             &SpatialReferenceCache::default(),
-        );
+        )
+        .await;
         assert!(
             result_invalid_tms.is_err(),
             "Should reject non-existent tile matrix set ID"
@@ -1723,6 +1730,7 @@ mod tests {
 
         let tile_matrix_set =
             TypedTileMatrixSetProvider::ensure_exists(&tms_id, &SpatialReferenceCache::default())
+                .await
                 .expect("CustomWebMercator should be recognized as valid TMS");
         assert_eq!(
             tile_matrix_set.spatial_reference(),

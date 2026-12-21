@@ -142,7 +142,8 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
     let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
         &tile_matrix_set_id,
         app_ctx.spatial_reference_cache(),
-    )?;
+    )
+    .await?;
 
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
