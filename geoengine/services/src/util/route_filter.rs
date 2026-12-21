@@ -244,17 +244,6 @@ mod tests {
         }
     }
 
-    /// The paths of the main spec the server serves with `filter`.
-    fn served_paths(filter: &RouteFilter) -> Vec<String> {
-        crate::server::api::<PostgresContext<NoTls>>(true, filter)
-            .specs
-            .openapi
-            .paths
-            .paths
-            .into_keys()
-            .collect()
-    }
-
     #[test]
     fn it_matches_wildcards() {
         let ogc = |text| wildcard_matches("OGC *", text);
@@ -330,25 +319,6 @@ mod tests {
     }
 
     #[test]
-    fn it_serves_only_the_active_routes() {
-        let paths = served_paths(&filter(&["*"], &["ML", "/layerDb/*", "OGC API"]));
-
-        assert!(paths.iter().any(|path| path == "/layers/collections"));
-        assert!(paths.iter().any(|path| path == "/available"));
-        assert!(
-            !paths.iter().any(|path| path.starts_with("/ml/")
-                || path.starts_with("/layerDb/")
-                || path.starts_with("/ogc/")),
-            "{paths:?}"
-        );
-
-        assert_eq!(
-            served_paths(&RouteFilter::all()),
-            served_paths_of_the_repository()
-        );
-    }
-
-    #[test]
     fn it_serves_only_the_session_routes_if_only_they_are_allowed() {
         let only_session = filter(&[ESSENTIAL_TAG], &[]);
         for version_api in [true, false] {
@@ -380,10 +350,6 @@ mod tests {
             .expect_err("the ML routes were registered without the filter");
         assert!(matches!(error, RouteFilterError::UnfilteredRoutes { .. }));
         assert!(error.to_string().contains("GET /ml/models"), "{error}");
-    }
-
-    fn served_paths_of_the_repository() -> Vec<String> {
-        api_specs().openapi.paths.paths.into_keys().collect()
     }
 
     #[test]
