@@ -20,7 +20,6 @@ use crate::{
     },
     util::server::{CacheControlHeader, request_timeout},
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
@@ -38,15 +37,14 @@ use utoipa::{
     IntoParams, ToSchema,
     openapi::{Ref, Required},
 };
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wfs_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_wfs_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/wfs/{processingGraph}" -> wfs_handler::<C>,
-    )
+    routes!(OpenApiRouter::new(), wfs_handler,)
 }
 
 #[derive(Debug, Deserialize)]

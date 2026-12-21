@@ -1242,6 +1242,84 @@
         ]
       }
     },
+    "/layerDb/collections/{collection}/collections/{sub_collection}": {
+      "post": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Add an existing collection to a collection",
+        "operationId": "add_existing_collection_to_collection",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "description": "Parent layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerCollectionId"
+            },
+            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
+          },
+          {
+            "name": "sub_collection",
+            "in": "path",
+            "description": "Layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete a collection from a collection",
+        "operationId": "remove_collection_from_collection",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "description": "Parent layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerCollectionId"
+            },
+            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
+          },
+          {
+            "name": "sub_collection",
+            "in": "path",
+            "description": "Layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/layerDb/collections/{collection}/layers": {
       "post": {
         "tags": [
@@ -1341,84 +1419,6 @@
             "name": "layer",
             "in": "path",
             "description": "Layer id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session_token": []
-          }
-        ]
-      }
-    },
-    "/layerDb/collections/{parent}/collections/{collection}": {
-      "post": {
-        "tags": [
-          "Layers"
-        ],
-        "summary": "Add an existing collection to a collection",
-        "operationId": "add_existing_collection_to_collection",
-        "parameters": [
-          {
-            "name": "parent",
-            "in": "path",
-            "description": "Parent layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerCollectionId"
-            },
-            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
-          },
-          {
-            "name": "collection",
-            "in": "path",
-            "description": "Layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session_token": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Layers"
-        ],
-        "summary": "Delete a collection from a collection",
-        "operationId": "remove_collection_from_collection",
-        "parameters": [
-          {
-            "name": "parent",
-            "in": "path",
-            "description": "Parent layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerCollectionId"
-            },
-            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
-          },
-          {
-            "name": "collection",
-            "in": "path",
-            "description": "Layer collection id",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2748,7 +2748,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2774,6 +2774,15 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
           }
         ],
         "responses": {
@@ -2795,7 +2804,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles": {
       "get": {
         "tags": [
           "OGC API"
@@ -2817,6 +2826,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2845,7 +2863,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2867,6 +2885,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2904,7 +2931,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2926,6 +2953,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -3028,7 +3064,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles": {
       "get": {
         "tags": [
           "OGC API"
@@ -3050,6 +3086,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -3078,7 +3123,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -3100,6 +3145,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -3137,7 +3191,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "tags": [
           "OGC API"
@@ -3159,6 +3213,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -4230,6 +4293,61 @@
           },
           {
             "name": "attributes",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resultType",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RasterStreamWebsocketResultType"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Upgrade to websocket connection"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
+    "/processingGraphs/{id}/vectorStream": {
+      "get": {
+        "tags": [
+          "Processing Graphs"
+        ],
+        "summary": "Query a processing graph vector result as a stream of features via a websocket connection.",
+        "operationId": "vector_stream_websocket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Processing graph id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProcessingGraphId"
+            }
+          },
+          {
+            "name": "spatialBounds",
+            "in": "query",
+            "description": "`minX,minY,maxX,maxY` in the spatial reference of the processing graph.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeInterval",
             "in": "query",
             "required": true,
             "schema": {

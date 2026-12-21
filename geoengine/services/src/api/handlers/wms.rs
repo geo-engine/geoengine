@@ -32,7 +32,6 @@ use crate::{
     },
 };
 use axum::Extension;
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -48,15 +47,14 @@ use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wms_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_wms_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/wms/{processingGraph}" -> wms_handler::<C>,
-    )
+    routes!(OpenApiRouter::new(), wms_handler,)
 }
 
 #[derive(Debug, Deserialize)]
