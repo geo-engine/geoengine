@@ -28,6 +28,10 @@ export interface CollectionRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
 }
 export interface CollectionCoverageTilesetRequest {
     /**
@@ -38,6 +42,10 @@ export interface CollectionCoverageTilesetRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
     /**
      * Tile matrix set identifier
      */
@@ -52,6 +60,10 @@ export interface CollectionCoverageTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
 }
 export interface CollectionTilesetRequest {
     /**
@@ -62,6 +74,10 @@ export interface CollectionTilesetRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
     /**
      * Tile matrix set identifier
      */
@@ -76,6 +92,10 @@ export interface CollectionTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
 }
 export interface CollectionsRequest {
     /**
@@ -122,6 +142,10 @@ export interface CoverageTileRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
     /**
      * Tile matrix set identifier
      */
@@ -170,6 +194,10 @@ export interface TileRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
     /**
      * Tile matrix set identifier
      */

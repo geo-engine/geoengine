@@ -28,6 +28,7 @@ use geoengine_datatypes::primitives::{
     CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::TilingSpecification;
+use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
 use geoengine_datatypes::util::test::TestDefault;
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,10 @@ pub trait ExecutionContext: Send
     /// reprojection, for a `Warp` without `approximationErrorThreshold`, as `gdalwarp -et`; 0
     /// projects every pixel exactly (`[query_context] reprojection_approximation_error_px`).
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64;
+
+    /// The metadata of coordinate reference systems, e.g., their areas of use, which the server
+    /// shares between all operators and requests, so that PROJ resolves each CRS only once.
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup>;
 }
 
 /// The default of [`ExecutionContext::warp_mode_max_memory_per_tile`], 64 MB
@@ -146,6 +151,8 @@ pub struct MockExecutionContext {
     pub warp_mode_max_memory_per_tile: usize,
     /// see [`ExecutionContext::reprojection_approximation_error`]
     pub reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// see [`ExecutionContext::crs_metadata`]
+    pub crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl TestDefault for MockExecutionContext {
@@ -166,6 +173,7 @@ impl TestDefault for MockExecutionContext {
             ),
             inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -194,6 +202,7 @@ impl MockExecutionContext {
             ),
             inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -216,6 +225,7 @@ impl MockExecutionContext {
             ),
             inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -241,6 +251,7 @@ impl MockExecutionContext {
             ),
             inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -416,6 +427,10 @@ impl ExecutionContext for MockExecutionContext {
 
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64 {
         self.reprojection_approximation_error
+    }
+
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup> {
+        &self.crs_metadata
     }
 }
 
@@ -666,6 +681,10 @@ impl ExecutionContext for StatisticsWrappingMockExecutionContext {
 
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64 {
         self.inner.reprojection_approximation_error()
+    }
+
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup> {
+        self.inner.crs_metadata()
     }
 }
 

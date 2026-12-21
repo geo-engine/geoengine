@@ -1096,6 +1096,24 @@ impl ConfigElement for ProviderCache {
     const KEY: &'static str = "provider_cache";
 }
 
+/// The sizes of the [`crate::api::handlers::spatial_references::SpatialReferenceCache`]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(clippy::struct_field_names)] // all are sizes
+pub struct SpatialReferenceCache {
+    /// Memory for the metadata that PROJ resolved for spatial references outside the static
+    /// registry, about 370 bytes per spatial reference
+    pub crs_metadata_size_in_mb: u64,
+    /// Memory for the definitions (PROJJSON, PROJ string) that PROJ resolved, about 3 to 6 KB per
+    /// spatial reference
+    pub proj_definitions_size_in_mb: u64,
+    /// Memory for the extents of data bounds in CRS84, about 340 bytes per bounds
+    pub crs84_bounds_size_in_mb: u64,
+}
+
+impl ConfigElement for SpatialReferenceCache {
+    const KEY: &'static str = "spatial_reference_cache";
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Wildlive {
     pub api_endpoint: Url,
