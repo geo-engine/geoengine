@@ -82,11 +82,6 @@ where
         "HTTP runtime"
     );
 
-    // checked against the complete specs, so a pattern for a switched-off route is no typo
-    web_config
-        .routes
-        .check(&crate::api::apidoc::api_specs())
-        .context(Routes)?;
     let Api { router, specs } = api::<C>(web_config.version_api, &web_config.routes);
     web_config.routes.check_served(&specs).context(Routes)?;
     let mut api = router.merge(api_docs_routes(specs));
@@ -109,6 +104,13 @@ where
         .spawn(bind_and_serve(app, web_config.bind_address))
         .await
         .context(ServerTask)?
+}
+
+/// Checks `filter` against the complete specs, so a pattern for a switched-off route is no typo.
+fn check_route_filter(filter: &RouteFilter) -> Result<(), WebServerError> {
+    filter
+        .check(&crate::api::apidoc::api_specs())
+        .context(Routes)
 }
 
 /// Serves `app` on `bind_address` until SIGINT or SIGTERM.
@@ -420,6 +422,8 @@ pub async fn start_server(
 
     let oidc_config: crate::config::Oidc = get_config_element()?;
     let web_config: crate::config::Web = get_config_element()?;
+    // before the database setup, so an invalid configuration stops the server right away
+    check_route_filter(&web_config.routes).context(error::WebServer)?;
     let cache_config: crate::config::Cache = get_config_element()?;
     let quota_config: crate::config::Quota = get_config_element()?;
     let gdal_process_pool_config: crate::config::GdalProcessPool = get_config_element()?;
