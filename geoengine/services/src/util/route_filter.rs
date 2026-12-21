@@ -70,6 +70,7 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
 /// Which routes of the API a deployment serves: a route is active if a pattern of `allow`
 /// matches it and none of `deny` does.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RouteFilter {
     pub allow: Vec<RoutePattern>,
     pub deny: Vec<RoutePattern>,
@@ -287,6 +288,16 @@ mod tests {
         assert!(only_ogc_and_ml.is_active(&ml_route));
         assert!(only_ogc_and_ml.is_active(&wms_route));
         assert!(!only_ogc_and_ml.is_active(&route(&Method::GET, "/cache", &[])));
+    }
+
+    #[test]
+    fn it_rejects_unknown_keys() {
+        let error = serde_json::from_value::<RouteFilter>(serde_json::json!({
+            "allow": ["*"],
+            "denny": ["ML"],
+        }))
+        .expect_err("`denny` is a typo of `deny`");
+        assert!(error.to_string().contains("unknown field `denny`"), "{error}");
     }
 
     #[test]
