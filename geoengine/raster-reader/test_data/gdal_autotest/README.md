@@ -2,7 +2,7 @@
 
 `files/` holds TIFF and JPEG 2000 files of GDAL's own tests: copies from `autotest/gcore/data` and `autotest/gdrivers/data` of GDAL 3.12.2 (tag `v3.12.2` of <https://github.com/OSGeo/gdal>), at the paths they have there.
 The test in `src/gdal_corpus.rs` of this crate reads each of them with the reader and with GDAL.
-`expected.tsv` lists what is expected of each file, `expected_j2k_native.tsv` the same with the JPEG 2000 decoder `j2k-native`; the documentation of `src/gdal_corpus.rs` says how the test works and how to write the lists anew.
+`expected.tsv` lists what is expected of each file; the documentation of `src/gdal_corpus.rs` says how the test works and how to write the list anew.
 
 ## Which files
 

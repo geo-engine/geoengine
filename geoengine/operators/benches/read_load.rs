@@ -18,11 +18,10 @@
 //!   `RGB.<file>` of the data directory, a file of three bands, e.g. B04, B03 and B02 in one.
 //! - `GEOENGINE_BENCH_MODES`: `block` (GDAL workers with block reads) and `native`; default both.
 //! - `GEOENGINE_BENCH_STAGGER_MS`: user n starts n times this later, default 0: all at once.
-//! - `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_JP2_THREADS`,
-//!   `GEOENGINE_BENCH_DECODE_THREADS`, `GEOENGINE_BENCH_CONNECTIONS`: the native reader's byte
-//!   cache, threads per JPEG 2000 decode, decode threads in all, and connections per host
-//!   (`common::native_reader`). `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a JPEG 2000 read
-//!   fetches, default 4096. `GEOENGINE_BENCH_DECODED_MB` the decoded blocks that reads share,
+//! - `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_DECODE_THREADS`,
+//!   `GEOENGINE_BENCH_CONNECTIONS`: the native reader's byte cache, decode threads, and
+//!   connections per host (`common::native_reader`). `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss
+//!   of a JPEG 2000 read fetches, default 4096. `GEOENGINE_BENCH_DECODED_MB` the decoded blocks that reads share,
 //!   default 128; 0 keeps none.
 //!
 //! Before each run the GDAL workers, the native reader and the raster cache are empty. The bench

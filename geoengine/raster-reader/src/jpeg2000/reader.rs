@@ -664,8 +664,8 @@ impl Jp2 {
             };
         // only packet lengths tell that the decode's packets are all there before the last part,
         // and only where the first packets are those of the coarse resolutions. With EPH markers,
-        // OpenJPEG reads on into the next packet's header and fails at a missing one, also where
-        // the read ends with a tile-part: such tiles are read whole.
+        // decoders such as OpenJPEG read on into the next packet's header and fail at a missing
+        // one, also where the read ends with a tile-part: such tiles are read whole.
         tile.whole |= self.main.whole_tiles || part.own_coding;
         let enough = !tile.whole && tile.counted && tile.packets >= tile.want;
         let needed = if enough && reduce > 0 {

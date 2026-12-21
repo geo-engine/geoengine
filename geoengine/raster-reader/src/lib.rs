@@ -22,7 +22,6 @@ mod gdal_corpus;
 mod jpeg2000;
 mod raster;
 #[cfg(test)]
-#[cfg(feature = "openjpeg")]
 mod sentinel2;
 mod store;
 #[cfg(test)]
@@ -35,8 +34,6 @@ pub use bytes::{
 };
 pub use cog::Cog;
 pub use error::{Error, Result};
-#[cfg(feature = "openjpeg")]
-pub use jpeg2000::OpenJpeg;
 pub use jpeg2000::{Coding, DecodedTile, J2kNative, Jp2, TileDecoder, Wavelet};
 pub use raster::{Block, DataType, Header, HeaderLimits, Level, MetadataItem, Pixels};
 pub use store::{RasterFile, RasterStore, RasterStoreConfig};

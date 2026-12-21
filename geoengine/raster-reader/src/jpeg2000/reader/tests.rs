@@ -320,7 +320,6 @@ async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
 /// Adds a comment segment (COM) to the main header of the file at `path`, which has no tile
 /// index, holding what looks like the start of a tile-part of `tile` that ends beyond the bytes an
 /// open fetches.
-#[cfg(feature = "openjpeg")]
 fn add_false_tile_part(path: &Path, tile: u16) {
     let file = std::fs::read(path).unwrap();
     let (header, _) = tile_parts_of(&file);
@@ -341,7 +340,6 @@ fn add_false_tile_part(path: &Path, tile: u16) {
 }
 
 /// Grows the box of the codestream (jp2c) of `file` by `added` bytes, unless it states no length.
-#[cfg(feature = "openjpeg")]
 fn grow_codestream_box(file: &mut [u8], added: usize) {
     let start = match index::codestream("file", file, file.len() as u64).unwrap() {
         Parse::Done(codestream) => usize::try_from(codestream.start).unwrap(),
@@ -376,7 +374,6 @@ fn move_tile_to_end(path: &Path, moved: u16) {
 }
 
 /// Rewrites the file at `path`, which has no tile index, so that tiles `a` and `b` swap places.
-#[cfg(feature = "openjpeg")]
 fn swap_tiles(path: &Path, a: u16, b: u16) {
     let file = std::fs::read(path).unwrap();
     let (header, parts) = tile_parts_of(&file);
@@ -400,7 +397,6 @@ fn swap_tiles(path: &Path, a: u16, b: u16) {
 /// Adds a comment segment (COM) to the header of the tile-part of `tile` in the file at `path`,
 /// which has no tile index, holding what looks like the start of a tile-part of `claimed` that ends
 /// near the file's end, as bytes of packet lengths may.
-#[cfg(feature = "openjpeg")]
 fn add_false_tile_part_to_tile(path: &Path, tile: u16, claimed: u16) {
     let file = std::fs::read(path).unwrap();
     let (header, parts) = tile_parts_of(&file);
@@ -449,10 +445,9 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     assert!(read < size / 2, "{read} of {size} bytes read");
 }
 
-#[cfg(feature = "openjpeg")]
 mod decoded {
     use super::*;
-    use crate::OpenJpeg;
+    use crate::J2kNative;
     use crate::test_data::{difference, gdal_window};
 
     /// How `block`, a tile of the full resolution of `path` at `origin`, differs from GDAL's
@@ -510,7 +505,7 @@ mod decoded {
         let wide = |x: usize, y: usize| ((x * 7 + y * 13) % 23) as u16 * 1000;
         let sixteen = write_jpeg2000(dir.path(), "sixteen.jp2", (300, 260), 2, wide, &tiles);
         let (_served, server) = serve(&[&alpha, &one_bit, &sixteen]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         for path in [&alpha, &one_bit, &sixteen] {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap();
             let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
@@ -539,7 +534,7 @@ mod decoded {
         file[part.start + 6..part.start + 10].fill(0);
         std::fs::write(&path, &file).unwrap();
         let (_served, server) = serve(&[&path]);
-        assert_levels_equal_gdal(&store(Arc::new(OpenJpeg::default())), &server, &path).await;
+        assert_levels_equal_gdal(&store(Arc::new(J2kNative)), &server, &path).await;
     }
 
     #[tokio::test]
@@ -644,7 +639,7 @@ mod decoded {
             &big_tile,
         ];
         let (_served, server) = serve(&files);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         for path in files {
             assert_levels_equal_gdal(&store, &server, path).await;
         }
@@ -664,9 +659,7 @@ mod decoded {
         ];
         let path = write(dir.path(), "precincts.jp2", (700, 520), 1, &options);
         let (_served, server) = serve(&[&path]);
-        // with several threads per tile, as the server decodes
-        let threads = std::num::NonZeroU16::new(4).unwrap();
-        let store = store(Arc::new(OpenJpeg::with_threads(threads)));
+        let store = store(Arc::new(J2kNative));
         assert_levels_equal_gdal(&store, &server, &path).await;
     }
 
@@ -703,13 +696,13 @@ mod decoded {
             paths.push(path);
         }
         let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         for path in &paths {
             assert_levels_equal_gdal(&store, &server, path).await;
         }
     }
 
-    /// Counts its decodes, which `OpenJPEG` does.
+    /// Counts its decodes, which `j2k-native` does.
     #[derive(Default)]
     struct Counting(std::sync::atomic::AtomicUsize);
 
@@ -722,7 +715,7 @@ mod decoded {
             reduce: u32,
         ) -> Result<DecodedTile> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            OpenJpeg::default().decode(location, codestream, tile, reduce)
+            J2kNative.decode(location, codestream, tile, reduce)
         }
     }
 
@@ -810,7 +803,7 @@ mod decoded {
             &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
         );
         let (_served, server) = serve(&[&path]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         assert_tiles_equal_gdal(&store, &server, &path).await;
     }
 
@@ -834,7 +827,7 @@ mod decoded {
         let (_served, server) = serve(&[&path]);
         let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
         assert!(parts.iter().all(|part| part.2.len() > 300_000));
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         assert_tiles_equal_gdal(&store, &server, &path).await;
     }
 
@@ -853,7 +846,7 @@ mod decoded {
         // tiles of 8 by 8; tile 20 lies where tile 40 was
         swap_tiles(&path, 20, 40);
         let (_served, server) = serve(&[&path]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         let jp2 = Jp2::open(&store, &location(&server, "swapped.jp2"))
             .await
             .unwrap();
@@ -883,7 +876,7 @@ mod decoded {
         );
         add_false_tile_part_to_tile(&path, 10, 50);
         let (_served, server) = serve(&[&path]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         let jp2 = Jp2::open(&store, &location(&server, "comment.jp2"))
             .await
             .unwrap();
@@ -920,7 +913,7 @@ mod decoded {
         );
         add_false_tile_part(&path, 0);
         let (_served, server) = serve(&[&path]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         assert_tiles_equal_gdal(&store, &server, &path).await;
     }
 
@@ -961,9 +954,9 @@ mod decoded {
         let (_served, server) = serve(&[&indexed, &interleaved, &plain]);
         for path in [&indexed, &interleaved, &plain] {
             // a store of its own, so that single tiles are searched for in a file not yet read
-            let tiles = store(Arc::new(OpenJpeg::default()));
+            let tiles = store(Arc::new(J2kNative));
             assert_tiles_equal_gdal(&tiles, &server, path).await;
-            let levels = store(Arc::new(OpenJpeg::default()));
+            let levels = store(Arc::new(J2kNative));
             assert_levels_equal_gdal(&levels, &server, path).await;
         }
     }
@@ -985,7 +978,7 @@ mod decoded {
         drop_part_counts(&several);
 
         let (_served, server) = serve(&[&single, &several]);
-        let store = store(Arc::new(OpenJpeg::default()));
+        let store = store(Arc::new(J2kNative));
         assert_levels_equal_gdal(&store, &server, &single).await;
         assert_levels_equal_gdal(&store, &server, &several).await;
     }
@@ -1015,7 +1008,7 @@ mod decoded {
         let cost = |name: &'static str, level: usize, tile: u64| {
             let location = location(&server, name);
             async move {
-                let store = store(Arc::new(OpenJpeg::default()));
+                let store = store(Arc::new(J2kNative));
                 let jp2 = Jp2::open(&store, &location).await.unwrap();
                 let (_, stats) = jp2
                     .read_blocks(&store, 0, level, tile..tile + 1, tile..tile + 1)
@@ -1042,7 +1035,6 @@ mod decoded {
 
 /// A file without a tile index of 512 tiles, of which the first half hold next to nothing: a
 /// tile's place is not where tiles of one size would put it.
-#[cfg(feature = "openjpeg")]
 #[tokio::test]
 async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
     let dir = tempfile::tempdir().unwrap();
@@ -1074,7 +1066,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
         (5, 28),
         (0, 16),
     ] {
-        let store = store(Arc::new(crate::OpenJpeg::default()));
+        let store = store(Arc::new(crate::J2kNative));
         let jp2 = Jp2::open(&store, &location(&server, "uneven.jp2"))
             .await
             .unwrap();
@@ -1088,7 +1080,6 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
 
 /// Tiles of noise, which does not compress, in a file without a tile index: their parts lie far
 /// apart, so that each search for one reads its own windows.
-#[cfg(feature = "openjpeg")]
 fn write_noise_without_tile_index(dir: &Path, name: &str) -> PathBuf {
     let noise = |x: usize, y: usize| (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8;
     write_jpeg2000(
@@ -1103,7 +1094,6 @@ fn write_noise_without_tile_index(dir: &Path, name: &str) -> PathBuf {
 
 /// The limit per read holds for the sum of its requests: the searches for all tiles of a level
 /// and the reads of their parts, each of them well within it.
-#[cfg(feature = "openjpeg")]
 #[tokio::test]
 async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     let dir = tempfile::tempdir().unwrap();
@@ -1125,7 +1115,7 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
             },
             ..RasterStoreConfig::default()
         })
-        .with_jp2_decoder(Arc::new(crate::OpenJpeg::default()))
+        .with_jp2_decoder(Arc::new(crate::J2kNative))
     };
     let place = location(&server, "noise.jp2");
 
@@ -1186,7 +1176,6 @@ async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
 
 /// The tile searches of a read go in groups, each with a budget of its own: a level whose
 /// searches together need more than the limit reads, as each group needs less.
-#[cfg(feature = "openjpeg")]
 #[tokio::test]
 async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
     let dir = tempfile::tempdir().unwrap();
@@ -1222,7 +1211,7 @@ async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
         },
         ..RasterStoreConfig::default()
     })
-    .with_jp2_decoder(Arc::new(crate::OpenJpeg::default()));
+    .with_jp2_decoder(Arc::new(crate::J2kNative));
     let jp2 = Jp2::open(&store, &location(&server, "groups.jp2"))
         .await
         .unwrap();

@@ -14,8 +14,8 @@ use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::source::gdal_worker_process::WorkerRetryConfig;
 use geoengine_operators::source::native_read::{
-    self, ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
-    NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
+    self, ByteSourceConfig, Fetch, HeaderLimits, NativeFormat, NativeReaderConfig, PacePer,
+    RasterStoreConfig, Retries,
 };
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -23,7 +23,7 @@ use serde::Deserialize;
 use snafu::ResultExt;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
@@ -656,21 +656,27 @@ impl GdalProcessPool {
     /// No processes at all are allowed only if the native reader can read without them: through
     /// block reads, which need the new raster cache, and with a listed format.
     ///
-    /// Without workers, JPEG 2000 with the decoder `openjpeg` needs an `OpenJPEG` the native
-    /// reader decodes with.
-    ///
     /// The native reader follows a dataset's GDAL config options and some of the workers', but no
     /// environment: the workers' options it does not follow and the environment variables of the
     /// workers and of the server, which the workers inherit, with which GDAL may read otherwise
     /// are named in a warning.
     pub fn validate(&self, cache: &Cache, native: &NativeRasterReader) -> Result<()> {
-        #[cfg(feature = "openjpeg")]
-        let openjpeg =
-            || native_read::OpenJpeg::checked_version().map_err(|error| error.to_string());
-        // without the feature, the reader decodes with j2k-native and needs no OpenJPEG
-        #[cfg(not(feature = "openjpeg"))]
-        let openjpeg = || Ok(String::new());
-        self.validate_with(cache, native, openjpeg)?;
+        let invalid = |reason: String| Err(crate::error::Error::InvalidConfig { reason });
+        if self.max_active_processes == 0 || self.max_dataset_processes == 0 {
+            return invalid(format!(
+                "gdal_process_pool limits must be at least 1, got max_active_processes = {}, max_dataset_processes = {}",
+                self.max_active_processes, self.max_dataset_processes
+            ));
+        }
+        let block_reads = cache.enabled
+            && cache.enable_new_raster_cache
+            && cache.block_reads != BlockReadMode::Off;
+        if self.number_of_processes == 0 && (!block_reads || native.formats.is_empty()) {
+            return invalid(
+                "gdal_process_pool.number_of_processes = 0 needs block reads ([cache] enabled, enable_new_raster_cache and block_reads other than \"off\") and a format in [raster.native_reader] formats"
+                    .to_string(),
+            );
+        }
         if native.formats.is_empty() {
             return Ok(());
         }
@@ -691,41 +697,6 @@ impl GdalProcessPool {
                 ?variables,
                 "the native raster reader ignores these GDAL config options of the GDAL workers and environment variables, with which GDAL may reach or read files otherwise than the native reader for datasets that do not state them; such options belong in the datasets' GDAL config options"
             );
-        }
-        Ok(())
-    }
-
-    /// [`Self::validate`] with the check of the system's `OpenJPEG`.
-    fn validate_with(
-        &self,
-        cache: &Cache,
-        native: &NativeRasterReader,
-        openjpeg: impl FnOnce() -> std::result::Result<String, String>,
-    ) -> Result<()> {
-        let invalid = |reason: String| Err(crate::error::Error::InvalidConfig { reason });
-        if self.max_active_processes == 0 || self.max_dataset_processes == 0 {
-            return invalid(format!(
-                "gdal_process_pool limits must be at least 1, got max_active_processes = {}, max_dataset_processes = {}",
-                self.max_active_processes, self.max_dataset_processes
-            ));
-        }
-        let block_reads = cache.enabled
-            && cache.enable_new_raster_cache
-            && cache.block_reads != BlockReadMode::Off;
-        if self.number_of_processes == 0 && (!block_reads || native.formats.is_empty()) {
-            return invalid(
-                "gdal_process_pool.number_of_processes = 0 needs block reads ([cache] enabled, enable_new_raster_cache and block_reads other than \"off\") and a format in [raster.native_reader] formats"
-                    .to_string(),
-            );
-        }
-        if self.number_of_processes == 0
-            && native.formats.contains(&NativeFormat::Jp2)
-            && native.jp2.decoder == Jp2Decoder::OpenJpeg
-            && let Err(error) = openjpeg()
-        {
-            return invalid(format!(
-                "gdal_process_pool.number_of_processes = 0 with \"jp2\" in raster.native_reader.formats needs an OpenJPEG the native reader decodes with: {error}"
-            ));
         }
         Ok(())
     }
@@ -1104,13 +1075,6 @@ pub struct NativeReaderJp2 {
     pub header_kb: NonZeroU64,
     /// the least a miss of a read downloads
     pub fetch_kb: NonZeroU64,
-    /// the decoder of the tiles
-    pub decoder: Jp2Decoder,
-    /// threads of one tile decode with `OpenJPEG`
-    pub decode_threads: NonZeroU16,
-    /// hosts whose files `OpenJPEG` decodes in the server; `*` is every remote host, `local` the
-    /// local files
-    pub trusted_hosts: Vec<String>,
 }
 
 impl ConfigElement for NativeRasterReader {
@@ -1119,7 +1083,7 @@ impl ConfigElement for NativeRasterReader {
 
 impl NativeRasterReader {
     /// Rejects settings with which a listed format could not be read: a cache chunk larger than a
-    /// request or than all downloads together, or a trusted host with a scheme. Without a listed
+    /// request or than all downloads together. Without a listed
     /// format, nothing is checked. The settings that must be at least 1 are `NonZero*`, so a 0
     /// fails when they are read.
     pub fn validate(&self) -> Result<()> {
@@ -1131,13 +1095,6 @@ impl NativeRasterReader {
                 reason: format!("raster.native_reader.{reason}"),
             })
         };
-        // a host is compared without its scheme, so such an entry would never match
-        let with_scheme = |host: &&String| host.contains("://") && !host.starts_with("s3://");
-        if let Some(host) = self.jp2.trusted_hosts.iter().find(with_scheme) {
-            return invalid(format!(
-                "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
-            ));
-        }
         let chunk_kb = self.cache.chunk_kb.get();
         for (name, mb) in [
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
@@ -1204,11 +1161,6 @@ impl NativeRasterReader {
                 header_cache_bytes: self.cache.headers_in_mb.get() * MB,
                 decode_threads: self.decode_threads,
                 decoded_bytes: self.decoded_cache_mb * MB,
-            },
-            jp2_decoding: Jp2Decoding {
-                decoder: self.jp2.decoder,
-                threads: self.jp2.decode_threads,
-                trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
             remembered_files: self.remembered_files.get(),
@@ -1733,51 +1685,6 @@ mod tests {
         }
     }
 
-    /// Without workers, JPEG 2000 needs an `OpenJPEG` the native reader decodes with.
-    #[test]
-    fn it_does_not_start_without_workers_and_a_jpeg_2000_decoder() {
-        let block_reads = Cache {
-            enabled: true,
-            enable_new_raster_cache: true,
-            block_reads: BlockReadMode::Auto,
-            ..Cache::test_default()
-        };
-        let mut native = get_config_element::<NativeRasterReader>().unwrap();
-        native.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
-        native.jp2.decoder = Jp2Decoder::OpenJpeg;
-        let refused = || Err("OpenJPEG 2.1.0".to_string());
-        let error = pool(0, 16, 8)
-            .validate_with(&block_reads, &native, refused)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("2.1.0"), "{error}");
-        let accepted = || Ok("2.5.4".to_string());
-        assert!(
-            pool(0, 16, 8)
-                .validate_with(&block_reads, &native, accepted)
-                .is_ok()
-        );
-        assert!(
-            pool(2, 2, 2)
-                .validate_with(&block_reads, &native, refused)
-                .is_ok(),
-            "workers"
-        );
-        native.jp2.decoder = Jp2Decoder::J2kNative;
-        assert!(
-            pool(0, 16, 8)
-                .validate_with(&block_reads, &native, refused)
-                .is_ok(),
-            "j2k-native"
-        );
-        native.formats = vec![NativeFormat::Tif];
-        assert!(
-            pool(0, 16, 8)
-                .validate_with(&block_reads, &native, refused)
-                .is_ok()
-        );
-    }
-
     /// The native reader's settings from `Settings-default.toml` and the environment variables
     /// `GEOENGINE__RASTER__NATIVE_READER__{name}`.
     fn native_settings(
@@ -1828,35 +1735,6 @@ mod tests {
             pace_per(&[("REQUESTS__PACE_PER", "endpoint")]),
             PaceRequestsPer::Endpoint
         );
-    }
-
-    /// Built without `OpenJPEG`, the decoder `openjpeg` does not stop a server without workers: the
-    /// native reader decodes with j2k-native.
-    #[cfg(not(feature = "openjpeg"))]
-    #[test]
-    fn it_starts_without_workers_and_openjpeg_with_j2k_native() {
-        let block_reads = Cache {
-            enabled: true,
-            enable_new_raster_cache: true,
-            block_reads: BlockReadMode::Auto,
-            ..Cache::test_default()
-        };
-        let mut native = get_config_element::<NativeRasterReader>().unwrap();
-        native.formats = vec![NativeFormat::Jp2];
-        native.jp2.decoder = Jp2Decoder::OpenJpeg;
-        assert!(pool(0, 16, 8).validate(&block_reads, &native).is_ok());
-    }
-
-    #[test]
-    fn it_reads_the_jpeg_2000_decoder() {
-        let decoder =
-            |value| native_settings(&[("JP2__DECODER", value)]).map(|reader| reader.jp2.decoder);
-        assert_eq!(
-            native_settings(&[]).unwrap().jp2.decoder,
-            Jp2Decoder::J2kNative
-        );
-        assert_eq!(decoder("openjpeg").unwrap(), Jp2Decoder::OpenJpeg);
-        assert!(decoder("grok").is_err());
     }
 
     /// The worker config from `Settings-default.toml`, a `Settings.toml` with `local`, and the
@@ -2185,16 +2063,6 @@ mod tests {
         );
         settings.cache.chunk_kb = NonZeroU64::new(64).unwrap();
         assert!(settings.validate().is_ok());
-
-        for (host, valid) in [
-            ("eodata.example:443", true),
-            ("s3://bucket", true),
-            ("*", true),
-            ("https://eodata.example", false),
-        ] {
-            settings.jp2.trusted_hosts = vec![host.to_string()];
-            assert_eq!(settings.validate().is_ok(), valid, "{host}");
-        }
     }
 
     /// A 0 where at least 1 is needed stops the start. The `config` crate names the section, not

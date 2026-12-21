@@ -12,14 +12,10 @@ mod geojp2;
 pub(crate) mod gml;
 pub(crate) mod index;
 mod j2k_native;
-#[cfg(feature = "openjpeg")]
-mod openjpeg;
 mod reader;
 
 pub use index::{Coding, Wavelet};
 pub use j2k_native::J2kNative;
-#[cfg(feature = "openjpeg")]
-pub use openjpeg::OpenJpeg;
 pub use reader::Jp2;
 
 use crate::error::Result;

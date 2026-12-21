@@ -1,8 +1,8 @@
 //! A [`TileDecoder`] on `j2k-native`, a JPEG 2000 decoder in Rust without unsafe code, so that a
 //! crafted file cannot corrupt the server's memory as it could with a C decoder.
 //!
-//! Its pixels were checked against `OpenJPEG`'s: equal for the reversible 5/3 wavelet, but up to
-//! one off for the irreversible 9/7 wavelet, without an error. So it refuses 9/7 tiles
+//! Its pixels equal GDAL's for the reversible 5/3 wavelet, but are up to one off for the
+//! irreversible 9/7 wavelet, without an error. So it refuses 9/7 tiles
 //! (`Unsupported`), which GDAL then reads. The reader asks [`TileDecoder::supports`] for each
 //! tile's coding before its decode; the cut-outs it hands over hold only headers it parsed.
 
@@ -49,14 +49,13 @@ impl TileDecoder for J2kNative {
         let settings = DecodeSettings::strict().with_partial_codestream(true);
         let mut image = Image::new_with_reduction(codestream, &settings, reduce)
             .map_err(|e| invalid(e.to_string()))?;
-        // a raw codestream has no channel definitions; keep every component, as OpenJPEG does
+        // a raw codestream has no channel definitions; keep every component, as GDAL does
         image.keep_ignored_components();
         let rect = tile_rect(&header, tile, reduce)
             .ok_or_else(|| invalid("a tile outside the grid".to_string()))?;
         let mut context = DecoderContext::default();
-        // Serial: the crate takes no thread count, `Auto` would use the whole rayon pool, which
-        // the limit of decode threads does not see, and its `parallel` feature is off.
-        // TODO: decode in a rayon pool of `jp2.decode_threads` threads
+        // Serial: the crate's `parallel` feature is off, and `Auto` would use a whole rayon pool,
+        // which the limit of decode threads does not see.
         context.set_cpu_decode_parallelism(CpuDecodeParallelism::Serial);
         let decoded = image
             .decode_native_region_components_with_context(rect, &mut context)
@@ -115,7 +114,7 @@ impl TileDecoder for J2kNative {
     }
 }
 
-/// Samples of `n` little-endian bytes each as the bands `OpenJPEG` gives for their precision.
+/// Samples of `n` little-endian bytes each as the bands GDAL gives for their precision.
 fn pixels(data: &[u8], n: usize, bits: u8, signed: bool) -> Option<Pixels> {
     let unused = 64 - 8 * n as u32;
     let values = data.chunks_exact(n).map(|bytes| {
@@ -142,16 +141,14 @@ fn tile_rect(header: &MainHeader, tile: u32, reduce: u8) -> Option<(u32, u32, u3
 }
 
 #[cfg(test)]
-#[cfg(feature = "openjpeg")] // compares with OpenJPEG
 mod tests {
     use super::*;
     use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
-    use crate::gdal_corpus::{Format, files};
     use crate::raster::HeaderLimits;
-    use crate::test_data::write_jpeg2000;
-    use crate::{Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig};
+    use crate::test_data::{difference, gdal_window, write_jpeg2000};
+    use crate::{Jp2, RasterFile, RasterStore, RasterStoreConfig};
+    use gdal::Dataset;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// A cut-out as the reader handed it to its decoder.
@@ -162,10 +159,9 @@ mod tests {
         reduce: u32,
     }
 
-    /// Decodes with `OpenJPEG` what `j2k-native` supports, keeps each cut-out it was given and
-    /// counts the refusals.
+    /// Decodes with `j2k-native` and keeps each cut-out it was given.
     #[derive(Default)]
-    struct Recording(Mutex<Vec<Cut>>, AtomicUsize);
+    struct Recording(Mutex<Vec<Cut>>);
 
     impl TileDecoder for Recording {
         fn decode(
@@ -180,15 +176,11 @@ mod tests {
                 tile,
                 reduce,
             });
-            OpenJpeg::default().decode(location, codestream, tile, reduce)
+            J2kNative.decode(location, codestream, tile, reduce)
         }
 
         fn supports(&self, location: &str, coding: Coding) -> Result<()> {
-            let supported = J2kNative.supports(location, coding);
-            if supported.is_err() {
-                self.1.fetch_add(1, Ordering::Relaxed);
-            }
-            supported
+            J2kNative.supports(location, coding)
         }
     }
 
@@ -215,27 +207,6 @@ mod tests {
 
     fn local(path: &Path) -> Location {
         Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap()
-    }
-
-    /// The cut-outs of the first, a middle and the last block of every level of the file at
-    /// `path` that `j2k-native` supports, and the refusals of its coding.
-    async fn cut_outs(path: &Path) -> (Vec<Cut>, usize) {
-        let recording = Arc::new(Recording::default());
-        let store = store(recording.clone());
-        let Ok(jp2) = Jp2::open(&store, &local(path)).await else {
-            return (Vec::new(), recording.1.load(Ordering::Relaxed));
-        };
-        for (level, info) in jp2.header().levels.iter().enumerate() {
-            let (columns, rows) = info.blocks();
-            let mut blocks = vec![(0, 0), (columns / 2, rows / 2), (columns - 1, rows - 1)];
-            blocks.dedup();
-            for (x, y) in blocks {
-                // a refused block records its cut-out, if it got one
-                let _ = jp2.read_blocks(&store, 0, level, x..x + 1, y..y + 1).await;
-            }
-        }
-        let cuts = std::mem::take(&mut *recording.0.lock().unwrap());
-        (cuts, recording.1.load(Ordering::Relaxed))
     }
 
     /// JPEG 2000 files written by GDAL in the layouts the reader reads: 3 by 3 tiles of 128
@@ -290,43 +261,55 @@ mod tests {
         ]
     }
 
-    /// Decodes every cut-out with both decoders: `j2k-native` gives `OpenJPEG`'s pixels of every
-    /// component, or fails where `OpenJPEG` fails. Returns the cut-outs decoded equal.
-    fn compare(file: &Path, cuts: &[Cut]) -> usize {
+    /// Reads the first, a middle and the last block of every band and level of the file at
+    /// `path`: each gives GDAL's pixels and mask, or the file is refused as `Unsupported`.
+    /// Returns the blocks read equal, `None` if refused.
+    async fn compare(path: &Path) -> Option<usize> {
+        let store = store(Arc::new(J2kNative));
+        let jp2 = match Jp2::open(&store, &local(path)).await {
+            Ok(jp2) => jp2,
+            Err(Error::Unsupported { .. }) => return None,
+            Err(error) => panic!("{}: {error}", path.display()),
+        };
+        let gdal = Dataset::open(path).unwrap();
         let mut equal = 0;
-        for cut in cuts {
-            let place = format!("{} tile {} reduce {}", file.display(), cut.tile, cut.reduce);
-            let want = OpenJpeg::default().decode("t", &cut.codestream, cut.tile, cut.reduce);
-            let got = J2kNative.decode("t", &cut.codestream, cut.tile, cut.reduce);
-            match (want, got) {
-                (Ok(want), Ok(got)) => {
-                    assert!(got == want, "{place}: other pixels");
+        for band in 0..jp2.header().bands {
+            for (level, info) in jp2.header().levels.iter().enumerate() {
+                let (columns, rows) = info.blocks();
+                let mut blocks = vec![(0, 0), (columns / 2, rows / 2), (columns - 1, rows - 1)];
+                blocks.dedup();
+                for (x, y) in blocks {
+                    let place = format!(
+                        "{} band {band} level {level} block {x}, {y}",
+                        path.display()
+                    );
+                    let (block, _) = jp2
+                        .read_blocks(&store, band, level, x..x + 1, y..y + 1)
+                        .await
+                        .unwrap_or_else(|e| panic!("{place}: {e}"));
+                    let origin = (x * info.block_width, y * info.block_height);
+                    let size = (block.width, block.height);
+                    let want = gdal_window(&gdal, band, level, origin, size).unwrap();
+                    assert_eq!(difference(&block, &want), None, "{place}");
                     equal += 1;
                 }
-                (Err(_), Err(_)) => {}
-                (want, got) => panic!("{place}: OpenJPEG {want:?}, j2k-native {got:?}"),
             }
         }
-        equal
+        Some(equal)
     }
 
+    /// The files written by GDAL give GDAL's pixels, but for the one of the 9/7 wavelet, which
+    /// is refused. The files of GDAL's tests are compared with GDAL in `gdal_corpus`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn it_decodes_the_test_files_as_openjpeg_does() {
+    async fn it_decodes_the_written_files_as_gdal_does() {
         let dir = tempfile::tempdir().unwrap();
-        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest/files");
-        let jp2s = files(&corpus)
-            .into_iter()
-            .filter(|(_, format)| *format == Format::Jp2)
-            .map(|(path, _)| path);
-        let (mut equal, mut refused) = (0, 0);
-        for path in written(dir.path()).into_iter().chain(jp2s) {
-            let (cuts, r) = cut_outs(&path).await;
-            (equal, refused) = (equal + compare(&path, &cuts), refused + r);
+        for path in written(dir.path()) {
+            let irreversible = path.ends_with("irreversible.jp2");
+            match compare(&path).await {
+                Some(equal) => assert!(!irreversible && equal > 0, "{}", path.display()),
+                None => assert!(irreversible, "{} refused", path.display()),
+            }
         }
-        assert!(
-            equal > 60 && refused > 10,
-            "{equal} equal, {refused} refused"
-        );
     }
 
     #[tokio::test]
@@ -340,9 +323,11 @@ mod tests {
             "{error}"
         );
 
-        let openjpeg = store(Arc::new(OpenJpeg::default()));
-        let jp2 = Jp2::open(&openjpeg, &local(&path)).await.unwrap();
-        jp2.read_blocks(&openjpeg, 0, 0, 0..1, 0..1).await.unwrap();
+        let gdal = Dataset::open(&path).unwrap();
+        assert!(
+            gdal_window(&gdal, 0, 0, (0, 0), (1, 1)).is_some(),
+            "GDAL reads it"
+        );
     }
 
     /// What a subscriber of a test writes.
@@ -405,7 +390,11 @@ mod tests {
 
     /// The cut-out of tile 4 (the middle one), at reduce 1, of the file at `path`.
     async fn middle_tile(path: &Path) -> Cut {
-        let (cuts, _) = cut_outs(path).await;
+        let recording = Arc::new(Recording::default());
+        let store = store(recording.clone());
+        let jp2 = Jp2::open(&store, &local(path)).await.unwrap();
+        jp2.read_blocks(&store, 0, 1, 1..2, 1..2).await.unwrap();
+        let cuts = std::mem::take(&mut *recording.0.lock().unwrap());
         cuts.into_iter()
             .find(|cut| cut.tile == 4 && cut.reduce == 1)
             .unwrap()
@@ -462,14 +451,11 @@ mod tests {
     }
 
     /// A 5/3 tile whose QCD states quantization steps (style 2, scalar expounded) instead of
-    /// none: `OpenJPEG` ignores them for the reversible wavelet, `j2k-native` scales by them.
+    /// none: GDAL's decoder ignores them for the reversible wavelet, `j2k-native` scales by them.
     #[tokio::test]
     async fn it_refuses_quantization_steps_with_the_5_3_wavelet() {
         let dir = tempfile::tempdir().unwrap();
         let cut = middle_tile(&written(dir.path())[0]).await;
-        let original = OpenJpeg::default()
-            .decode("t", &cut.codestream, cut.tile, cut.reduce)
-            .unwrap();
         let mut bytes = cut.codestream.clone();
         let qcd = segment(&bytes, 0xFF5C);
         let old = segment_bytes(&bytes, qcd).to_vec();
@@ -485,10 +471,6 @@ mod tests {
         new.extend(steps);
         bytes.splice(qcd..qcd + old.len(), new);
 
-        let openjpeg = OpenJpeg::default()
-            .decode("t", &bytes, cut.tile, cut.reduce)
-            .unwrap();
-        assert!(openjpeg == original, "OpenJPEG ignores the steps");
         let native = read_changed(&bytes, &cut).await;
         assert!(
             matches!(&native, Err(Error::Unsupported { .. })),
@@ -526,7 +508,7 @@ mod tests {
     }
 
     /// Regions of interest (RGN) are refused: no sample shows that `j2k-native` decodes them as
-    /// `OpenJPEG` does, and GDAL does not write them.
+    /// GDAL does, and GDAL does not write them.
     #[tokio::test]
     async fn it_refuses_regions_of_interest() {
         let dir = tempfile::tempdir().unwrap();
@@ -548,8 +530,8 @@ mod tests {
         }
     }
 
-    /// Headers of which `j2k-native` could give pixels without an error, while `OpenJPEG` fails:
-    /// the reader refuses them.
+    /// Headers of which `j2k-native` could give pixels without an error, while GDAL's decoder
+    /// fails: the reader refuses them.
     #[tokio::test]
     async fn it_refuses_header_values_decoders_read_differently() {
         let dir = tempfile::tempdir().unwrap();
@@ -570,10 +552,6 @@ mod tests {
         for (what, at, xor) in broken {
             let mut bytes = rgb.codestream.clone();
             bytes[at] ^= xor;
-            let openjpeg = OpenJpeg::default().decode("t", &bytes, rgb.tile, rgb.reduce);
-            if openjpeg.is_ok() {
-                decoded.push(format!("{what}: OpenJPEG"));
-            }
             if read_changed(&bytes, &rgb).await.is_ok() {
                 decoded.push(format!("{what}: the reader with j2k-native"));
             }

@@ -31,9 +31,6 @@ weezl = { workspace = true }
 zstd = { workspace = true }
 
 [features]
-default = ["openjpeg"]
-# the JPEG 2000 decoder `OpenJpeg`, C code of the system's `libopenjp2`; without it only `J2kNative`
-openjpeg = []
 # the local range server of the tests, for the tests and benches of other crates
 test-server = []
 

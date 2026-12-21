@@ -29,11 +29,7 @@ pub(super) fn cog_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'stati
     (!mappings.all(serves)).then_some(MAPPED_METADATA)
 }
 
-pub(super) fn jp2_left_to_gdal(
-    reader: &NativeRasterReader,
-    params: &GdalDatasetParameters,
-    location: &Location,
-) -> Option<&'static str> {
+pub(super) fn jp2_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
     let mut open_options = params.gdal_open_options.iter().flatten();
     // the only open option it accepts, which changes nothing in GDAL's JP2OpenJPEG driver
     if !open_options.all(|option| option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK)) {
@@ -41,10 +37,13 @@ pub(super) fn jp2_left_to_gdal(
     }
     // the header gives the georeference (from a GeoJP2 or GMLJP2 box) and an alpha band as
     // mask, but no metadata items to map
-    if params.properties_mapping.iter().flatten().next().is_some() {
-        return Some(MAPPED_METADATA);
-    }
-    (!reader.trusts(location)).then_some("a JPEG 2000 file of a host that is not trusted")
+    params
+        .properties_mapping
+        .iter()
+        .flatten()
+        .next()
+        .is_some()
+        .then_some(MAPPED_METADATA)
 }
 
 pub(super) const MAPPED_METADATA: &str = "mapped metadata it does not read";
@@ -171,34 +170,12 @@ impl NativeRasterReader {
         }
         let left = match format {
             NativeFormat::Tif => cog_left_to_gdal(params),
-            NativeFormat::Jp2 => jp2_left_to_gdal(self, params, &location),
+            NativeFormat::Jp2 => jp2_left_to_gdal(params),
         };
         if let Some(reason) = left {
             return Err(reason);
         }
         Ok((location, format))
-    }
-
-    /// Whether JPEG 2000 files of the location's host are decoded in the server: all with a
-    /// decoder that needs no trust. Local files are trusted only if `local` is listed, not by
-    /// `*`: user uploads are local files too.
-    pub(super) fn trusts(&self, location: &Location) -> bool {
-        let Some(trusted_hosts) = &self.jp2_trusted_hosts else {
-            return true;
-        };
-        let host = location.host().to_ascii_lowercase();
-        // a local file has no host
-        if host.is_empty() {
-            return trusted_hosts.iter().any(|trusted| trusted == "local");
-        }
-        // a bucket is no host: one of a trusted host's name is not trusted with it
-        let host = match host.split_once("://") {
-            Some(("s3", _)) | None => host.as_str(),
-            Some((_, host)) => host,
-        };
-        trusted_hosts
-            .iter()
-            .any(|trusted| trusted == "*" || trusted == host)
     }
 }
 

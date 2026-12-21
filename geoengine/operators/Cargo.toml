@@ -70,11 +70,6 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 typed_floats = { workspace = true }
 uuid = { workspace = true }
 
-[features]
-default = ["openjpeg"]
-# decoding JPEG 2000 with the system's OpenJPEG in the server, see `raster.native_reader.jp2.decoder`
-openjpeg = ["geoengine-raster-reader/openjpeg"]
-
 [dev-dependencies]
 approx = { workspace = true }
 async-stream = { workspace = true }

@@ -23,9 +23,6 @@ path = "src/bin/geoengine-cli.rs"
 bench = false
 
 [features]
-default = ["openjpeg"]
-# decoding JPEG 2000 with the system's OpenJPEG in the server, see `raster.native_reader.jp2.decoder`
-openjpeg = ["geoengine-services/openjpeg"]
 # logs Tokio runtime metrics every second, see `README.md`
 runtime-metrics = ["dep:tokio-metrics"]
 

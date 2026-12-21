@@ -110,11 +110,6 @@ walkdir = { workspace = true }
 wkt = { workspace = true }
 zip = { workspace = true }
 
-[features]
-default = ["openjpeg"]
-# see the feature `openjpeg` of `geoengine-operators`
-openjpeg = ["geoengine-operators/openjpeg"]
-
 [dev-dependencies]
 criterion = { workspace = true }
 csv = { workspace = true }

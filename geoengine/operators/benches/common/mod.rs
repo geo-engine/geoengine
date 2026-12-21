@@ -806,18 +806,17 @@ impl QuotaCheck for NoQuota {
     }
 }
 
-/// The native raster reader as the server's settings make it, with both formats on and every
-/// host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
-/// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
-/// connections per host, decode threads in all and threads per JPEG 2000 decode;
-/// `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG or JPEG
-/// 2000 read fetches; `GEOENGINE_BENCH_DECODED_MB` its cache of decoded blocks; `GEOENGINE_BENCH_PACE_PER` and `GEOENGINE_BENCH_JP2_DECODER` how it
-/// paces rate limits and decodes JPEG 2000.
+/// The native raster reader as the server's settings make it, with both formats on.
+/// `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS` and
+/// `GEOENGINE_BENCH_DECODE_THREADS` change its byte cache, connections per host and decode
+/// threads; `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG
+/// or JPEG 2000 read fetches; `GEOENGINE_BENCH_DECODED_MB` its cache of decoded blocks;
+/// `GEOENGINE_BENCH_PACE_PER` how it paces rate limits.
 #[allow(clippy::too_many_lines, reason = "a line per setting")]
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
-        ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoder, Jp2Decoding, NativeFormat,
-        NativeRasterReader, NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
+        ByteSourceConfig, Fetch, HeaderLimits, NativeFormat, NativeRasterReader,
+        NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
     };
     const KB: u64 = 1024;
     const MB: u64 = 1024 * 1024;
@@ -832,7 +831,6 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             settings.get(&key).unwrap_or_else(|e| panic!("{key}: {e}"))
         })
     };
-    let jp2_decoder = string("GEOENGINE_BENCH_JP2_DECODER", "jp2.decoder");
     let config = NativeReaderConfig {
         formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
         store: RasterStoreConfig {
@@ -886,19 +884,6 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 as usize,
             decoded_bytes: env_number("GEOENGINE_BENCH_DECODED_MB", native("decoded_cache_mb"))
                 * MB,
-        },
-        jp2_decoding: Jp2Decoding {
-            decoder: if jp2_decoder == "j2k-native" {
-                Jp2Decoder::J2kNative
-            } else {
-                Jp2Decoder::OpenJpeg
-            },
-            threads: std::num::NonZeroU16::new(env_number(
-                "GEOENGINE_BENCH_JP2_THREADS",
-                native("jp2.decode_threads"),
-            ) as u16)
-            .unwrap(),
-            trusted_hosts: vec!["*".to_string()],
         },
         fallback_ttl: Duration::from_secs(native("fallback_ttl_seconds")),
         remembered_files: native("remembered_files"),

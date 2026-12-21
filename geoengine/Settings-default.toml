@@ -66,8 +66,8 @@ tile_shape_pixels_y = 512
 # the formats read this way: "tif" (COG, .tif or .tiff) and "jp2" (JPEG 2000, .jp2, .j2k or
 # .j2c). Empty: GDAL reads every file. GDAL reads a file of these formats that the reader cannot.
 formats = []
-# threads that decode blocks, over all reads; 0 = one per core. A JPEG 2000 decode counts with its
-# jp2.decode_threads. Lower it to leave cores to the operators.
+# threads that decode blocks, over all reads; 0 = one per core. Lower it to leave cores to the
+# operators.
 decode_threads = 0
 # decoded blocks that several reads share (bands, masks, a JPEG 2000 tile's windows); 0 keeps none
 decoded_cache_mb = 128
@@ -149,21 +149,9 @@ header_kb = 64
 # the least a miss of a JPEG 2000 read fetches; more is fewer requests for more bytes. Hosts often
 # limit requests, not bytes.
 fetch_kb = 4096
-# The decoder of JPEG 2000 tiles: "j2k-native" (Rust without unsafe code, for files of every host)
-# or "openjpeg" (OpenJPEG, which GDAL uses, to compare with; C code, so only for files of
-# `trusted_hosts`). GDAL reads files that j2k-native refuses: those of the 9/7 wavelet, whose
-# pixels it would round differently. "openjpeg" needs the server built with the cargo feature
-# `openjpeg` (on by default); without it, the server warns at start and uses j2k-native.
-decoder = "j2k-native"
-# Only with "openjpeg": threads of one tile decode, like GDAL_NUM_THREADS of the workers. j2k-native
-# always uses one thread, so compare the decoders with decode_threads = 1.
-decode_threads = 4
-# Only with "openjpeg": the hosts whose JPEG 2000 files the server decodes, as "host" or
-# "host:port", "s3://bucket" for S3 without an endpoint, "*" for every remote host, "local" for
-# local files ("*" does not include them: user uploads are local files). GDAL workers read the
-# files of other hosts, because a crash of OpenJPEG on a crafted file would end the server, not
-# only a worker. COGs and "j2k-native" are decoded in Rust and need no trust.
-trusted_hosts = []
+# JPEG 2000 tiles decode with j2k-native (Rust without unsafe code). GDAL reads the files it
+# refuses: those of the 9/7 wavelet, whose pixels it would round differently, regions of interest
+# and quantization steps with the 5/3 wavelet.
 
 [query_context]
 chunk_byte_size = 1048576 # TODO: find reasonable default
@@ -307,8 +295,7 @@ layer_collection_defs_path = "./test_data/layer_collection_defs"
 # and a format in [raster.native_reader] formats; the server does not start without them). Every
 # other read fails at once: window reads, and files and datasets the native reader does not read
 # (other formats, local files without local_files, strips, ...). A file it turns down also fails
-# for fallback_ttl_seconds. With the decoder j2k-native, JPEG 2000 files of the 9/7 wavelet fail,
-# too. A read over max_read_mb, max_decoded_mb_per_read or max_tiles_per_read fails with and
+# for fallback_ttl_seconds. JPEG 2000 files of the 9/7 wavelet fail, too. A read over max_read_mb, max_decoded_mb_per_read or max_tiles_per_read fails with and
 # without workers.
 number_of_processes = 32
 # Max. concurrent GDAL reads. More is not necessarily faster: parallel reads of one file spread

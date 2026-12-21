@@ -16,14 +16,9 @@
 //! After a change that is meant to move files, write the list anew and review its diff:
 //! `GDAL_CORPUS_BLESS=1 cargo test -p geoengine-raster-reader --lib gdal_corpus`
 //!
-//! The test runs once per JPEG 2000 decoder: `expected.tsv` is the list with `OpenJPEG`,
-//! `expected_j2k_native.tsv` with `j2k-native`, which refuses files of the 9/7 wavelet.
-//!
 //! Which files GDAL itself reads depends on its version and build, so a file that is `no-gdal`
 //! in the list or in the run is not compared.
 
-#[cfg(feature = "openjpeg")]
-use crate::OpenJpeg;
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
@@ -78,7 +73,7 @@ impl Format {
 }
 
 /// The TIFF and JPEG 2000 files of `dir` and its subdirectories, whatever their names.
-pub(crate) fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
+fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
     let mut found = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -333,15 +328,9 @@ impl Outcome {
 
 const NO_GDAL: &str = "no-gdal";
 
-#[cfg(feature = "openjpeg")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
 async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
-    corpus(Arc::new(OpenJpeg::default()), "expected.tsv").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
-async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them_with_j2k_native() {
-    corpus(Arc::new(J2kNative), "expected_j2k_native.tsv").await;
+    corpus(Arc::new(J2kNative), "expected.tsv").await;
 }
 
 #[allow(clippy::print_stdout, reason = "the test reports what it found")]

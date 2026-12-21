@@ -8,7 +8,7 @@ use crate::gdal_corpus::{Format, gdal_open};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, values};
 use crate::test_server::RangeServer;
 use crate::{
-    Block, ByteSourceConfig, Cog, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig,
+    Block, ByteSourceConfig, Cog, J2kNative, Jp2, RasterFile, RasterStore, RasterStoreConfig,
     ReadStats, Result,
 };
 use std::collections::BTreeSet;
@@ -56,9 +56,9 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/sentinel2")
 }
 
-/// A store with the defaults of the tests, decoding JPEG 2000 with `OpenJPEG`.
+/// A store with the defaults of the tests, decoding JPEG 2000 with `j2k-native`.
 fn store() -> RasterStore {
-    RasterStore::new(RasterStoreConfig::default()).with_jp2_decoder(Arc::new(OpenJpeg::default()))
+    RasterStore::new(RasterStoreConfig::default()).with_jp2_decoder(Arc::new(J2kNative))
 }
 
 /// The levels as `width`x`height`/`block width`x`block height`.

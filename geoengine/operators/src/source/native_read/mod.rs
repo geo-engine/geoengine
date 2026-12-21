@@ -47,8 +47,6 @@ use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridSize, Pixel, RasterDataType, RasterProperties,
 };
 use geoengine_datatypes::util::test::TestDefault;
-#[cfg(feature = "openjpeg")]
-pub use geoengine_raster_reader::OpenJpeg;
 use geoengine_raster_reader::{
     Block, Cog, Error as ReaderError, Header, J2kNative, Jp2, Location, RasterFile, RasterStore,
     RateLimited, ReadStats, to_usize,
@@ -58,7 +56,7 @@ pub use geoengine_raster_reader::{
 };
 use num::FromPrimitive;
 use serde::Deserialize;
-use std::num::{NonZeroU16, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::Instrument;
@@ -98,8 +96,6 @@ pub struct NativeReaderConfig {
     pub store: RasterStoreConfig,
     /// files the reader turned down that it remembers
     pub remembered_files: u64,
-    /// how JPEG 2000 tiles are decoded, and whose
-    pub jp2_decoding: Jp2Decoding,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl: Duration,
     /// Whether it also reads local files (plain absolute paths). Block reads send it local files
@@ -110,40 +106,11 @@ pub struct NativeReaderConfig {
     pub retry: Backoff,
 }
 
-/// The decoding of JPEG 2000 tiles in the server.
-#[derive(Clone, Debug)]
-pub struct Jp2Decoding {
-    /// the decoder of the tiles
-    pub decoder: Jp2Decoder,
-    /// threads of one tile decode with `OpenJPEG`
-    pub threads: NonZeroU16,
-    /// The hosts whose JPEG 2000 files `OpenJPEG` decodes in the server, as `host` or `host:port`
-    /// (`s3://bucket` for S3 without an endpoint); `*` is every remote host, `local` the local files. A
-    /// crash of the C decoder on a crafted file would end the server, so files of other hosts are
-    /// left to the GDAL workers. `j2k-native` needs no trust.
-    pub trusted_hosts: Vec<String>,
-}
-
-/// Which decoder decodes JPEG 2000 tiles in the server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Jp2Decoder {
-    /// the system's `OpenJPEG`, C code, only for files of trusted hosts
-    #[serde(rename = "openjpeg")]
-    OpenJpeg,
-    /// `j2k-native`, Rust without unsafe code, for files of every host; it refuses the 9/7
-    /// wavelet, whose files GDAL reads
-    J2kNative,
-}
-
 /// Reads rasters for block reads without the GDAL workers: remote ones, and local ones if the
 /// settings say so. One per server.
 pub struct NativeRasterReader {
     store: RasterStore,
     formats: Vec<NativeFormat>,
-    /// lower-case hosts whose JPEG 2000 files it decodes, see [`NativeReaderConfig`]; every host
-    /// with `None`, for a decoder that needs no trust
-    jp2_trusted_hosts: Option<Vec<String>>,
     /// the workers' GDAL config options that it follows after a dataset's own, as GDAL does
     worker_options: Vec<(String, String)>,
     /// files it turned down, which it does not try again for a while
@@ -196,40 +163,9 @@ impl NativeRasterReader {
 
     /// A reader that follows the GDAL config options of a file's dataset, and with
     /// [`Self::with_worker_options`] the workers'; it reads no environment (except the HTTP
-    /// client's proxy variables). With `OpenJPEG`,
-    /// it reads no JPEG 2000 if the system's `OpenJPEG` is of a version whose structs it does not
-    /// know. Built without the feature `openjpeg`, it decodes with `j2k-native` instead.
+    /// client's proxy variables). JPEG 2000 tiles decode with `j2k-native`.
     pub fn new(config: &NativeReaderConfig) -> Self {
-        let decoder: Arc<dyn geoengine_raster_reader::TileDecoder> = match config
-            .jp2_decoding
-            .decoder
-        {
-            #[cfg(feature = "openjpeg")]
-            Jp2Decoder::OpenJpeg => Arc::new(OpenJpeg::with_threads(config.jp2_decoding.threads)),
-            #[cfg(not(feature = "openjpeg"))]
-            Jp2Decoder::OpenJpeg => {
-                tracing::warn!(
-                    "raster.native_reader.jp2.decoder = \"openjpeg\", but the server is built without the feature `openjpeg`: JPEG 2000 tiles decode with j2k-native"
-                );
-                Arc::new(J2kNative)
-            }
-            Jp2Decoder::J2kNative => Arc::new(J2kNative),
-        };
-        #[cfg_attr(not(feature = "openjpeg"), expect(unused_mut))]
-        let mut reader = Self::with_jp2_decoder(config, decoder);
-        #[cfg(feature = "openjpeg")]
-        if config.jp2_decoding.decoder == Jp2Decoder::OpenJpeg
-            && reader.formats.contains(&NativeFormat::Jp2)
-        {
-            match OpenJpeg::checked_version() {
-                Ok(version) => tracing::info!(version, "JPEG 2000 tiles decode with OpenJPEG"),
-                Err(error) => {
-                    tracing::error!(%error, "the native raster reader reads no JPEG 2000");
-                    reader.formats.retain(|format| *format != NativeFormat::Jp2);
-                }
-            }
-        }
-        reader
+        Self::with_jp2_decoder(config, Arc::new(J2kNative))
     }
 
     /// [`Self::new`] with `decoder` for JPEG 2000 tiles; tests pass one that makes tiles fail.
@@ -241,16 +177,6 @@ impl NativeRasterReader {
         Self {
             store,
             formats: config.formats.clone(),
-            jp2_trusted_hosts: (cfg!(feature = "openjpeg")
-                && config.jp2_decoding.decoder == Jp2Decoder::OpenJpeg)
-                .then(|| {
-                    config
-                        .jp2_decoding
-                        .trusted_hosts
-                        .iter()
-                        .map(|host| host.to_ascii_lowercase())
-                        .collect()
-                }),
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
                 .max_capacity(config.remembered_files)
@@ -803,7 +729,7 @@ fn alpha_mask_allowed(
 }
 
 impl TestDefault for NativeReaderConfig {
-    /// Small sizes and short pauses, every format on and every host trusted.
+    /// Small sizes and short pauses and every format on.
     fn test_default() -> Self {
         const MIB: u64 = 1024 * 1024;
         Self {
@@ -844,11 +770,6 @@ impl TestDefault for NativeReaderConfig {
                 header_cache_bytes: 64 << 20,
                 decode_threads: 0,
                 decoded_bytes: 128 << 20,
-            },
-            jp2_decoding: Jp2Decoding {
-                decoder: Jp2Decoder::OpenJpeg,
-                threads: NonZeroU16::new(2).expect("not zero"),
-                trusted_hosts: vec!["*".to_string()],
             },
             fallback_ttl: Duration::from_secs(60),
             remembered_files: 4096,
@@ -2514,10 +2435,9 @@ mod tests {
         release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
     }
 
-    /// Decodes JPEG 2000 tiles with `OpenJpeg`, but refuses the tiles `refused` as a file the
+    /// Decodes JPEG 2000 tiles with `j2k-native`, but refuses the tiles `refused` as a file the
     /// reader does not support: a refusal that depends on the file, found in a block read.
     struct RefusingDecoder {
-        decoder: OpenJpeg,
         refused: Vec<u32>,
         gate: Option<Gate>,
     }
@@ -2540,11 +2460,7 @@ mod tests {
                 });
             }
             geoengine_raster_reader::TileDecoder::decode(
-                &self.decoder,
-                location,
-                codestream,
-                tile,
-                reduce,
+                &J2kNative, location, codestream, tile, reduce,
             )
         }
     }
@@ -2565,11 +2481,7 @@ mod tests {
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
         let mut params = remote(&server, "a.jp2", (600, 600));
         params.properties_mapping = None;
-        let decoder = RefusingDecoder {
-            decoder: OpenJpeg::with_threads(NonZeroU16::MIN),
-            refused,
-            gate,
-        };
+        let decoder = RefusingDecoder { refused, gate };
         let native = Arc::new(NativeRasterReader::with_jp2_decoder(
             &NativeReaderConfig::test_default(),
             Arc::new(decoder),
@@ -2961,105 +2873,12 @@ mod tests {
         assert!(reads(&unmapped));
     }
 
+    /// JPEG 2000 files of every host, and local files with `local_files`, with no open option
+    /// but [`USE_TILE_AS_BLOCK`].
     #[test]
-    fn it_reads_jpeg_2000_only_from_trusted_hosts() {
-        let reader = |trusted: &[&str]| {
-            NativeRasterReader::new(&NativeReaderConfig {
-                jp2_decoding: Jp2Decoding {
-                    trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
-                    ..NativeReaderConfig::test_default().jp2_decoding
-                },
-                ..NativeReaderConfig::test_default()
-            })
-        };
-        let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
-            gdal_config_options: Some(
-                [
-                    ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
-                    ("AWS_NO_SIGN_REQUEST", "YES"),
-                    ("AWS_REGION", "eu-central-1"),
-                ]
-                .into_iter()
-                .chain(endpoint.map(|e| ("AWS_S3_ENDPOINT", e)))
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-            ),
-            properties_mapping: None,
-            ..at("/vsis3/bucket/a.jp2", (1, 1))
-        };
-        let reads =
-            |r: &NativeRasterReader, p: &GdalDatasetParameters| r.target_or_reason(p).is_ok();
-        let web = at("https://Data.Example:8443/a.jp2", (1, 1));
-        let other = GdalDatasetParameters {
-            properties_mapping: None,
-            ..at("https://evil.example/a.jp2", (1, 1))
-        };
-        let web = GdalDatasetParameters {
-            properties_mapping: None,
-            ..web
-        };
-
-        assert!(!reads(&reader(&[]), &web), "no host is trusted by default");
-        let without_option = GdalDatasetParameters {
-            gdal_open_options: None,
-            ..web.clone()
-        };
-        assert!(reads(&reader(&["*"]), &without_option));
-        let with_another = GdalDatasetParameters {
-            gdal_open_options: Some(vec![
-                USE_TILE_AS_BLOCK.to_string(),
-                "1BIT_ALPHA=YES".to_string(),
-            ]),
-            ..web.clone()
-        };
-        assert_eq!(
-            reader(&["*"]).target_or_reason(&with_another).err(),
-            Some("open options")
-        );
-        assert!(reads(&reader(&["*"]), &web));
-        let some = reader(&["data.example:8443", "EODATA.example", "s3://bucket"]);
-        assert!(reads(&some, &web), "host and port, in any case");
-        assert!(!reads(&some, &other));
-        assert!(reads(&some, &s3(Some("eodata.example"))), "an S3 endpoint");
-        assert!(!reads(&some, &s3(Some("mirror.example"))));
-        assert!(reads(&some, &s3(None)), "the bucket without an endpoint");
-        assert!(
-            !reads(&reader(&["bucket"]), &s3(None)),
-            "a host of its name"
-        );
-        let local = |trusted: &[&str]| {
-            let mut reader = reader(trusted);
-            reader.local_files = true;
-            reader
-        };
-        let file = GdalDatasetParameters {
-            gdal_config_options: None,
-            properties_mapping: None,
-            ..at("/data/uploads/a.jp2", (1, 1))
-        };
-        assert!(!reads(&local(&["*"]), &file), "uploads are local files");
-        assert!(reads(&local(&["local"]), &file));
-        assert!(!reads(&reader(&["local"]), &file), "without local_files");
-        // other formats are decoded by Rust code and need no trust
-        let tif = GdalDatasetParameters {
-            properties_mapping: None,
-            ..at("https://evil.example/a.tif", (1, 1))
-        };
-        assert!(reads(&reader(&[]), &tif));
-    }
-
-    /// `j2k-native` is Rust code, as the COG decoders: files of every host, and local files with
-    /// `local_files`.
-    #[test]
-    fn it_reads_jpeg_2000_of_every_host_with_j2k_native() {
+    fn it_reads_jpeg_2000_of_every_host() {
         let rust = |local_files: bool| {
-            let mut reader = NativeRasterReader::new(&NativeReaderConfig {
-                jp2_decoding: Jp2Decoding {
-                    decoder: Jp2Decoder::J2kNative,
-                    ..NativeReaderConfig::test_default().jp2_decoding
-                },
-                ..NativeReaderConfig::test_default()
-            });
+            let mut reader = NativeRasterReader::new(&NativeReaderConfig::test_default());
             reader.local_files = local_files;
             reader
         };
@@ -3077,6 +2896,22 @@ mod tests {
         assert!(reads(&rust(false), &other));
         assert!(reads(&rust(true), &file));
         assert!(!reads(&rust(false), &file), "without local_files");
+        let tile_as_block = GdalDatasetParameters {
+            gdal_open_options: Some(vec![USE_TILE_AS_BLOCK.to_string()]),
+            ..other.clone()
+        };
+        assert!(reads(&rust(false), &tile_as_block));
+        let with_another = GdalDatasetParameters {
+            gdal_open_options: Some(vec![
+                USE_TILE_AS_BLOCK.to_string(),
+                "1BIT_ALPHA=YES".to_string(),
+            ]),
+            ..other
+        };
+        assert_eq!(
+            rust(false).target_or_reason(&with_another).err(),
+            Some("open options")
+        );
     }
 
     /// Why a file is left to GDAL.
