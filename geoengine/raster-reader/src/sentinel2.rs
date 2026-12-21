@@ -8,8 +8,8 @@ use crate::gdal_corpus::{Format, gdal_open};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool, values};
 use crate::test_server::RangeServer;
 use crate::{
-    Block, ByteSourceConfig, Cog, J2kNative, Jp2, RasterFile, RasterStore, RasterStoreConfig,
-    ReadStats, Result,
+    Block, ByteSourceConfig, Cog, Jp2, RasterFile, RasterStore, RasterStoreConfig, ReadStats,
+    Result,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -58,7 +58,7 @@ fn fixtures() -> PathBuf {
 
 /// A store with the defaults of the tests, decoding JPEG 2000 with `j2k-native`.
 fn store() -> RasterStore {
-    RasterStore::new(RasterStoreConfig::default()).with_jp2_decoder(Arc::new(J2kNative))
+    RasterStore::new(RasterStoreConfig::default())
 }
 
 /// The levels as `width`x`height`/`block width`x`block height`.

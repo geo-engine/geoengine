@@ -24,7 +24,7 @@ use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool};
 use crate::test_server::RangeServer;
-use crate::{Cog, Error, J2kNative, Jp2, RasterFile, RasterStore, RasterStoreConfig, TileDecoder};
+use crate::{Cog, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
@@ -92,7 +92,7 @@ fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
 
 /// Chunks of 16 KiB, so that headers and blocks take several chunks; reads up to 16 MiB, so
 /// that the test stays quick: files with larger blocks count as refused.
-fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
+fn store() -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
             chunk_size: 16 * 1024,
@@ -112,7 +112,6 @@ fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
         },
         ..RasterStoreConfig::default()
     })
-    .with_jp2_decoder(decoder)
 }
 
 /// The file at `path` as GDAL opens it, with the driver and options of block reads, and alone:
@@ -329,14 +328,10 @@ impl Outcome {
 const NO_GDAL: &str = "no-gdal";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
-async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
-    corpus(Arc::new(J2kNative), "expected.tsv").await;
-}
-
 #[allow(clippy::print_stdout, reason = "the test reports what it found")]
-async fn corpus(decoder: Arc<dyn TileDecoder>, list: &str) {
+async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
-    let (files_dir, list) = (dir.join("files"), dir.join(list));
+    let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
     let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
     let bless = std::env::var_os("GDAL_CORPUS_BLESS").is_some();
     // path -> (outcome, reason)
@@ -353,7 +348,7 @@ async fn corpus(decoder: Arc<dyn TileDecoder>, list: &str) {
     let mut problems = Vec::new();
     for remote in [true, false] {
         let how = if remote { "over HTTP" } else { "from the disk" };
-        let outcomes = run(&files_dir, &server, remote, decoder.clone()).await;
+        let outcomes = run(&files_dir, &server, remote).await;
         let count = |kind: &str| {
             let is_kind = |o: &Outcome| o.expectation().is_some_and(|(k, _)| k == kind);
             outcomes.iter().filter(|(_, o)| is_kind(o)).count()
@@ -411,13 +406,8 @@ fn stable(reason: &str) -> &str {
 
 /// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,
 /// by the file's path below it. Reasons name no place, so that they are the same for both.
-async fn run(
-    files_dir: &Path,
-    server: &Arc<RangeServer>,
-    remote: bool,
-    decoder: Arc<dyn TileDecoder>,
-) -> Vec<(String, Outcome)> {
-    let store = Arc::new(store(decoder));
+async fn run(files_dir: &Path, server: &Arc<RangeServer>, remote: bool) -> Vec<(String, Outcome)> {
+    let store = Arc::new(store());
     let compared = files(files_dir).into_iter().map(|(path, format)| {
         let name = path.strip_prefix(files_dir).unwrap().to_str().unwrap();
         let name = name.to_string();
