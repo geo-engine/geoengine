@@ -290,8 +290,8 @@ where
                     let cache_hint = first_tile.cache_hint;
                     let tile_shape = self.tile_shape;
 
-                    // the pixel loops take tens of milliseconds per tile; outside the query's task,
-                    // the tiles that `buffered` keeps in flight are prepared at the same time
+                    // the pixel loops take tens of milliseconds per tile; outside the query's task, the tiles that
+                    // the consumer keeps in flight (`buffered` in `OnnxProcessor`) are prepared at the same time
                     let metadata = self.metadata.clone();
                     let input = crate::util::spawn_blocking(move || {
                         model_input(&tiles, &metadata, tile_shape, in_no_data_value)

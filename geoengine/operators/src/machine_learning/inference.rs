@@ -293,6 +293,7 @@ impl InferenceEnvironment {
     }
 
     /// Like `infer`, with the input already as bytes, so that the caller's input type is not a type parameter here.
+    /// Header and data are sent as two chunks, so the data is never copied; cloning them for a retry is free.
     pub(crate) async fn infer_bytes<TOut: bytemuck::Pod>(
         &self,
         model: &RemoteModel,
@@ -449,8 +450,7 @@ struct LoadParameters {
     model: String,
 }
 
-/// The values as bytes without copying them; header and data are sent as two chunks, and cloning them for a retry is
-/// free.
+/// The values as bytes without copying them.
 pub(crate) fn pod_bytes<T: bytemuck::Pod + Send>(values: Vec<T>) -> Bytes {
     Bytes::from_owner(PodBytes(values))
 }
