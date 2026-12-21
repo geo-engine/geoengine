@@ -63,25 +63,21 @@ impl NativeRasterReader {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The location and format of the file of `params`, if this reader reads it: a remote file
-    /// (or a local one, if it reads those) with a listed extension, the open options its format
-    /// accepts, and config options it understands. Else why it leaves the file to GDAL.
+    /// The location and format of the file of `params`, if this reader reads it. Else why it
+    /// leaves the file to GDAL. The checks, in this order:
+    ///
+    /// 1. the file is remote, or local if the reader reads local files
+    /// 2. its extension is one of a listed format
+    /// 3. the reader knows every GDAL config option of the dataset
+    /// 4. the options say how to reach an S3 bucket
+    /// 5. GDAL would not look for files next to a remote file
+    /// 6. the dataset asks for nothing the format's reader does not serve
     pub(super) fn target_or_reason(
         &self,
         params: &GdalDatasetParameters,
     ) -> Result<(Location, NativeFormat), &'static str> {
-        let path = params
-            .file_path
-            .to_str()
-            .ok_or("a path that is not UTF-8")?;
-        let url = if let Some(rest) = path.strip_prefix("/vsis3/") {
-            // a key is taken as it is, and the URL's path is percent-decoded
-            format!("s3://{}", rest.replace('%', "%25"))
-        } else if let Some(rest) = path.strip_prefix("/vsicurl/") {
-            rest.to_string()
-        } else {
-            path.to_string()
-        };
+        // 1. Where the file lies
+        let url = url_of(params)?;
         let remote =
             url.starts_with("s3://") || url.starts_with("http://") || url.starts_with("https://");
         // a plain absolute path; GDAL's other file systems (`/vsizip/`, ...) stay with GDAL
@@ -92,22 +88,58 @@ impl NativeRasterReader {
         if !remote && !local {
             return Err("not a remote or local file");
         }
-        let format = url
-            .split(['?', '#'])
-            .next()
-            .and_then(|path| path.rsplit('/').next())
-            .and_then(|name| name.rsplit_once('.'))
-            .and_then(|(_, extension)| NativeFormat::of_extension(extension));
-        let Some(format) = format.filter(|format| self.formats.contains(format)) else {
-            return Err("not a listed format");
-        };
 
+        // 2. Its format
+        let format = format_of(&url)
+            .filter(|format| self.formats.contains(format))
+            .ok_or("not a listed format")?;
+
+        // 3. The dataset's GDAL config options: one the reader does not know may change what or
+        // how GDAL reads, e.g. extra HTTP headers
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !followed(key) && !harmless(key, value) {
-                // an option that may change what or how GDAL reads, e.g. extra HTTP headers
                 return Err("a GDAL config option it does not know");
             }
         }
+
+        // 4. How to reach the store
+        let store = self.store_options(params, &url)?;
+        let mut location = Location::parse(&url, store)
+            .map_err(|_| "a URL it does not read, e.g. one with a query")?;
+
+        // 5. Sidecar files: GDAL reads files next to a raster as part of it, unless it takes
+        // the directory as empty
+        let ignore_sidecar_files = self
+            .option(params, READDIR_ON_OPEN)
+            .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
+        if ignore_sidecar_files {
+            location = location.without_sidecar_files();
+        } else if remote {
+            // looking for them costs requests per file, which this reader does not send
+            return Err(
+                "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it without them",
+            );
+        }
+
+        // 6. What the format's reader does not serve: open options, mapped metadata
+        let left_to_gdal = match format {
+            NativeFormat::Tif => cog_left_to_gdal(params),
+            NativeFormat::Jp2 => jp2_left_to_gdal(params),
+        };
+        match left_to_gdal {
+            Some(reason) => Err(reason),
+            None => Ok((location, format)),
+        }
+    }
+
+    /// The endpoint, region and credentials of the store of `url`, from the AWS options of the
+    /// dataset and the workers, read as GDAL reads them. An error for an S3 bucket that the
+    /// options do not say how to reach.
+    fn store_options(
+        &self,
+        params: &GdalDatasetParameters,
+        url: &str,
+    ) -> Result<StoreOptions, &'static str> {
         let option = |name| self.option(params, name);
         let flag = |name, default| option(name).map_or(default, cpl_test_bool);
         let https = flag("AWS_HTTPS", true);
@@ -154,29 +186,33 @@ impl NativeRasterReader {
                 return Err("an S3 bucket without a region or endpoint in the options");
             }
         }
-        let mut location = Location::parse(&url, store)
-            .map_err(|_| "a URL it does not read, e.g. one with a query")?;
-        // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
-        let ignore_sidecar_files = self
-            .option(params, READDIR_ON_OPEN)
-            .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
-        if ignore_sidecar_files {
-            location = location.without_sidecar_files();
-        } else if remote {
-            // looking for them costs requests per file, which this reader does not send
-            return Err(
-                "a remote file with files next to it that GDAL looks for; `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` reads it without them",
-            );
-        }
-        let left = match format {
-            NativeFormat::Tif => cog_left_to_gdal(params),
-            NativeFormat::Jp2 => jp2_left_to_gdal(params),
-        };
-        if let Some(reason) = left {
-            return Err(reason);
-        }
-        Ok((location, format))
+        Ok(store)
     }
+}
+
+/// The path of the file of `params` as a URL or a plain path, without GDAL's `/vsis3/` and
+/// `/vsicurl/` prefixes.
+fn url_of(params: &GdalDatasetParameters) -> Result<String, &'static str> {
+    let path = params
+        .file_path
+        .to_str()
+        .ok_or("a path that is not UTF-8")?;
+    Ok(if let Some(rest) = path.strip_prefix("/vsis3/") {
+        // a key is taken as it is, and the URL's path is percent-decoded
+        format!("s3://{}", rest.replace('%', "%25"))
+    } else if let Some(rest) = path.strip_prefix("/vsicurl/") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    })
+}
+
+/// The format that the extension of the file name in `url` stands for.
+fn format_of(url: &str) -> Option<NativeFormat> {
+    let path = url.split(['?', '#']).next()?;
+    let name = path.rsplit('/').next()?;
+    let (_, extension) = name.rsplit_once('.')?;
+    NativeFormat::of_extension(extension)
 }
 
 /// The GDAL config option by which GDAL reads a TIFF with a negative Y pixel scale as south-up.
