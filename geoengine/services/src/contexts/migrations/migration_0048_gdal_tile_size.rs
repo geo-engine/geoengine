@@ -1,6 +1,6 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
-    contexts::migrations::migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
+    contexts::migrations::migration_0047_ml_model_classes_and_dim_order::Migration0047MlModelClassesAndDimOrder,
     error::Result,
 };
 use async_trait::async_trait;
@@ -9,20 +9,20 @@ use tokio_postgres::Transaction;
 /// This migration adds an optional tile size to the meta data of GDAL datasets (static, regular,
 /// NetCDF-CF, list and multi-band) and to the datasets of STAC providers. Existing datasets get
 /// `NULL`, so they keep using the configured default tile size.
-pub struct Migration0047GdalTileSize;
+pub struct Migration0048GdalTileSize;
 
 #[async_trait]
-impl Migration for Migration0047GdalTileSize {
+impl Migration for Migration0048GdalTileSize {
     fn prev_version(&self) -> Option<DatabaseVersion> {
-        Some(Migration0046WildliveCacheAuthScope.version())
+        Some(Migration0047MlModelClassesAndDimOrder.version())
     }
 
     fn version(&self) -> DatabaseVersion {
-        "0047_gdal_tile_size".into()
+        "0048_gdal_tile_size".into()
     }
 
     async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
-        tx.batch_execute(include_str!("migration_0047_gdal_tile_size.sql"))
+        tx.batch_execute(include_str!("migration_0048_gdal_tile_size.sql"))
             .await?;
         Ok(())
     }
@@ -60,7 +60,7 @@ mod tests {
             &mut conn,
             &migrations_by_range(
                 &Migration0016MergeProviders.version(),
-                &Migration0046WildliveCacheAuthScope.version(),
+                &Migration0047MlModelClassesAndDimOrder.version(),
             ),
         )
         .await
@@ -72,7 +72,7 @@ mod tests {
             .unwrap();
 
         let tx = conn.transaction().await.unwrap();
-        Migration0047GdalTileSize.migrate(&tx).await.unwrap();
+        Migration0048GdalTileSize.migrate(&tx).await.unwrap();
         tx.commit().await.unwrap();
 
         let tile_sizes = |name: &'static str| {
