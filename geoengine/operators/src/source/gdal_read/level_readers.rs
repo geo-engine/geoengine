@@ -56,7 +56,7 @@ impl LevelReaders {
     }
 
     /// See [`GdalPoolReader::has_workers`].
-    pub fn has_workers(&self) -> bool {
+    pub fn has_gdal_workers(&self) -> bool {
         self.gdal.has_workers()
     }
 
@@ -76,7 +76,7 @@ impl LevelReaders {
     /// Call it when the native reader does not read `file`, for `reason`, before the GDAL workers
     /// read it. Without workers, it returns the error with `reason`, where the workers' error
     /// would only say that there are none.
-    fn require_workers(
+    fn require_gdal_workers(
         &self,
         file: &GdalDatasetParameters,
         reason: &str,
@@ -120,7 +120,7 @@ impl LevelReaders {
                     }
                 }
             }
-            Route::Gdal { reason } => self.require_workers(file, reason)?,
+            Route::Gdal { reason } => self.require_gdal_workers(file, reason)?,
         }
         self.gdal_raster_info(file).await
     }

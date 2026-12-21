@@ -291,7 +291,7 @@ impl BlockIo {
         match read(header).await {
             // without workers, the refusal is the error
             Err(LevelReadError::Declined { file: name, source })
-                if native && self.readers.has_workers() =>
+                if native && self.readers.has_gdal_workers() =>
             {
                 tracing::debug!(
                     file = name,
@@ -303,6 +303,7 @@ impl BlockIo {
                 let header = match headers.gdal_header(&file) {
                     Some(header) => header,
                     None => {
+                        // `None`: the file is missing and its dataset reads that as no data
                         let Some(header) = self.readers.gdal_raster_info(params).await? else {
                             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
                         };
