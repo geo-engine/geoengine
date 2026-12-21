@@ -696,9 +696,10 @@ impl NativeRasterReader {
                 Err(LevelReadError::declined(params, error))
             }
             // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`,
-            // `max_tiles_per_read`), not of the file
+            // `max_tiles_per_read`), not of the file; a panic is a bug of the reader
             ReaderError::Changed { .. }
             | ReaderError::LimitExceeded { .. }
+            | ReaderError::Panicked { .. }
             | ReaderError::Store { .. }
             | ReaderError::Transient { .. } => Err(LevelReadError::failed(params, error)),
         }
@@ -2622,6 +2623,48 @@ mod tests {
         let after = file.pool.request_stats();
         assert_eq!(after.headers, 1);
         assert!(after.reads > stats.reads, "the workers read it");
+    }
+
+    /// A decode that panics is a bug of the reader, not a file to leave to GDAL: the read fails
+    /// and no worker reads the file.
+    #[tokio::test]
+    async fn it_fails_a_read_whose_decode_panics() {
+        struct Panicking;
+        impl geoengine_raster_reader::TileDecoder for Panicking {
+            fn decode(
+                &self,
+                _: &str,
+                _: &[u8],
+                _: u32,
+                _: (u32, u32, u32, u32),
+                _: u32,
+            ) -> geoengine_raster_reader::Result<geoengine_raster_reader::DecodedTile> {
+                panic!("a decode of a test panics")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        write_jp2(dir.path(), "a.jp2", "TILEPARTS=DISABLED", 1);
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "a.jp2", (600, 600));
+        params.properties_mapping = None;
+        let native = Arc::new(NativeRasterReader::with_jp2_decoder(
+            &NativeReaderConfig::test_default(),
+            Arc::new(Panicking),
+        ));
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(native.clone()));
+
+        let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
+
+        assert!(
+            matches!(&read, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains("panicked")),
+            "{:?}",
+            read.err()
+        );
+        let stats = pool.request_stats();
+        assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
+        assert!(native.target(&params).is_ok(), "not turned down");
     }
 
     /// A TIFF in blocks of 128 whose block (1, 1) decodes to 10 bytes: a valid DEFLATE stream

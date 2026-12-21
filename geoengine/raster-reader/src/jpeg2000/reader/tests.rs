@@ -320,7 +320,6 @@ async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
         .read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
         .await
         .unwrap_err();
-    // the decoder's panic is an invalid file, too
     assert!(
         error.to_string().contains("number of tile-parts"),
         "{error}"

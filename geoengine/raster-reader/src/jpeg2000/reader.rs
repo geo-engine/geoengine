@@ -372,14 +372,10 @@ impl Jp2 {
             let (decoder, location_owned) = (store.jp2_decoder.clone(), location.to_string());
             let decoded = store
                 .decode
-                .run("j2k-native", pool, move || {
+                .run("j2k-native", pool, location, move || {
                     decoder.decode(&location_owned, &cut, tile, rect, reduce.into())
                 })
-                .await
-                .ok_or_else(|| Error::Invalid {
-                    location: location.to_string(),
-                    message: "a decode panicked".to_string(),
-                })??;
+                .await??;
             Ok(Arc::new(decoded))
         };
         let key = DecodedKey {

@@ -218,18 +218,11 @@ async fn decode_block(
     location: &str,
 ) -> Result<Vec<Pixels>> {
     decode
-        .run("cog", pool, move || {
+        .run("cog", pool, location, move || {
             tile.decode(&decoders)
                 .map(|array| into_bands(array.into_inner().0, bands))
         })
-        .await
-        .ok_or_else(|| {
-            InvalidSnafu {
-                location: location.to_string(),
-                message: "a decode panicked".to_string(),
-            }
-            .build()
-        })?
+        .await?
         .map_err(|e| from_tiff(location, e))
 }
 
@@ -389,7 +382,7 @@ pub(super) async fn fetch_and_decode_band(
         let decoders = decoders.clone();
         async move {
             let decoded = decode
-                .run("cog", pool, move || {
+                .run("cog", pool, location, move || {
                     let unsupported =
                         |what| AsyncTiffError::General(format!("a block of a band with {what}"));
                     let decoder = (*decoders)
@@ -413,8 +406,7 @@ pub(super) async fn fetch_and_decode_band(
                     }
                     TypedArray::try_new(raw, Some(data_type))
                 })
-                .await
-                .ok_or_else(|| invalid("a decode panicked"))?
+                .await?
                 .map_err(|e| from_tiff(location, e))?;
             Ok::<_, Error>((block, into_bands(decoded, 1).swap_remove(0)))
         }

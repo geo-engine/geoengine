@@ -49,6 +49,10 @@ pub enum Error {
         source: Arc<async_tiff::error::AsyncTiffError>,
     },
 
+    /// A decode panicked: a bug of the reader, not of the file, so no other source reads it.
+    #[snafu(display("A decode of {location} panicked"))]
+    Panicked { location: String },
+
     /// The location cannot be parsed, or its store cannot be set up from its options.
     #[snafu(display("Invalid location {location}: {reason}"))]
     InvalidLocation { location: String, reason: String },
