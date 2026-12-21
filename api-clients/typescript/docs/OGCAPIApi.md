@@ -4,16 +4,16 @@ All URIs are relative to *https://geoengine.io/api*
 
 | Method | HTTP request | Description |
 |------------- | ------------- | -------------|
-| [**collection**](OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId} | OGC API Collection Metadata |
-| [**collectionCoverageTileset**](OGCAPIApi.md#collectioncoveragetileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata |
-| [**collectionCoverageTilesets**](OGCAPIApi.md#collectioncoveragetilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles | OGC API Collection Coverage Tilesets List |
-| [**collectionTileset**](OGCAPIApi.md#collectiontileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata |
-| [**collectionTilesets**](OGCAPIApi.md#collectiontilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles | OGC API Collection Tilesets List |
+| [**collection**](OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId} | OGC API Collection Metadata |
+| [**collectionCoverageTileset**](OGCAPIApi.md#collectioncoveragetileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata |
+| [**collectionCoverageTilesets**](OGCAPIApi.md#collectioncoveragetilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles | OGC API Collection Coverage Tilesets List |
+| [**collectionTileset**](OGCAPIApi.md#collectiontileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata |
+| [**collectionTilesets**](OGCAPIApi.md#collectiontilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles | OGC API Collection Tilesets List |
 | [**collections**](OGCAPIApi.md#collections) | **GET** /ogc/{dataConnectorId}/{layerId}/collections | OGC API Collections List |
 | [**conformance**](OGCAPIApi.md#conformance) | **GET** /ogc/{dataConnectorId}/{layerId}/conformance | OGC API Conformance Classes |
-| [**coverageTile**](OGCAPIApi.md#coveragetile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile |
+| [**coverageTile**](OGCAPIApi.md#coveragetile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile |
 | [**landingPage**](OGCAPIApi.md#landingpage) | **GET** /ogc/{dataConnectorId}/{layerId}/ | OGC API Landing Page |
-| [**tile**](OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile |
+| [**tile**](OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile |
 | [**tileMatrixSet**](OGCAPIApi.md#tilematrixset) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId} | OGC API Tile Matrix Set Definition |
 | [**tileMatrixSets**](OGCAPIApi.md#tilematrixsets) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets | OGC API Tile Matrix Set List |
 
@@ -21,7 +21,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 ## collection
 
-> Collection collection(dataConnectorId, layerId)
+> Collection collection(dataConnectorId, layerId, collectionId)
 
 OGC API Collection Metadata
 
@@ -49,6 +49,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
   } satisfies CollectionRequest;
 
   try {
@@ -70,6 +72,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 
 ### Return type
 
@@ -95,7 +98,7 @@ example().catch(console.error);
 
 ## collectionCoverageTileset
 
-> TileSet collectionCoverageTileset(dataConnectorId, layerId, tileMatrixSetId)
+> TileSet collectionCoverageTileset(dataConnectorId, layerId, collectionId, tileMatrixSetId)
 
 OGC API Collection Coverage Tileset Metadata
 
@@ -123,6 +126,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
   } satisfies CollectionCoverageTilesetRequest;
@@ -146,6 +151,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
 
 ### Return type
@@ -173,7 +179,7 @@ example().catch(console.error);
 
 ## collectionCoverageTilesets
 
-> TileSets collectionCoverageTilesets(dataConnectorId, layerId)
+> TileSets collectionCoverageTilesets(dataConnectorId, layerId, collectionId)
 
 OGC API Collection Coverage Tilesets List
 
@@ -201,6 +207,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
   } satisfies CollectionCoverageTilesetsRequest;
 
   try {
@@ -222,6 +230,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 
 ### Return type
 
@@ -248,7 +257,7 @@ example().catch(console.error);
 
 ## collectionTileset
 
-> TileSet collectionTileset(dataConnectorId, layerId, tileMatrixSetId)
+> TileSet collectionTileset(dataConnectorId, layerId, collectionId, tileMatrixSetId)
 
 OGC API Collection Tileset Metadata
 
@@ -276,6 +285,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
   } satisfies CollectionTilesetRequest;
@@ -299,6 +310,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
 
 ### Return type
@@ -326,7 +338,7 @@ example().catch(console.error);
 
 ## collectionTilesets
 
-> TileSets collectionTilesets(dataConnectorId, layerId)
+> TileSets collectionTilesets(dataConnectorId, layerId, collectionId)
 
 OGC API Collection Tilesets List
 
@@ -354,6 +366,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
   } satisfies CollectionTilesetsRequest;
 
   try {
@@ -375,6 +389,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 
 ### Return type
 
@@ -561,7 +576,7 @@ example().catch(console.error);
 
 ## coverageTile
 
-> Blob coverageTile(dataConnectorId, layerId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime, properties, excludeProperties)
+> Blob coverageTile(dataConnectorId, layerId, collectionId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime, properties, excludeProperties)
 
 OGC API Coverage Tile
 
@@ -589,6 +604,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
     // number | Tile matrix level
@@ -624,6 +641,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
 | **tileMatrix** | `number` | Tile matrix level | [Defaults to `undefined`] |
 | **tileRow** | `number` | Tile row | [Defaults to `undefined`] |
@@ -732,7 +750,7 @@ example().catch(console.error);
 
 ## tile
 
-> Blob tile(dataConnectorId, layerId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime)
+> Blob tile(dataConnectorId, layerId, collectionId, tileMatrixSetId, tileMatrix, tileRow, tileCol, datetime)
 
 OGC API Tile
 
@@ -760,6 +778,8 @@ async function example() {
     dataConnectorId: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | ID of the layer, which is used as collection ID
     layerId: layerId_example,
+    // string | ID of the collection, which must be the ID of the layer
+    collectionId: collectionId_example,
     // TileMatrixSetId | Tile matrix set identifier
     tileMatrixSetId: ...,
     // number | Tile matrix level
@@ -791,6 +811,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **dataConnectorId** | `string` | ID of the data connector | [Defaults to `undefined`] |
 | **layerId** | `string` | ID of the layer, which is used as collection ID | [Defaults to `undefined`] |
+| **collectionId** | `string` | ID of the collection, which must be the ID of the layer | [Defaults to `undefined`] |
 | **tileMatrixSetId** | [](.md) | Tile matrix set identifier | [Defaults to `undefined`] |
 | **tileMatrix** | `number` | Tile matrix level | [Defaults to `undefined`] |
 | **tileRow** | `number` | Tile row | [Defaults to `undefined`] |
