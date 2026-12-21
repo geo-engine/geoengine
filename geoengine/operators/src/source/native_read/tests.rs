@@ -704,7 +704,7 @@ async fn it_reads_each_band_of_a_multi_band_cog_as_the_gdal_workers_do() {
         )
         .await;
     assert!(
-        matches!(read, Err(LevelReadError::Declined { .. })),
+        matches!(read, Err(LevelReadError::Failed { .. })),
         "{:?}",
         read.err()
     );
@@ -808,7 +808,8 @@ fn it_takes_codestreams_for_jpeg_2000() {
 }
 
 /// The alpha band of a JPEG 2000 file masks the others, as for the workers, only where the
-/// dataset allows it; else the file is left to the workers, which refuse it.
+/// dataset allows it; else the read fails, as the workers' does. Its alpha band is read for any
+/// dataset.
 #[tokio::test]
 async fn it_reads_an_alpha_band_as_mask_only_where_the_dataset_allows_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -856,16 +857,17 @@ async fn it_reads_an_alpha_band_as_mask_only_where_the_dataset_allows_it() {
         )
         .await;
     assert!(
-        matches!(read, Err(LevelReadError::Declined { .. })),
+        matches!(read, Err(LevelReadError::Failed { .. })),
         "{:?}",
         read.err()
     );
+    params.rasterband_channel = 4;
+    assert_reads_as_gdal::<u8>(&params, 1, "the alpha band itself").await;
 }
 
-/// A band the file does not have: refused with the header already, so no header of the
-/// native reader is cached for a read it would refuse.
+/// A band the file does not have: an error with the header already, as GDAL fails it, too.
 #[tokio::test]
-async fn it_refuses_a_band_the_file_does_not_have_at_its_header() {
+async fn it_fails_a_band_the_file_does_not_have_at_its_header() {
     let dir = tempfile::tempdir().unwrap();
     let server = RangeServer::start(dir.path().into(), Duration::ZERO);
     write_jp2(dir.path(), "a.jp2", "TILEPARTS=DISABLED", 1);
@@ -876,7 +878,7 @@ async fn it_refuses_a_band_the_file_does_not_have_at_its_header() {
     let target = native.target(&params).unwrap();
     let header = native.raster_info(&target, &params).await;
     assert!(
-        matches!(header, Err(LevelReadError::Declined { .. })),
+        matches!(header, Err(LevelReadError::Failed { .. })),
         "{header:?}"
     );
 }

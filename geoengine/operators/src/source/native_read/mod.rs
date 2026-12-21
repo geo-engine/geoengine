@@ -455,7 +455,6 @@ impl NativeRasterReader {
             match F::open(&self.store, &location).await {
                 Ok(file) => {
                     alpha_mask_allowed(file.header(), params)?;
-                    band_of(file.header(), params)?;
                     let mut info = raster_info(file.header());
                     let honoured = file.header().geo_transform_of_negative_scale_y;
                     let honours = self
@@ -720,27 +719,37 @@ fn is_temporary(error: &LevelReadError) -> bool {
     }
 }
 
-/// The band of `params` in the file, from 0. A band the file does not have is left to GDAL,
-/// which tells of it as it does for its other reads.
+/// The band of `params` in the file, from 0. A band the file does not have is an error: GDAL
+/// counts the bands the same way and fails such a read, too.
 fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, LevelReadError> {
     params
         .rasterband_channel
         .checked_sub(1)
         .and_then(|band| u16::try_from(band).ok())
         .filter(|&band| band < header.bands)
-        .ok_or_else(|| LevelReadError::declined(params, "a band the file does not have"))
+        .ok_or_else(|| {
+            LevelReadError::failed(
+                params,
+                format!(
+                    "the dataset reads band {}, the file has {} bands",
+                    params.rasterband_channel, header.bands
+                ),
+            )
+        })
 }
 
-/// A mask from an alpha band only where the dataset allows it; else the workers read the file
-/// and refuse it as they do.
+/// A mask from an alpha band only where the dataset allows it; else an error, as from the
+/// workers. The alpha band itself, the last one, has no mask and is read for any dataset.
 fn alpha_mask_allowed(
     header: &Header,
     params: &GdalDatasetParameters,
 ) -> Result<(), LevelReadError> {
-    if header.mask_is_alpha && !params.allow_alphaband_as_mask {
-        return Err(LevelReadError::declined(
+    let band = band_of(header, params)?;
+    let masked_by_alpha = header.mask_is_alpha && band + 1 != header.bands;
+    if masked_by_alpha && !params.allow_alphaband_as_mask {
+        return Err(LevelReadError::failed(
             params,
-            "an alpha band as mask, which the dataset does not allow",
+            crate::error::Error::AlphaBandAsMaskNotAllowed,
         ));
     }
     Ok(())
