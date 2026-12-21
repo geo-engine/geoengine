@@ -197,6 +197,7 @@ impl<Op> InitializedClassHistogram<Op> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedClassHistogram<RasterBandSource> {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let processor = ClassHistogramRasterQueryProcessor {
@@ -216,7 +217,7 @@ impl InitializedPlotOperator for InitializedClassHistogram<RasterBandSource> {
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
@@ -225,16 +226,17 @@ impl InitializedPlotOperator for InitializedClassHistogram<RasterBandSource> {
                 column_name: self.column_name.clone(),
             },
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Raster(optimize_raster_plot_source(
-                    self.source.raster.as_ref(),
-                    target_resolution,
-                )?),
+                source: RasterOrVectorOperator::Raster(
+                    optimize_raster_plot_source(self.source.raster.as_ref(), target_resolution)
+                        .await?,
+                ),
             },
         }
         .typed())
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedClassHistogram<Box<dyn InitializedVectorOperator>> {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let processor = ClassHistogramVectorQueryProcessor {
@@ -254,7 +256,7 @@ impl InitializedPlotOperator for InitializedClassHistogram<Box<dyn InitializedVe
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
@@ -263,7 +265,9 @@ impl InitializedPlotOperator for InitializedClassHistogram<Box<dyn InitializedVe
                 column_name: self.column_name.clone(),
             },
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Vector(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Vector(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }
         .typed())

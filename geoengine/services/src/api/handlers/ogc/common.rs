@@ -340,13 +340,14 @@ pub struct CollectionQueryParams {
 #[utoipa::path(
     tag = "OGC API",
     get,
-    path = "/{dataConnectorId}/{layerId}/collections/{layerId}",
+    path = "/{dataConnectorId}/{layerId}/collections/{collectionId}",
     responses(
         (status = 200, description = "OK", body = Collection)
     ),
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
     ),
     security(
         ("session_token" = [])

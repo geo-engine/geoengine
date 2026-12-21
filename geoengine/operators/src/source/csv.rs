@@ -145,6 +145,7 @@ pub struct InitializedCsvSource {
     state: CsvSourceParameters,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedCsvSource {
     fn query_processor(&self) -> Result<crate::engine::TypedVectorQueryProcessor> {
         Ok(TypedVectorQueryProcessor::MultiPoint(
@@ -172,7 +173,7 @@ impl InitializedVectorOperator for InitializedCsvSource {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         _target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {

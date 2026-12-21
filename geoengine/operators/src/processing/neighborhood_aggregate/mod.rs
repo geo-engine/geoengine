@@ -181,6 +181,7 @@ pub struct InitializedNeighborhoodAggregate {
     tiling_specification: TilingSpecification,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -221,14 +222,14 @@ impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(NeighborhoodAggregate {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.raster_source.optimize(target_resolution)?,
+                raster: self.raster_source.optimize(target_resolution).await?,
             },
         }
         .typed())

@@ -155,6 +155,7 @@ async fn rewrite_for_request_resolution(
     let optimized: Result<TypedPlotOperator, String> = match resolution {
         Ok(resolution) => initialized
             .optimize(resolution)
+            .await
             .map_err(|error| error.to_string()),
         Err(error) => Err(error.to_string()),
     };

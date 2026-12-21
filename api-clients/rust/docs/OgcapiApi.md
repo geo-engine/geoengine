@@ -4,16 +4,16 @@ All URIs are relative to *https://geoengine.io/api*
 
 Method | HTTP request | Description
 ------------- | ------------- | -------------
-[**collection**](OgcapiApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId} | OGC API Collection Metadata
-[**collection_coverage_tileset**](OgcapiApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
-[**collection_coverage_tilesets**](OgcapiApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles | OGC API Collection Coverage Tilesets List
-[**collection_tileset**](OgcapiApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
-[**collection_tilesets**](OgcapiApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles | OGC API Collection Tilesets List
+[**collection**](OgcapiApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId} | OGC API Collection Metadata
+[**collection_coverage_tileset**](OgcapiApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
+[**collection_coverage_tilesets**](OgcapiApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles | OGC API Collection Coverage Tilesets List
+[**collection_tileset**](OgcapiApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
+[**collection_tilesets**](OgcapiApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles | OGC API Collection Tilesets List
 [**collections**](OgcapiApi.md#collections) | **GET** /ogc/{dataConnectorId}/{layerId}/collections | OGC API Collections List
 [**conformance**](OgcapiApi.md#conformance) | **GET** /ogc/{dataConnectorId}/{layerId}/conformance | OGC API Conformance Classes
-[**coverage_tile**](OgcapiApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
+[**coverage_tile**](OgcapiApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
 [**landing_page**](OgcapiApi.md#landing_page) | **GET** /ogc/{dataConnectorId}/{layerId}/ | OGC API Landing Page
-[**tile**](OgcapiApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
+[**tile**](OgcapiApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
 [**tile_matrix_set**](OgcapiApi.md#tile_matrix_set) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId} | OGC API Tile Matrix Set Definition
 [**tile_matrix_sets**](OgcapiApi.md#tile_matrix_sets) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets | OGC API Tile Matrix Set List
 
@@ -21,7 +21,7 @@ Method | HTTP request | Description
 
 ## collection
 
-> models::Collection collection(data_connector_id, layer_id)
+> models::Collection collection(data_connector_id, layer_id, collection_id)
 OGC API Collection Metadata
 
 Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
@@ -33,6 +33,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 
 ### Return type
 
@@ -52,7 +53,7 @@ Name | Type | Description  | Required | Notes
 
 ## collection_coverage_tileset
 
-> models::TileSet collection_coverage_tileset(data_connector_id, layer_id, tile_matrix_set_id)
+> models::TileSet collection_coverage_tileset(data_connector_id, layer_id, collection_id, tile_matrix_set_id)
 OGC API Collection Coverage Tileset Metadata
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
@@ -64,6 +65,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 
 ### Return type
@@ -84,7 +86,7 @@ Name | Type | Description  | Required | Notes
 
 ## collection_coverage_tilesets
 
-> models::TileSets collection_coverage_tilesets(data_connector_id, layer_id)
+> models::TileSets collection_coverage_tilesets(data_connector_id, layer_id, collection_id)
 OGC API Collection Coverage Tilesets List
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
@@ -96,6 +98,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 
 ### Return type
 
@@ -115,7 +118,7 @@ Name | Type | Description  | Required | Notes
 
 ## collection_tileset
 
-> models::TileSet collection_tileset(data_connector_id, layer_id, tile_matrix_set_id)
+> models::TileSet collection_tileset(data_connector_id, layer_id, collection_id, tile_matrix_set_id)
 OGC API Collection Tileset Metadata
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
@@ -127,6 +130,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 
 ### Return type
@@ -147,7 +151,7 @@ Name | Type | Description  | Required | Notes
 
 ## collection_tilesets
 
-> models::TileSets collection_tilesets(data_connector_id, layer_id)
+> models::TileSets collection_tilesets(data_connector_id, layer_id, collection_id)
 OGC API Collection Tilesets List
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
@@ -159,6 +163,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 
 ### Return type
 
@@ -244,7 +249,7 @@ Name | Type | Description  | Required | Notes
 
 ## coverage_tile
 
-> std::path::PathBuf coverage_tile(data_connector_id, layer_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime, properties, exclude_properties)
+> std::path::PathBuf coverage_tile(data_connector_id, layer_id, collection_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime, properties, exclude_properties)
 OGC API Coverage Tile
 
 Returns the raw values of the tile as `GeoTIFF`, with one band per selected field. The tile covers the exact spatial extent of the tile and has the tile size in pixels as its number of cells.  Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html) (field selection and tiled coverage data).
@@ -256,6 +261,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 **tile_matrix** | **i32** | Tile matrix level | [required] |
 **tile_row** | **i64** | Tile row | [required] |
@@ -313,7 +319,7 @@ Name | Type | Description  | Required | Notes
 
 ## tile
 
-> std::path::PathBuf tile(data_connector_id, layer_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime)
+> std::path::PathBuf tile(data_connector_id, layer_id, collection_id, tile_matrix_set_id, tile_matrix, tile_row, tile_col, datetime)
 OGC API Tile
 
 Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).  ## Sketch  ```text pointOfOrigin (cornerOfOrigin=topLeft)  tileMatrixMinX, tileMatrixMaxY                                               tileMatrixMaxX        |                                                                            |        v                                                                            v        +---------------------------+---------------------------+-----+---------------------------+ ---> tileCol axis        | 0,0                       | 1,0                       | ... | matrixWidth-1,0           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,1                       | 1,1                       | ... | matrixWidth-1,1           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | ...                       | ...                       | ... | ...                       |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,                        | 1,                        | ... | matrixWidth-1,            |  v     |   matrixHeight-1          |   matrixHeight-1          |     |   matrixHeight-1          | --+ tileHeight tileMatrixMinY                     |                           |     |                           |   | (in pixels)        +---------------------------+---------------------------+-----+---------------------------+ --+  |                                                                   |<-       tileWidth       ->|  v                                                                   |        (in pixels)        | tileRow axis ```  
@@ -325,6 +331,7 @@ Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **data_connector_id** | **uuid::Uuid** | ID of the data connector | [required] |
 **layer_id** | **String** | ID of the layer, which is used as collection ID | [required] |
+**collection_id** | **String** | ID of the collection, which must be the ID of the layer | [required] |
 **tile_matrix_set_id** | **String** | Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. | [required] |
 **tile_matrix** | **i32** | Tile matrix level | [required] |
 **tile_row** | **i64** | Tile row | [required] |
