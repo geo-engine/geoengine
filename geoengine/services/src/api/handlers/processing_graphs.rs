@@ -1634,9 +1634,7 @@ mod tests {
     }
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test(tiling_spec = "test_download_all_metadata_zip_tiling_spec")]
@@ -1772,9 +1770,7 @@ mod tests {
 
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn dataset_from_processing_graph_task_success_tiling_spec() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(512, 512),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(512, 512))
     }
 
     #[ge_context::test(tiling_spec = "dataset_from_processing_graph_task_success_tiling_spec")]

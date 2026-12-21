@@ -51,8 +51,8 @@ export interface TileSizeForm {
     columns: FormControl<number | null>;
 }
 
-/** Whole pixels within the bounds of the API */
-const TILE_SIZE_AXIS_VALIDATORS = [Validators.min(64), Validators.max(4096), Validators.pattern(/^\d+$/)];
+/** Whole pixels, the server checks its own limits */
+const TILE_SIZE_AXIS_VALIDATORS = [Validators.min(1), Validators.pattern(/^\d+$/)];
 
 function setUpTileSizeForm(tileSize: number[] | null | undefined): FormGroup<TileSizeForm> {
     return new FormGroup<TileSizeForm>(

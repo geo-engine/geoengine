@@ -20,8 +20,8 @@ pub use tile_import::{TileImport, tile_import};
 
 use crate::api::model::datatypes::TileSize;
 
-/// Parses the `--tile-size` of the import tools, `ROWSxCOLUMNS` (e.g. `1024x1024`), within the
-/// bounds of the API.
+/// Parses the `--tile-size` of the import tools, `ROWSxCOLUMNS` (e.g. `1024x1024`). The
+/// server checks its limits.
 fn parse_tile_size(value: &str) -> Result<TileSize, String> {
     let (rows, columns) = value
         .split_once('x')
@@ -35,12 +35,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_parses_tile_sizes_within_the_bounds_of_the_api() {
+    fn it_parses_tile_sizes() {
         assert_eq!(
             <[usize; 2]>::from(parse_tile_size("1024x2048").unwrap()),
             [1024, 2048]
         );
-        for invalid in ["1024", "1024,1024", "axb", "32x1024", "1024x8192"] {
+        for invalid in ["1024", "1024,1024", "axb", "0x1024"] {
             assert!(parse_tile_size(invalid).is_err(), "{invalid}");
         }
     }

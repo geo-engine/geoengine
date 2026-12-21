@@ -890,7 +890,7 @@ mod tests {
     #[tokio::test]
     async fn simple_raster() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
         let histogram = Histogram {
@@ -942,7 +942,7 @@ mod tests {
     #[tokio::test]
     async fn simple_raster_without_spec() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
         let histogram = Histogram {
@@ -996,9 +996,10 @@ mod tests {
     #[tokio::test]
     async fn it_uses_only_pixels_in_query_rectangle() {
         let tile_size_in_pixels = GridShape2D::new_2d(3, 2);
-        let tiling_specification = TilingSpecification {
-            tile_size: TileSize::new_unchecked(tile_size_in_pixels.y(), tile_size_in_pixels.x()),
-        };
+        let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(
+            tile_size_in_pixels.y(),
+            tile_size_in_pixels.x(),
+        ));
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
         // the tile covers x in [0, 2) and y in (-3, 0], the query only the pixels with values 1 and 3

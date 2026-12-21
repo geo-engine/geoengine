@@ -1,7 +1,7 @@
 use crate::api::handlers::datasets::AddDatasetTile;
 use crate::api::model::datatypes::SpatialPartition2D;
 use crate::api::model::services::{DataPath, UpdateDataset};
-use crate::config::{DatasetService, get_config_element};
+use crate::config::{DatasetService, check_tile_size_limits, get_config_element};
 use crate::contexts::PostgresDb;
 use crate::datasets::listing::Provenance;
 use crate::datasets::listing::{DatasetListOptions, DatasetListing, DatasetProvider};
@@ -1305,6 +1305,7 @@ where
         );
 
         self.check_dataset_namespace(&name)?;
+        check_tile_size_limits(meta_data.tile_size())?;
 
         // TODO: check `data_path` exists?
 
@@ -1401,6 +1402,8 @@ where
         dataset: DatasetId,
         meta_data: &MetaDataDefinition,
     ) -> Result<()> {
+        check_tile_size_limits(meta_data.tile_size())?;
+
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;

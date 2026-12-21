@@ -50,10 +50,9 @@ impl RasterOperator for ReTile {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
-        self.params
-            .tile_size
-            .map(TileSize::check_limits)
-            .transpose()?;
+        if let Some(tile_size) = self.params.tile_size {
+            context.tiling_specification().check_limits(tile_size)?;
+        }
         let name = CanonicOperatorName::from(&self);
         let initialized_source = self
             .sources
@@ -724,7 +723,7 @@ mod tests {
             GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
         );
 
-        for (size, valid) in [(32, false), (64, true), (4096, true), (8192, false)] {
+        for (size, valid) in [(32, false), (64, true), (2048, true), (4096, false)] {
             let result = ReTile {
                 params: ReTileParams {
                     tile_size: Some(TileSize::new_unchecked(size, size)),

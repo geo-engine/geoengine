@@ -596,7 +596,7 @@ mod tests {
         let deserialized: TypedRasterOperator = serde_json::from_value(serialized).unwrap();
 
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 

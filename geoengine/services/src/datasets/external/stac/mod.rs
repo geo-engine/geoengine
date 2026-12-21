@@ -1,4 +1,5 @@
 use crate::api::model::services::SECRET_REPLACEMENT;
+use crate::config::check_tile_size_limits;
 use crate::contexts::GeoEngineDb;
 use crate::datasets::listing::ProvenanceOutput;
 use crate::layers::external::{DataProvider, DataProviderDefinition, TypedDataProviderDefinition};
@@ -447,6 +448,10 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
     {
         Ok(match new {
             TypedDataProviderDefinition::StacDataProviderDefinition(mut new) => {
+                check_tile_size_limits(
+                    new.datasets.iter().filter_map(|dataset| dataset.tile_size),
+                )?;
+
                 if let (Some(current_s3), Some(new_s3)) = (&self.s3_config, &mut new.s3_config) {
                     if new_s3.access_key.as_deref() == Some(SECRET_REPLACEMENT) {
                         new_s3.access_key.clone_from(&current_s3.access_key);

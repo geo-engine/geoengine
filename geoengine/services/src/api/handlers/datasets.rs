@@ -2025,9 +2025,7 @@ mod tests {
     }
 
     fn ctx_tiling_spec_600x600() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test(tiling_spec = "ctx_tiling_spec_600x600")]
@@ -3374,9 +3372,7 @@ mod tests {
 
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn create_dataset_tiling_specification() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test(tiling_spec = "create_dataset_tiling_specification")]
@@ -5409,12 +5405,8 @@ mod tests {
         Ok(())
     }
 
-    #[ge_context::test]
-    async fn it_reads_a_multi_band_dataset_in_the_tile_size_of_its_meta_data(
-        app_ctx: PostgresContext<NoTls>,
-    ) -> Result<()> {
-        let tile_size = geoengine_datatypes::raster::TileSize::new_unchecked(1024, 1024);
-        let create = CreateDataset {
+    fn tiled_ndvi_dataset(tile_size: geoengine_datatypes::raster::TileSize) -> CreateDataset {
+        CreateDataset {
             data_path: DataPath::Volume(VolumeName("test_data".to_string())),
             definition: DatasetDefinition {
                 properties: AddDataset {
@@ -5433,7 +5425,48 @@ mod tests {
                     tile_size: Some(tile_size.into()),
                 }),
             },
-        };
+        }
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_a_dataset_with_too_large_tiles(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        // over the largest tile size of the settings, when it is created and when it is changed
+        let too_large = tiled_ndvi_dataset(geoengine_datatypes::raster::TileSize::new_unchecked(
+            4096, 1024,
+        ));
+        let error = "Tile size 4096x1024 is outside the limits of 64 to 2048 pixels per axis.";
+        let req = TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(&too_large);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let ErrorResponse { message, .. } = read_body_json_as(res).await;
+        assert!(message.contains(error), "{message}");
+
+        let req = TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(tiled_ndvi_dataset(
+                geoengine_datatypes::raster::TileSize::default_512(),
+            ));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
+
+        let req = TestRequest::put()
+            .uri(&format!("/dataset/{dataset_name}/loadingInfo"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(&too_large.definition.meta_data);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let ErrorResponse { message, .. } = read_body_json_as(res).await;
+        assert!(message.contains(error), "{message}");
+    }
+
+    #[ge_context::test]
+    async fn it_reads_a_multi_band_dataset_in_the_tile_size_of_its_meta_data(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let tile_size = geoengine_datatypes::raster::TileSize::new_unchecked(1024, 1024);
 
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
@@ -5441,8 +5474,7 @@ mod tests {
         let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
+            .set_json(tiled_ndvi_dataset(tile_size));
         let res = send_test_request(req, app_ctx.clone()).await;
         let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
 
