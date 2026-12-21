@@ -359,13 +359,17 @@ where
             .chain(left_line)
             .collect();
 
-        let proj_outline_coordinates: Vec<Coordinate2D> =
+        let mut proj_outline_coordinates: Vec<Coordinate2D> =
             project_coordinates_fail_tolerant(&outline_coordinates, projector)
                 .into_iter()
                 .flatten()
                 .collect();
-        // the outline lies outside of the domain of the projection, e.g., beyond the horizon of a
-        // geostationary satellite view, and so does the inside of the clipped bounds
+        // a part of the outline lies outside of the domain of the projection, e.g., beyond the
+        // horizon of a geostationary satellite view, so the inside of the bounds reaches beyond the
+        // points of the outline that remain
+        if proj_outline_coordinates.len() < outline_coordinates.len() {
+            proj_outline_coordinates.extend(project_up_to_the_domain(&clipped_bbox, projector));
+        }
         if proj_outline_coordinates.is_empty() {
             return Ok(None);
         }
@@ -386,6 +390,68 @@ where
 
         Some(A::from_min_max(out.lower_left(), out.upper_right())).transpose()
     }
+}
+
+/// The projected points of a grid over `bounds`, and where the domain of the projection ends
+/// between two neighbors of the grid, e.g., at the horizon of a geostationary satellite view, the
+/// projected point at its edge. For bounds whose outline does not tell how far the projection of
+/// their inside reaches, since a part of it lies outside of the domain.
+fn project_up_to_the_domain<A: AxisAlignedRectangle, P: CoordinateProjection>(
+    bounds: &A,
+    projector: &P,
+) -> Vec<Coordinate2D> {
+    const INTERVALS: usize = 32;
+    const BISECTIONS: usize = 16;
+
+    let (lower_left, upper_right) = (bounds.lower_left(), bounds.upper_right());
+    let at = |min: f64, max: f64, i: usize| min + (max - min) * i as f64 / INTERVALS as f64;
+    let grid: Vec<Coordinate2D> = (0..=INTERVALS)
+        .flat_map(|row| {
+            (0..=INTERVALS).map(move |column| {
+                Coordinate2D::new(
+                    at(lower_left.x, upper_right.x, column),
+                    at(lower_left.y, upper_right.y, row),
+                )
+            })
+        })
+        .collect();
+    let projected = project_coordinates_fail_tolerant(&grid, projector);
+    let index = |row: usize, column: usize| row * (INTERVALS + 1) + column;
+
+    // the edge of the domain between a point inside and one outside of it
+    let edge = |inside: Coordinate2D, outside: Coordinate2D| {
+        let (mut inside, mut outside, mut projected_inside) = (inside, outside, None);
+        for _ in 0..BISECTIONS {
+            let middle = (inside + outside) / 2.;
+            match projector.project_coordinate(middle) {
+                Ok(projected) if projected.x.is_finite() && projected.y.is_finite() => {
+                    inside = middle;
+                    projected_inside = Some(projected);
+                }
+                _ => outside = middle,
+            }
+        }
+        projected_inside
+    };
+    let neighbors = (0..=INTERVALS).flat_map(|row| {
+        (0..=INTERVALS).flat_map(move |column| {
+            [
+                (column < INTERVALS).then(|| (index(row, column), index(row, column + 1))),
+                (row < INTERVALS).then(|| (index(row, column), index(row + 1, column))),
+            ]
+            .into_iter()
+            .flatten()
+        })
+    });
+    let edges: Vec<Coordinate2D> = neighbors
+        .filter_map(|(a, b)| match (projected[a], projected[b]) {
+            (Some(_), None) => edge(grid[a], grid[b]),
+            (None, Some(_)) => edge(grid[b], grid[a]),
+            _ => None,
+        })
+        .collect();
+
+    projected.into_iter().flatten().chain(edges).collect()
 }
 
 /// The `area_of_use` in WGS 84 in the target of `projector`, which projects from WGS 84.
@@ -1535,10 +1601,14 @@ mod tests {
             .reproject_clipped(&projector, &metadata)
             .unwrap()
             .unwrap();
+        // the horizon of the satellite
         assert!(approx_eq!(
             BoundingBox2D,
             wgs84,
-            BoundingBox2D::new_unchecked((-81.29, -81.29).into(), (81.29, 81.29).into()),
+            BoundingBox2D::new_unchecked(
+                (-81.298_585_670_886_48, -81.326_200_202_277_12).into(),
+                (81.298_585_670_886_48, 81.326_200_202_277_12).into()
+            ),
             epsilon = 0.000_001
         ));
 
@@ -1585,5 +1655,25 @@ mod tests {
         let half_disk = GEOSTATIONARY_SATELLITE_HALF_DISK;
         assert!(disk.lower_left().x >= -half_disk && disk.upper_right().x <= half_disk);
         assert!(disk.lower_left().y >= -half_disk && disk.upper_right().y <= half_disk);
+    }
+
+    /// Bounds over the horizon reach as far as the earth inside of them, which the points of their
+    /// outline beyond the horizon miss
+    #[test]
+    fn it_reprojects_bounds_over_the_horizon_of_a_geostationary_satellite_view() {
+        let projector =
+            CoordinateProjector::new(GEOSTATIONARY_SATELLITE, SpatialReference::epsg_4326())
+                .unwrap();
+        let over_the_horizon =
+            BoundingBox2D::new_unchecked((0., 5_000_000.).into(), (1_500_000., 5_416_000.).into());
+
+        let projected = over_the_horizon
+            .reproject_clipped(&projector, &MixedCrsMetadataProvider::default())
+            .unwrap()
+            .unwrap();
+
+        // the earth inside of the bounds reaches 59° E, the outline only 43° E
+        assert!(projected.upper_right().x > 59., "{projected:?}");
+        assert!(projected.upper_right().x < 81.3, "{projected:?}");
     }
 }
