@@ -93,7 +93,7 @@ impl TileDataType {
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles",
 	responses(
 		(status = 200, description = "OK", body = TileSets),
 		(status = 404, description = "Collection not found")
@@ -101,6 +101,7 @@ impl TileDataType {
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 	),
 	security(
 		("session_token" = [])
@@ -121,7 +122,7 @@ pub async fn collection_tilesets<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles",
 	responses(
 		(status = 200, description = "OK", body = TileSets),
 		(status = 404, description = "Collection not found")
@@ -129,6 +130,7 @@ pub async fn collection_tilesets<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 	),
 	security(
 		("session_token" = [])
@@ -235,7 +237,7 @@ async fn tilesets<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}",
 	responses(
 		(status = 200, description = "OK", body = TileSet),
 		(status = 404, description = "Collection or tile matrix set not found")
@@ -243,6 +245,7 @@ async fn tilesets<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
 	),
 	security(
@@ -264,7 +267,7 @@ pub async fn collection_tileset<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}",
 	responses(
 		(status = 200, description = "OK", body = TileSet),
 		(status = 404, description = "Collection or tile matrix set not found")
@@ -272,6 +275,7 @@ pub async fn collection_tileset<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
 	),
 	security(
@@ -466,7 +470,7 @@ impl TileQuery {
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
 	responses(
 		(status = 200, response = crate::api::model::responses::PngResponse),
 		(status = 400, description = "Invalid tile coordinates or datetime"),
@@ -475,6 +479,7 @@ impl TileQuery {
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
@@ -539,7 +544,7 @@ pub async fn tile<C: ApplicationContext>(
 #[utoipa::path(
 	tag = "OGC API",
 	get,
-	path = "/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
+	path = "/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
 	responses(
 		(status = 200, response = crate::api::model::responses::GeoTiffResponse),
 		(status = 400, description = "Invalid tile coordinates, datetime or field selection"),
@@ -548,6 +553,7 @@ pub async fn tile<C: ApplicationContext>(
 	params(
 		("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
 		("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
 		("tileMatrix" = u8, description = "Tile matrix level"),
 		("tileRow" = u64, description = "Tile row"),
