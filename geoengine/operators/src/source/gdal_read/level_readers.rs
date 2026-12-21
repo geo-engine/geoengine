@@ -1,13 +1,13 @@
 //! Who reads a file for block reads: the GDAL workers, or the native reader for the files it
 //! reads. The choice is made here, per file, when the header is read: whoever read the header
-//! reads every unit of the file with it ([`HeaderReader`]). The sources know nothing of each
+//! reads every unit of the file with it ([`HeaderReader`]). The readers know nothing of each
 //! other.
 //!
 //! Without workers, a file the native reader does not read fails with its reason.
 
 use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
-use crate::source::level_source::{HeaderReader, LevelRead, LevelReadError, ReadHeader};
+use crate::source::level_reader::{HeaderReader, LevelRead, LevelReadError, ReadHeader};
 use crate::source::native_read::{NativeRasterReader, Target};
 use crate::source::read_status::ReadStatusListener;
 use gdal::raster::GdalType;
@@ -29,18 +29,18 @@ enum Route<'a> {
     Gdal { reason: &'static str },
 }
 
-/// The two level sources of block reads, the GDAL workers and the native reader, and who hears
-/// of the rate limited reads of the query. A level source reads any level of a raster file, the
-/// full resolution or an overview, one window at a time; `LevelSources` routes each file to one
+/// The two level readers of block reads, the GDAL workers and the native reader, and who hears
+/// of the rate limited reads of the query. A level reader reads any level of a raster file, the
+/// full resolution or an overview, one window at a time; `LevelReaders` routes each file to one
 /// of them.
 #[derive(Clone)]
-pub struct LevelSources {
+pub struct LevelReaders {
     gdal: GdalPoolReader,
     pub(super) native: Option<Arc<NativeRasterReader>>,
     listener: Arc<dyn ReadStatusListener>,
 }
 
-impl LevelSources {
+impl LevelReaders {
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
     /// `listener` hears of the rate limited reads of both.
     pub fn new(

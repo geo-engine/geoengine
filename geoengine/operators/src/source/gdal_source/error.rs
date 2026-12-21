@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::source::level_source::LevelReadError;
+use crate::source::level_reader::LevelReadError;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use ipc_channel::IpcError;
 use snafu::Snafu;

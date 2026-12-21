@@ -1,14 +1,14 @@
 //! What block reads ask of a raster file, whoever reads it: its header, and the pixels of a window
 //! of one level at native size.
 //!
-//! A level source reads any level of a raster file, the full resolution or an overview, one
+//! A level reader reads any level of a raster file, the full resolution or an overview, one
 //! window at a time. A level is named by its factor: factor 1 is the full resolution, factor `f`
 //! the overview of `ceil(size / f)` pixels, whose pixel covers `f × f` pixels of the full
 //! resolution ([`level_of_factor`]).
 //!
 //! The GDAL workers ([`crate::source::gdal_worker_process::GdalPoolReader`]) and the native reader
 //! ([`crate::source::native_read::NativeRasterReader`]) both answer with the types of this
-//! module and know nothing of each other; [`crate::source::gdal_read::LevelSources`] picks one
+//! module and know nothing of each other; [`crate::source::gdal_read::LevelReaders`] picks one
 //! per file, when it reads the file's header: whoever read the header reads every unit of it
 //! ([`HeaderReader`]).
 
@@ -131,7 +131,7 @@ pub fn largest_overview_level(levels: &[RasterLevelLayout]) -> NonZeroU32 {
 }
 
 /// Who read a file's header, and so reads every unit of the file while the header is cached: the
-/// two sources may see other levels and blocks in one file, so a unit is read only by the source
+/// two readers may see other levels and blocks in one file, so a unit is read only by the reader
 /// whose header planned it.
 #[derive(Clone, Debug)]
 pub enum HeaderReader {

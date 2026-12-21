@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::source::gdal_worker_process::{GdalDatasetGeoTransform, GdalDatasetParameters};
-use crate::source::level_source::{LevelReadError, RasterInfo, RasterLevelLayout};
+use crate::source::level_reader::{LevelReadError, RasterInfo, RasterLevelLayout};
 use geoengine_datatypes::raster::{
     Grid, GridBoundingBox2D, GridOrEmpty, MaskedGrid, NoDataValueGrid, Pixel, RasterDataType,
     RasterProperties, RasterPropertiesEntry, RasterPropertiesEntryType,

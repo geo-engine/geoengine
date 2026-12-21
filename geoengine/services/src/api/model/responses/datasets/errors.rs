@@ -127,7 +127,7 @@ pub enum AddDatasetTilesError {
         file_path: String,
     },
     CannotOpenTileFile {
-        source: geoengine_operators::source::level_source::LevelReadError,
+        source: geoengine_operators::source::level_reader::LevelReadError,
         file_path: String,
     },
     TileFileDataTypeMismatch {

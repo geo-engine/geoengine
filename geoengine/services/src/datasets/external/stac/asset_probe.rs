@@ -17,11 +17,11 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, Coordinate2D};
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::NonZeroFiniteF64;
-use geoengine_operators::source::gdal_read::{LevelSources, file_id};
+use geoengine_operators::source::gdal_read::{LevelReaders, file_id};
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, RasterInfo, ReadStatusListener,
 };
-use geoengine_operators::source::level_source::LevelReadError;
+use geoengine_operators::source::level_reader::LevelReadError;
 use geoengine_operators::source::native_read::USE_TILE_AS_BLOCK;
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, RasterIo,
@@ -121,7 +121,7 @@ impl AssetProber {
 
     /// The cache of the probed headers.
     #[cfg(test)]
-    pub(super) fn headers(&self) -> &geoengine_operators::source::level_source::HeaderCache {
+    pub(super) fn headers(&self) -> &geoengine_operators::source::level_reader::HeaderCache {
         &self.io.headers
     }
 
@@ -153,8 +153,8 @@ impl AssetProber {
         let info = match self.io.headers.get(&cache_key) {
             Some(header) => header.info,
             None => {
-                let sources = LevelSources::new(reader.clone(), self.io.native.clone(), listener);
-                let header = sources
+                let readers = LevelReaders::new(reader.clone(), self.io.native.clone(), listener);
+                let header = readers
                     .raster_info_with_georeference(&params)
                     .await
                     .context(error::Read { path: &file_path })?
@@ -521,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn it_does_not_copy_the_probed_header_over_the_workers_header_of_a_tile() {
         use crate::util::tests::gdal_process_pool_without_workers;
-        use geoengine_operators::source::level_source::{HeaderReader, ReadHeader};
+        use geoengine_operators::source::level_reader::{HeaderReader, ReadHeader};
 
         let prober = AssetProber::new(gdal_process_pool_without_workers());
         let header = |no_data_value| ReadHeader {

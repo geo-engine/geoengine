@@ -3,7 +3,7 @@ pub mod gdal_read;
 pub mod gdal_source;
 pub mod gdal_worker_process;
 mod grid_and_properties;
-pub mod level_source;
+pub mod level_reader;
 mod multi_band_gdal_source;
 pub mod native_read;
 mod ogr_source;

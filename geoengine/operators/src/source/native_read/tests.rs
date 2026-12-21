@@ -1332,7 +1332,7 @@ where
 async fn it_reads_every_unit_with_the_reader_of_the_header() {
     use crate::source::gdal_read::file_id;
     use crate::source::gdal_worker_process::GdalPoolReader;
-    use crate::source::level_source::{HeaderReader, ReadHeader};
+    use crate::source::level_reader::{HeaderReader, ReadHeader};
     let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
     let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
     let params = remote(&server, file, (600, 600));

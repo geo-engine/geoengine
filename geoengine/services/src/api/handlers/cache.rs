@@ -95,7 +95,7 @@ mod tests {
         use crate::contexts::{ApplicationContext, SessionContext};
         use crate::layers::storage::LayerProviderDb;
         use geoengine_datatypes::primitives::CacheHint;
-        use geoengine_operators::source::level_source::{HeaderReader, RasterInfo, ReadHeader};
+        use geoengine_operators::source::level_reader::{HeaderReader, RasterInfo, ReadHeader};
 
         let admin = admin_login(&app_ctx).await;
         let headers = app_ctx

@@ -15,7 +15,7 @@ use std::{
 
 use super::throttle::throttling_status_of_error_message;
 use super::{GdalDatasetParameters, GridAndProperties};
-pub use crate::source::level_source::{
+pub use crate::source::level_reader::{
     RasterInfo, RasterLevelLayout, largest_overview_level, level_of_factor,
 };
 use crate::source::read_status::ThrottleEvent;

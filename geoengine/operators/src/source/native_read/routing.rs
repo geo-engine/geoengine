@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, GdalMetadataMapping};
-use crate::source::level_source::LevelReadError;
+use crate::source::level_reader::LevelReadError;
 use geoengine_raster_reader::{Location, StoreOptions};
 
 /// An open option of JPEG 2000 datasets that the reader accepts: it changes no block or level in

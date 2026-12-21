@@ -44,7 +44,7 @@ use geoengine_datatypes::{
     primitives::{FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle},
     spatial_reference::{SpatialReference, SpatialReferenceOption},
 };
-use geoengine_operators::source::gdal_read::LevelSources;
+use geoengine_operators::source::gdal_read::LevelReaders;
 use geoengine_operators::source::gdal_worker_process::GdalPoolReader;
 use geoengine_operators::source::read_status::noop_read_status_listener;
 use geoengine_operators::{
@@ -239,7 +239,7 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
 
     // headers are read natively or in a GDAL worker: GDAL must not run in the server process
     let io = db.raster_io();
-    let sources = LevelSources::new(
+    let readers = LevelReaders::new(
         GdalPoolReader::from(
             session_context
                 .execution_context()
@@ -255,7 +255,7 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
             &data_path,
             &data_path_file_path,
             &dataset_descriptor,
-            &sources,
+            &readers,
         )
         .await?;
     }
@@ -272,7 +272,7 @@ async fn validate_tile(
     data_path: &DataPath,
     data_path_file_path: &std::path::Path,
     dataset_descriptor: &RasterResultDescriptor,
-    sources: &LevelSources,
+    readers: &LevelReaders,
 ) -> Result<(), AddDatasetTilesError> {
     // External data uses remote URLs (http://, https://, s3://) and must not
     // refer to local filesystem paths. The GDAL virtual file system prefix is
@@ -308,7 +308,7 @@ async fn validate_tile(
     let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     params.file_path = absolute_path;
     // the native reader names a CRS only by its EPSG code; the GDAL workers identify others too
-    let rd = sources
+    let rd = readers
         .raster_info_with_georeference(&params)
         .await
         .context(CannotOpenTileFile {
@@ -5991,7 +5991,7 @@ mod tests {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         settings.formats = vec![NativeFormat::Tif];
         settings.local_files = true;
-        let sources = LevelSources::new(
+        let readers = LevelReaders::new(
             GdalPoolReader::from(GdalPoolDispatcher::new(
                 crate::util::tests::gdal_process_pool_without_workers(),
             )),
@@ -6009,8 +6009,8 @@ mod tests {
         let data_path = DataPath::Volume(VolumeName("test_data".to_string()));
         let mut descriptor = create_ndvi_result_descriptor(true);
         let check = |descriptor: geoengine_operators::engine::RasterResultDescriptor| {
-            let (tile, data_path, sources) = (&tile, &data_path, &sources);
-            async move { validate_tile(tile, data_path, test_data!(""), &descriptor, sources).await }
+            let (tile, data_path, readers) = (&tile, &data_path, &readers);
+            async move { validate_tile(tile, data_path, test_data!(""), &descriptor, readers).await }
         };
 
         assert!(check(descriptor.clone()).await.is_ok());
@@ -6055,8 +6055,8 @@ mod tests {
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         settings.formats = vec![NativeFormat::Tif];
         settings.local_files = true;
-        let sources = |pool| {
-            LevelSources::new(
+        let readers = |pool| {
+            LevelReaders::new(
                 GdalPoolReader::from(GdalPoolDispatcher::new(pool)),
                 settings.reader(&Default::default()),
                 noop_read_status_listener(),
@@ -6072,15 +6072,15 @@ mod tests {
         .into();
         let data_path = DataPath::Volume(VolumeName("test_data".to_string()));
         let descriptor = create_ndvi_result_descriptor(true);
-        let check = |sources| {
+        let check = |readers| {
             let (tile, data_path, descriptor) = (&tile, &data_path, &descriptor);
             let dir = dir.path();
-            async move { validate_tile(tile, data_path, dir, descriptor, &sources).await }
+            async move { validate_tile(tile, data_path, dir, descriptor, &readers).await }
         };
 
-        let with_workers = sources(crate::util::tests::gdal_process_pool_with_workers(1));
+        let with_workers = readers(crate::util::tests::gdal_process_pool_with_workers(1));
         assert!(check(with_workers).await.is_ok());
-        let without_workers = sources(crate::util::tests::gdal_process_pool_without_workers());
+        let without_workers = readers(crate::util::tests::gdal_process_pool_without_workers());
         assert!(
             matches!(
                 check(without_workers).await,

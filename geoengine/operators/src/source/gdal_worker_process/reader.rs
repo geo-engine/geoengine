@@ -1,4 +1,4 @@
-use crate::source::level_source::{LevelRead, LevelReadError, WorkersSnafu};
+use crate::source::level_reader::{LevelRead, LevelReadError, WorkersSnafu};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridOrEmpty, GridShapeAccess, MaskedGrid, Pixel,

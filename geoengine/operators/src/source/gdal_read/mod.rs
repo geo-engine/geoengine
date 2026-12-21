@@ -3,12 +3,12 @@
 //! and `tile_stream` drives the plans of a query in order with bounded read-ahead.
 
 mod blocks;
-mod level_sources;
+mod level_readers;
 
 pub use blocks::BlockIo;
 pub use blocks::file_id;
 pub use blocks::{UnitRead, UnitResult};
-pub use level_sources::LevelSources;
+pub use level_readers::LevelReaders;
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
 use crate::engine::{RasterOperator, SingleRasterSource, TypedRasterOperator};
@@ -22,7 +22,7 @@ use crate::source::gdal_worker_process::{
     GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
     GridAndProperties,
 };
-use crate::source::level_source::LevelReadError;
+use crate::source::level_reader::LevelReadError;
 use crate::util::Result;
 use futures::stream::{BoxStream, FuturesOrdered};
 use futures::{Stream, StreamExt};
@@ -75,7 +75,7 @@ impl<'a> ReadPath<'a> {
     fn of(blocks: Option<&'a BlockIo>, plan: &TilePlan) -> Self {
         match blocks {
             Some(blocks)
-                if (blocks.caches(plan.cache_hint) || !blocks.sources.has_workers())
+                if (blocks.caches(plan.cache_hint) || !blocks.readers.has_workers())
                     && plan.files.iter().all(|file| blocks.reads(file)) =>
             {
                 ReadPath::Blocks(blocks)
@@ -2198,7 +2198,7 @@ mod tests {
         params: &GdalDatasetParameters,
         gdal_worker: &GdalPoolDispatcher,
         block: usize,
-    ) -> crate::source::level_source::ReadHeader {
+    ) -> crate::source::level_reader::ReadHeader {
         let mut info = GdalPoolReader::from(gdal_worker.clone())
             .raster_info(params)
             .await
@@ -2208,9 +2208,9 @@ mod tests {
             level.block_size_x = block;
             level.block_size_y = block;
         }
-        crate::source::level_source::ReadHeader {
+        crate::source::level_reader::ReadHeader {
             info,
-            reader: crate::source::level_source::HeaderReader::Gdal,
+            reader: crate::source::level_reader::HeaderReader::Gdal,
         }
     }
 

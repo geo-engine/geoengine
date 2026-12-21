@@ -1,5 +1,5 @@
 use crate::source::gdal_worker_process::{GdalProcessPoolError, process_common::IpcProcessError};
-use crate::source::level_source::LevelReadError;
+use crate::source::level_reader::LevelReadError;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use snafu::Snafu;
 

@@ -23,7 +23,7 @@
 //! the blocks and headers of its files.
 
 use super::level_read_advise;
-use super::level_sources::LevelSources;
+use super::level_readers::LevelReaders;
 use crate::cache::new_raster_cache::{
     BlockKey, BlockReadMode, NewRasterCacheEnum, SupportedRasterDataType, UnitKey,
 };
@@ -33,7 +33,7 @@ use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_
 use crate::source::gdal_worker_process::{
     GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GridAndProperties, RasterInfo,
 };
-use crate::source::level_source::{HeaderCache, HeaderReader, LevelReadError, ReadHeader};
+use crate::source::level_reader::{HeaderCache, HeaderReader, LevelReadError, ReadHeader};
 use crate::source::native_read::NativeRasterReader;
 use futures::StreamExt;
 use futures::future::{join_all, try_join_all};
@@ -66,7 +66,7 @@ const VIRTUAL_UNIT_SIZE: usize = 512;
 pub struct BlockIo {
     cache: Arc<NewRasterCacheEnum>,
     /// who reads the files: the GDAL workers, or the native reader for the files it reads
-    pub(super) sources: LevelSources,
+    pub(super) readers: LevelReaders,
     /// the server's cache of the headers of files, whoever read them
     headers: Arc<HeaderCache>,
     min_ttl: CacheTtlSeconds,
@@ -127,7 +127,7 @@ impl BlockIo {
         let listener = gdal.read_status_listener().clone();
         Self {
             cache,
-            sources: LevelSources::new(gdal, None, listener),
+            readers: LevelReaders::new(gdal, None, listener),
             headers: Arc::default(),
             min_ttl,
             remote_only: false,
@@ -143,7 +143,7 @@ impl BlockIo {
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
     #[must_use]
     pub fn with_native_reader(mut self, native: Option<Arc<NativeRasterReader>>) -> Self {
-        self.sources.native = native;
+        self.readers.native = native;
         self
     }
 
@@ -157,15 +157,15 @@ impl BlockIo {
             return None;
         }
         let min_ttl = cache.min_block_ttl();
-        // what the sources share comes from the context, not from one of them
-        let sources = LevelSources::new(
+        // what the readers share comes from the context, not from one of them
+        let readers = LevelReaders::new(
             GdalPoolReader::from(ctx.get_gdal_worker()),
             io.native.clone(),
             ctx.read_status_listener(),
         );
         Some(Self {
             cache,
-            sources,
+            readers,
             headers: io.headers.clone(),
             min_ttl,
             remote_only: mode == BlockReadMode::Auto,
@@ -206,7 +206,7 @@ impl BlockIo {
         }
         // A missing file is not cached: every read asks a worker again, as the window read does,
         // so a file that appears later is read at once.
-        let Some(header) = self.sources.raster_info(params).await? else {
+        let Some(header) = self.readers.raster_info(params).await? else {
             return Ok(None);
         };
         let newly_cached = self.headers.put(
@@ -291,7 +291,7 @@ impl BlockIo {
         match read(header).await {
             // without workers, the refusal is the error
             Err(LevelReadError::Declined { file: name, source })
-                if native && self.sources.has_workers() =>
+                if native && self.readers.has_workers() =>
             {
                 tracing::debug!(
                     file = name,
@@ -303,7 +303,7 @@ impl BlockIo {
                 let header = match headers.gdal_header(&file) {
                     Some(header) => header,
                     None => {
-                        let Some(header) = self.sources.gdal_raster_info(params).await? else {
+                        let Some(header) = self.readers.gdal_raster_info(params).await? else {
                             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
                         };
                         let hint = block_cache_hint(cache_hint, self.min_ttl);
@@ -598,7 +598,7 @@ impl BlockIo {
     {
         let unit_bounds = level_window.unit_bounds(piece);
         let Some(data) = self
-            .sources
+            .readers
             .read_level::<T>(
                 &params,
                 &reader,

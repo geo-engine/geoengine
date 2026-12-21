@@ -1,6 +1,6 @@
 //! Block reads of rasters without GDAL, through `geoengine-raster-reader`.
 //!
-//! [`NativeRasterReader`] is one of the two sources of block reads, next to the GDAL workers; it
+//! [`NativeRasterReader`] is one of the two readers of block reads, next to the GDAL workers; it
 //! knows nothing of them and uses none of their types. It reads remote files, and
 //! local ones if the settings say so, whose extension is listed in the settings, with options it
 //! understands. It builds grids and properties by the rules the workers follow, so the result
@@ -35,7 +35,7 @@ use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
 use crate::source::grid_and_properties::GridAndProperties;
-use crate::source::level_source::{
+use crate::source::level_reader::{
     DeniedSnafu, LevelRead, LevelReadError, NotFoundSnafu, RasterInfo,
 };
 use crate::source::read_status::{

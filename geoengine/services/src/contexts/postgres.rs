@@ -828,7 +828,7 @@ fn raster_io(
     native_raster_reader.validate()?;
     gdal_process_pool_config.validate(cache_config, &native_raster_reader)?;
     Ok(RasterIo {
-        headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
+        headers: Arc::new(geoengine_operators::source::level_reader::HeaderCache::new(
             cache_config.header_cache_entries,
         )),
         native: native_raster_reader.reader(&gdal_process_pool_config.worker),

@@ -1293,7 +1293,7 @@ impl TestDefault for Cache {
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
             header_cache_entries:
-                geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
+                geoengine_operators::source::level_reader::DEFAULT_HEADER_CACHE_ENTRIES,
         }
     }
 }
@@ -2018,7 +2018,7 @@ mod tests {
                 default_ttl_seconds,
                 min_block_ttl_seconds,
                 header_cache_entries:
-                    geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
+                    geoengine_operators::source::level_reader::DEFAULT_HEADER_CACHE_ENTRIES,
                 ..Cache::test_default()
             };
         assert!(cache(true, true, 0, 60).blocks_outlive_default_ttl());
@@ -2104,7 +2104,7 @@ mod tests {
             enable_new_raster_cache: true,
             min_block_ttl_seconds: 7,
             header_cache_entries:
-                geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
+                geoengine_operators::source::level_reader::DEFAULT_HEADER_CACHE_ENTRIES,
             ..Cache::test_default()
         };
         let raster_cache = cache.new_raster_cache().unwrap();
