@@ -768,7 +768,7 @@ export class OlOgcApiMapTileLayerComponent
      */
     private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
         if (!isReprojectedByBackend(tms)) {
-            return this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrl);
+            return this.requireDocument(await this.tilesetUrl(loader, abortSignal, tms), `tileset ${tms}`);
         }
         const tileMatrixSetOfLayer: TileMatrixSetOfLayer = {
             dataConnectorId: this.dataConnectorId(),
@@ -777,35 +777,44 @@ export class OlOgcApiMapTileLayerComponent
             tms,
         };
         if (!isSameTileMatrixSetOfLayer(this.notOfferedTileMatrixSet, tileMatrixSetOfLayer)) {
-            const url = await this.tilesetUrl(loader, abortSignal, tms, loader.jsonUrlIfExists);
+            const url = await this.tilesetUrl(loader, abortSignal, tms);
             if (url !== undefined) return url;
             this.notOfferedTileMatrixSet = tileMatrixSetOfLayer;
         }
-        return this.tilesetUrl(loader, abortSignal, 'Custom', loader.jsonUrl);
+        return this.requireDocument(await this.tilesetUrl(loader, abortSignal, 'Custom'), 'tileset Custom');
     }
 
-    private async tilesetUrl<Url extends string | undefined>(
-        loader: TileLoader,
-        abortSignal: AbortSignal,
-        tms: TMSId,
-        fetchJsonUrl: (url: string, signal: AbortSignal, transform: (metadata: unknown) => Promise<void>) => Promise<Url>,
-    ): Promise<Url> {
+    /** The tileset of `tms` as an object URL, see {@link tmsUrl}, or `undefined` if the backend does not offer it. */
+    private async tilesetUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string | undefined> {
         const dataConnectorId = this.dataConnectorId();
         const layerId = this.layerId();
         const version = this.layerVersion();
 
         const tmsUrl = `${this.config.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`;
 
-        return fetchJsonUrl(tmsUrl, abortSignal, async (metadata) => {
+        return loader.jsonUrl(tmsUrl, abortSignal, async (metadata) => {
             const links = (metadata as {links?: Array<{rel: string; href: string}>}).links ?? [];
             for (const link of links) {
                 if (link.rel === TILING_SCHEME_REL) {
-                    link.href = await loader.jsonUrl(link.href, abortSignal, async (tileMatrixSet) => this.useRegisteredCrs(tileMatrixSet));
+                    const tilingSchemeUrl = await loader.jsonUrl(link.href, abortSignal, async (tileMatrixSet) =>
+                        this.useRegisteredCrs(tileMatrixSet),
+                    );
+                    link.href = this.requireDocument(tilingSchemeUrl, `tiling scheme ${link.href}`);
                 } else if (version && link.href.includes('{datetime}')) {
                     link.href += `&v=${version}`;
                 }
             }
         });
+    }
+
+    /** `url`, or an error notification and an exception if the backend does not have the `document`. */
+    private requireDocument(url: string | undefined, document: string): string {
+        if (url === undefined) {
+            const message = `The ${document} of the layer does not exist.`;
+            this.notificationService.error(message);
+            throw new Error(message);
+        }
+        return url;
     }
 
     /**

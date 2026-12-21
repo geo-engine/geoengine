@@ -344,31 +344,13 @@ export class TileLoader {
      * Fetches a JSON document and returns it as an object URL that can be read without
      * authentication headers, for sources that read their metadata themselves.
      * The URL is freed by {@link abortAll}.
+     *
+     * A document that does not exist (404) is `undefined` without an error message, so that the caller can fall back to
+     * another one or report it. Any other failure is reported and thrown.
      */
-    readonly jsonUrl = async (url: string, signal: AbortSignal, transform?: (metadata: unknown) => Promise<void>): Promise<string> => {
-        const objectUrl = await this.fetchJsonUrl(url, signal, transform, false);
-        // a missing document is an error, so there is always a URL
-        return objectUrl!;
-    };
-
-    /**
-     * Like {@link jsonUrl}, but `undefined` without an error message if the document does not exist (404), so that the
-     * caller can fall back to another one.
-     */
-    readonly jsonUrlIfExists = async (
-        url: string,
-        signal: AbortSignal,
-        transform?: (metadata: unknown) => Promise<void>,
-    ): Promise<string | undefined> => this.fetchJsonUrl(url, signal, transform, true);
-
-    private async fetchJsonUrl(
-        url: string,
-        signal: AbortSignal,
-        transform: ((metadata: unknown) => Promise<void>) | undefined,
-        mayNotExist: boolean,
-    ): Promise<string | undefined> {
+    async jsonUrl(url: string, signal: AbortSignal, transform?: (metadata: unknown) => Promise<void>): Promise<string | undefined> {
         const response = await this.fetch(url, signal);
-        if (mayNotExist && response.status === 404) {
+        if (response.status === 404) {
             return undefined;
         }
         if (!response.ok) {

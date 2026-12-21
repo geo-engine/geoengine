@@ -960,8 +960,16 @@ describe('TileLoader', () => {
         const onError = vi.fn();
         const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
 
-        await expect(loader.jsonUrlIfExists('https://example.com/tms', new AbortController().signal)).resolves.toBeUndefined();
-        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).rejects.toThrow('404');
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).resolves.toBeUndefined();
+        expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('reports and throws other failures of a metadata request', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: false, status: 500, blob: () => Promise.resolve(mockBlob('', ''))}));
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).rejects.toThrow('500');
         expect(onError).toHaveBeenCalledOnce();
     });
 
