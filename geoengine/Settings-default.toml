@@ -56,9 +56,11 @@ max_tile_size_pixels = 2048
 chunk_byte_size = 1048576 # TODO: find reasonable default
 # threads of the Rayon pool for the CPU-heavy work of operators; 0 = one per core
 rayon_threads = 0
-# GDAL tile reads a GdalSource query keeps in flight
+# GDAL tile reads a GdalSource query keeps in flight, for tiles of the size in
+# `[raster.tiling_specification]`. For datasets with larger tiles there are fewer, e.g. a quarter for
+# four times the side length, as each one takes more memory.
 gdal_source_read_ahead = 8
-# GDAL tile reads a MultiBandGdalSource query keeps in flight
+# the same for a MultiBandGdalSource query
 multi_band_gdal_source_read_ahead = 16
 # A footprint tells for one time step of a raster (one interval of its time dimension) where it may
 # have data, as rectangles ("boxes") in its pixel space; outside of them there is none. The term is

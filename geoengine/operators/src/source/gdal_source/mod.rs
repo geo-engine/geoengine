@@ -418,7 +418,8 @@ where
         reader_mode,
         ctx.get_gdal_worker(),
         BlockIo::from_query_context(ctx),
-        ctx.gdal_read_ahead().gdal_source,
+        ctx.tiling_specification()
+            .read_ahead(ctx.gdal_read_ahead().gdal_source, tiling_strategy.tile_size),
         |source| GdalSourceError::from(source).into(),
     )
 }

@@ -206,6 +206,15 @@ impl TilingSpecification {
         }
     }
 
+    /// How many tiles of `tile_size` a query reads at the same time, if it reads `tiles` of the
+    /// configured size: fewer the longer the sides of larger tiles are, e.g. a quarter for four
+    /// times the side. Fewer still would leave too few reads in flight.
+    pub fn read_ahead(&self, tiles: usize, tile_size: TileSize) -> usize {
+        (tiles * tiles * self.tile_size.number_of_elements() / tile_size.number_of_elements())
+            .isqrt()
+            .clamp(1, tiles)
+    }
+
     /// Checks a tile size that a user set, as large tiles need much memory and small ones many reads.
     pub fn check_limits(&self, tile_size: TileSize) -> Result<()> {
         let limits = self.min_tile_size_pixels..=self.max_tile_size_pixels;
@@ -508,6 +517,20 @@ mod tests {
 
     use super::*;
     use crate::raster::GridIntersection;
+
+    #[test]
+    fn it_reads_fewer_large_tiles_ahead() {
+        let specification = TilingSpecification::new(TileSize::default_512());
+        let read_ahead = |side| {
+            let tile_size = TileSize::new_unchecked(side, side);
+            [1, 8, 16].map(|tiles| specification.read_ahead(tiles, tile_size))
+        };
+        assert_eq!(read_ahead(64), [1, 8, 16]);
+        assert_eq!(read_ahead(512), [1, 8, 16]);
+        assert_eq!(read_ahead(1024), [1, 4, 8]);
+        assert_eq!(read_ahead(2048), [1, 2, 4]);
+        assert_eq!(read_ahead(16384), [1, 1, 1]);
+    }
 
     #[test]
     fn tile_size_rejects_zero_axes() {

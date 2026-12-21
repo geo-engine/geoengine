@@ -299,7 +299,10 @@ where
         }
 
         let gdal_worker = ctx.get_gdal_worker();
-        let read_ahead = ctx.gdal_read_ahead().multi_band_gdal_source;
+        let read_ahead = ctx.tiling_specification().read_ahead(
+            ctx.gdal_read_ahead().multi_band_gdal_source,
+            tiling_strategy.tile_size,
+        );
         let blocks = BlockIo::from_query_context(ctx);
         let bands = query.attributes().clone().as_vec();
         let spatial_tiles = tiling_strategy

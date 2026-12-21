@@ -1097,7 +1097,8 @@ where
     }
 }
 
-/// Tiles a query looks up or computes at the same time, like the read-ahead of the GDAL sources.
+/// Tiles of the configured size that a query looks up or computes at the same time, like the
+/// read-ahead of the GDAL sources.
 const TILE_READ_AHEAD: usize = 16;
 
 pub struct RasterCacheOperator<Source>
@@ -1218,6 +1219,10 @@ where
         ctx: &'a dyn QueryContext,
     ) -> Pin<Box<dyn Stream<Item = Result<RasterTile2D<T>>> + Send + 'a>> {
         let work = Arc::new(work);
+        let read_ahead = ctx.tiling_specification().read_ahead(
+            TILE_READ_AHEAD,
+            self.source.result_descriptor().spatial_grid.tile_size(),
+        );
 
         Box::pin(time_intervals.flat_map(
             move |time_interval| -> Pin<
@@ -1244,7 +1249,7 @@ where
                             let work = work.clone();
                             async move { self.cached_tile(&work[idx], time_interval, ctx).await }
                         })
-                        .buffered(TILE_READ_AHEAD),
+                        .buffered(read_ahead),
                 )
             },
         ))
