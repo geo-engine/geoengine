@@ -193,7 +193,8 @@ where
 /// Adds a handler, which `utoipa_axum::routes!` turned into a route and its OpenAPI path, to
 /// `router`, as the `routes!` macro does.
 ///
-/// The handler is left out if `filter` does not let its route through.
+/// If `filter` does not let its route through, the handler is left out and the route, with its
+/// extra path and `HEAD`, answers `404` (see [`add_switched_off_routes`]).
 ///
 /// A `GET` route answers `HEAD` with `405`, unless [`RouteOptions::head`] gives it a handler:
 /// axum would answer `HEAD` with the `GET` handler, which computes the whole response, e.g. a map
@@ -207,8 +208,16 @@ pub fn add_routes<S>(
 where
     S: Clone + Send + Sync + 'static,
 {
+    let extra_paths = options.extra_path.map_or_else(Vec::new, |extra_path| {
+        paths
+            .paths
+            .keys()
+            .map(|path| extra_path.of(path))
+            .collect::<Vec<_>>()
+    });
+
     if !routes_of(&paths).all(|route| filter.is_active(&route)) {
-        return router;
+        return add_switched_off_routes(router, &paths, &extra_paths);
     }
 
     let serves_get = paths.paths.values().any(|item| item.get.is_some());
@@ -218,18 +227,50 @@ where
         None => method_router,
     };
 
-    let extra_paths = options.extra_path.map_or_else(Vec::new, |extra_path| {
-        paths
-            .paths
-            .keys()
-            .map(|path| extra_path.of(path))
-            .collect::<Vec<_>>()
-    });
-
     extra_paths.into_iter().fold(
         router.routes((schemas, paths, method_router.clone())),
         |router, path| router.route(&path, method_router.clone()),
     )
+}
+
+/// Answers the routes of `paths`, also under `extra_paths`, with `404`, outside the spec. Without
+/// them, a request to a switched-off route could reach the handler of another route, e.g.
+/// `GET /dataset/volumes` the one of `GET /dataset/{dataset}`, or get a `405` from a route on the
+/// same path with another method.
+fn add_switched_off_routes<S>(
+    router: utoipa_axum::router::OpenApiRouter<S>,
+    paths: &utoipa::openapi::path::Paths,
+    extra_paths: &[String],
+) -> utoipa_axum::router::OpenApiRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let methods = routes_of(paths)
+        .map(|route| switched_off_methods(route.method))
+        .reduce(axum::routing::MethodFilter::or);
+    let Some(methods) = methods else {
+        return router;
+    };
+
+    paths
+        .paths
+        .keys()
+        .chain(extra_paths)
+        .fold(router, |router, path| {
+            router.route(path, axum::routing::on(methods, not_found_handler))
+        })
+}
+
+/// The methods a switched-off route with `method` answers with `404`: a `GET` route also `HEAD`,
+/// which [`add_routes`] gives every `GET` route.
+fn switched_off_methods(method: &axum::http::Method) -> axum::routing::MethodFilter {
+    let methods = axum::routing::MethodFilter::try_from(method.clone())
+        .expect("the spec only has methods that axum can route");
+    if method == axum::http::Method::GET {
+        methods.or(axum::routing::MethodFilter::HEAD)
+    } else {
+        methods
+    }
 }
 
 async fn method_not_allowed() -> axum::http::StatusCode {

@@ -1,8 +1,9 @@
 //! Switches API routes off per deployment, configured in `[web.routes]`.
 //!
 //! The route functions register a handler only if its route is active ([`add_routes`], used by
-//! the `routes!` macro), so switched-off routes are neither in the router nor in the served specs.
-//! [`RouteFilter::check`] checks the configuration against the complete specs at startup.
+//! the `routes!` macro). A switched-off route answers `404` without a handler and is missing from
+//! the served specs. [`RouteFilter::check`] checks the configuration against the complete specs at
+//! startup.
 
 use crate::api::apidoc::ApiSpecs;
 use axum::http::Method;

@@ -564,7 +564,7 @@ mod tests {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let filter: RouteFilter = serde_json::from_value(serde_json::json!({
             "allow": ["*"],
-            "deny": ["ML", "/layerDb/*", "OGC API"],
+            "deny": ["ML", "/layerDb/*", "OGC API", "/dataset/volumes", "/dataset/auto"],
         }))
         .unwrap();
 
@@ -587,6 +587,10 @@ mod tests {
                 // the aliases of OGC routes, which are not in the spec
                 (Method::HEAD, OGC_LAYER.to_owned()),
                 (Method::GET, format!("{OGC_LAYER}/collections/")),
+                // static paths next to `/dataset/{dataset}`, which must not get its handlers
+                (Method::GET, "/dataset/volumes".to_owned()),
+                (Method::HEAD, "/dataset/volumes".to_owned()),
+                (Method::POST, "/dataset/auto".to_owned()),
             ] {
                 let (status, body) =
                     send(&app, method.clone(), &format!("{prefix}{path}"), &session).await;
