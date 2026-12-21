@@ -17,14 +17,12 @@ use crate::source::gdal_worker_process::{
 };
 use crate::source::grid_and_properties::GridAndProperties;
 use crate::source::native_read::Target;
-use crate::util::safe_lock_mutex;
 use geoengine_datatypes::primitives::CacheHint;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
-use lru::LruCache;
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The pixels and properties of a window of one level, at the level's own size; `None` if the
 /// file is missing and its dataset counts that as no data.
@@ -170,12 +168,13 @@ pub struct RasterLevelLayout {
 
 /// Recently read headers by file, with who read them, so that a tile does not wait for a header
 /// on every read. One per server.
-pub struct HeaderCache(Mutex<LruCache<Arc<str>, (CacheHint, ReadHeader)>>);
+pub struct HeaderCache(moka::sync::Cache<Arc<str>, (CacheHint, ReadHeader)>);
 
 /// Lets structs that hold the cache derive `Debug`, without listing its headers.
 impl std::fmt::Debug for HeaderCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("HeaderCache")
+        // moka counts without a lock; the count lags a little behind the latest puts
+        write!(f, "HeaderCache({} entries)", self.0.entry_count())
     }
 }
 
@@ -191,37 +190,38 @@ impl Default for HeaderCache {
 impl HeaderCache {
     /// A cache of the headers of at most `entries` files.
     pub fn new(entries: NonZeroUsize) -> Self {
-        Self(Mutex::new(LruCache::new(entries)))
+        Self(
+            moka::sync::Cache::builder()
+                .max_capacity(entries.get() as u64)
+                // moka's default keeps a new entry out of a full cache
+                .eviction_policy(moka::policy::EvictionPolicy::lru())
+                .build(),
+        )
     }
 
     /// The header of `file` if it is cached and still valid.
     pub fn get(&self, file: &str) -> Option<ReadHeader> {
-        let mut infos = safe_lock_mutex(&self.0);
-        let (cache_hint, header) = infos.get(file)?;
-        cache_hint.may_cache().then(|| header.clone())
+        let (cache_hint, header) = self.0.get(file)?;
+        cache_hint.may_cache().then_some(header)
     }
 
     /// Returns whether no valid header of the file was cached before. Tiles that wait for the
-    /// same header all put it, this is true for the first one.
+    /// same header all put it; this is true for the first one, and may be true for a second one
+    /// that puts at the same moment.
     pub fn put(&self, file: Arc<str>, header: ReadHeader, cache_hint: CacheHint) -> bool {
-        let mut infos = safe_lock_mutex(&self.0);
-        let is_new = !infos
-            .peek(&*file)
-            .is_some_and(|(cache_hint, _)| cache_hint.may_cache());
-        infos.put(file, (cache_hint, header));
+        let is_new = self.get(&file).is_none();
+        self.0.insert(file, (cache_hint, header));
         is_new
     }
 
     /// The valid header of the workers cached for `file`, if there is one.
     pub fn gdal_header(&self, file: &str) -> Option<ReadHeader> {
-        let infos = safe_lock_mutex(&self.0);
-        let (cache_hint, cached) = infos.peek(file)?;
-        (cache_hint.may_cache() && !cached.reader.is_native()).then(|| cached.clone())
+        self.get(file).filter(|cached| !cached.reader.is_native())
     }
 
     /// Forgets every header.
     pub fn clear(&self) {
-        safe_lock_mutex(&self.0).clear();
+        self.0.invalidate_all();
     }
 }
 
