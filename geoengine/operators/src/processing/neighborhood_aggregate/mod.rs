@@ -614,7 +614,7 @@ mod tests {
 
         assert_eq!((large_tiles, small_tiles), (1, 64));
         assert!(!large.is_empty());
-        assert!(small == large);
+        assert_eq!(small, large);
     }
 
     #[tokio::test]

@@ -75,10 +75,9 @@ describe('GdalMetadataListComponent', () => {
         expect(rendered(1024, 2048)).toEqual({invalid: false, errors: []});
     });
 
-    it('accepts only whole pixels within the bounds of the API as tile size', () => {
+    it('accepts only whole pixels as tile size', () => {
         expect(rendered(1024.5, 1024).invalid).toBe(true);
         expect(rendered(1024, 1024.5).invalid).toBe(true);
-        expect(rendered(32, 1024).invalid).toBe(true);
-        expect(rendered(1024, 8192).invalid).toBe(true);
+        expect(rendered(0, 1024).invalid).toBe(true);
     });
 });

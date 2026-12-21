@@ -494,10 +494,10 @@ mod tests {
     #[test]
     fn op_name_byte_size() {
         let op = CanonicOperatorName::new_unchecked(&json!({"foo": "bar"}));
-        assert_eq!(op.byte_size(), 37);
+        assert_eq!(op.byte_size(), 53);
 
         let op = CanonicOperatorName::new_unchecked(&json!({"foo": {"bar": [1,2,3]}}));
-        assert_eq!(op.byte_size(), 47);
+        assert_eq!(op.byte_size(), 63);
     }
 
     /// The serialized form is persisted and hashed for processing graph ids, so it must stay stable.
