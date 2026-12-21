@@ -13,6 +13,8 @@
 //! - `store`: the entry point, [`RasterStore`], and [`RasterFile`], through which a file of any
 //!   format is opened and read.
 
+#![forbid(unsafe_code)]
+
 mod bytes;
 mod cog;
 mod decode;
