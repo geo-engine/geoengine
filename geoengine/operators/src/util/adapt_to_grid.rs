@@ -341,10 +341,10 @@ mod tests {
         // the mock source always has the service tile size
         let source = ReTile {
             params: ReTileParams {
-                tile_size: Some(TileSize::new_unchecked(
+                tile_size: TileSize::new_unchecked(
                     2 * service_tile_size.axis_size_y(),
                     2 * service_tile_size.axis_size_x(),
-                )),
+                ),
             },
             sources: SingleRasterSource { raster: source },
         }

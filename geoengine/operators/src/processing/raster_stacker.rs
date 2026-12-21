@@ -723,9 +723,7 @@ mod tests {
             .typed()
         };
         let large_tiles = ReTile {
-            params: ReTileParams {
-                tile_size: Some(large),
-            },
+            params: ReTileParams { tile_size: large },
             sources: SingleRasterSource { raster: source(1) },
         }
         .typed();
@@ -787,9 +785,7 @@ mod tests {
 
         let retiled = |tile_size: TileSize| {
             ReTile {
-                params: ReTileParams {
-                    tile_size: Some(tile_size),
-                },
+                params: ReTileParams { tile_size },
                 sources: SingleRasterSource {
                     raster: MockRasterSource::<u8> {
                         params: MockRasterSourceParams {
