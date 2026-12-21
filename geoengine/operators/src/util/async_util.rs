@@ -108,6 +108,11 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    spawn_blocking_erased(Box::new(f))
+}
+
+/// Instantiated per result type only, not per closure: tokio's task machinery is large.
+fn spawn_blocking_erased<R: Send + 'static>(f: Box<dyn FnOnce() -> R + Send>) -> JoinHandle<R> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking").or_current();
 
@@ -127,6 +132,14 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    spawn_blocking_with_thread_pool_erased(thread_pool, Box::new(f))
+}
+
+/// Instantiated per result type only, not per closure: tokio's and rayon's task machinery is large.
+fn spawn_blocking_with_thread_pool_erased<R: Send + 'static>(
+    thread_pool: Arc<ThreadPool>,
+    f: Box<dyn FnOnce() -> R + Send>,
+) -> JoinHandle<R> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking_with_thread_pool").or_current();
 
