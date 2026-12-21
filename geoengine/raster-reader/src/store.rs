@@ -5,7 +5,7 @@ use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
 use crate::cog::Cog;
 use crate::decode::DecodePool;
 use crate::error::Result;
-use crate::jpeg2000::{DecodedTile, Jp2, TileDecoder};
+use crate::jpeg2000::{DecodedTile, J2kNative, Jp2, TileDecoder};
 use crate::raster::{Block, Header, HeaderLimits};
 use std::ops::Range;
 use std::sync::Arc;
@@ -67,8 +67,8 @@ pub struct RasterStore {
     pub(crate) limits: HeaderLimits,
     pub(crate) cogs: OpenFiles<Cog>,
     pub(crate) jp2s: OpenFiles<Jp2>,
-    /// decodes JPEG 2000 tiles; without one, JPEG 2000 is unsupported
-    pub(crate) jp2_decoder: Option<Arc<dyn TileDecoder>>,
+    /// decodes JPEG 2000 tiles
+    pub(crate) jp2_decoder: Arc<dyn TileDecoder>,
     /// Decoded blocks that several reads need, so that they decode them once. It bridges the
     /// reads of one view; the raster cache keeps finished tiles.
     pub(crate) decoded: Option<moka::future::Cache<DecodedKey, Arc<DecodedTile>>>,
@@ -85,7 +85,7 @@ pub(crate) struct DecodedKey {
 }
 
 impl RasterStore {
-    /// A store without anything cached and without a JPEG 2000 decoder.
+    /// A store without anything cached, decoding JPEG 2000 tiles with [`J2kNative`].
     pub fn new(config: RasterStoreConfig) -> Self {
         Self {
             source: Arc::new(ByteSource::new(config.bytes)),
@@ -93,7 +93,7 @@ impl RasterStore {
             limits: config.limits,
             cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
-            jp2_decoder: None,
+            jp2_decoder: Arc::new(J2kNative),
             decoded: (config.decoded_bytes > 0).then(|| {
                 moka::future::Cache::builder()
                     // weighed in KiB, as weights are `u32`
@@ -143,10 +143,10 @@ impl RasterStore {
         }
     }
 
-    /// The store, decoding JPEG 2000 tiles with `decoder`.
+    /// The store, decoding JPEG 2000 tiles with `decoder`, e.g. a fake of a test.
     #[must_use]
     pub fn with_jp2_decoder(mut self, decoder: Arc<dyn TileDecoder>) -> Self {
-        self.jp2_decoder = Some(decoder);
+        self.jp2_decoder = decoder;
         self
     }
 }

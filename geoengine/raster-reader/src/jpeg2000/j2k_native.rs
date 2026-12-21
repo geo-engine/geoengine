@@ -2,11 +2,11 @@
 //! crafted file cannot corrupt the server's memory as it could with a C decoder.
 //!
 //! Its pixels equal GDAL's for the reversible 5/3 wavelet, but are up to one off for the
-//! irreversible 9/7 wavelet, without an error. So it refuses 9/7 tiles
-//! (`Unsupported`), which GDAL then reads. The reader asks [`TileDecoder::supports`] for each
-//! tile's coding before its decode; the cut-outs it hands over hold only headers it parsed.
+//! irreversible 9/7 wavelet, without an error. So the reader refuses 9/7 tiles
+//! (`Unsupported`, see `Coding::supported`), which GDAL then reads; the cut-outs it hands over
+//! hold only headers it parsed.
 
-use super::index::{self, Coding, MainHeader, Parse, Wavelet};
+use super::index::{self, MainHeader, Parse};
 use crate::HeaderLimits;
 use crate::Pixels;
 use crate::error::{Error, Result};
@@ -30,7 +30,7 @@ impl TileDecoder for J2kNative {
             location: location.to_string(),
             message: format!("j2k-native could not decode tile {tile}: {message}"),
         };
-        // the reader checked the tile's size against its limits and asked `supports` for it
+        // the reader checked the tile's size against its limits and its coding
         let limits = HeaderLimits {
             max_block_pixels: u64::MAX,
             max_decoded_bytes_per_read: u64::MAX,
@@ -91,25 +91,6 @@ impl TileDecoder for J2kNative {
             height,
             bands,
         })
-    }
-
-    fn supports(&self, location: &str, coding: Coding) -> Result<()> {
-        let what = if coding.wavelet == Wavelet::Irreversible {
-            "the 9/7 wavelet"
-        } else if coding.roi {
-            "a region of interest (RGN)"
-        } else if coding.quantized {
-            "quantization steps with the 5/3 wavelet"
-        } else {
-            return Ok(());
-        };
-        Err(Error::Unsupported {
-            what: format!("JPEG 2000 of {what} with j2k-native ({location})"),
-        })
-    }
-
-    fn name(&self) -> &'static str {
-        "j2k-native"
     }
 }
 
@@ -176,10 +157,6 @@ mod tests {
                 reduce,
             });
             J2kNative.decode(location, codestream, tile, reduce)
-        }
-
-        fn supports(&self, location: &str, coding: Coding) -> Result<()> {
-            J2kNative.supports(location, coding)
         }
     }
 

@@ -136,7 +136,7 @@ async fn it_opens_a_small_file_with_one_request() {
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
 
-    // a file the reader reads, but not without a decoder
+    // a file the reader reads
     let readable = write(dir.path(), "readable.jp2", (600, 600), 1, &[]);
     let (_served_readable, readable_server) = serve(&[&readable]);
     let readable = location(&readable_server, "readable.jp2");
@@ -153,9 +153,6 @@ async fn it_refuses_what_it_does_not_read() {
     })
     .with_jp2_decoder(Arc::new(NoDecoder));
     let error = Jp2::open(&small_tiles, &readable).await.unwrap_err();
-    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
-    let without_decoder = RasterStore::new(RasterStoreConfig::default());
-    let error = Jp2::open(&without_decoder, &readable).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 }
 

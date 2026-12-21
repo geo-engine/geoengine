@@ -14,15 +14,13 @@ pub(crate) mod index;
 mod j2k_native;
 mod reader;
 
-pub use index::{Coding, Wavelet};
 pub use j2k_native::J2kNative;
 pub use reader::Jp2;
 
 use crate::error::Result;
 use crate::{DataType, Pixels};
 
-/// Decodes one tile of a JPEG 2000 codestream. A trait, so that decoding can move into another
-/// process without changing the reader.
+/// Decodes one tile of a JPEG 2000 codestream: [`J2kNative`], or a fake of the tests.
 pub trait TileDecoder: Send + Sync {
     /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
     /// resolutions, i.e. at 1 / 2^`reduce` of its size. `location` names the file in errors.
@@ -37,22 +35,6 @@ pub trait TileDecoder: Send + Sync {
         tile: u32,
         reduce: u32,
     ) -> Result<DecodedTile>;
-
-    /// The threads one decode uses, which the store counts against its decode threads.
-    fn threads(&self) -> u32 {
-        1
-    }
-
-    /// Whether it decodes tiles coded as `coding` as GDAL does, else `Unsupported`; asked when a
-    /// file's main header is read, and by the decoder itself for a tile's own coding style.
-    fn supports(&self, _location: &str, _coding: Coding) -> Result<()> {
-        Ok(())
-    }
-
-    /// Its name in the decode spans.
-    fn name(&self) -> &'static str {
-        "other"
-    }
 }
 
 /// The type of samples of `bits` bits, which the header and the decoders agree on.

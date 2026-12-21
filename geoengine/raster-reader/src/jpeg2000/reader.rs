@@ -32,9 +32,9 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
+use super::DecodedTile;
 use super::gml::{self, Georeference};
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
-use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Area, Block, DataType, Pixels, copy_mask};
@@ -261,22 +261,17 @@ fn indexed(
 }
 
 impl RasterFile for Jp2 {
-    /// [`Error::Unsupported`] also for a store without a tile decoder. The positions of the
-    /// file's tiles are kept with its header as reads find them.
+    /// The positions of the file's tiles are kept with its header as reads find them.
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
-        let Some(decoder) = &store.jp2_decoder else {
-            return UnsupportedSnafu {
-                what: format!("JPEG 2000 without a tile decoder ({location})"),
-            }
-            .fail();
-        };
         let source = &store.source;
         let file = source.open(location, store.jp2s.fetch).await?;
         let version = file.version().to_string();
         let parse = async {
             let jp2 = Self::parse(source, file, store.limits).await?;
             // a refusal by the main header's coding style, before any tile is read
-            decoder.supports(&jp2.file.location().to_string(), jp2.main.coding)?;
+            jp2.main
+                .coding
+                .supported(&jp2.file.location().to_string())?;
             Ok(jp2)
         };
         store.jp2s.header(location, version, parse).await
@@ -297,12 +292,6 @@ impl RasterFile for Jp2 {
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
         let location = self.file.location().to_string();
-        let Some(decoder) = &store.jp2_decoder else {
-            return UnsupportedSnafu {
-                what: format!("JPEG 2000 without a tile decoder ({location})"),
-            }
-            .fail();
-        };
         let (source, limits) = (&*store.source, store.limits);
         // a decode holds the samples of all bands
         let bands = u64::from(self.header.bands);
@@ -339,12 +328,13 @@ impl RasterFile for Jp2 {
             .await?;
         // a refusal by a tile's own coding style, before its decode
         for parts in &parts {
-            let coding = (self.main).coding_of(parts.iter().map(|read| &read.part));
-            decoder.supports(&location, coding)?;
+            (self.main)
+                .coding_of(parts.iter().map(|read| &read.part))
+                .supported(&location)?;
         }
 
         let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
-            let decoded = self.decode_tile(store, pool, decoder, &location, parts, block, level);
+            let decoded = self.decode_tile(store, pool, &location, parts, block, level);
             async move { Ok::<_, Error>((block, decoded.await?)) }
         });
         let decoded = futures::future::try_join_all(decodes).await?;
@@ -356,12 +346,10 @@ impl RasterFile for Jp2 {
 impl Jp2 {
     /// The tile at `block` of `level`, decoded from `parts`. The reads of a tile share one decode:
     /// those of its bands, and those of the windows of a tile larger than a read's unit.
-    #[allow(clippy::too_many_arguments)]
     async fn decode_tile(
         &self,
         store: &RasterStore,
         pool: &Arc<rayon::ThreadPool>,
-        decoder: &Arc<dyn TileDecoder>,
         location: &str,
         parts: &[ReadPart],
         block: (u64, u64),
@@ -378,10 +366,10 @@ impl Jp2 {
                 self.main_base,
                 parts,
             )?;
-            let (decoder, location_owned) = (decoder.clone(), location.to_string());
+            let (decoder, location_owned) = (store.jp2_decoder.clone(), location.to_string());
             let decoded = store
                 .decode
-                .run(decoder.name(), pool, move || {
+                .run("j2k-native", pool, move || {
                     decoder.decode(&location_owned, &cut, tile, reduce)
                 })
                 .await

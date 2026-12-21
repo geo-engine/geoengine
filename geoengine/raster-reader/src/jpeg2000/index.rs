@@ -174,6 +174,27 @@ pub struct Coding {
     pub roi: bool,
 }
 
+impl Coding {
+    /// `Unsupported` for a coding that `j2k-native` decodes otherwise than GDAL: the 9/7 wavelet
+    /// (up to one off, without an error), a region of interest, quantization steps with the 5/3
+    /// wavelet. Checked for the main header when a file is opened, and for each tile's own coding
+    /// before its decode.
+    pub fn supported(self, location: &str) -> Result<()> {
+        let what = if self.wavelet == Wavelet::Irreversible {
+            "the 9/7 wavelet"
+        } else if self.roi {
+            "a region of interest (RGN)"
+        } else if self.quantized {
+            "quantization steps with the 5/3 wavelet"
+        } else {
+            return Ok(());
+        };
+        Err(Error::Unsupported {
+            what: format!("JPEG 2000 of {what} with j2k-native ({location})"),
+        })
+    }
+}
+
 /// The wavelet transform of a coding style (the transform byte of COD).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wavelet {
