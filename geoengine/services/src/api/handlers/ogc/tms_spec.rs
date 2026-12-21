@@ -1848,32 +1848,42 @@ mod tests {
         );
     }
 
-    /// PROJ cannot reproject SR-ORG:81, which also has no area of use, so a layer in it has no
-    /// grid in another spatial reference, nor a layer in another spatial reference in it: the tile
-    /// matrix set is not offered, and clients request `Custom` instead
+    /// A layer that cannot be reprojected into the spatial reference of a tile matrix set, at
+    /// whichever step, does not get that tile matrix set, so clients request `Custom` instead
     #[tokio::test]
-    async fn it_does_not_offer_tile_matrix_sets_without_an_area_of_use() {
-        let descriptor = |spatial_reference: SpatialReference| RasterResultDescriptor {
-            spatial_reference: spatial_reference.into(),
+    async fn it_does_not_offer_tile_matrix_sets_it_cannot_reproject_into() {
+        let descriptor = |spatial_reference: &str, upper_left: (f64, f64)| RasterResultDescriptor {
+            spatial_reference: SpatialReference::from_str(spatial_reference)
+                .unwrap()
+                .into(),
             ..RasterResultDescriptor::with_datatype_and_num_bands(
                 geoengine_datatypes::raster::RasterDataType::U8,
                 1,
                 GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
-                GeoTransform::new((0., 10.).into(), 1., -1.).unwrap(),
+                GeoTransform::new(upper_left.into(), 1., -1.).unwrap(),
                 geoengine_operators::engine::TimeDescriptor::new_irregular(None),
             )
         };
-        let geos = SpatialReference::from_str("SR-ORG:81").unwrap();
-        for (layer, tile_matrix_set_id) in [
-            (geos, "Custom:EPSG:4326"),
-            (SpatialReference::epsg_4326(), "Custom:SR-ORG:81"),
+        let north = (0., 10.);
+        let south = (0., -10.);
+        for (layer, upper_left, tile_matrix_set_id) in [
+            // PROJ has no projector for SR-ORG:81 in either direction
+            ("SR-ORG:81", north, "Custom:EPSG:4326"),
+            ("EPSG:4326", north, "Custom:SR-ORG:81"),
+            // the area of use of EPSG:4269 crosses the antimeridian, so there is none
+            ("EPSG:4326", north, "Custom:EPSG:4269"),
+            // the layer lies outside of the area of use of EPSG:32600, which has no projected
+            // area of use for the tile over it
+            ("EPSG:4326", south, "Custom:EPSG:32600"),
+            // the layer lies inside of it, but does not intersect the projection
+            ("EPSG:4326", north, "Custom:EPSG:32600"),
         ] {
             let tile_matrix_set =
                 KnownTileMatrixSet::parse(&TileMatrixSetId::Custom(tile_matrix_set_id.to_owned()))
                     .unwrap();
             let result = TypedTileMatrixSetProvider::layer_descriptor(
                 &tile_matrix_set,
-                &descriptor(layer),
+                &descriptor(layer, upper_left),
                 TilingSpecification::new(geoengine_datatypes::raster::TileSize::new_unchecked(
                     512, 512,
                 )),
@@ -1886,7 +1896,7 @@ mod tests {
                     Err(OgcApiError::TileMatrixSetNotFound { tile_matrix_set_id: id })
                         if id == tile_matrix_set_id
                 ),
-                "{layer} in {tile_matrix_set_id}: {result:?}"
+                "{layer} at {upper_left:?} in {tile_matrix_set_id}: {result:?}"
             );
         }
     }
