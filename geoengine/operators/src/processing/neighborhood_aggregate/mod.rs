@@ -142,8 +142,8 @@ impl RasterOperator for NeighborhoodAggregate {
             .await?;
         let raster_source = initialized_source.raster;
 
-        // dimensions must not be larger as the neighboring tiles
-        let tile_size = raster_source.result_descriptor().spatial_grid.tile_size();
+        // the same limit for all sources, whatever their tile size
+        let tile_size = context.tiling_specification().tile_size;
         let dimensions = self.params.neighborhood.dimensions();
         ensure!(
             dimensions.axis_size_x() <= tile_size.axis_size_x()
@@ -373,7 +373,10 @@ mod tests {
         primitives::{
             DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInstance, TimeInterval,
         },
-        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileSize},
+        raster::{
+            EmptyGrid, Grid2D, GridBlit, GridBoundingBox2D, GridOrEmpty, RasterTile2D, RenameBands,
+            TileIdx, TileSize,
+        },
         test_data,
         util::{
             assert_image_equals,
@@ -543,6 +546,75 @@ mod tests {
             )
             .tile_origin([-1, 0]),
         );
+    }
+
+    /// The limit is the configured tile size, so a neighborhood can reach across several tiles of a
+    /// source with smaller ones.
+    #[tokio::test]
+    async fn it_gives_the_same_pixels_for_tiles_smaller_than_the_neighborhood() {
+        use crate::processing::{ReTile, ReTileParams};
+        use futures::TryStreamExt as _;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-512, 0], [-1, 511]).unwrap(),
+            TimeInterval::new_instant(TimeInstance::from_millis(1_388_534_400_000).unwrap())
+                .unwrap(),
+            BandSelection::first(),
+        );
+
+        let pixels = async |source: TypedRasterOperator| {
+            let processor = NeighborhoodAggregate {
+                params: NeighborhoodAggregateParams {
+                    neighborhood: NeighborhoodParams::Rectangle {
+                        dimensions: [131, 3],
+                    },
+                    aggregate_function: AggregateFunctionParams::StandardDeviation,
+                },
+                sources: source.into(),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
+            let tiles = processor
+                .raster_query(query.clone(), &query_ctx)
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            let mut all = GridOrEmpty::<_, u8>::from(EmptyGrid::new(query.spatial_bounds()));
+            for tile in &tiles {
+                all.grid_blit_from(&tile.clone().into_inner_positioned_grid());
+            }
+            (tiles.len(), all)
+        };
+
+        let (large_tiles, large) = pixels(ndvi.clone()).await;
+        let (small_tiles, small) = pixels(
+            ReTile {
+                params: ReTileParams {
+                    tile_size: TileSize::new_unchecked(64, 64),
+                },
+                sources: ndvi.into(),
+            }
+            .typed(),
+        )
+        .await;
+
+        assert_eq!((large_tiles, small_tiles), (1, 64));
+        assert!(!large.is_empty());
+        assert!(small == large);
     }
 
     #[tokio::test]
