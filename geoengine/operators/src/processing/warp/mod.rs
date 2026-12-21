@@ -154,6 +154,7 @@ impl RasterOperator for Warp {
 /// poles of the target spatial reference in the source's, and the resolution that the kernel
 /// compares with the output's. That is the input's resolution in the target spatial reference, as
 /// the one of the reprojected input grid, if `params` chooses a kernel other than nearest neighbour.
+/// See [`unprojected_source`] for a `Warp` within one spatial reference.
 fn projected_source(
     in_descriptor: &RasterResultDescriptor,
     params: &WarpParams,
@@ -161,13 +162,6 @@ fn projected_source(
     target_srs: SpatialReference,
     crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<(PoleBounds, SpatialResolution)> {
-    if source_srs == target_srs {
-        return Ok((
-            PoleBounds::none(),
-            in_descriptor.spatial_grid.spatial_resolution(),
-        ));
-    }
-
     let poles = PoleBounds::new::<DefaultCoordinateProjector>(target_srs, source_srs);
     let uses_methods = params.downsampling != WarpDownsampling::Nearest
         || params.upsampling != WarpUpsampling::Nearest;
@@ -186,6 +180,15 @@ fn projected_source(
         in_descriptor.spatial_grid.spatial_resolution()
     };
     Ok((poles, in_resolution))
+}
+
+/// What [`projected_source`] gives for a `Warp` within one spatial reference, without PROJ: no
+/// poles, and the input's own resolution.
+fn unprojected_source(in_descriptor: &RasterResultDescriptor) -> (PoleBounds, SpatialResolution) {
+    (
+        PoleBounds::none(),
+        in_descriptor.spatial_grid.spatial_resolution(),
+    )
 }
 
 /// The grid that `Warp` with `params` puts a raster with `in_descriptor` on.
@@ -421,8 +424,10 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
         let source_srs = source_srs(in_descriptor)?;
         let target_srs = params.target_spatial_reference.unwrap_or(source_srs);
 
-        // PROJ work, which does not run on the async runtime
-        let (poles, in_resolution) = {
+        let (poles, in_resolution) = if source_srs == target_srs {
+            unprojected_source(in_descriptor)
+        } else {
+            // PROJ work, which does not run on the async runtime
             let in_descriptor = in_descriptor.clone();
             let crs_metadata = context.crs_metadata().clone();
             crate::util::spawn_blocking(move || {
@@ -436,7 +441,6 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             })
             .await??
         };
-        let in_descriptor = source.result_descriptor();
 
         let state = TileReprojectionSubqueryGridInfo {
             in_spatial_grid: in_descriptor
