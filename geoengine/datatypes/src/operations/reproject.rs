@@ -329,8 +329,9 @@ where
             .area_of_use::<A>()?;
         let area_of_use = source_area_of_use.intersection(&target_area_of_use);
         let area_of_use_proj = area_of_use
-            .map(|use_area| use_area.reproject(&area_of_use_projector))
-            .transpose()?;
+            .map(|use_area| area_of_use_in(use_area, &area_of_use_projector, metadata))
+            .transpose()?
+            .flatten();
 
         let Some(area_of_use_proj) = area_of_use_proj else {
             return Ok(None);
@@ -363,6 +364,11 @@ where
                 .into_iter()
                 .flatten()
                 .collect();
+        // the outline lies outside of the domain of the projection, e.g., beyond the horizon of a
+        // geostationary satellite view, and so does the inside of the clipped bounds
+        if proj_outline_coordinates.is_empty() {
+            return Ok(None);
+        }
 
         let out = MultiPoint::new(proj_outline_coordinates)?.spatial_bounds();
         // the outline misses a pole inside the bounds
@@ -380,6 +386,52 @@ where
 
         Some(A::from_min_max(out.lower_left(), out.upper_right())).transpose()
     }
+}
+
+/// The `area_of_use` in WGS 84 in the target of `projector`, which projects from WGS 84.
+///
+/// The corners of an area of use can lie outside of the domain of the target, e.g., beyond the
+/// horizon of a geostationary satellite view. Then, the outline is sampled at every degree and the
+/// projected points are clipped to the projected area of use of the target.
+pub(crate) fn area_of_use_in<P: CoordinateProjection, A: AxisAlignedRectangle>(
+    area_of_use: A,
+    projector: &P,
+    metadata: &dyn CrsMetadataLookup,
+) -> Result<Option<A>> {
+    if let Ok(projected) = area_of_use.reproject(projector) {
+        return Ok(Some(projected));
+    }
+
+    let (lower_left, upper_right) = (area_of_use.lower_left(), area_of_use.upper_right());
+    let points_per_line = |size: f64| (size.ceil() as i32).max(1);
+    let lines = [
+        (area_of_use.upper_left(), upper_right, area_of_use.size_x()),
+        (upper_right, area_of_use.lower_right(), area_of_use.size_y()),
+        (area_of_use.lower_right(), lower_left, area_of_use.size_x()),
+        (lower_left, area_of_use.upper_left(), area_of_use.size_y()),
+    ];
+    let outline: Vec<Coordinate2D> = lines
+        .into_iter()
+        .flat_map(|(from, to, size)| {
+            Line::new(from, to).with_additional_equi_spaced_coords(points_per_line(size))
+        })
+        .collect();
+
+    let projected: Vec<Coordinate2D> = project_coordinates_fail_tolerant(&outline, projector)
+        .into_iter()
+        .flatten()
+        .filter(|c| c.x.is_finite() && c.y.is_finite())
+        .collect();
+    if projected.is_empty() {
+        return Ok(None);
+    }
+    let bounds = MultiPoint::new(projected)?.spatial_bounds();
+
+    let target_area_of_use = metadata
+        .lookup(projector.target_srs())?
+        .area_of_use_projected::<A>()?;
+    Ok(A::from_min_max(bounds.lower_left(), bounds.upper_right())?
+        .intersection(&target_area_of_use))
 }
 
 #[inline]
@@ -784,7 +836,7 @@ fn reproject_and_unify_bbox_internal<T: AxisAlignedRectangle, P: CoordinateProje
     if force_clipping {
         if let Some(target_b_clipped) = target_bbox_clipped {
             // If the non-clipped bbox reprojection failed, we use the clipped bbox
-            let source_bbox_clipped = target_b_clipped.reproject(&proj_to_from)?;
+            let source_bbox_clipped = reproject_back(target_b_clipped, &proj_to_from, metadata)?;
             return Ok((Some(source_bbox_clipped), target_bbox_clipped));
         }
         return Ok((None, None));
@@ -796,18 +848,20 @@ fn reproject_and_unify_bbox_internal<T: AxisAlignedRectangle, P: CoordinateProje
         (target_bbox_clipped, target_bbox_non_clipped)
     {
         // If both bbox reprojections succeeded, we combine them
-        let source_bbox_clipped = target_b_clipped.reproject(&proj_to_from)?;
-        let source_bbox_non_clipped = target_b_non_clipped.reproject(&proj_to_from)?;
+        let source_bbox_clipped = reproject_back(target_b_clipped, &proj_to_from, metadata)?;
+        let source_bbox_non_clipped =
+            reproject_back(target_b_non_clipped, &proj_to_from, metadata)?;
         let source_bbox_union = source_bbox_clipped.union(&source_bbox_non_clipped);
         let target_bbox_union = target_b_clipped.union(&target_b_non_clipped);
         Ok((Some(source_bbox_union), Some(target_bbox_union)))
     } else if let Some(target_b_clipped) = target_bbox_clipped {
         // If the non-clipped bbox reprojection failed, we use the clipped bbox
-        let source_bbox_clipped = target_b_clipped.reproject(&proj_to_from)?;
+        let source_bbox_clipped = reproject_back(target_b_clipped, &proj_to_from, metadata)?;
         Ok((Some(source_bbox_clipped), target_bbox_clipped))
     } else if let Some(target_b_non_clipped) = target_bbox_non_clipped {
         // If the clipped bbox reprojection failed, we use the non-clipped bbox
-        let source_bbox_non_clipped = target_b_non_clipped.reproject(&proj_to_from)?;
+        let source_bbox_non_clipped =
+            reproject_back(target_b_non_clipped, &proj_to_from, metadata)?;
         Ok((Some(source_bbox_non_clipped), target_bbox_non_clipped))
     } else {
         // If both bbox reprojections failed, we return None
@@ -830,11 +884,22 @@ pub fn reproject_and_unify_proj_bounds<T: AxisAlignedRectangle, P: CoordinatePro
         .reproject_clipped(&proj_from_to, metadata)?; // TODO: can we intersect areas of use first?
 
     if let Some(target_b) = target_bbox_clipped {
-        let source_bbox_clipped = target_b.reproject(&proj_to_from)?;
+        let source_bbox_clipped = reproject_back(target_b, &proj_to_from, metadata)?;
         Ok((Some(source_bbox_clipped), target_bbox_clipped))
     } else {
         Ok((None, None))
     }
+}
+
+/// Projects `bbox` back into the source, clipped to the area of use if a corner lies outside of the
+/// domain of the projection, e.g., beyond the horizon of a geostationary satellite view
+fn reproject_back<T: AxisAlignedRectangle, P: CoordinateProjection>(
+    bbox: T,
+    projector: &P,
+    metadata: &dyn CrsMetadataLookup,
+) -> Result<T> {
+    bbox.reproject(projector)
+        .or_else(|error| bbox.reproject_clipped(projector, metadata)?.ok_or(error))
 }
 
 #[cfg(test)]
@@ -842,8 +907,9 @@ mod tests {
 
     use crate::primitives::{BoundingBox2D, SpatialPartition2D};
     use crate::spatial_reference::{
-        DefaultCoordinateProjector, GeodesyCoordinateProjector, MixedCrsMetadataProvider,
-        ProjCoordinateProjector, SpatialReferenceAuthority,
+        DefaultCoordinateProjector, GEOSTATIONARY_SATELLITE, GEOSTATIONARY_SATELLITE_HALF_DISK,
+        GeodesyCoordinateProjector, MixedCrsMetadataProvider, ProjCoordinateProjector,
+        SpatialReferenceAuthority,
     };
     use crate::util::well_known_data::{
         COLOGNE_EPSG_3857, COLOGNE_EPSG_4326, HAMBURG_EPSG_3857, HAMBURG_EPSG_4326,
@@ -1414,4 +1480,110 @@ mod tests {
         );
     }
     */
+
+    fn msg_full_disk() -> SpatialGridDefinition {
+        let half_disk = GEOSTATIONARY_SATELLITE_HALF_DISK;
+        let pixel_size = 2. * half_disk / 3712.;
+        SpatialGridDefinition::new(
+            GeoTransform::new((-half_disk, half_disk).into(), pixel_size, -pixel_size).unwrap(),
+            GridBoundingBox::new_unchecked([0, 0], [3711, 3711]),
+        )
+    }
+
+    /// The disk ends at the horizon of the satellite, inside the corners of its area of use.
+    #[test]
+    fn it_reprojects_bounds_into_a_geostationary_satellite_view() {
+        let projector =
+            CoordinateProjector::new(SpatialReference::epsg_4326(), GEOSTATIONARY_SATELLITE)
+                .unwrap();
+        let metadata = MixedCrsMetadataProvider::default();
+
+        let world = BoundingBox2D::new_unchecked((-180., -90.).into(), (180., 90.).into())
+            .reproject_clipped(&projector, &metadata)
+            .unwrap()
+            .unwrap();
+        assert!(approx_eq!(
+            BoundingBox2D,
+            world,
+            BoundingBox2D::new_unchecked(
+                (-5_434_177.740_974_26, -5_416_234.250_855_23).into(),
+                (5_434_177.740_974_26, 5_416_234.250_855_23).into(),
+            ),
+            epsilon = 0.001
+        ));
+
+        let beyond_the_horizon =
+            BoundingBox2D::new_unchecked((120., 0.).into(), (150., 30.).into())
+                .reproject_clipped(&projector, &metadata)
+                .unwrap();
+        assert_eq!(beyond_the_horizon, None);
+    }
+
+    #[test]
+    fn it_reprojects_bounds_out_of_a_geostationary_satellite_view() {
+        let half_disk = GEOSTATIONARY_SATELLITE_HALF_DISK;
+        let full_disk = BoundingBox2D::new_unchecked(
+            (-half_disk, -half_disk).into(),
+            (half_disk, half_disk).into(),
+        );
+        let metadata = MixedCrsMetadataProvider::default();
+
+        let projector =
+            CoordinateProjector::new(GEOSTATIONARY_SATELLITE, SpatialReference::epsg_4326())
+                .unwrap();
+        let wgs84 = full_disk
+            .reproject_clipped(&projector, &metadata)
+            .unwrap()
+            .unwrap();
+        assert!(approx_eq!(
+            BoundingBox2D,
+            wgs84,
+            BoundingBox2D::new_unchecked((-81.29, -81.29).into(), (81.29, 81.29).into()),
+            epsilon = 0.000_001
+        ));
+
+        // a query in the satellite view on a source in WGS 84
+        let query = reproject_spatial_query::<_, CoordinateProjector>(
+            full_disk,
+            SpatialReference::epsg_4326(),
+            GEOSTATIONARY_SATELLITE,
+            true,
+            &metadata,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(approx_eq!(BoundingBox2D, query, wgs84, epsilon = 0.000_001));
+    }
+
+    #[test]
+    fn it_suggests_grids_into_and_out_of_a_geostationary_satellite_view() {
+        let metadata = MixedCrsMetadataProvider::default();
+
+        let wgs84 = suggest_output_spatial_grid_like_gdal_helper::<CoordinateProjector>(
+            &msg_full_disk(),
+            GEOSTATIONARY_SATELLITE,
+            SpatialReference::epsg_4326(),
+            &metadata,
+        )
+        .unwrap();
+        let wgs84_bounds = wgs84.spatial_partition();
+        assert!(wgs84_bounds.lower_left().x > -81.3 && wgs84_bounds.upper_right().x < 81.3);
+        assert!(wgs84_bounds.lower_left().y > -81.3 && wgs84_bounds.upper_right().y < 81.3);
+
+        let world = SpatialGridDefinition::new(
+            GeoTransform::new((-180., 90.).into(), 0.1, -0.1).unwrap(),
+            GridBoundingBox::new_unchecked([0, 0], [1799, 3599]),
+        );
+        let disk = suggest_output_spatial_grid_like_gdal_helper::<CoordinateProjector>(
+            &world,
+            SpatialReference::epsg_4326(),
+            GEOSTATIONARY_SATELLITE,
+            &metadata,
+        )
+        .unwrap()
+        .spatial_partition();
+        let half_disk = GEOSTATIONARY_SATELLITE_HALF_DISK;
+        assert!(disk.lower_left().x >= -half_disk && disk.upper_right().x <= half_disk);
+        assert!(disk.lower_left().y >= -half_disk && disk.upper_right().y <= half_disk);
+    }
 }
