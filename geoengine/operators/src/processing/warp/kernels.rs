@@ -1733,21 +1733,34 @@ mod tests {
         );
     }
 
-    /// With one span per pixel, chunks of output pixels that do not read an input tile are skipped.
-    /// That must not change the result, so it is compared with the spans per row and column.
     #[test]
-    fn it_folds_the_same_with_spans_per_pixel_and_per_axis() {
-        // 100 × 100 output pixels of 2.5°, so chunks and footprints span rows and input tiles
-        let out_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 2.5, -2.5);
+    fn it_skips_only_the_chunks_of_spans_that_do_not_read_an_input_tile() {
+        // 6 × 12 output pixels of 2 × 2 input pixels each, over 2 × 4 input tiles of 6 × 6 pixels.
+        // The first chunk of spans reads all input tiles, the second one (the last 8 pixels) only
+        // the last three.
+        let out_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 2., -2.);
         let in_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
         let out_tile = TileInformation::new(
             TileIdx::new_y_x(0, 0),
-            TileSize::new_unchecked(100, 100),
+            TileSize::new_unchecked(6, 12),
             out_geo_transform,
         );
-        let in_tile_size = TileSize::new_unchecked(50, 50);
+        assert!(out_tile.tile_size.number_of_elements() > SPANS_CHUNK_LEN);
+        let in_tile_size = TileSize::new_unchecked(6, 6);
         let time = TimeInterval::new_unchecked(0, 10);
         let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+
+        // each input tile has one value
+        #[rustfmt::skip]
+        let expected = [
+            10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+            10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+            10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+            50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80,
+            50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80,
+            50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80,
+        ]
+        .map(Some);
 
         for kernel in [WarpKernel::Average, WarpKernel::Mode, WarpKernel::Bilinear] {
             let separable = TileSpans::separable(
@@ -1756,34 +1769,21 @@ mod tests {
                 &out_geo_transform,
                 &in_geo_transform,
             );
-            let per_pixel = TileSpans::per_pixel(separable.iter().collect());
-
-            let [expected, result] = [separable, per_pixel].map(|spans| {
-                let mut accu = WarpKernelAccu::new(kernel, out_tile, spans, time, pool.clone());
-                for (y, x) in (0..6).flat_map(|y| (0..6).map(move |x| (y, x))) {
-                    let values = (0..50 * 50)
-                        .map(|i| u8::try_from((i * 7 + y * 31 + x * 17) % 251).unwrap());
-                    accu = accu.fold(&RasterTile2D::new_with_tile_info(
-                        time,
-                        TileInformation::new(
-                            TileIdx::new_y_x(y, x),
-                            in_tile_size,
-                            in_geo_transform,
-                        ),
-                        0,
-                        Grid::new(in_tile_size.into(), values.collect())
-                            .unwrap()
-                            .into(),
-                        CacheHint::max_duration(),
-                    ));
-                }
-                accu.pixels
-                    .iter()
-                    .map(|state| state.finish(kernel))
-                    .collect::<Vec<_>>()
-            });
-
-            assert!(expected.iter().all(Option::is_some));
+            let spans = TileSpans::per_pixel(separable.iter().collect());
+            let mut accu = WarpKernelAccu::new(kernel, out_tile, spans, time, pool.clone());
+            for (y, x) in (0..2).flat_map(|y| (0..4).map(move |x| (y, x))) {
+                let value = u8::try_from(10 * (1 + y * 4 + x)).unwrap();
+                accu = accu.fold(&RasterTile2D::new_with_tile_info(
+                    time,
+                    TileInformation::new(TileIdx::new_y_x(y, x), in_tile_size, in_geo_transform),
+                    0,
+                    Grid::new(in_tile_size.into(), vec![value; 36])
+                        .unwrap()
+                        .into(),
+                    CacheHint::max_duration(),
+                ));
+            }
+            let result: Vec<_> = accu.pixels.iter().map(|s| s.finish(kernel)).collect();
             assert_eq!(result, expected, "{kernel:?}");
         }
     }
