@@ -1862,6 +1862,41 @@ async fn it_turns_down_a_file_whose_decode_panics() {
     );
 }
 
+/// A decode that did not end in time fails the read, and every block read of the file fails at
+/// once after it, without a request or a decode, and is not left to the workers either.
+#[tokio::test]
+async fn it_fails_the_reads_of_a_file_whose_decode_timed_out() {
+    let (_dir, server, params) = noise_file(0);
+    let native = native();
+    let target = native.target(&params).unwrap();
+    native.raster_info(&target, &params).await.unwrap();
+    let timed_out = ReaderError::DecodeTimedOut {
+        location: target.location.to_string(),
+        max_time: Duration::from_secs(30),
+    };
+
+    let read = (native.missing_or_error(timed_out, &params, &target.location)).await;
+
+    assert!(
+        matches!(&read, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains("max_decode_seconds")),
+        "{read:?}"
+    );
+    assert!(native.target(&params).is_ok(), "not left to GDAL");
+    let gets = server.gets();
+    let pool = pool();
+    let gdal_worker = pool.get_gdal_worker();
+    let blocks = block_io(&gdal_worker, Some(native));
+    let again = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
+    assert!(
+        matches!(&again, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains("earlier read")),
+        "{:?}",
+        again.err()
+    );
+    assert_eq!(server.gets(), gets, "a request");
+    let stats = pool.request_stats();
+    assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
+}
+
 /// A TIFF in blocks of 128 whose block (1, 1) decodes to 10 bytes: a valid DEFLATE stream
 /// in the place of the block's own.
 fn write_tiff_with_a_short_block(path: &std::path::Path) {

@@ -1,5 +1,6 @@
 use snafu::Snafu;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Errors of the reader. They are `Clone`, as one failed download is reported to every read that
 /// waited for it; causes that are not `Clone` are kept in an `Arc`.
@@ -47,6 +48,14 @@ pub enum Error {
     Tiff {
         location: String,
         source: Arc<async_tiff::error::AsyncTiffError>,
+    },
+
+    /// A decode did not end within `max_decode_seconds` from its start; it runs on to its end.
+    /// Not a limit of one read: the file's other reads would decode as long.
+    #[snafu(display("A decode of {location} took longer than max_decode_seconds ({max_time:?})"))]
+    DecodeTimedOut {
+        location: String,
+        max_time: Duration,
     },
 
     /// A decode panicked: a bug of the reader or its decoder, which another source may not have.

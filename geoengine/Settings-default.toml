@@ -75,9 +75,10 @@ formats = []
 # most about max_decodes x that, plus their outputs.
 # max_decodes = 16
 # How long a decode may take from when a thread of the query's rayon pool starts it; the wait for
-# that thread does not count. A file whose decode does not end in time fails the read and is not left to GDAL. The
-# slowest decode measured, of the largest tile, took 2 s on one thread. The decode itself is not
-# stopped: it keeps its slot of max_decodes and a core until it ends.
+# that thread does not count. A file whose decode does not end in time fails the read and is not
+# left to GDAL; its block reads then fail for fallback_ttl_seconds. The slowest decode measured,
+# of the largest tile, took 2 s on one thread. The decode itself is not stopped: it keeps its
+# slot of max_decodes and a core until it ends.
 max_decode_seconds = 30
 # decoded blocks that several reads share (bands, masks, a JPEG 2000 tile's windows); 0 keeps none
 decoded_cache_mb = 128

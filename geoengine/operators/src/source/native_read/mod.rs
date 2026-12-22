@@ -116,6 +116,8 @@ pub struct NativeRasterReader {
     worker_options: Vec<(String, String)>,
     /// files it turned down, which it does not try again for a while
     turned_down: moka::future::Cache<Location, ()>,
+    /// files whose decode did not end in time, whose block reads fail for as long
+    timed_out: moka::future::Cache<Location, ()>,
     /// whether it reads local files
     local_files: bool,
     /// see [`NativeReaderConfig::retry`]
@@ -166,15 +168,19 @@ impl NativeRasterReader {
     /// [`Self::with_worker_options`] the workers'; it reads no environment (except the HTTP
     /// client's proxy variables). JPEG 2000 tiles decode with `j2k-native`.
     pub fn new(config: &NativeReaderConfig) -> Self {
-        Self {
-            store: RasterStore::new(config.store),
-            formats: config.formats.clone(),
-            turned_down: moka::future::Cache::builder()
+        let remembered = || {
+            moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
                 .max_capacity(config.remembered_files)
                 // moka's default keeps a new entry out of a full cache
                 .eviction_policy(moka::policy::EvictionPolicy::lru())
-                .build(),
+                .build()
+        };
+        Self {
+            store: RasterStore::new(config.store),
+            formats: config.formats.clone(),
+            turned_down: remembered(),
+            timed_out: remembered(),
             local_files: config.local_files,
             retry: config.retry,
             worker_options: Vec::new(),
@@ -200,6 +206,7 @@ impl NativeRasterReader {
     pub fn clear(&self) {
         self.store.clear();
         self.turned_down.invalidate_all();
+        self.timed_out.invalidate_all();
     }
 
     /// Runs `read`, a read of the file at `target`, and reports the rate limits of the file's
@@ -341,6 +348,18 @@ impl NativeRasterReader {
             attempts = Empty,
         );
         async {
+            // a file whose decode did not end in time would hold a decode again
+            if self.timed_out.contains_key(&target.location) {
+                let again_after = self.timed_out.policy().time_to_live().unwrap_or_default();
+                return Err(LevelReadError::failed(
+                    params,
+                    format!(
+                        "a decode of the file did not end within max_decode_seconds in an earlier \
+                         read; its block reads fail for up to {again_after:?} \
+                         (fallback_ttl_seconds) from then"
+                    ),
+                ));
+            }
             // the files next to it were checked when the header was read
             let read = self.retrying(params, || {
                 let location = target.location.clone();
@@ -540,22 +559,34 @@ impl NativeRasterReader {
     /// that turn it down at the same time, only the one that remembers it logs. Says whether this
     /// call did.
     async fn turn_down(&self, location: Location, reason: &(dyn std::fmt::Display + Sync)) -> bool {
-        let fresh = self
-            .turned_down
-            .entry_by_ref(&location)
-            .or_insert(())
-            .await
-            .is_fresh();
-        if fresh {
-            tracing::info!(
-                target: "native_raster_read",
-                file = %location,
-                %reason,
-                "left to GDAL for a while"
-            );
-        }
-        fresh
+        remember(
+            &self.turned_down,
+            location,
+            reason,
+            "left to GDAL for a while",
+        )
+        .await
     }
+}
+
+/// Remembers `location` in `files`, and logs `outcome` with `reason` once per file: of reads that
+/// remember it at the same time, only the one that does logs. Says whether this call did.
+async fn remember(
+    files: &moka::future::Cache<Location, ()>,
+    location: Location,
+    reason: &(dyn std::fmt::Display + Sync),
+    outcome: &str,
+) -> bool {
+    let fresh = files.entry_by_ref(&location).or_insert(()).await.is_fresh();
+    if fresh {
+        tracing::info!(
+            target: "native_raster_read",
+            file = %location,
+            %reason,
+            "{outcome}"
+        );
+    }
+    fresh
 }
 
 /// What a read asks for, whatever its pixel type.
@@ -688,6 +719,18 @@ impl NativeRasterReader {
             | ReaderError::InvalidLocation { .. } => {
                 self.turn_down(location.clone(), &error).await;
                 Err(LevelReadError::declined(params, error))
+            }
+            // a limit of the file: its next reads would decode as long
+            ReaderError::DecodeTimedOut { .. } => {
+                let reason = &error;
+                remember(
+                    &self.timed_out,
+                    location.clone(),
+                    reason,
+                    "fails for a while",
+                )
+                .await;
+                Err(LevelReadError::failed(params, error))
             }
             // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`,
             // `max_tiles_per_read`), not of the file

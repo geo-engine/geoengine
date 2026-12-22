@@ -1,7 +1,7 @@
 //! Decoding runs on blocking threads inside the query's rayon pool, under one limit for the whole
 //! store: without it, every block of every read in flight would decode at once.
 
-use crate::error::{LimitExceededSnafu, PanickedSnafu, Result};
+use crate::error::{DecodeTimedOutSnafu, PanickedSnafu, Result};
 use rayon::ThreadPool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -49,7 +49,7 @@ impl DecodeLimit {
 
     /// Runs `decode` of the file at `location` with `decoder` on a blocking
     /// thread inside `pool`, once fewer than the limit run. [`crate::Error::Panicked`] if it
-    /// panicked, [`crate::Error::LimitExceeded`] if it did not end within the time limit
+    /// panicked, [`crate::Error::DecodeTimedOut`] if it did not end within the time limit
     /// (`max_decode_seconds`) from when a thread of `pool` started it, both logged as errors; the
     /// waits for a permit and for that thread do not count. A decode that was
     /// started runs to its end and keeps its permit until then, also if the caller is dropped or
@@ -87,11 +87,9 @@ impl DecodeLimit {
         // have none); upgrade when j2k-native can cancel without that
         let Ok(decoded) = tokio::time::timeout(self.max_time, decoded).await else {
             tracing::error!(location, decoder, "a decode did not end in time");
-            return LimitExceededSnafu {
-                what: format!(
-                    "a decode of {location} that took longer than max_decode_seconds ({:?})",
-                    self.max_time
-                ),
+            return DecodeTimedOutSnafu {
+                location,
+                max_time: self.max_time,
             }
             .fail();
         };
@@ -157,7 +155,7 @@ mod tests {
             .run(Decoder::Tiff, pool(), "f", move || released.recv().unwrap())
             .await;
         assert!(
-            matches!(&slow, Err(crate::Error::LimitExceeded { what }) if what.contains("max_decode_seconds")),
+            matches!(&slow, Err(error @ crate::Error::DecodeTimedOut { .. }) if error.to_string().contains("max_decode_seconds")),
             "{slow:?}"
         );
 
