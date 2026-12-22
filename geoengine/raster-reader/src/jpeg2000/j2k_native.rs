@@ -126,7 +126,7 @@ mod tests {
                 max_decoded_bytes_per_read: 16 * 1024 * 1024,
                 ..HeaderLimits::default()
             },
-            decoded_bytes: 0,
+            decoded_bytes: None,
             ..RasterStoreConfig::default()
         })
     }

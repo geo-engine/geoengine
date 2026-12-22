@@ -966,7 +966,7 @@ pub struct NativeRasterReader {
     /// decodes in flight at once, over all reads; `None` is one per core. Each uses threads of the
     /// query's rayon pool (`[query_context] rayon_threads`).
     pub max_decodes: Option<NonZeroUsize>,
-    /// decoded blocks that several reads need, kept so that they are decoded once
+    /// decoded blocks that several reads need, kept so that they are decoded once; 0 keeps none
     pub decoded_cache_mb: u64,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl_seconds: u64,
@@ -1161,7 +1161,8 @@ impl NativeRasterReader {
                 },
                 header_cache_bytes: self.cache.headers_in_mb.get() * MB,
                 max_decodes: self.max_decodes,
-                decoded_bytes: self.decoded_cache_mb * MB,
+                // 0 in the settings, as the default file sets it and an override cannot unset it
+                decoded_bytes: NonZeroU64::new(self.decoded_cache_mb * MB),
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
             remembered_files: self.remembered_files.get(),

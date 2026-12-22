@@ -7,7 +7,7 @@ use crate::decode::DecodeLimit;
 use crate::error::Result;
 use crate::jpeg2000::{DecodedTile, Jp2};
 use crate::raster::{Block, Header, HeaderLimits};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -30,8 +30,8 @@ pub struct RasterStoreConfig {
     /// one per core. Each decode runs in the rayon pool its read passes, and uses its threads.
     pub max_decodes: Option<NonZeroUsize>,
     /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
-    /// bands, a COG's mask, and the reads of a JPEG 2000 tile; 0 keeps none.
-    pub decoded_bytes: u64,
+    /// bands, a COG's mask, and the reads of a JPEG 2000 tile; `None` keeps none.
+    pub decoded_bytes: Option<NonZeroU64>,
 }
 
 /// Values for tests; a server sets every field from its settings.
@@ -51,7 +51,7 @@ impl Default for RasterStoreConfig {
             limits: HeaderLimits::default(),
             header_cache_bytes: 64 * 1024 * 1024,
             max_decodes: None,
-            decoded_bytes: 64 * 1024 * 1024,
+            decoded_bytes: NonZeroU64::new(64 * 1024 * 1024),
         }
     }
 }
@@ -92,10 +92,10 @@ impl RasterStore {
             limits: config.limits,
             cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
-            decoded: (config.decoded_bytes > 0).then(|| {
+            decoded: config.decoded_bytes.map(|bytes| {
                 moka::future::Cache::builder()
                     // weighed in KiB, as weights are `u32`
-                    .max_capacity(config.decoded_bytes / 1024)
+                    .max_capacity(bytes.get() / 1024)
                     // rounded up, so that an entry of less than 1 KiB still counts
                     .weigher(|_, tile: &Arc<DecodedTile>| {
                         u32::try_from(tile.bytes().div_ceil(1024)).unwrap_or(u32::MAX)

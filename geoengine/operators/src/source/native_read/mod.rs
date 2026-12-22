@@ -57,7 +57,7 @@ pub use geoengine_raster_reader::{
 use num::FromPrimitive;
 use rayon::ThreadPool;
 use serde::Deserialize;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::Instrument;
@@ -787,7 +787,7 @@ impl TestDefault for NativeReaderConfig {
                 },
                 header_cache_bytes: 64 << 20,
                 max_decodes: None,
-                decoded_bytes: 128 << 20,
+                decoded_bytes: NonZeroU64::new(128 << 20),
             },
             fallback_ttl: Duration::from_secs(60),
             remembered_files: 4096,

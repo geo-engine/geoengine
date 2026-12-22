@@ -705,7 +705,7 @@ async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
         let before = log.decodes();
         let decodes = || log.decodes() - before;
         let store = RasterStore::new(RasterStoreConfig {
-            decoded_bytes: cache_bytes,
+            decoded_bytes: std::num::NonZeroU64::new(cache_bytes),
             ..RasterStoreConfig::default()
         });
         let jp2 = Jp2::open(&store, &location(&server, "rgb.jp2"))

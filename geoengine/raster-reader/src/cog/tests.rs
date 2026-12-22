@@ -1038,7 +1038,7 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
     let store = store();
     let cog = Cog::open(&store, &location).await.unwrap();
     let alone = RasterStore::new(RasterStoreConfig {
-        decoded_bytes: 0,
+        decoded_bytes: None,
         ..RasterStoreConfig::default()
     });
     let cog_alone = Cog::open(&alone, &location).await.unwrap();
