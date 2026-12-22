@@ -3,7 +3,10 @@
 
 use super::LevelIfds;
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
-use crate::raster::{BlockGrid, BlockShape, DataType, Header, HeaderLimits, Level, MetadataItem};
+use crate::raster::{
+    BlockGrid, BlockShape, DataType, Header, HeaderLimits, Level, MetadataItem,
+    last_alpha_band_is_mask,
+};
 use async_tiff::ImageFileDirectory;
 use async_tiff::tags::{
     Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
@@ -218,11 +221,10 @@ fn span<'a>(ifds: impl Iterator<Item = &'a ImageFileDirectory>) -> Option<Range<
 }
 
 /// Whether GDAL takes the last band as the mask of the others, if the file has no nodata value
-/// and no mask: 2 or 4 bands of 8 or 16 bits, the last one alpha
-/// (`GDALRasterBand::GetMaskBand`). Any other alpha band is a band as the others.
+/// and no mask: the last band is alpha by its extra samples, and an alpha band that GDAL takes as
+/// mask. The fourth band of a CMYK image is black, not alpha.
 fn ends_with_alpha(ifd: &ImageFileDirectory, sample_type: DataType) -> bool {
-    matches!(ifd.samples_per_pixel(), 2 | 4)
-        && matches!(sample_type, DataType::U8 | DataType::U16)
+    last_alpha_band_is_mask(ifd.samples_per_pixel(), sample_type)
         && ifd.photometric_interpretation() != PhotometricInterpretation::CMYK
         && matches!(
             ifd.extra_samples().and_then(<[_]>::last),

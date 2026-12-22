@@ -80,6 +80,13 @@ impl Level {
     }
 }
 
+/// Whether GDAL takes an alpha band that is the last of `bands` bands of `data_type` as the mask
+/// of the others, for any format (`GDALRasterBand::GetMaskBand`): only the last of 2 or 4 bands of
+/// 8 or 16 bits. Any other alpha band is a band as the others.
+pub(crate) fn last_alpha_band_is_mask(bands: u16, data_type: DataType) -> bool {
+    matches!(bands, 2 | 4) && matches!(data_type, DataType::U8 | DataType::U16)
+}
+
 /// An entry of the `GDAL_METADATA` tag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetadataItem {

@@ -38,7 +38,7 @@ use super::{DecodedTile, SharedBlock, j2k_native};
 use crate::bytes::{ByteSource, Location, OpenFile, RangeRead, RangesRead, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Area, Block, BlockPosition, DataType, Pixels, copy_mask};
-use crate::raster::{BlockShape, Header, HeaderLimits, Level};
+use crate::raster::{BlockShape, Header, HeaderLimits, Level, last_alpha_band_is_mask};
 use crate::store::{DecodedKey, Plane};
 use crate::to_usize;
 use crate::{BlockRead, RasterFile, RasterStore};
@@ -184,12 +184,8 @@ impl Jp2 {
         if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
         }
-        // As for any format (`GDALRasterBand::GetMaskBand`): GDAL takes an alpha band as the mask
-        // of the others only if it is the last of 2 or 4 bands of 8 or 16 bits. Any other alpha
-        // band is a band as the others.
         let mask_is_alpha = alpha == Some(main.components - 1)
-            && matches!(main.components, 2 | 4)
-            && matches!(data_type, DataType::U8 | DataType::U16);
+            && last_alpha_band_is_mask(main.components, data_type);
         let jp2 = Self {
             header: Header {
                 levels,
