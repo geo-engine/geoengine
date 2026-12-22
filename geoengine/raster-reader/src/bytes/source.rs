@@ -504,6 +504,30 @@ impl ByteSource {
         Ok((assembled, stats))
     }
 
+    /// The bytes of `range` of `file`, as [`ByteSource::read`] reads one range.
+    ///
+    /// # Errors
+    /// As [`ByteSource::read`]; also if the read gives no bytes for the range, as those would
+    /// decode as wrong pixels.
+    pub async fn read_one(
+        &self,
+        file: &OpenFile,
+        range: Range<u64>,
+        budget: &ReadBudget,
+    ) -> Result<(Bytes, ReadStats)> {
+        let (bytes, stats) = self
+            .read(file, std::slice::from_ref(&range), budget)
+            .await?;
+        let Ok([bytes]) = <[Bytes; 1]>::try_from(bytes) else {
+            return TransientSnafu {
+                location: file.location().to_string(),
+                message: "a read of one range gave no bytes for it".to_string(),
+            }
+            .fail();
+        };
+        Ok((bytes, stats))
+    }
+
     /// The chunks `needed` of `file` that are cached, and for the others the downloads to wait
     /// for with the chunks to take from each: running ones, or new ones of this read.
     async fn cached_or_downloading(

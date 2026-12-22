@@ -962,8 +962,9 @@ async fn read_one(
     budget: &ReadBudget,
     stats: &mut ReadStats,
 ) -> Result<Bytes> {
-    let mut bytes = read(source, file, std::slice::from_ref(&range), budget, stats).await?;
-    Ok(bytes.pop().unwrap_or_default())
+    let (bytes, cost) = source.read_one(file, range, budget).await?;
+    *stats += cost;
+    Ok(bytes)
 }
 
 fn invalid<T>(location: &str, message: &str) -> Result<T> {

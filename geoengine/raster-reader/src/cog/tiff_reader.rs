@@ -63,8 +63,13 @@ impl TiffReader {
 #[async_trait::async_trait]
 impl AsyncFileReader for TiffReader {
     async fn get_bytes(&self, range: Range<u64>) -> AsyncTiffResult<Bytes> {
-        let mut bytes = self.get_byte_ranges(vec![range]).await?;
-        Ok(bytes.pop().unwrap_or_default())
+        let (bytes, stats) = self
+            .source
+            .read_one(&self.file, range, &self.budget)
+            .await
+            .map_err(|e| AsyncTiffError::External(Box::new(e)))?;
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner) += stats;
+        Ok(bytes)
     }
 
     async fn get_byte_ranges(&self, ranges: Vec<Range<u64>>) -> AsyncTiffResult<Vec<Bytes>> {
