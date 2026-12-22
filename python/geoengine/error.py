@@ -215,7 +215,8 @@ class GeoEngineException(Exception):
         return BREADCRUMB_SEPARATOR.join(str(level) for level in levels)
 
     def __str__(self) -> str:
-        lines = [f"{self.title}: {self.detail}"]
+        # the context comes first, as in a chain of errors, and the title only names the category
+        lines = [self.detail if self.title == self.detail else f"{self.detail} ({self.title})"]
         lines.extend(f"Caused by: {cause}" for cause in self.causes)
         if self.operator_breadcrumb is not None:
             lines.append(f"Operator: {self.operator_breadcrumb}")

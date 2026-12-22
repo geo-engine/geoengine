@@ -428,7 +428,7 @@ class WfsTests(unittest.TestCase):
 
             self.assertEqual(
                 str(ctx.exception),
-                f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}",
+                f"Operator error (Unknown band)\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}",
             )
 
     def test_repr(self):
@@ -600,7 +600,7 @@ class WfsTests(unittest.TestCase):
 
             self.assertEqual(
                 str(exception.exception),
-                f"Unknown processing graph id: Processing graph id '{NOT_FOUND_UUID}' does not exist\n"
+                f"Processing graph id '{NOT_FOUND_UUID}' does not exist (Unknown processing graph id)\n"
                 f"Request id: {REQUEST_ID}",
             )
 
