@@ -32,6 +32,9 @@ pub struct RasterStoreConfig {
     /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
     /// bands, a COG's mask, and the reads of a JPEG 2000 tile; `None` keeps none.
     pub decoded_bytes: Option<NonZeroU64>,
+    /// whether JPEG 2000 files of the 9/7 wavelet are read, whose pixels may differ from GDAL's by
+    /// 1; else they are `Unsupported`
+    pub wavelet_9_7: bool,
 }
 
 /// Values for tests; a server sets every field from its settings.
@@ -52,6 +55,7 @@ impl Default for RasterStoreConfig {
             header_cache_bytes: 64 * 1024 * 1024,
             max_decodes: None,
             decoded_bytes: NonZeroU64::new(64 * 1024 * 1024),
+            wavelet_9_7: false,
         }
     }
 }
@@ -68,6 +72,8 @@ pub struct RasterStore {
     pub(crate) limits: HeaderLimits,
     pub(crate) cogs: OpenFiles<Cog>,
     pub(crate) jp2s: OpenFiles<Jp2>,
+    /// see [`RasterStoreConfig::wavelet_9_7`]
+    pub(crate) wavelet_9_7: bool,
     /// Decoded blocks that several reads need, so that they decode them once. It bridges the
     /// reads of one view; the raster cache keeps finished tiles.
     pub(crate) decoded: Option<moka::future::Cache<DecodedKey, Arc<DecodedTile>>>,
@@ -100,6 +106,7 @@ impl RasterStore {
             limits: config.limits,
             cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
+            wavelet_9_7: config.wavelet_9_7,
             decoded: config.decoded_bytes.map(|bytes| {
                 moka::future::Cache::builder()
                     // weighed in KiB, as weights are `u32`

@@ -150,8 +150,12 @@ header_kb = 64
 # limit requests, not bytes.
 fetch_kb = 4096
 # JPEG 2000 tiles decode with j2k-native (Rust without unsafe code). GDAL reads the files it
-# refuses: those of the 9/7 wavelet, whose pixels it would round differently, regions of interest
-# and quantization steps with the 5/3 wavelet.
+# refuses: regions of interest, quantization steps with the 5/3 wavelet, and the 9/7 wavelet
+# unless wavelet_9_7.
+# With wavelet_9_7 on, the reader reads files of the irreversible 9/7 wavelet itself; their pixels
+# can differ from GDAL's (OpenJPEG) by 1, because decoders round the wavelet's floating point
+# results differently. Off, GDAL reads these files.
+wavelet_9_7 = false
 
 [query_context]
 chunk_byte_size = 1048576 # TODO: find reasonable default
@@ -295,8 +299,9 @@ layer_collection_defs_path = "./test_data/layer_collection_defs"
 # and a format in [raster.native_reader] formats; the server does not start without them). Every
 # other read fails at once: window reads, and files and datasets the native reader does not read
 # (other formats, local files without local_files, strips, ...). A file it turns down also fails
-# for fallback_ttl_seconds. JPEG 2000 files of the 9/7 wavelet fail, too. A read over max_read_mb, max_decoded_mb_per_read or max_tiles_per_read fails with and
-# without workers.
+# for fallback_ttl_seconds. JPEG 2000 files of the 9/7 wavelet fail, too, unless
+# [raster.native_reader.jp2] wavelet_9_7. A read over max_read_mb, max_decoded_mb_per_read or
+# max_tiles_per_read fails with and without workers.
 number_of_processes = 32
 # Max. concurrent GDAL reads. More is not necessarily faster: parallel reads of one file spread
 # its cache over more processes, and fewer active reads leave more idle workers as cache.

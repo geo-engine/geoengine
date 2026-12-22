@@ -789,6 +789,7 @@ impl TestDefault for NativeReaderConfig {
                 header_cache_bytes: 64 << 20,
                 max_decodes: None,
                 decoded_bytes: NonZeroU64::new(128 << 20),
+                wavelet_9_7: false,
             },
             fallback_ttl: Duration::from_secs(60),
             remembered_files: 4096,

@@ -440,6 +440,51 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     assert!(read < size / 2, "{read} of {size} bytes read");
 }
 
+/// The 9/7 wavelet is read only with `wavelet_9_7`: decoders round its floating point results
+/// differently, so this checks that every pixel of every level is within 1 of GDAL's.
+#[tokio::test]
+async fn it_reads_the_9_7_wavelet_only_when_asked_within_1_of_gdal() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "REVERSIBLE=NO",
+        "BLOCKXSIZE=256",
+        "BLOCKYSIZE=256",
+        "RESOLUTIONS=3",
+    ];
+    let path = write(dir.path(), "irreversible.jp2", (700, 520), 1, &options);
+    let (_served, server) = serve(&[&path]);
+    let location = location(&server, "irreversible.jp2");
+
+    let error = Jp2::open(&RasterStore::new(RasterStoreConfig::default()), &location)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+
+    let store = RasterStore::new(RasterStoreConfig {
+        wavelet_9_7: true,
+        ..RasterStoreConfig::default()
+    });
+    let jp2 = Jp2::open(&store, &location).await.unwrap();
+    let gdal = Dataset::open(&path).unwrap();
+    for (level, info) in jp2.header().levels.iter().enumerate() {
+        let BlockGrid { columns, rows } = info.blocks();
+        let BlockRead { block, .. } = jp2
+            .read_blocks(&store, pool(), 0, level, 0..columns, 0..rows)
+            .await
+            .unwrap();
+        let (gdal_pixels, _) =
+            gdal_window(&gdal, 0, level, (0, 0), (block.width, block.height)).unwrap();
+        let ours = crate::test_data::values(&block.pixels);
+        assert_eq!(ours.len(), gdal_pixels.len(), "level {level}");
+        let most = ours
+            .iter()
+            .zip(&gdal_pixels)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(most <= 1.0, "level {level}: a pixel {most} off GDAL's");
+    }
+}
+
 /// How `block`, a tile of the full resolution of `path` at `origin`, differs from GDAL's
 /// pixels of it.
 fn tile_difference(path: &Path, block: &crate::Block, origin: (u64, u64)) -> Option<String> {

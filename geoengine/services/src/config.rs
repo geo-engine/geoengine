@@ -1080,6 +1080,8 @@ pub struct NativeReaderJp2 {
     pub header_kb: NonZeroU64,
     /// the least a miss of a read downloads
     pub fetch_kb: NonZeroU64,
+    /// whether files of the 9/7 wavelet are read, whose pixels may differ from GDAL's by 1
+    pub wavelet_9_7: bool,
 }
 
 impl ConfigElement for NativeRasterReader {
@@ -1167,6 +1169,7 @@ impl NativeRasterReader {
                 max_decodes: self.max_decodes,
                 // 0 in the settings, as the default file sets it and an override cannot unset it
                 decoded_bytes: NonZeroU64::new(self.decoded_cache_mb * MB),
+                wavelet_9_7: self.jp2.wavelet_9_7,
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
             remembered_files: self.remembered_files.get(),

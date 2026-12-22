@@ -890,6 +890,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             decoded_bytes: std::num::NonZeroU64::new(
                 env_number("GEOENGINE_BENCH_DECODED_MB", native("decoded_cache_mb")) * MB,
             ),
+            wavelet_9_7: setting(&settings, "raster.native_reader.jp2.wavelet_9_7", false),
         },
         fallback_ttl: Duration::from_secs(native("fallback_ttl_seconds")),
         remembered_files: native("remembered_files"),

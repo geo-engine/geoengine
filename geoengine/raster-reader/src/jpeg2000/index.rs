@@ -221,15 +221,15 @@ pub struct Coding {
 
 impl Coding {
     /// `Unsupported` for a coding that `j2k-native` decodes otherwise than GDAL: the 9/7 wavelet
-    /// (up to one off, without an error), a region of interest, quantization steps with the 5/3
-    /// wavelet. Checked for the main header when a file is opened, and for each tile's own coding
-    /// before its decode.
-    pub fn supported(self, location: &str) -> Result<()> {
-        let what = if self.wavelet == Wavelet::Irreversible {
+    /// (up to one off, without an error) unless `wavelet_9_7`, a region of interest, quantization
+    /// steps with the 5/3 wavelet. Checked for the main header when a file is opened, and for each
+    /// tile's own coding before its decode.
+    pub fn supported(self, location: &str, wavelet_9_7: bool) -> Result<()> {
+        let what = if self.wavelet == Wavelet::Irreversible && !wavelet_9_7 {
             "the 9/7 wavelet"
         } else if self.roi {
             "a region of interest (RGN)"
-        } else if self.quantized {
+        } else if self.quantized && self.wavelet == Wavelet::Reversible {
             "quantization steps with the 5/3 wavelet"
         } else {
             return Ok(());

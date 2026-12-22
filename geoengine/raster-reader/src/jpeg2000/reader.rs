@@ -322,7 +322,7 @@ impl RasterFile for Jp2 {
             // a refusal by the main header's coding style, before any tile is read
             jp2.main
                 .coding
-                .supported(&jp2.file.location().to_string())?;
+                .supported(&jp2.file.location().to_string(), store.wavelet_9_7)?;
             Ok(jp2)
         };
         store.jp2s.header(location, version_tag, parse).await
@@ -383,7 +383,7 @@ impl RasterFile for Jp2 {
         for parts in &parts {
             (self.main)
                 .coding_of(parts.iter().map(|read| &read.part))
-                .supported(&location)?;
+                .supported(&location, store.wavelet_9_7)?;
         }
 
         let decodes = blocks.iter().zip(&parts).map(|(&at, parts)| {
