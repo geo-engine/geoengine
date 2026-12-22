@@ -7,7 +7,8 @@ use crate::{
     },
     error,
     machine_learning::{
-        MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
+        MachineLearningError, MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo,
+        MlModelMetadata,
         error::InputTypeMismatch,
         inference::InferenceEnvironment,
         model_checks::{check_model_input_features, check_model_shape},
@@ -20,7 +21,7 @@ use float_cmp::approx_eq;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{
-    BandSelection, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
+    BandSelection, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
     EmptyGrid2D, Grid2D, GridIdx2D, GridIndexAccess, GridOrEmpty2D, GridShape2D, GridShapeAccess,
@@ -98,8 +99,9 @@ impl RasterOperator for Onnx {
             time: in_descriptor.time,
             spatial_grid: in_descriptor.spatial_grid,
             bands: vec![RasterBandDescriptor::new(
-                "prediction".to_string(), // TODO: parameter of the operator?
-                Measurement::Unitless,    // TODO: get output measurement from model metadata
+                // without the namespace, which is a user id for private models
+                self.params.model.name.clone(),
+                model_loading_info.metadata.output_measurement.clone(),
             )]
             .try_into()?,
         };
@@ -291,6 +293,7 @@ where
                     // the pixel loops take tens of milliseconds per tile; outside the query's task,
                     // the tiles that `buffered` keeps in flight are prepared at the same time
                     let metadata = self.model_loading_info.metadata.clone();
+                    let valid_pixels_only = metadata.input_is_single_pixel();
                     let input = crate::util::spawn_blocking(move || {
                         model_input(&tiles, &metadata, tile_shape, in_no_data_value)
                     })
@@ -319,7 +322,13 @@ where
                         .await?;
 
                     let final_grid = crate::util::spawn_blocking(move || {
-                        output_grid(out_tensor_data, output_mask, out_no_data_value, tile_shape)
+                        output_grid(
+                            out_tensor_data,
+                            output_mask,
+                            out_no_data_value,
+                            tile_shape,
+                            valid_pixels_only,
+                        )
                     })
                     .await??;
 
@@ -453,7 +462,8 @@ macro_rules! impl_no_data_value_none {
 // Use the macro to implement NoDataValue for i8, u8, i16, u16, etc.
 impl_no_data_value_none!(i8, u8, i16, u16, i32, u32, i64, u64);
 
-/// The model input of one tile: the bands of each pixel side by side, and which output pixels are valid.
+/// The model input of one tile, and which output pixels are valid.
+/// A model of single pixels gets only the valid ones, a tile model the whole tile.
 struct ModelInput<TIn> {
     shape: Vec<i64>,
     pixels: Vec<TIn>,
@@ -520,22 +530,42 @@ fn model_input<TIn: Pixel>(
         return Ok(None);
     }
 
-    // the model expects the bands of a pixel next to each other; missing values get the no data value
-    // TODO: properly handle missing values or skip the pixel entirely instead
+    // a tile model with the bands first takes the bands one after the other,
+    // all others get the bands of each pixel next to each other; missing values get the no data value
+    let bands_first = !metadata.input_is_single_pixel()
+        && metadata.input_dim_order == MlModelInputDimOrder::BandsFirst;
     let mut pixels = vec![in_no_data_value; width * height * num_bands];
     for (band, tile) in tiles.iter().enumerate() {
         if let Some(grid) = tile.grid_array.as_masked_grid() {
-            for (pixel, value) in pixels
-                .chunks_exact_mut(num_bands)
-                .zip(grid.masked_element_deref_iterator())
-            {
-                pixel[band] = value.unwrap_or(in_no_data_value);
+            let values = grid
+                .masked_element_deref_iterator()
+                .map(|value| value.unwrap_or(in_no_data_value));
+            let band_pixels = pixels.iter_mut();
+            if bands_first {
+                let band_pixels = band_pixels.skip(band * width * height).take(width * height);
+                band_pixels
+                    .zip(values)
+                    .for_each(|(pixel, value)| *pixel = value);
+            } else {
+                let band_pixels = band_pixels.skip(band).step_by(num_bands);
+                band_pixels
+                    .zip(values)
+                    .for_each(|(pixel, value)| *pixel = value);
             }
         }
     }
 
     let shape = if metadata.input_is_single_pixel() {
-        vec![(width * height) as i64, num_bands as i64]
+        // the model does not compute pixels whose output is masked anyway
+        let mut index = 0;
+        pixels.retain(|_| {
+            let valid = output_mask.data[index / num_bands];
+            index += 1;
+            valid
+        });
+        vec![(pixels.len() / num_bands) as i64, num_bands as i64]
+    } else if metadata.input_shape.yx_matches_tile_shape(&tile_shape) && bands_first {
+        vec![1, num_bands as i64, height as i64, width as i64]
     } else if metadata.input_shape.yx_matches_tile_shape(&tile_shape) {
         vec![1, height as i64, width as i64, num_bands as i64] // y,x, attributes
     } else {
@@ -554,28 +584,41 @@ fn model_input<TIn: Pixel>(
 }
 
 /// Turns the model output of one tile into its grid, masked by `output_mask` and the no-data value of the output.
+/// With `valid_pixels_only`, the output has no values for the pixels that `output_mask` excludes.
 fn output_grid<TOut: Pixel + NoDataValueOut>(
     out_tensor_data: Vec<TOut>,
     mut output_mask: Grid2D<bool>,
     out_no_data_value: Option<TOut>,
     tile_shape: GridShape2D,
+    valid_pixels_only: bool,
 ) -> Result<GridOrEmpty2D<TOut>> {
-    let width = tile_shape.axis_size_x();
-    let height = tile_shape.axis_size_y();
+    let num_pixels = if valid_pixels_only {
+        output_mask.data.iter().filter(|&&valid| valid).count()
+    } else {
+        tile_shape.number_of_elements()
+    };
 
     // one prediction per pixel; this works for 1d tensors as well as 2d tensors with a single column
-    if out_tensor_data.len() != width * height {
+    if out_tensor_data.len() != num_pixels {
         return Err(error::Error::MustNotHappen {
             message: format!(
-                "the model returned {} values for {} pixels",
+                "the model returned {} values for {num_pixels} pixels",
                 out_tensor_data.len(),
-                width * height
             ),
         });
     }
 
-    // transform the output intp a grid
-    let out_grid = Grid2D::new(tile_shape, out_tensor_data)?;
+    // transform the output into a grid
+    let out_grid = if valid_pixels_only {
+        let mut values = out_tensor_data.into_iter();
+        let pixels = output_mask
+            .data
+            .iter()
+            .map(|&valid| if valid { values.next() } else { None }.unwrap_or_else(TOut::zero));
+        Grid2D::new(tile_shape, pixels.collect())?
+    } else {
+        Grid2D::new(tile_shape, out_tensor_data)?
+    };
 
     // update the mask based on out no data value
     if let Some(out_no_data) = out_no_data_value {
@@ -600,6 +643,7 @@ fn output_grid<TOut: Pixel + NoDataValueOut>(
 mod tests {
 
     use crate::engine::TimeDescriptor;
+    use crate::machine_learning::MlModelInputDimOrder;
     use crate::machine_learning::MlModelInputNoDataHandling;
     use crate::machine_learning::MlModelLoadingInfo;
     use crate::machine_learning::MlModelMetadata;
@@ -607,6 +651,7 @@ mod tests {
     use crate::machine_learning::inference::test_worker_environment;
     use crate::machine_learning::onnx::Onnx;
     use crate::machine_learning::onnx::OnnxParams;
+    use crate::machine_learning::onnx::{model_input, output_grid};
     use crate::{
         engine::{
             MockExecutionContext, MultipleRasterSources, ProcessingGraphOperatorPath,
@@ -628,12 +673,98 @@ mod tests {
     use geoengine_datatypes::raster::TilesEqualIgnoringCacheHint;
     use geoengine_datatypes::{
         machine_learning::{MlModelName, MlTensorShape3D},
-        primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
-        raster::{Grid, GridOrEmpty, GridShape, RasterDataType, RenameBands},
+        primitives::{CacheHint, Measurement, RasterQueryRectangle, TimeInterval},
+        raster::{
+            Grid, GridOrEmpty, GridOrEmpty2D, GridShape, MaskedGrid, RasterDataType, RenameBands,
+        },
         spatial_reference::SpatialReference,
         test_data,
         util::test::TestDefault,
     };
+
+    #[test]
+    fn it_sends_only_valid_pixels_to_pixel_models() {
+        let shape = GridShape::new([2, 2]);
+        let tile = |values: Vec<f32>, mask: Vec<bool>| {
+            RasterTile2D::new(
+                TimeInterval::default(),
+                TileIdx::new_y_x(0, 0),
+                0,
+                TestDefault::test_default(),
+                MaskedGrid::new(
+                    Grid::new(shape, values).unwrap(),
+                    Grid::new(shape, mask).unwrap(),
+                )
+                .unwrap()
+                .into(),
+                CacheHint::no_cache(),
+            )
+        };
+        let tiles = [
+            tile(vec![1., 2., 3., 4.], vec![true, false, true, false]),
+            tile(vec![5., 6., 7., 8.], vec![true, true, true, false]),
+        ];
+        let input = |input_shape, input_no_data_handling| {
+            let metadata = MlModelMetadata {
+                input_type: RasterDataType::F32,
+                input_shape,
+                output_shape: MlTensorShape3D {
+                    bands: 1,
+                    ..input_shape
+                },
+                output_type: RasterDataType::F32,
+                input_no_data_handling,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Measurement::Unitless,
+                input_dim_order: MlModelInputDimOrder::BandsLast,
+            };
+            model_input(&tiles, &metadata, shape, -1.).unwrap().unwrap()
+        };
+        let pixel_shape = MlTensorShape3D::new_single_pixel_bands(2);
+        let skip = MlModelInputNoDataHandling::SkipIfNoData;
+
+        // only the pixels that are complete
+        let skipped = input(pixel_shape, skip);
+        assert_eq!(skipped.shape, vec![2, 2]);
+        assert_eq!(skipped.pixels, vec![1., 5., 3., 7.]);
+
+        // the results are put back in their places
+        let grid: GridOrEmpty2D<f32> = output_grid(
+            vec![10., 30.],
+            skipped.output_mask,
+            Some(f32::NAN),
+            shape,
+            true,
+        )
+        .unwrap();
+        let GridOrEmpty::Grid(grid) = grid else {
+            panic!("the grid must not be empty")
+        };
+        assert_eq!(
+            grid.masked_element_deref_iterator().collect::<Vec<_>>(),
+            vec![Some(10.), None, Some(30.), None]
+        );
+
+        // a model that handles missing values also gets the pixel where only one band is valid
+        let encoded = input(
+            pixel_shape,
+            MlModelInputNoDataHandling::EncodedNoData { no_data_value: -1. },
+        );
+        assert_eq!(encoded.shape, vec![3, 2]);
+        assert_eq!(encoded.pixels, vec![1., 5., -1., 6., 3., 7.]);
+
+        // a tile model needs the whole tile
+        let whole = input(
+            MlTensorShape3D {
+                y: 2,
+                x: 2,
+                bands: 2,
+            },
+            skip,
+        );
+        assert_eq!(whole.shape, vec![1, 2, 2, 2]);
+        assert_eq!(whole.pixels, vec![1., 5., -1., 6., 3., 7., -1., -1.]);
+    }
 
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
@@ -750,6 +881,11 @@ mod tests {
         }
         .typed();
 
+        let output_measurement = Measurement::classification(
+            "comparison".to_owned(),
+            [(33, "class a".to_owned()), (42, "class b".to_owned())].into(),
+        );
+
         let ml_model_loading_info = MlModelLoadingInfo {
             storage_path: test_data!("ml/onnx/test_classification.onnx").to_owned(),
             metadata: MlModelMetadata {
@@ -759,6 +895,8 @@ mod tests {
                 output_type: RasterDataType::I64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: output_measurement.clone(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
@@ -779,6 +917,12 @@ mod tests {
             .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
             .await
             .unwrap();
+
+        assert_eq!(op.result_descriptor().bands[0].name, "test_classification");
+        assert_eq!(
+            op.result_descriptor().bands[0].measurement,
+            output_measurement
+        );
 
         let qp = op.query_processor().unwrap().get_i64().unwrap();
 
@@ -987,6 +1131,8 @@ mod tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
@@ -1033,6 +1179,108 @@ mod tests {
                 epsilon = 0.1
             );
         }
+    }
+
+    #[tokio::test]
+    async fn it_runs_a_model_with_the_bands_first_and_dynamic_sizes() {
+        let tile = |values: Vec<f32>| RasterTile2D {
+            time: TimeInterval::new_unchecked(0, 5),
+            tile_position: [-1, 0].into(),
+            band: 0,
+            global_geo_transform: TestDefault::test_default(),
+            grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
+            properties: Default::default(),
+            cache_hint: CacheHint::no_cache(),
+        };
+        let source = |values: Vec<f32>| {
+            MockRasterSource {
+                params: MockRasterSourceParams {
+                    data: vec![tile(values)],
+                    result_descriptor: RasterResultDescriptor {
+                        data_type: RasterDataType::F32,
+                        spatial_reference: SpatialReference::epsg_4326().into(),
+                        time: TimeDescriptor::new_regular_with_epoch(
+                            None,
+                            TimeStep::millis(5).unwrap(),
+                        ),
+                        spatial_grid: SpatialGridDescriptor::source_from_parts(
+                            TestDefault::test_default(),
+                            GridBoundingBox2D::new_min_max(-2, -1, 0, 1).unwrap(),
+                        ),
+                        bands: RasterBandDescriptors::new_single_band(),
+                    },
+                },
+            }
+            .typed()
+        };
+
+        let stacker = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![
+                    source(vec![1., 2., 3., 4.]),
+                    source(vec![10., 20., 30., 40.]),
+                ],
+            },
+        }
+        .typed();
+
+        // band 0 minus band 1, with the input `[batch, 2, -1, -1]` and the output `[batch, 1, -1, -1]`
+        let model_name = MlModelName {
+            namespace: None,
+            name: "test_bands_first_difference".into(),
+        };
+        let onnx = Onnx {
+            params: OnnxParams::new(model_name.clone()),
+            sources: SingleRasterSource { raster: stacker },
+        }
+        .typed();
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
+        exe_ctx.inference_environment = test_worker_environment();
+        exe_ctx.ml_models.insert(
+            model_name,
+            MlModelLoadingInfo {
+                storage_path: test_data!("ml/onnx/test_bands_first_difference.onnx").to_owned(),
+                metadata: MlModelMetadata {
+                    input_type: RasterDataType::F32,
+                    input_shape: MlTensorShape3D::new_y_x_bands(2, 2, 2),
+                    output_shape: MlTensorShape3D::new_y_x_bands(2, 2, 1),
+                    output_type: RasterDataType::F32,
+                    input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    output_measurement: Default::default(),
+                    input_dim_order: MlModelInputDimOrder::BandsFirst,
+                },
+            },
+        );
+
+        let op = onnx
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let qp = op.query_processor().unwrap().get_f32().unwrap();
+
+        let query_rect = RasterQueryRectangle::new(
+            GridBoundingBox2D::new_min_max(-2, -1, 0, 1).unwrap(),
+            TimeInterval::new_unchecked(0, 5),
+            [0].try_into().unwrap(),
+        );
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let result = qp
+            .raster_query(query_rect, &query_ctx)
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+
+        assert!(vec![tile(vec![-9., -18., -27., -36.])].tiles_equal_ignoring_cache_hint(&result));
     }
 
     #[tokio::test]
@@ -1146,6 +1394,8 @@ mod tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
@@ -1211,7 +1461,8 @@ mod tests {
         let tile_shape = GridShape::new([2, 3]);
         let mask = Grid::new_filled(tile_shape, true);
 
-        let grid = super::output_grid(vec![1i64, 2, 3, 4, 5, 6], mask, None, tile_shape).unwrap();
+        let grid =
+            super::output_grid(vec![1i64, 2, 3, 4, 5, 6], mask, None, tile_shape, false).unwrap();
 
         let GridOrEmpty::Grid(grid) = grid else {
             panic!("the grid should not be empty");

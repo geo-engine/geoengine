@@ -91,11 +91,11 @@ export class LayersApi extends runtime.BaseAPI {
      */
     addExistingCollectionToCollectionRequestOpts(requestParameters) {
         return __awaiter(this, void 0, void 0, function* () {
-            if (requestParameters['parent'] == null) {
-                throw new runtime.RequiredError('parent', 'Required parameter "parent" was null or undefined when calling addExistingCollectionToCollection().');
-            }
             if (requestParameters['collection'] == null) {
                 throw new runtime.RequiredError('collection', 'Required parameter "collection" was null or undefined when calling addExistingCollectionToCollection().');
+            }
+            if (requestParameters['subCollection'] == null) {
+                throw new runtime.RequiredError('subCollection', 'Required parameter "subCollection" was null or undefined when calling addExistingCollectionToCollection().');
             }
             const queryParameters = {};
             const headerParameters = {};
@@ -106,9 +106,9 @@ export class LayersApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/layerDb/collections/{parent}/collections/{collection}`;
-            urlPath = urlPath.replace('{parent}', encodeURIComponent(String(requestParameters['parent'])));
+            let urlPath = `/layerDb/collections/{collection}/collections/{sub_collection}`;
             urlPath = urlPath.replace('{collection}', encodeURIComponent(String(requestParameters['collection'])));
+            urlPath = urlPath.replace('{sub_collection}', encodeURIComponent(String(requestParameters['subCollection'])));
             return {
                 path: urlPath,
                 method: 'POST',
@@ -863,11 +863,11 @@ export class LayersApi extends runtime.BaseAPI {
      */
     removeCollectionFromCollectionRequestOpts(requestParameters) {
         return __awaiter(this, void 0, void 0, function* () {
-            if (requestParameters['parent'] == null) {
-                throw new runtime.RequiredError('parent', 'Required parameter "parent" was null or undefined when calling removeCollectionFromCollection().');
-            }
             if (requestParameters['collection'] == null) {
                 throw new runtime.RequiredError('collection', 'Required parameter "collection" was null or undefined when calling removeCollectionFromCollection().');
+            }
+            if (requestParameters['subCollection'] == null) {
+                throw new runtime.RequiredError('subCollection', 'Required parameter "subCollection" was null or undefined when calling removeCollectionFromCollection().');
             }
             const queryParameters = {};
             const headerParameters = {};
@@ -878,9 +878,9 @@ export class LayersApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/layerDb/collections/{parent}/collections/{collection}`;
-            urlPath = urlPath.replace('{parent}', encodeURIComponent(String(requestParameters['parent'])));
+            let urlPath = `/layerDb/collections/{collection}/collections/{sub_collection}`;
             urlPath = urlPath.replace('{collection}', encodeURIComponent(String(requestParameters['collection'])));
+            urlPath = urlPath.replace('{sub_collection}', encodeURIComponent(String(requestParameters['subCollection'])));
             return {
                 path: urlPath,
                 method: 'DELETE',

@@ -217,10 +217,13 @@ impl PolygonRasterization {
         let spatial_bounds = in_desc
             .bbox
             .or_else(|| {
-                in_desc
-                    .spatial_reference
-                    .as_option()
-                    .and_then(|srs| srs.area_of_use_projected::<BoundingBox2D>().ok())
+                in_desc.spatial_reference.as_option().and_then(|srs| {
+                    context
+                        .crs_metadata()
+                        .lookup(srs)
+                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
+                        .ok()
+                })
             })
             .ok_or(Error::NoSpatialBoundsAvailable)?;
 

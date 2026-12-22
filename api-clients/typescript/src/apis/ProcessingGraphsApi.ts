@@ -161,6 +161,25 @@ export interface RegisterProcessingGraphHandlerRequest {
     processingGraph: ProcessingGraph;
 }
 
+export interface VectorStreamWebsocketRequest {
+    /**
+     * Processing graph id
+     */
+    id: string;
+    /**
+     * `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
+     */
+    spatialBounds: string;
+    /**
+     * 
+     */
+    timeInterval: string;
+    /**
+     * 
+     */
+    resultType: RasterStreamWebsocketResultType;
+}
+
 /**
  * 
  */
@@ -684,6 +703,91 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
     async registerProcessingGraphHandler(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse> {
         const response = await this.registerProcessingGraphHandlerRaw(requestParameters, initOverrides);
         return await response.value();
+    }
+
+    /**
+     * Creates request options for vectorStreamWebsocket without sending the request
+     */
+    async vectorStreamWebsocketRequestOpts(requestParameters: VectorStreamWebsocketRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        if (requestParameters['spatialBounds'] == null) {
+            throw new runtime.RequiredError(
+                'spatialBounds',
+                'Required parameter "spatialBounds" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        if (requestParameters['timeInterval'] == null) {
+            throw new runtime.RequiredError(
+                'timeInterval',
+                'Required parameter "timeInterval" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        if (requestParameters['resultType'] == null) {
+            throw new runtime.RequiredError(
+                'resultType',
+                'Required parameter "resultType" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        if (requestParameters['spatialBounds'] != null) {
+            queryParameters['spatialBounds'] = requestParameters['spatialBounds'];
+        }
+
+        if (requestParameters['timeInterval'] != null) {
+            queryParameters['timeInterval'] = requestParameters['timeInterval'];
+        }
+
+        if (requestParameters['resultType'] != null) {
+            queryParameters['resultType'] = requestParameters['resultType'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("session_token", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/processingGraphs/{id}/vectorStream`;
+        urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    async vectorStreamWebsocketRaw(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
+        const requestOptions = await this.vectorStreamWebsocketRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.VoidApiResponse(response);
+    }
+
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    async vectorStreamWebsocket(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
+        await this.vectorStreamWebsocketRaw(requestParameters, initOverrides);
     }
 
 }

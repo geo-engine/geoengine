@@ -214,6 +214,7 @@ __all__ = [
     "MetaDataDefinition",
     "MetaDataSuggestion",
     "MlModel",
+    "MlModelInputDimOrder",
     "MlModelInputNoDataHandling",
     "MlModelInputNoDataHandlingVariant",
     "MlModelMetadata",
@@ -707,6 +708,7 @@ from geoengine_api_client.models.measurement import Measurement as Measurement
 from geoengine_api_client.models.meta_data_definition import MetaDataDefinition as MetaDataDefinition
 from geoengine_api_client.models.meta_data_suggestion import MetaDataSuggestion as MetaDataSuggestion
 from geoengine_api_client.models.ml_model import MlModel as MlModel
+from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder as MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling as MlModelInputNoDataHandling
 from geoengine_api_client.models.ml_model_input_no_data_handling_variant import MlModelInputNoDataHandlingVariant as MlModelInputNoDataHandlingVariant
 from geoengine_api_client.models.ml_model_metadata import MlModelMetadata as MlModelMetadata

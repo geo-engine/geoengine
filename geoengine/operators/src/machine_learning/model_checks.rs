@@ -1,5 +1,5 @@
 use crate::machine_learning::{
-    MachineLearningError, MlModelMetadata,
+    MachineLearningError, MlModelInputDimOrder, MlModelMetadata,
     error::{
         InvalidInputPixelShape, InvalidInputTensorShape, InvalidOutputPixelShape,
         MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
@@ -84,36 +84,43 @@ pub fn check_input_output_mapping_supported(
     Ok(())
 }
 
-pub fn try_tensor_to_ml_tensorshape_3d(
-    td: &[i64],
-) -> Result<MlTensorShape3D, MachineLearningError> {
-    match *td {
-        [] | [-1..=1] => Ok(MlTensorShape3D {
-            x: 1,
-            y: 1,
-            bands: 1,
-        }),
-        [bands] | [-1..=1, bands] if bands > 0 => Ok(MlTensorShape3D {
-            x: 1,
-            y: 1,
-            bands: (bands as u32),
-        }),
-        [x, y] | [-1..=1, x, y] if x > 0 && y > 0 => Ok(MlTensorShape3D {
-            x: x as u32,
-            y: y as u32,
-            bands: 1,
-        }),
-        [x, y, bands] | [-1..=1, x, y, bands] if x > 0 && y > 0 && bands > 0 => {
-            Ok(MlTensorShape3D {
-                x: x as u32,
-                y: y as u32,
-                bands: bands as u32,
-            })
+/// Whether a model's tensor dimensions accept the shape that the operator sends or expects.
+///
+/// A dynamic dimension (-1) fits any size, e.g. the height and width of models that run on tiles of any size.
+/// A leading batch dimension is optional; for models of single pixels, it holds the pixels of a tile.
+pub fn tensor_dimensions_fit(
+    dimensions: &[i64],
+    shape: MlTensorShape3D,
+    dim_order: MlModelInputDimOrder,
+) -> bool {
+    let MlTensorShape3D { y, x, bands } = shape;
+    let sizes = if shape.x == 1 && shape.y == 1 {
+        vec![bands]
+    } else {
+        match dim_order {
+            MlModelInputDimOrder::BandsLast => vec![y, x, bands],
+            MlModelInputDimOrder::BandsFirst => vec![bands, y, x],
         }
-        _ => Err(MachineLearningError::InvalidDimensions {
-            dimensions: td.to_vec(),
-        }),
-    }
+    };
+    let fit = |dimensions: &[i64]| {
+        let fits = |sizes: &[u32]| {
+            dimensions.len() == sizes.len()
+                && dimensions
+                    .iter()
+                    .zip(sizes)
+                    .all(|(&dimension, &size)| dimension == -1 || dimension == i64::from(size))
+        };
+        // a single band may also be left out
+        fits(&sizes)
+            || (bands == 1
+                && match dim_order {
+                    MlModelInputDimOrder::BandsLast => fits(&sizes[..sizes.len() - 1]),
+                    MlModelInputDimOrder::BandsFirst => fits(&sizes[1..]),
+                })
+    };
+
+    fit(dimensions)
+        || matches!(dimensions, [batch, rest @ ..] if (-1..=1).contains(batch) && fit(rest))
 }
 
 /// Checks that the model has one tensor input with the shape and type of the metadata.
@@ -121,6 +128,7 @@ pub fn check_model_input_matches_metadata(
     inputs: &[TensorMetadata],
     metadata_input: MlTensorShape3D,
     metadata_input_type: RasterDataType,
+    dim_order: MlModelInputDimOrder,
 ) -> Result<(), MachineLearningError> {
     // the worker reports tensors only, so a model with another input has none
     let [input] = inputs else {
@@ -129,14 +137,12 @@ pub fn check_model_input_matches_metadata(
         });
     };
 
-    let shape = try_tensor_to_ml_tensorshape_3d(&input.shape)?;
-
     ensure!(
-        shape == metadata_input,
+        tensor_dimensions_fit(&input.shape, metadata_input, dim_order),
         MetadataModelInputShapeMismatch {
             model_dimensions: input.shape.clone(),
-            model_shape: shape,
-            metadata_shape: metadata_input
+            metadata_shape: metadata_input,
+            dim_order,
         }
     );
 
@@ -159,19 +165,20 @@ pub fn check_model_output_matches_metadata(
     outputs: &[TensorMetadata],
     metadata_output: MlTensorShape3D,
     metadata_output_type: RasterDataType,
+    dim_order: MlModelInputDimOrder,
 ) -> Result<(), MachineLearningError> {
     // we assume that the first output is the one to use
     // TODO: make this configurable?
     let output = outputs.first().ok_or(MissingTensorOutput.build())?;
 
-    let shape = try_tensor_to_ml_tensorshape_3d(&output.shape)?;
+    let dimensions = &output.shape;
 
     ensure!(
-        shape == metadata_output,
+        tensor_dimensions_fit(dimensions, metadata_output, dim_order),
         MetadataModelOutputShapeMismatch {
             model_dimensions: output.shape.clone(),
-            model_shape: shape,
-            metadata_shape: metadata_output
+            metadata_shape: metadata_output,
+            dim_order,
         }
     );
 
@@ -198,11 +205,13 @@ pub fn check_model_matches_metadata(
         &model.inputs,
         model_metadata.input_shape,
         model_metadata.input_type,
+        model_metadata.input_dim_order,
     )?;
     check_model_output_matches_metadata(
         &model.outputs,
         model_metadata.output_shape,
         model_metadata.output_type,
+        model_metadata.input_dim_order,
     )
 }
 
@@ -252,5 +261,67 @@ pub(crate) fn try_raster_datatype_from_tensor_element_type(
         _ => Err(MachineLearningError::UnsupportedTensorElementType {
             element_type: datatype.to_string(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_fits_tensor_dimensions() {
+        use MlModelInputDimOrder::{BandsFirst, BandsLast};
+        let pixel = MlTensorShape3D::new_single_pixel_bands(4);
+        let pixel_single_band = MlTensorShape3D::new_single_pixel_single_band();
+        let tile = MlTensorShape3D::new_y_x_bands(512, 256, 3);
+        let tile_single_band = MlTensorShape3D::new_y_x_bands(512, 256, 1);
+
+        // the pixels of a tile, as many outputs as inputs
+        assert!(tensor_dimensions_fit(&[-1, 4], pixel, BandsLast));
+        assert!(tensor_dimensions_fit(&[4], pixel, BandsFirst));
+        assert!(tensor_dimensions_fit(&[-1], pixel_single_band, BandsLast));
+        assert!(tensor_dimensions_fit(
+            &[-1, 1],
+            pixel_single_band,
+            BandsLast
+        ));
+        assert!(!tensor_dimensions_fit(&[-1, 3], pixel, BandsLast));
+
+        assert!(tensor_dimensions_fit(&[1, 512, 256, 3], tile, BandsLast));
+        assert!(tensor_dimensions_fit(&[512, 256, 3], tile, BandsLast));
+        assert!(!tensor_dimensions_fit(&[1, 256, 512, 3], tile, BandsLast));
+        assert!(!tensor_dimensions_fit(&[1, 3, 512, 256], tile, BandsLast));
+        assert!(tensor_dimensions_fit(&[1, 3, 512, 256], tile, BandsFirst));
+        assert!(!tensor_dimensions_fit(&[1, 512, 256, 3], tile, BandsFirst));
+
+        // dynamic sizes
+        assert!(tensor_dimensions_fit(&[-1, -1, -1, 3], tile, BandsLast));
+        assert!(tensor_dimensions_fit(&[-1, 3, -1, -1], tile, BandsFirst));
+        assert!(!tensor_dimensions_fit(&[-1, 2, -1, -1], tile, BandsFirst));
+
+        // a single band may be left out
+        assert!(tensor_dimensions_fit(
+            &[-1, 512, 256],
+            tile_single_band,
+            BandsLast
+        ));
+        assert!(tensor_dimensions_fit(
+            &[-1, 512, 256],
+            tile_single_band,
+            BandsFirst
+        ));
+        assert!(tensor_dimensions_fit(
+            &[-1, 1, -1, -1],
+            tile_single_band,
+            BandsFirst
+        ));
+        assert!(tensor_dimensions_fit(
+            &[-1, -1, -1, 1],
+            tile_single_band,
+            BandsLast
+        ));
+
+        // a batch of several tiles is not supported
+        assert!(!tensor_dimensions_fit(&[2, 512, 256, 3], tile, BandsLast));
     }
 }

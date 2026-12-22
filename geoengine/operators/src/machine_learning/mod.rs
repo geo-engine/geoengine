@@ -6,7 +6,8 @@ use geoengine_datatypes::{
     raster::{GridShape2D, RasterDataType},
 };
 pub use metadata::{
-    MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
+    MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
+    MlModelOutputNoDataHandling,
 };
 use snafu::Snafu;
 pub mod db_types;
@@ -81,20 +82,20 @@ pub enum MachineLearningError {
     #[snafu(display("Onnx tensor element type {element_type} is not supported."))]
     UnsupportedTensorElementType { element_type: String },
     #[snafu(display(
-        "The input shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
+        "The model input dimensions {model_dimensions:?} do not fit the metadata input shape {metadata_shape:?} with the dimension order {dim_order:?}."
     ))]
     MetadataModelInputShapeMismatch {
         model_dimensions: Vec<i64>,
-        model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
+        dim_order: MlModelInputDimOrder,
     },
     #[snafu(display(
-        "The output shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
+        "The model output dimensions {model_dimensions:?} do not fit the metadata output shape {metadata_shape:?} with the dimension order {dim_order:?}."
     ))]
     MetadataModelOutputShapeMismatch {
         model_dimensions: Vec<i64>,
-        model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
+        dim_order: MlModelInputDimOrder,
     },
     #[snafu(display(
         "The input type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata input type  ({metadata_type:?})."

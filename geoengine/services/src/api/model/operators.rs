@@ -1688,6 +1688,45 @@ pub struct MlModelMetadata {
     pub output_shape: MlTensorShape3D,
     pub input_no_data_handling: MlModelInputNoDataHandling,
     pub output_no_data_handling: MlModelOutputNoDataHandling,
+    /// The measurement of the output band, e.g. the class names of a classification
+    pub output_measurement: Measurement,
+    /// The order of the model's tensor dimensions
+    pub input_dim_order: MlModelInputDimOrder,
+}
+
+/// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:
+/// `[y, x, bands]` (`bandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`bandsFirst`, e.g. `PyTorch`).
+/// Models of single pixels always get `[pixels, bands]`.
+///
+/// The height and width of a model may be dynamic; the input and output shapes of the metadata then
+/// give the tile size.
+#[derive(PartialEq, Eq, Debug, Serialize, Deserialize, Copy, Clone, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum MlModelInputDimOrder {
+    BandsLast,
+    BandsFirst,
+}
+
+impl From<MlModelInputDimOrder> for geoengine_operators::machine_learning::MlModelInputDimOrder {
+    fn from(value: MlModelInputDimOrder) -> Self {
+        match value {
+            MlModelInputDimOrder::BandsLast => Self::BandsLast,
+            MlModelInputDimOrder::BandsFirst => Self::BandsFirst,
+        }
+    }
+}
+
+impl From<geoengine_operators::machine_learning::MlModelInputDimOrder> for MlModelInputDimOrder {
+    fn from(value: geoengine_operators::machine_learning::MlModelInputDimOrder) -> Self {
+        match value {
+            geoengine_operators::machine_learning::MlModelInputDimOrder::BandsLast => {
+                Self::BandsLast
+            }
+            geoengine_operators::machine_learning::MlModelInputDimOrder::BandsFirst => {
+                Self::BandsFirst
+            }
+        }
+    }
 }
 
 impl From<MlModelMetadata> for geoengine_operators::machine_learning::MlModelMetadata {
@@ -1699,6 +1738,8 @@ impl From<MlModelMetadata> for geoengine_operators::machine_learning::MlModelMet
             output_shape: value.output_shape.into(),
             input_no_data_handling: value.input_no_data_handling.into(),
             output_no_data_handling: value.output_no_data_handling.into(),
+            output_measurement: value.output_measurement.into(),
+            input_dim_order: value.input_dim_order.into(),
         }
     }
 }
@@ -1712,6 +1753,8 @@ impl From<geoengine_operators::machine_learning::MlModelMetadata> for MlModelMet
             output_shape: value.output_shape.into(),
             input_no_data_handling: value.input_no_data_handling.into(),
             output_no_data_handling: value.output_no_data_handling.into(),
+            output_measurement: value.output_measurement.into(),
+            input_dim_order: value.input_dim_order.into(),
         }
     }
 }
@@ -1721,6 +1764,26 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn ml_model_requires_the_output_measurement_and_the_dim_order() {
+        let mut metadata = json!({
+            "inputType": "F32",
+            "outputType": "I64",
+            "inputShape": {"y": 1, "x": 1, "bands": 2},
+            "outputShape": {"y": 1, "x": 1, "bands": 1},
+            "inputNoDataHandling": {"variant": "skipIfNoData"},
+            "outputNoDataHandling": {"variant": "nanIsNoData"}
+        });
+        assert!(serde_json::from_value::<MlModelMetadata>(metadata.clone()).is_err());
+
+        metadata["outputMeasurement"] = json!({"type": "unitless"});
+        assert!(serde_json::from_value::<MlModelMetadata>(metadata.clone()).is_err());
+
+        metadata["inputDimOrder"] = json!("bandsFirst");
+        let metadata: MlModelMetadata = serde_json::from_value(metadata).unwrap();
+        assert_eq!(metadata.input_dim_order, MlModelInputDimOrder::BandsFirst);
+    }
 
     #[test]
     fn cache_ttl_is_optional_and_nullable_for_loading_info() {

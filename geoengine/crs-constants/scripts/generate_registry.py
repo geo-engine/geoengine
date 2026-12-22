@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Regenerate `src/epsg/epsg_registry.rs` from PROJ's EPSG database.
+"""Regenerate the registry of one authority, e.g. `src/registry/epsg_registry.rs`, from PROJ's database.
 
-The registry stores static metadata per EPSG CRS code (type, area of use,
+The registry stores static metadata per CRS code of an authority (EPSG or ESRI) (type, area of use,
 semi-major axis and axis order) so that the `crs-constants` crate has no runtime dependency on
 a PROJ installation.
 
@@ -14,7 +14,14 @@ Data sources:
   densified box along the area of use boundary via `pyproj`.
 
 Usage:
-    python3 scripts/generate_epsg_registry.py [path-to-proj.db] [output.rs]
+    python3 scripts/generate_registry.py AUTHORITY [path-to-proj.db] [output.rs]
+
+`AUTHORITY` is `EPSG` or `ESRI`; the output defaults to `src/registry/<authority>_registry.rs`.
+CRSs without an area of use are left out, since the registry needs one per entry; the server
+asks PROJ for them.
+
+Use the `proj.db` of the PROJ that Geo Engine links, and run `pyproj` with it, e.g.,
+`PROJ_DATA=/usr/share/proj python3 scripts/generate_registry.py ESRI`.
 """
 
 from __future__ import annotations
@@ -26,30 +33,36 @@ import sys
 import numpy as np
 import pyproj
 
-PROJ_DB = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/proj/proj.db"
-OUTPUT = sys.argv[2] if len(sys.argv) > 2 else "src/epsg/epsg_registry.rs"
+AUTHORITIES = ("EPSG", "ESRI")
+AUTHORITY = sys.argv[1] if len(sys.argv) > 1 else ""
+if AUTHORITY not in AUTHORITIES:
+    sys.exit(f"usage: {sys.argv[0]} {{{'|'.join(AUTHORITIES)}}} [path-to-proj.db] [output.rs]")
+PROJ_DB = sys.argv[2] if len(sys.argv) > 2 else "/usr/share/proj/proj.db"
+OUTPUT = sys.argv[3] if len(sys.argv) > 3 else f"src/registry/{AUTHORITY.lower()}_registry.rs"
 
 DENSIFICATION_POINTS_PER_EDGE = 31
 
 
-def load_epsg_crs(db: sqlite3.Connection) -> list[dict]:
-    """Fetch all active EPSG projected and geographic 2D CRS with their ellipsoids."""
+def load_crs(db: sqlite3.Connection, authority: str) -> list[dict]:
+    """Fetch all active projected and geographic 2D CRS of `authority` with their ellipsoids."""
     rows: list[dict] = []
 
-    # active projected CRS (EPSG)
+    # active projected CRS; some, e.g., ESRI:54009, are only a WKT text without a coordinate
+    # system in the database, so their unit is read from `pyproj` in `main`
     projected = db.execute(
         """
         SELECT p.code, p.name, u.conv_factor, u.proj_short_name
         FROM projected_crs p
-        JOIN coordinate_system cs
+        LEFT JOIN coordinate_system cs
           ON cs.auth_name = p.coordinate_system_auth_name AND cs.code = p.coordinate_system_code
-        JOIN axis a
+        LEFT JOIN axis a
           ON a.coordinate_system_auth_name = cs.auth_name AND a.coordinate_system_code = cs.code
           AND a.coordinate_system_order = 1
-        JOIN unit_of_measure u
+        LEFT JOIN unit_of_measure u
           ON u.auth_name = a.uom_auth_name AND u.code = a.uom_code
-        WHERE p.auth_name = 'EPSG' AND p.deprecated = 0
-        """
+        WHERE p.auth_name = ? AND p.deprecated = 0
+        """,
+        (authority,),
     ).fetchall()
     for code, name, conv_factor, unit in projected:
         rows.append(
@@ -57,12 +70,12 @@ def load_epsg_crs(db: sqlite3.Connection) -> list[dict]:
                 "code": int(code),
                 "name": name,
                 "crs_type": "Projected",
-                "meters_per_unit": float(conv_factor) if conv_factor is not None else 1.0,
+                "meters_per_unit": float(conv_factor) if conv_factor is not None else None,
                 "unit": unit or "",
             }
         )
 
-    # active geographic 2D CRS (EPSG); meters per unit = equatorial arc of one degree
+    # active geographic 2D CRS; meters per unit = equatorial arc of one degree
     geodetic = db.execute(
         """
         SELECT g.code, g.name, e.semi_major_axis, u.conv_factor
@@ -73,8 +86,9 @@ def load_epsg_crs(db: sqlite3.Connection) -> list[dict]:
           ON e.auth_name = d.ellipsoid_auth_name AND e.code = d.ellipsoid_code
         JOIN unit_of_measure u
           ON u.auth_name = e.uom_auth_name AND u.code = e.uom_code
-        WHERE g.auth_name = 'EPSG' AND g.type = 'geographic 2D' AND g.deprecated = 0
-        """
+        WHERE g.auth_name = ? AND g.type = 'geographic 2D' AND g.deprecated = 0
+        """,
+        (authority,),
     ).fetchall()
     # the semi-major axis is in the ellipsoid's unit, e.g. Clarke's foot for Clarke 1880
     for code, name, semi_major, conv_factor in geodetic:
@@ -92,6 +106,13 @@ def load_epsg_crs(db: sqlite3.Connection) -> list[dict]:
     return rows
 
 
+def linear_unit(proj: pyproj.CRS) -> tuple[float, str]:
+    """The meters per unit and the short name of the unit of the first axis of a projected CRS."""
+    axis = proj.axis_info[0]
+    unit = "m" if axis.unit_name.lower() in ("metre", "meter") else axis.unit_name
+    return (float(axis.unit_conversion_factor), unit)
+
+
 def area_of_use(proj: pyproj.CRS) -> tuple[float, float, float, float] | None:
     """Return (west, south, east, north) of the CRS area of use in degrees, if defined."""
     aou = proj.area_of_use
@@ -101,7 +122,7 @@ def area_of_use(proj: pyproj.CRS) -> tuple[float, float, float, float] | None:
 
 
 def projected_bounds(
-    code: int, wgs84: tuple[float, float, float, float]
+    authority: str, code: int, wgs84: tuple[float, float, float, float]
 ) -> tuple[float, float, float, float] | None:
     """Reproject a densified box along the area of use boundary into the CRS.
 
@@ -133,10 +154,10 @@ def projected_bounds(
 
     try:
         transformer = pyproj.Transformer.from_crs(
-            "EPSG:4326", f"EPSG:{code}", always_xy=True
+            "EPSG:4326", f"{authority}:{code}", always_xy=True
         )
         xs, ys = transformer.transform(lons, lats, errcheck=True)
-    except Exception:
+    except pyproj.exceptions.ProjError:
         return None
 
     if not np.all(np.isfinite(xs)) or not np.all(np.isfinite(ys)):
@@ -173,42 +194,16 @@ def fmt_bounds(
     return "[" + ", ".join(f"{b:.{decimals}f}" for b in bounds) + "]"
 
 
-def render(rows: list[dict]) -> str:
+def render(authority: str, rows: list[dict]) -> str:
     lines = [
-        "macro_rules! build_epsg_registry {",
-        "    ($(",
-        "        $name:ident | $code:literal | $string_name:literal | $crs_type:ident | $unit:literal | $meters_per_unit:literal | $wgs84:tt | $native_id:ident $( ( $($native_tt:tt)* ) )? | $axis_id:ident $( ( $axis_order:ident ) )? |",
-        "    )*) => {",
-        "        $(",
-        "            pub const $name: super::EpsgBounds = super::EpsgBounds {",
-        '                #[cfg(feature = "metadata")]',
-        "                code: $code,",
-        '                #[cfg(feature = "metadata")]',
-        "                name: $string_name,",
-        "                crs_type: super::CrsType::$crs_type,",
-        "                unit: $unit,",
-        "                meters_per_unit: $meters_per_unit,",
-        "                wgs84_bounds: $wgs84,",
-        "                native_bounds: $native_id $( ( $($native_tt)* ) )?,",
-        "                axis_order: $axis_id $( ( super::AxisOrder::$axis_order ) )?,",
-        "            };",
-        "        )*",
+        f"// Generated by `scripts/generate_registry.py {authority}`, do not edit by hand.",
         "",
-        "        pub const fn get_epsg_bounds(code: u16) -> Option<&'static super::EpsgBounds> {",
-        "            match code {",
-        "                $( $code => Some(&$name), )*",
-        "                _ => None,",
-        "            }",
-        "        }",
-        "    }",
-        "}",
-        "",
-        "build_epsg_registry! {",
+        "build_registry! {",
     ]
     for r in rows:
         sep = "|"
         lines.append(
-            f'    EPSG_{r["code"]}{sep}{r["code"]}{sep}"{r["name"]}"{sep}'
+            f'    {authority}_{r["code"]}{sep}{r["code"]}{sep}"{r["name"]}"{sep}'
             f'{r["crs_type"]}{sep}"{r["unit"]}"{sep}{r["meters_per_unit"]!r}{sep}'
             f'{fmt_bounds(r["wgs84"], 2)}{sep}'
             f'{"Some(" + fmt_bounds(r["native_bounds"], 3) + ")" if r["native_bounds"] is not None else "None"}{sep}'
@@ -220,25 +215,27 @@ def render(rows: list[dict]) -> str:
 
 def main() -> None:
     db = sqlite3.connect(PROJ_DB)
-    rows = load_epsg_crs(db)
+    rows = load_crs(db, AUTHORITY)
 
     n_with_aou = 0
     n_with_projected = 0
     for r in rows:
         try:
-            proj = pyproj.CRS.from_epsg(r["code"])
-        except Exception:
+            proj = pyproj.CRS.from_authority(AUTHORITY, r["code"])
+        except pyproj.exceptions.ProjError:
             r["wgs84"] = None
             r["native_bounds"] = None
             r["axis_order"] = None
             continue
 
+        if r["meters_per_unit"] is None:
+            r["meters_per_unit"], r["unit"] = linear_unit(proj)
         r["axis_order"] = axis_order(proj)
         r["wgs84"] = area_of_use(proj)
         if r["wgs84"] is not None:
             n_with_aou += 1
             if r["crs_type"] == "Projected":
-                r["native_bounds"] = projected_bounds(r["code"], r["wgs84"])
+                r["native_bounds"] = projected_bounds(AUTHORITY, r["code"], r["wgs84"])
                 if r["native_bounds"] is not None:
                     n_with_projected += 1
             else:
@@ -246,14 +243,17 @@ def main() -> None:
         else:
             r["native_bounds"] = None
 
-    with open(OUTPUT, "w", encoding="utf-8") as f:
-        f.write(render(rows))
-
+    # the registry needs an area of use per entry
     no_aou = sum(1 for r in rows if r["wgs84"] is None)
+    rows = [r for r in rows if r["wgs84"] is not None]
+
+    with open(OUTPUT, "w", encoding="utf-8") as f:
+        f.write(render(AUTHORITY, rows) + "\n")
+
     print(
         f"wrote {len(rows)} CRS to {OUTPUT} "
         f"({n_with_aou} with area of use, {n_with_projected} projected with native bounds, "
-        f"{no_aou} without area of use)"
+        f"{no_aou} without area of use left out)"
     )
 
 

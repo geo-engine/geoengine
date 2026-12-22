@@ -90,7 +90,8 @@ where
     reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
     /// runs query tasks, so they leave the single-threaded HTTP workers
     processing_runtime: tokio::runtime::Handle,
-    spatial_reference_cache: SpatialReferenceCache,
+    /// shared with the execution contexts as their [`CrsMetadataLookup`](geoengine_datatypes::spatial_reference::CrsMetadataLookup)
+    spatial_reference_cache: Arc<SpatialReferenceCache>,
 }
 
 /// Specification of a [`PostgresContext`] created by [`PostgresContext::new_with_context_spec`].
@@ -222,7 +223,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -309,7 +312,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -406,7 +411,9 @@ where
                 .reprojection_approximation_error_px,
             // the server builds its context on the main runtime, which then runs all queries
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         };
 
         info!(
@@ -685,6 +692,7 @@ where
             self.context.expression_environment.clone(),
             self.context.warp_mode_max_memory_per_tile,
             self.context.reprojection_approximation_error,
+            self.context.spatial_reference_cache.clone(),
         ))
     }
 
@@ -2460,6 +2468,47 @@ mod tests {
                 properties: vec![],
             }
         );
+    }
+
+    /// The order follows the collation of the database.
+    #[ge_context::test]
+    async fn it_lists_collections_in_en_us_order(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let layer_db = app_ctx.session_context(session).db();
+        let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
+
+        for name in ["Natural", "NDVI"] {
+            layer_db
+                .add_layer_collection(
+                    AddLayerCollection {
+                        name: name.to_string(),
+                        description: String::new(),
+                        properties: Default::default(),
+                    },
+                    &root_collection_id,
+                )
+                .await
+                .unwrap();
+        }
+
+        let names = layer_db
+            .load_layer_collection(
+                &root_collection_id,
+                LayerCollectionListOptions {
+                    offset: 0,
+                    limit: 20,
+                },
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| match item {
+                CollectionItem::Collection(c) => c.name,
+                CollectionItem::Layer(l) => l.name,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Natural", "NDVI", "Unsorted"]);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -5528,6 +5577,12 @@ mod tests {
                     geoengine_operators::machine_learning::MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling:
                     geoengine_operators::machine_learning::MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: geoengine_datatypes::primitives::Measurement::classification(
+                    "land cover".to_owned(),
+                    [(0, "water".to_owned()), (1, "forest".to_owned())].into(),
+                ),
+                input_dim_order:
+                    geoengine_operators::machine_learning::MlModelInputDimOrder::BandsFirst,
             },
             name: MlModelName::try_new(None::<&str>, "myUnrealModel").unwrap(),
             upload: upload_id,
@@ -5536,7 +5591,12 @@ mod tests {
         let MlModelIdAndName {
             id: model_id,
             name: model_name,
-        } = db.add_model(model).await.unwrap();
+        } = db.add_model(model.clone()).await.unwrap();
+
+        assert_eq!(
+            db.load_model(&model_name).await.unwrap().metadata,
+            model.metadata
+        );
 
         assert_eq!(
             db.resolve_model_name_to_id(&model_name)

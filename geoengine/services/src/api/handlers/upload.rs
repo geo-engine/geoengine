@@ -7,10 +7,8 @@ use crate::util::extractors::Path;
 use crate::util::path_with_base_path;
 use crate::util::server::AppState;
 use crate::util::server::routes;
-use axum::Router;
 use axum::extract::multipart::MultipartRejection;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, State};
-use axum::handler::Handler;
 use axum::response::IntoResponse;
 use gdal::vector::LayerAccess;
 use geoengine_datatypes::util::Identifier;
@@ -19,17 +17,21 @@ use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 use tokio::{fs, io::AsyncWriteExt};
 use utoipa::{PartialSchema, ToResponse, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_upload_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_upload_routes<C>() -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
+    let upload_routes = routes!(OpenApiRouter::new(), upload_handler)
         // uploads have no size limit; files are streamed to disk, not held in memory
-        POST "/upload" -> upload_handler::<C>.layer(DefaultBodyLimit::disable()),
-        GET "/uploads/{upload_id}/files" -> list_upload_files_handler,
-        GET "/uploads/{upload_id}/files/{file_name}/layers" -> list_upload_file_layers_handler,
+        .layer(DefaultBodyLimit::disable());
+
+    routes!(
+        upload_routes,
+        list_upload_files_handler,
+        list_upload_file_layers_handler,
     )
 }
 

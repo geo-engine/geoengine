@@ -5,6 +5,7 @@ import OlPoint from 'ol/geom/Point';
 import ImageTile from 'ol/ImageTile';
 import {FrameState} from 'ol/Map';
 import {fromLonLat, get as getProjection} from 'ol/proj';
+import {register as olProj4Register} from 'ol/proj/proj4';
 import ReprojTile from 'ol/reproj/Tile';
 import OGCMapTile from 'ol/source/OGCMapTile';
 import TileWMS from 'ol/source/TileWMS';
@@ -12,6 +13,7 @@ import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
+import proj4 from 'proj4';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
     BLACK,
@@ -27,7 +29,13 @@ import {
 } from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
-import {OlOgcApiMapTileLayerComponent, OlVectorLayerComponent, OlWmsLayerComponent} from './map-layer.component';
+import {
+    OlOgcApiMapTileLayerComponent,
+    OlVectorLayerComponent,
+    OlWmsLayerComponent,
+    srsStringOfTilesCrs,
+    TilesCrs,
+} from './map-layer.component';
 import {MapState} from './map-state';
 import {MapService} from './map.service';
 import {TileLoadState} from './tile-loader';
@@ -580,7 +588,8 @@ describe('OGC map tile resolution cutoff', () => {
 
 describe('OGC map tile projection switching', () => {
     let fixture: ComponentFixture<OlOgcApiMapTileLayerComponent>;
-    let nativeEpsg: number;
+    /** The SRS of the native tiles, e.g., `EPSG:4326` */
+    let nativeSrs: string;
     let nativeMatrixCount: number;
     let tileRequests: AbortSignal[];
     let revokeObjectUrl: ReturnType<typeof vi.spyOn>;
@@ -588,7 +597,7 @@ describe('OGC map tile projection switching', () => {
     const baseUrl = 'https://example.com/ogc/data/layer';
 
     beforeEach(() => {
-        nativeEpsg = 4326;
+        nativeSrs = 'EPSG:4326';
         nativeMatrixCount = 1;
         tileRequests = [];
         const documents = new Map<string, Blob>();
@@ -630,8 +639,11 @@ describe('OGC map tile projection switching', () => {
                 });
             }
             const tms = url.endsWith('/CustomWebMercator') ? 'CustomWebMercator' : 'Custom';
-            const epsg = tms === 'CustomWebMercator' ? 3857 : nativeEpsg;
-            const crs = `http://www.opengis.net/def/crs/EPSG/0/${epsg}`;
+            const srs = tms === 'CustomWebMercator' ? 'EPSG:3857' : nativeSrs;
+            const [authority, code] = srs.split(':');
+            const epsg = authority === 'EPSG' ? Number(code) : undefined;
+            // as the backend writes it: a URI for an EPSG code, any other CRS as PROJJSON with its `id`
+            const crs: TilesCrs = epsg ? `http://www.opengis.net/def/crs/EPSG/0/${epsg}` : {wkt: {id: {authority, code: Number(code)}}};
             const metadata = url.includes('/tileMatrixSets/')
                 ? {
                       id: tms,
@@ -702,7 +714,7 @@ describe('OGC map tile projection switching', () => {
     it.each([4326, 32632, 32755, 3857].flatMap((epsg) => [1, 6].map((matrices) => ({epsg, matrices}))))(
         'keeps the Web Mercator cutoff for EPSG:$epsg imagery with $matrices native matrices',
         async ({epsg, matrices}) => {
-            nativeEpsg = epsg;
+            nativeSrs = `EPSG:${epsg}`;
             nativeMatrixCount = matrices;
             const mapService = TestBed.inject(MapService);
             const cutoff = 40075016.68557849 / 256 / 2 ** 4;
@@ -763,7 +775,7 @@ describe('OGC map tile projection switching', () => {
     );
 
     it.each([4326, 32632, 32633, 32755])('reloads native EPSG:%s tiles for OpenLayers reprojection and switches back', async (epsg) => {
-        nativeEpsg = epsg;
+        nativeSrs = `EPSG:${epsg}`;
         const backendSource = await readySource();
         expect(backendSource.getProjection()?.getCode()).toContain('3857');
         const metadataRequest = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -771,8 +783,15 @@ describe('OGC map tile projection switching', () => {
         expect(metadataRequest[1].headers).toEqual({Authorization: 'Bearer session'});
         const previousSignal = metadataRequest[1].signal!;
 
+        const getSpecification = vi.spyOn(TestBed.inject(SpatialReferenceService), 'getSpatialReferenceSpecification');
         fixture.componentRef.setInput('tmsId', 'Custom');
         const nativeSource = await readySource();
+        // OpenLayers defines EPSG:4326 itself; UTM zones are registered, so their tiles match the map's projection
+        if (epsg === 4326) {
+            expect(getSpecification).not.toHaveBeenCalled();
+        } else {
+            expect(getSpecification).toHaveBeenCalledWith(`EPSG:${epsg}`);
+        }
         expect(nativeSource).not.toBe(backendSource);
         expect(previousSignal.aborted).toBe(true);
         expect(revokeObjectUrl).toHaveBeenCalled();
@@ -790,6 +809,60 @@ describe('OGC map tile projection switching', () => {
         const restoredSource = await readySource();
         expect(restoredSource).not.toBe(nativeSource);
         expect(restoredSource.getProjection()?.getCode()).toContain('3857');
+    });
+
+    it('registers the projection of native tiles in an ESRI CRS, which the backend defines as PROJJSON', async () => {
+        nativeSrs = 'ESRI:102033';
+        const getSpecification = vi
+            .spyOn(TestBed.inject(SpatialReferenceService), 'getSpatialReferenceSpecification')
+            .mockImplementation((srsString) => {
+                // South America Albers Equal Area Conic, as the backend answers
+                proj4.defs(
+                    srsString,
+                    '+proj=aea +lat_0=-32 +lon_0=-60 +lat_1=-5 +lat_2=-42 +x_0=0 +y_0=0 +ellps=aust_SA +units=m +no_defs +type=crs',
+                );
+                olProj4Register(proj4);
+                return Promise.resolve(undefined as never);
+            });
+
+        fixture.componentRef.setInput('tmsId', 'Custom');
+        const nativeSource = await readySource();
+
+        expect(getSpecification).toHaveBeenCalledWith('ESRI:102033');
+        expect(nativeSource.getProjection()?.getCode()).toBe('ESRI:102033');
+        const viewProjection = getProjection('EPSG:3857')!;
+        const [z, x, y] = nativeSource.getTileGridForProjection(viewProjection).getTileCoordForCoordAndZ(fromLonLat([-60, -22]), 5);
+        expect(nativeSource.getTile(z, x, y, 1, viewProjection)).toBeInstanceOf(ReprojTile);
+    });
+});
+
+describe('srsStringOfTilesCrs', () => {
+    it('reads the authority and code of a CRS URI', () => {
+        expect(srsStringOfTilesCrs('http://www.opengis.net/def/crs/EPSG/0/32632')).toBe('EPSG:32632');
+        expect(srsStringOfTilesCrs({uri: 'http://www.opengis.net/def/crs/EPSG/0/32632'})).toBe('EPSG:32632');
+        expect(srsStringOfTilesCrs('http://www.opengis.net/def/crs/IAU/2015/49900')).toBe('IAU:49900');
+    });
+
+    it('reads the id of a PROJJSON definition', () => {
+        expect(srsStringOfTilesCrs({wkt: {id: {authority: 'ESRI', code: 102033}}})).toBe('ESRI:102033');
+        expect(srsStringOfTilesCrs({wkt: {id: {authority: 'SR-ORG', code: '81'}}})).toBe('SR-ORG:81');
+        expect(
+            srsStringOfTilesCrs({
+                wkt: {
+                    ids: [
+                        {authority: 'ESRI', code: 102033},
+                        {authority: 'EPSG', code: 0},
+                    ],
+                },
+            }),
+        ).toBe('ESRI:102033');
+    });
+
+    it('has no SRS string for a CRS it cannot name', () => {
+        expect(srsStringOfTilesCrs(undefined)).toBeUndefined();
+        expect(srsStringOfTilesCrs('EPSG:4326')).toBeUndefined();
+        expect(srsStringOfTilesCrs({wkt: {}})).toBeUndefined();
+        expect(srsStringOfTilesCrs({wkt: null})).toBeUndefined();
     });
 });
 

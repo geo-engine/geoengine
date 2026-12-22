@@ -3,8 +3,8 @@ use crate::engine::{
     CanonicOperatorName, ExecutionContext, InitializedRasterOperator, InitializedSources,
     InitializedVectorOperator, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
     QueryProcessor, RasterBandDescriptors, RasterOperator, RasterQueryProcessor,
-    RasterResultDescriptor, ResultDescriptor, SingleVectorSource, SpatialGridDescriptor,
-    TypedRasterOperator, TypedRasterQueryProcessor, TypedVectorQueryProcessor,
+    RasterResultDescriptor, SingleVectorSource, SpatialGridDescriptor, TypedRasterOperator,
+    TypedRasterQueryProcessor, TypedVectorQueryProcessor,
 };
 use crate::error;
 use crate::optimization::{OptimizableOperator, OptimizationError};
@@ -24,7 +24,6 @@ use geoengine_datatypes::raster::{
     GridIdx, GridOrEmpty, RasterDataType, RasterTile2D, TilingSpecification, TilingStrategy,
     UpdateIndexedElementsParallel,
 };
-use geoengine_datatypes::spatial_reference::SpatialReference;
 use num_traits::FloatConst;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
@@ -79,15 +78,7 @@ impl RasterOperator for Rasterization {
 
         let geo_transform = GeoTransform::new(origin, resolution.x().get(), -resolution.y().get())?;
 
-        let spatial_bounds = in_desc
-            .bbox
-            .ok_or_else(|| {
-                in_desc
-                    .spatial_reference()
-                    .as_option()
-                    .map(SpatialReference::area_of_use_projected::<BoundingBox2D>)
-            })
-            .map_err(|_| error::Error::NoSpatialBoundsAvailable)?;
+        let spatial_bounds = in_desc.bbox.ok_or(error::Error::NoSpatialBoundsAvailable)?;
 
         let pixel_bounds =
             geo_transform.spatial_to_grid_bounds(&SpatialPartition2D::new_unchecked(
