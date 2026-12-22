@@ -3,10 +3,11 @@
 use crate::bytes::Location;
 use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
 use crate::cog::Cog;
-use crate::decode::DecodePool;
+use crate::decode::DecodeLimit;
 use crate::error::Result;
 use crate::jpeg2000::{DecodedTile, Jp2};
 use crate::raster::{Block, Header, HeaderLimits};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -25,9 +26,9 @@ pub struct RasterStoreConfig {
     pub limits: HeaderLimits,
     /// bytes of headers kept in memory, per format
     pub header_cache_bytes: u64,
-    /// The decodes in flight at once, over all reads, which bounds the memory they hold; 0 is one
-    /// per core. Each decode runs in the rayon pool its read passes, and uses its threads.
-    pub decode_threads: usize,
+    /// The decodes in flight at once, over all reads, which bounds the memory they hold; `None` is
+    /// one per core. Each decode runs in the rayon pool its read passes, and uses its threads.
+    pub max_decodes: Option<NonZeroUsize>,
     /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
     /// bands, a COG's mask, and the reads of a JPEG 2000 tile; 0 keeps none.
     pub decoded_bytes: u64,
@@ -49,7 +50,7 @@ impl Default for RasterStoreConfig {
             },
             limits: HeaderLimits::default(),
             header_cache_bytes: 64 * 1024 * 1024,
-            decode_threads: 0,
+            max_decodes: None,
             decoded_bytes: 64 * 1024 * 1024,
         }
     }
@@ -63,7 +64,7 @@ impl Default for RasterStoreConfig {
 /// format adds its open files.
 pub struct RasterStore {
     pub(crate) source: Arc<ByteSource>,
-    pub(crate) decode: DecodePool,
+    pub(crate) decode_limit: DecodeLimit,
     pub(crate) limits: HeaderLimits,
     pub(crate) cogs: OpenFiles<Cog>,
     pub(crate) jp2s: OpenFiles<Jp2>,
@@ -87,7 +88,7 @@ impl RasterStore {
     pub fn new(config: RasterStoreConfig) -> Self {
         Self {
             source: Arc::new(ByteSource::new(config.bytes)),
-            decode: DecodePool::new(config.decode_threads),
+            decode_limit: DecodeLimit::new(config.max_decodes),
             limits: config.limits,
             cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),

@@ -246,7 +246,7 @@ impl Cog {
         band: u16,
         blocks: &[(u64, u64)],
     ) -> Result<Vec<((u64, u64), Pixels)>> {
-        let (ifds, decode) = (&self.ifds[level], &store.decode);
+        let (ifds, decode) = (&self.ifds[level], &store.decode_limit);
         let location = self.file().location().to_string();
         let ifd = &ifds.data;
         let bands = self.header.bands;
@@ -317,7 +317,7 @@ impl RasterFile for Cog {
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
-        let (source, decode, limits) = (store.source.clone(), &store.decode, store.limits);
+        let (source, decode, limits) = (store.source.clone(), &store.decode_limit, store.limits);
         let location = self.file().location().to_string();
         // bands that share their blocks are decoded together
         let planar = self

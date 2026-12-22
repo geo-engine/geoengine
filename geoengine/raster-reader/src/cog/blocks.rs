@@ -3,7 +3,7 @@
 
 use super::tiff_reader::{TiffReader, from_tiff};
 use crate::bytes::OpenFile;
-use crate::decode::DecodePool;
+use crate::decode::DecodeLimit;
 use crate::error::{Error, InvalidSnafu, Result};
 use crate::jpeg2000::DecodedTile;
 use crate::raster::Pixels;
@@ -168,7 +168,7 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
 /// and decodes each in `pool`. Blocks without bytes (a sparse file) are left out.
 pub(super) async fn fetch_and_decode(
     reader: &TiffReader,
-    decode: &DecodePool,
+    decode: &DecodeLimit,
     pool: &Arc<ThreadPool>,
     ifd: &ImageFileDirectory,
     blocks: &[(u64, u64)],
@@ -210,7 +210,7 @@ async fn fetch(
 /// Decodes `tile`, whose pixels hold `bands` samples each, in `pool`, into one
 /// `Pixels` per band.
 async fn decode_block(
-    decode: &DecodePool,
+    decode: &DecodeLimit,
     pool: &Arc<ThreadPool>,
     decoders: Arc<DecoderRegistry>,
     tile: Tile,
@@ -256,7 +256,7 @@ impl Kept<'_> {
 /// for reads at the same time, and only the blocks not kept are fetched.
 pub(super) async fn fetch_and_decode_shared(
     reader: &TiffReader,
-    decode: &DecodePool,
+    decode: &DecodeLimit,
     pool: &Arc<ThreadPool>,
     ifd: &ImageFileDirectory,
     blocks: &[(u64, u64)],
@@ -319,7 +319,7 @@ pub(super) struct Band {
 /// interleaved block, so the band's blocks are fetched and decoded here.
 pub(super) async fn fetch_and_decode_band(
     reader: &TiffReader,
-    decode: &DecodePool,
+    decode: &DecodeLimit,
     pool: &Arc<ThreadPool>,
     ifd: &ImageFileDirectory,
     band: &Band,

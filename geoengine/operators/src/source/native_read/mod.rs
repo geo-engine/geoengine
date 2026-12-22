@@ -786,7 +786,7 @@ impl TestDefault for NativeReaderConfig {
                     max_header_values: 1024 * 1024,
                 },
                 header_cache_bytes: 64 << 20,
-                decode_threads: 0,
+                max_decodes: None,
                 decoded_bytes: 128 << 20,
             },
             fallback_ttl: Duration::from_secs(60),

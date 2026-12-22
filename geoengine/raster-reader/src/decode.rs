@@ -3,24 +3,24 @@
 
 use crate::error::{PanickedSnafu, Result};
 use rayon::ThreadPool;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::field::Empty;
 
-/// Bounds the decodes in flight, and so the memory they hold, and runs each in a rayon pool.
+/// Bounds the decodes in flight, and so the memory they hold. It has no threads: each decode
+/// runs in the rayon pool of its read.
 #[derive(Clone, Debug)]
-pub(crate) struct DecodePool {
+pub(crate) struct DecodeLimit {
     decodes: Arc<Semaphore>,
 }
 
-impl DecodePool {
-    /// At most `decodes` at once; 0 is one per core.
-    pub fn new(decodes: usize) -> Self {
-        let decodes = if decodes == 0 {
-            std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
-        } else {
-            decodes
-        };
+impl DecodeLimit {
+    /// At most `max_decodes` at once; `None` is one per core.
+    pub fn new(max_decodes: Option<NonZeroUsize>) -> Self {
+        let decodes = max_decodes
+            .or_else(|| std::thread::available_parallelism().ok())
+            .map_or(1, NonZeroUsize::get);
         Self {
             decodes: Arc::new(Semaphore::new(decodes.min(Semaphore::MAX_PERMITS))),
         }
@@ -66,7 +66,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn it_bounds_the_decodes_at_once_and_runs_them_in_the_pool() {
-        let decodes = DecodePool::new(3);
+        let decodes = DecodeLimit::new(NonZeroUsize::new(3));
         let (running, most) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
         let runs = (0..12).map(|_| {
             let (running, most) = (running.clone(), most.clone());
@@ -86,7 +86,7 @@ mod tests {
     /// A panic is an error of the read; the permit is released and the pool decodes on.
     #[tokio::test]
     async fn it_fails_a_decode_that_panics() {
-        let decodes = DecodePool::new(1);
+        let decodes = DecodeLimit::new(NonZeroUsize::new(1));
         let panicked = decodes
             .run("test", pool(), "f", || panic!("a test's decode"))
             .await;

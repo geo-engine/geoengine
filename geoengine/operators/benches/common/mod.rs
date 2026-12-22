@@ -808,8 +808,8 @@ impl QuotaCheck for NoQuota {
 
 /// The native raster reader as the server's settings make it, with both formats on.
 /// `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS` and
-/// `GEOENGINE_BENCH_DECODE_THREADS` change its byte cache, connections per host and decode
-/// threads; `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG
+/// `GEOENGINE_BENCH_MAX_DECODES` change its byte cache, connections per host and decodes in
+/// flight (0: one per core); `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG
 /// or JPEG 2000 read fetches; `GEOENGINE_BENCH_DECODED_MB` its cache of decoded blocks;
 /// `GEOENGINE_BENCH_PACE_PER` how it paces rate limits.
 #[allow(clippy::too_many_lines, reason = "a line per setting")]
@@ -880,8 +880,10 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 max_header_values: native("limits.max_header_values"),
             },
             header_cache_bytes: native("cache.headers_in_mb") * MB,
-            decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", native("decode_threads"))
-                as usize,
+            max_decodes: std::num::NonZeroUsize::new(env_number(
+                "GEOENGINE_BENCH_MAX_DECODES",
+                setting(&settings, "raster.native_reader.max_decodes", 0),
+            ) as usize),
             decoded_bytes: env_number("GEOENGINE_BENCH_DECODED_MB", native("decoded_cache_mb"))
                 * MB,
         },
