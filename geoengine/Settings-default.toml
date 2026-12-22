@@ -524,6 +524,8 @@ endpoint = "http://127.0.0.1:4317"
 # or 503) does not count against these retries: it is retried within `max_duration_seconds`,
 # also for datasets without retries. A missing file or a denied access is never retried. A worker that retries holds one of `max_active_processes`, also
 # after the request was cancelled, so retries are capped in time.
+# The native reader retries a failed read with the same pauses and time limit, without jitter: the
+# reads that failed on one request retry at the same time and share their requests again.
 # A worker waits out the rate limit (HTTP 429 or 503) of a read itself for up to
 # `rate_limit_wait_in_worker_seconds`, then hands the read to the pool. The pool retries it after
 # its pause and gives the worker to other reads meanwhile; the other reads of the same host or

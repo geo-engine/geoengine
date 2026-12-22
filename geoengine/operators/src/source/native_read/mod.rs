@@ -394,7 +394,8 @@ impl NativeRasterReader {
     /// Runs `attempt`, a read of the file of `params`, again after a temporary failure (see
     /// [`is_temporary`]) within the dataset's retries, with the workers' pauses and time limit.
     /// Each attempt is a read of its own: what an earlier one fetched comes from the cache. Records
-    /// the attempts on the current span.
+    /// the attempts on the current span. No jitter, on purpose: the reads that failed on one
+    /// request retry at the same time and share their requests again.
     async fn retrying<T, Fut>(
         &self,
         params: &GdalDatasetParameters,
