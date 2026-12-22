@@ -5,7 +5,7 @@
 
 use super::host::Host;
 use super::location::Location;
-use super::source::{ChunkKey, FileId, kib, millis};
+use super::source::{ChunkKey, FileId, millis};
 use crate::error::{Error, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
@@ -20,26 +20,68 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// A request of `range` of `location` with the conditions of `options`, under the byte `budget`
-/// (the semaphore and all its permits), whose share it returns; records the wait since `waiting`
-/// on the current span. The body must have the bytes `expected` says for the answer's metadata.
+/// The bytes of all requests under way together. Cheap to clone: the clones share the budget.
+#[derive(Clone, Debug)]
+pub(super) struct ByteBudget {
+    /// in KiB, as permits are counted in `u32`
+    kib: Arc<Semaphore>,
+    /// all permits of `kib`
+    total_kib: u32,
+}
+
+impl ByteBudget {
+    /// A budget of `bytes`, at least one KiB.
+    pub fn new(bytes: u64) -> Self {
+        let total_kib = u32::try_from(bytes.div_ceil(1024).max(1))
+            .unwrap_or(u32::MAX)
+            .min(u32::try_from(Semaphore::MAX_PERMITS).unwrap_or(u32::MAX));
+        Self {
+            kib: Arc::new(Semaphore::new(total_kib as usize)),
+            total_kib,
+        }
+    }
+
+    /// The whole budget in bytes.
+    pub fn bytes(&self) -> u64 {
+        u64::from(self.total_kib) * 1024
+    }
+
+    /// Waits for the share of a request of `bytes`, which it holds until it is dropped. A request
+    /// asks for at most the whole budget, or it would wait forever.
+    pub async fn share(&self, bytes: u64) -> Option<OwnedSemaphorePermit> {
+        let kib = u32::try_from(bytes.div_ceil(1024).max(1)).unwrap_or(u32::MAX);
+        self.kib
+            .clone()
+            .acquire_many_owned(kib.min(self.total_kib))
+            .await
+            .ok()
+    }
+}
+
+/// The answer of [`get`].
+pub(super) struct Answer {
+    pub meta: ObjectMeta,
+    pub bytes: Bytes,
+    /// the request's share of the byte budget, given back when it is dropped
+    pub budget_share: Option<OwnedSemaphorePermit>,
+}
+
+/// A request of `range` of `location` with the conditions of `options`, under the byte `budget`,
+/// whose share it returns; records the wait since `waiting` on the current span. The body must
+/// have the bytes `expected` says for the answer's metadata.
 pub(super) async fn get(
     store: &dyn ObjectStore,
     location: &Location,
     range: Range<u64>,
     options: GetOptions,
-    (budget, budget_kib): (&Arc<Semaphore>, u32),
+    budget: &ByteBudget,
     waiting: Instant,
     expected: impl FnOnce(&ObjectMeta) -> u64,
-) -> Result<(ObjectMeta, Bytes, Option<OwnedSemaphorePermit>)> {
+) -> Result<Answer> {
     // The budget is taken with a connection and given back with it: a request that waits for a
     // connection (again, at a host that rate limits) holds none, so it never waits for requests
     // that wait for the budget.
-    let budget = budget
-        .clone()
-        .acquire_many_owned(kib(range.end - range.start).min(budget_kib))
-        .await
-        .ok();
+    let budget_share = budget.share(range.end - range.start).await;
     // the time it waited for a connection to the host and for the byte budget
     tracing::Span::current().record("wait_ms", millis(waiting));
     let options = GetOptions {
@@ -52,7 +94,11 @@ pub(super) async fn get(
         .map_err(|e| Error::from_store(location, e))?;
     let meta = answer.meta.clone();
     let bytes = body(answer, expected(&meta), location).await?;
-    Ok((meta, bytes, budget))
+    Ok(Answer {
+        meta,
+        bytes,
+        budget_share,
+    })
 }
 
 /// The body of `answer`, which must have `expected` bytes. `object_store` checks the range a
@@ -135,9 +181,7 @@ pub(super) struct DownloadJob {
     pub file_size: u64,
     /// the conditions under which the request still reads the version of `file`
     pub unchanged: Arc<GetOptions>,
-    pub budget: Arc<Semaphore>,
-    /// all permits of `budget`: a request asks for at most these
-    pub budget_kib: u32,
+    pub budget: ByteBudget,
     pub host: Arc<Host>,
     /// those of the host's endpoint
     pub connections: Arc<Semaphore>,
@@ -213,20 +257,24 @@ impl DownloadJob {
         span.record("bytes", range.end - range.start);
 
         let request = || {
-            let (options, budget) = ((*self.unchanged).clone(), (&self.budget, self.budget_kib));
+            let options = (*self.unchanged).clone();
             let expected = |_: &ObjectMeta| range.end - range.start;
             get(
                 &*store,
                 location,
                 range.clone(),
                 options,
-                budget,
+                &self.budget,
                 waiting,
                 expected,
             )
         };
         // the budget is given back once the chunks are in the cache
-        let (_, bytes, _budget) = self
+        let Answer {
+            bytes,
+            budget_share: _budget,
+            ..
+        } = self
             .host
             .send(&self.connections, connection, &wanted, request)
             .await?;

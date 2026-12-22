@@ -5,7 +5,9 @@
 //! per host and a budget of bytes in flight. It awaits the other reads' downloads while its own
 //! run, so sharing never costs an extra round trip.
 
-use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting, get};
+use super::download::{
+    Answer, ByteBudget, Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting, get,
+};
 use super::host::{Host, RateLimited};
 use super::location::Location;
 use super::stores::{Retries, StoreRegistry};
@@ -259,10 +261,7 @@ pub struct ByteSource {
     connections: moka::sync::Cache<String, Arc<Semaphore>>,
     /// by endpoint and the credentials paced on their own ([`PacePer`])
     hosts: moka::sync::Cache<(String, String), Arc<Host>>,
-    /// in KiB, as permits are counted in `u32`
-    bytes_in_flight: Arc<Semaphore>,
-    /// all permits of `bytes_in_flight`: a request asks for at most these
-    budget_kib: u32,
+    bytes_in_flight: ByteBudget,
     next_download: AtomicU64,
     /// the chunks that reads needed, for tests that record them
     #[cfg(test)]
@@ -273,16 +272,14 @@ impl ByteSource {
     /// A byte source without anything cached.
     pub fn new(config: ByteSourceConfig) -> Self {
         let chunk_size = config.chunk_size.max(1);
-        let budget_kib = u32::try_from(config.max_bytes_in_flight.div_ceil(1024).max(1))
-            .unwrap_or(u32::MAX)
-            .min(u32::try_from(Semaphore::MAX_PERMITS).unwrap_or(u32::MAX));
+        let bytes_in_flight = ByteBudget::new(config.max_bytes_in_flight);
         let config = ByteSourceConfig {
             chunk_size,
             // a request must fit into the budget, or it would wait forever; a chunk larger than
             // the budget takes all of it
             max_request_size: config
                 .max_request_size
-                .min(u64::from(budget_kib) * 1024)
+                .min(bytes_in_flight.bytes())
                 .max(chunk_size),
             ..config
         };
@@ -306,8 +303,7 @@ impl ByteSource {
             hosts: moka::sync::Cache::builder()
                 .time_to_idle(config.idle_host)
                 .build(),
-            bytes_in_flight: Arc::new(Semaphore::new(budget_kib as usize)),
-            budget_kib,
+            bytes_in_flight,
             next_download: AtomicU64::new(0),
             #[cfg(test)]
             needed: DashSet::new(),
@@ -362,7 +358,6 @@ impl ByteSource {
                 location: location.clone(),
                 open_bytes: fetch.open_bytes,
                 budget: self.bytes_in_flight.clone(),
-                budget_kib: self.budget_kib,
                 chunks: self.chunks.clone(),
                 chunk_size: cs,
             };
@@ -687,7 +682,6 @@ impl ByteSource {
                 file_size: file.size,
                 unchanged: file.unchanged.clone(),
                 budget: self.bytes_in_flight.clone(),
-                budget_kib: self.budget_kib,
                 host,
                 connections: self.connections(file.location()),
                 chunks: self.chunks.clone(),
@@ -794,9 +788,7 @@ struct FirstRequest {
     connections: Arc<Semaphore>,
     location: Location,
     open_bytes: u64,
-    budget: Arc<Semaphore>,
-    /// all permits of `budget`: a request asks for at most these
-    budget_kib: u32,
+    budget: ByteBudget,
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     chunk_size: u64,
 }
@@ -823,14 +815,13 @@ impl FirstRequest {
                 .flatten();
             let request = || async {
                 let (range, options) = (0..open_bytes, GetOptions::default());
-                let budget = (&self.budget, self.budget_kib);
                 let expected = |meta: &ObjectMeta| open_bytes.min(meta.size);
-                let (meta, bytes, _) = get(
+                let Answer { meta, bytes, .. } = get(
                     &*self.store,
                     location,
                     range,
                     options,
-                    budget,
+                    &self.budget,
                     waiting,
                     expected,
                 )
@@ -950,10 +941,6 @@ fn assemble(
         out.extend_from_slice(&chunk[from..to]);
     }
     Ok(out.into())
-}
-
-pub(super) fn kib(bytes: u64) -> u32 {
-    u32::try_from(bytes.div_ceil(1024).max(1)).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
