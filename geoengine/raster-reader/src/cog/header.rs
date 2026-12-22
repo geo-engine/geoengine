@@ -517,7 +517,7 @@ enum NegativeScaleY {
 }
 
 /// The geo transform as GDAL reads it: from a pixel scale without zeros and a tiepoint, else from
-/// the transformation matrix.
+/// the transformation matrix of 16 values.
 fn geo_transform(ifd: &ImageFileDirectory, negative_scale_y: NegativeScaleY) -> Option<[f64; 6]> {
     let scale = ifd
         .model_pixel_scale()
@@ -532,7 +532,9 @@ fn geo_transform(ifd: &ImageFileDirectory, negative_scale_y: NegativeScaleY) -> 
             -sy
         };
         [x - i * sx, sx, 0.0, y - j * height, 0.0, height]
-    } else if let Some(&[a, b, _, d, e, f, _, h, ..]) = ifd.model_transformation() {
+    } else if let Some(&[a, b, _, d, e, f, _, h, _, _, _, _, _, _, _, _]) =
+        ifd.model_transformation()
+    {
         [d, a, b, h, e, f]
     } else {
         return None;

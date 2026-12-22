@@ -958,6 +958,54 @@ async fn it_names_no_epsg_code_for_a_projection_without_one() {
     assert_eq!(cog.header().geo_transform, gdal.geo_transform().ok());
 }
 
+/// GDAL takes a geo transform from `ModelTransformation` only with all 16 values of the matrix.
+#[tokio::test]
+async fn it_reads_no_geo_transform_from_a_transformation_matrix_of_other_than_16_values() {
+    const MODEL_TRANSFORMATION: u16 = 34264;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rotated.tif");
+    {
+        let memory = gdal::DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<u8, _>("", 64, 64, 1)
+            .unwrap();
+        // a rotation, which GDAL writes as the matrix
+        dataset
+            .set_geo_transform(&[500_000., 10., 2., 5_800_000., 2., -10.])
+            .unwrap();
+        let options = gdal::raster::RasterCreationOptions::from_iter(["TILED=YES"]);
+        let tiff = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+        dataset.create_copy(&tiff, &path, &options).unwrap();
+    }
+    let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
+    let cog = Cog::open(&store(), &local).await.unwrap();
+    let gdal = Dataset::open(&path).unwrap();
+    assert!(gdal.geo_transform().is_ok());
+    assert_eq!(cog.header().geo_transform, gdal.geo_transform().ok());
+
+    // the matrix's tag of a classic little-endian TIFF, with 12 of its values
+    let mut bytes = std::fs::read(&path).unwrap();
+    let ifd = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let tags = usize::from(u16::from_le_bytes([bytes[ifd], bytes[ifd + 1]]));
+    let tag = (0..tags)
+        .map(|index| ifd + 2 + 12 * index)
+        .find(|&at| u16::from_le_bytes([bytes[at], bytes[at + 1]]) == MODEL_TRANSFORMATION)
+        .unwrap();
+    assert_eq!(
+        u32::from_le_bytes(bytes[tag + 4..tag + 8].try_into().unwrap()),
+        16
+    );
+    bytes[tag + 4..tag + 8].copy_from_slice(&12_u32.to_le_bytes());
+    let short = dir.path().join("short_matrix.tif");
+    std::fs::write(&short, bytes).unwrap();
+
+    let local = Location::parse(short.to_str().unwrap(), StoreOptions::default()).unwrap();
+    let cog = Cog::open(&store(), &local).await.unwrap();
+    let gdal = Dataset::open(&short).unwrap();
+    assert!(gdal.geo_transform().is_err());
+    assert_eq!(cog.header().geo_transform, None);
+}
+
 /// The pixels of a palette image are indices into its colours, for GDAL and for this reader.
 #[tokio::test]
 async fn it_reads_the_indices_of_a_palette_image() {
