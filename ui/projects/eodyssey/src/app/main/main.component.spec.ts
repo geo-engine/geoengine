@@ -259,13 +259,15 @@ describe('EOdyssey debug reprojection', () => {
         const layers = TestBed.inject(EOdysseyLayerService);
         const appliedVariant = layers.appliedVariant as WritableSignal<DataSourceVariant | undefined>;
         const centerVariant = layers.mapCenterVariantKey as WritableSignal<string | undefined>;
+        const coverage = parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}');
         appliedVariant.set({
             key: 'EPSG:32632',
             name: 'UTM 32N',
             crs: 'EPSG:32632',
             collectionId: 'region-32',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}'),
-            dataBounds: parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}'),
+            coverage,
+            // as for a region without data bounds: its imagery can be where its coverage is
+            dataBounds: coverage,
         });
         const element = fixture.nativeElement as HTMLElement;
         view.setCenter(fromLonLat([13, 51]));
@@ -325,13 +327,15 @@ describe('EOdyssey debug reprojection', () => {
         const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock};
         layers.mapTileLayer.mockReturnValue(undefined);
         const selectedVariant = TestBed.inject(EOdysseyLayerService).selectedVariant as WritableSignal<DataSourceVariant | undefined>;
+        const coverage = parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}');
         selectedVariant.set({
             key: 'EPSG:32629',
             name: 'UTM 29N',
             crs: 'EPSG:32629',
             collectionId: 'region-29',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}'),
-            dataBounds: parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}'),
+            coverage,
+            // as for a region without data bounds: its imagery can be where its coverage is
+            dataBounds: coverage,
         });
         (TestBed.inject(EOdysseyLayerService).mapCenterVariantKey as WritableSignal<string | undefined>).set('EPSG:32633');
         const footprints = TestBed.inject(FootprintsService);
