@@ -177,6 +177,26 @@ impl FileDownloads {
     pub fn is_empty(&self) -> bool {
         self.chunks.is_empty() && self.waiting.is_empty() && self.sent.is_empty()
     }
+
+    /// A waiting download whose chunks touch `request` and that stays within `per_request` chunks
+    /// with it, widened to take it along.
+    pub fn join_waiting(
+        &mut self,
+        request: &Range<u64>,
+        per_request: u64,
+    ) -> Option<(DownloadId, Shared<Download>)> {
+        self.waiting.iter_mut().find_map(|(&id, waiting)| {
+            let chunks = &waiting.chunks;
+            let touches = chunks.end == request.start || request.end == chunks.start;
+            let joint = chunks.start.min(request.start)..chunks.end.max(request.end);
+            if !touches || joint.end - joint.start > per_request {
+                return None;
+            }
+            let download = waiting.download.upgrade()?;
+            waiting.chunks = joint;
+            Some((id, download))
+        })
+    }
 }
 
 /// A chunk being downloaded. While the download waits for a connection, only the reads that wait

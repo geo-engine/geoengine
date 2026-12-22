@@ -735,18 +735,7 @@ impl ByteSource {
         downloads
             .waiting
             .retain(|_, waiting| waiting.download.upgrade().is_some());
-        let per_request = self.chunks_per_request();
-        let joined = downloads.waiting.iter_mut().find_map(|(&id, waiting)| {
-            let chunks = &waiting.chunks;
-            let touches = chunks.end == request.start || request.end == chunks.start;
-            let joint = chunks.start.min(request.start)..chunks.end.max(request.end);
-            if !touches || joint.end - joint.start > per_request {
-                return None;
-            }
-            let download = waiting.download.upgrade()?;
-            waiting.chunks = joint;
-            Some((id, download))
-        });
+        let joined = downloads.join_waiting(&request, self.chunks_per_request());
         let (id, download, whose) = if let Some((id, download)) = joined {
             (id, download, Request::Joined)
         } else {
@@ -881,6 +870,23 @@ struct FirstRequest {
 }
 
 impl FirstRequest {
+    /// One attempt of the request, waiting since `waiting`: the version and the first bytes.
+    async fn get(&self, waiting: Instant) -> Result<(Arc<FileVersion>, Bytes)> {
+        let (range, options) = (0..self.open_bytes, GetOptions::default());
+        let expected = |meta: &ObjectMeta| self.open_bytes.min(meta.size);
+        let Answer { meta, bytes, .. } = get(
+            &*self.store,
+            &self.location,
+            range,
+            options,
+            &self.budget,
+            waiting,
+            expected,
+        )
+        .await?;
+        Ok((Arc::new(version_of(&meta)), bytes))
+    }
+
     /// Sends the request, caches the bytes as chunks and returns the version.
     async fn send(self) -> Result<Arc<FileVersion>> {
         let (location, open_bytes) = (&self.location, self.open_bytes);
@@ -899,23 +905,8 @@ impl FirstRequest {
                 .connection(&self.connections, || true, None)
                 .await
                 .expect("an open always has a reader and no deadline");
-            let request = || async {
-                let (range, options) = (0..open_bytes, GetOptions::default());
-                let expected = |meta: &ObjectMeta| open_bytes.min(meta.size);
-                let Answer { meta, bytes, .. } = get(
-                    &*self.store,
-                    location,
-                    range,
-                    options,
-                    &self.budget,
-                    waiting,
-                    expected,
-                )
-                .await?;
-                Ok::<_, Error>((Arc::new(version_of(&meta)), bytes))
-            };
             self.host
-                .send(&self.connections, connection, || true, request)
+                .send(&self.connections, connection, || true, || self.get(waiting))
                 .await
         }
         .instrument(span)
@@ -948,7 +939,7 @@ impl FirstRequest {
 struct Lookup {
     /// the chunks in the cache
     cached: BTreeMap<u64, Bytes>,
-    /// the downloads of the others: running ones, or new ones of the read
+    /// the downloads to wait for: running ones of other reads, or new ones of this read
     pending: Vec<PendingDownload>,
 }
 
