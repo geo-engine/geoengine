@@ -199,7 +199,7 @@ mod tests {
         };
         let gdal = Dataset::open(path).unwrap();
         let mut equal = 0;
-        for band in 0..jp2.header().bands {
+        for band in 0..jp2.header().bands.get() {
             for (level, info) in jp2.header().levels.iter().enumerate() {
                 let BlockGrid { columns, rows } = info.blocks();
                 let mut blocks = vec![(0, 0), (columns / 2, rows / 2), (columns - 1, rows - 1)];

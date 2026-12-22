@@ -179,7 +179,7 @@ async fn compare<F: RasterFile>(
     if our_levels != levels {
         return Outcome::Differs(format!("levels {our_levels:?}, GDAL {levels:?}"));
     }
-    if usize::from(header.bands) != gdal.raster_count() {
+    if usize::from(header.bands.get()) != gdal.raster_count() {
         return Outcome::Differs(format!(
             "{} bands, GDAL {}",
             header.bands,
@@ -220,7 +220,7 @@ async fn compare_bands<F: RasterFile>(
     format: Format,
 ) -> Outcome {
     let header = ours.header();
-    for band in 0..header.bands {
+    for band in 0..header.bands.get() {
         if format == Format::Tiff {
             let nodata = gdal
                 .rasterband(usize::from(band) + 1)

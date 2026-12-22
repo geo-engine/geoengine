@@ -718,7 +718,7 @@ fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, Level
         .rasterband_channel
         .checked_sub(1)
         .and_then(|band| u16::try_from(band).ok())
-        .filter(|&band| band < header.bands)
+        .filter(|&band| band < header.bands.get())
         .ok_or_else(|| {
             LevelReadError::failed(
                 params,
@@ -737,7 +737,7 @@ fn alpha_mask_allowed(
     params: &GdalDatasetParameters,
 ) -> Result<(), LevelReadError> {
     let band = band_of(header, params)?;
-    let masked_by_alpha = header.mask_is_alpha && band + 1 != header.bands;
+    let masked_by_alpha = header.mask_is_alpha && band + 1 != header.bands.get();
     if masked_by_alpha && !params.allow_alphaband_as_mask {
         return Err(LevelReadError::failed(
             params,

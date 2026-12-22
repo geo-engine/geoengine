@@ -80,11 +80,11 @@ async fn assert_tiff_equal_to_gdal(store: &RasterStore, tiff: &Tiff, local: &Pat
     );
 
     assert_eq!(
-        usize::from(tiff.header().bands),
+        usize::from(tiff.header().bands.get()),
         gdal.raster_count(),
         "{name}: as many bands as GDAL"
     );
-    for band in 0..tiff.header().bands {
+    for band in 0..tiff.header().bands.get() {
         assert_band_equal_to_gdal(store, tiff, &gdal, local, band).await;
     }
 
@@ -1089,7 +1089,7 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     let tiff = Tiff::open(&store, &location(&server, "four.tif"))
         .await
         .unwrap();
-    assert_eq!(tiff.header().bands, 4);
+    assert_eq!(tiff.header().bands.get(), 4);
 
     let BlockRead { stats, .. } = tiff
         .read_blocks(&store, pool(), 2, 0, 0..4, 0..4)
@@ -1417,7 +1417,7 @@ mod metadata {
             geo_transform: None,
             geo_transform_of_negative_scale_y: None,
             epsg: None,
-            bands: 1,
+            bands: std::num::NonZeroU16::MIN,
             has_mask: false,
             mask_is_alpha: false,
             metadata: items,

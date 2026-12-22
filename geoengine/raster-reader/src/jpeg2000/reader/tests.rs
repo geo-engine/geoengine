@@ -502,7 +502,7 @@ async fn assert_levels_equal_gdal(
     let name = path.file_name().and_then(|n| n.to_str()).unwrap();
     let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
     let gdal = Dataset::open(path).unwrap();
-    for band in 0..jp2.header().bands {
+    for band in 0..jp2.header().bands.get() {
         for (level, info) in jp2.header().levels.iter().enumerate() {
             let BlockGrid { columns, rows } = info.blocks();
             let BlockRead { block, .. } = jp2

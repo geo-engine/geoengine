@@ -18,7 +18,7 @@ use bytes::{Buf, Bytes};
 use futures::TryFutureExt;
 use rayon::ThreadPool;
 use std::io::Read;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -152,19 +152,13 @@ impl BlockSource<'_> {
         .build()
     }
 
-    /// The decoders for the blocks of `ifd`, each of `shape` with `samples` samples per pixel,
+    /// The decoders for the blocks of `ifd`, each of `shape` with `pixel_bytes` bytes per pixel,
     /// with the decoder of its compression.
     fn decoders(
-        &self,
         ifd: &ImageFileDirectory,
         shape: BlockShape,
-        samples: u16,
-    ) -> Result<DecoderRegistry> {
-        // `level_of` refuses IFDs without bits per sample, `check` IFDs without samples
-        let pixel_bytes = (ifd.bits_per_sample().first())
-            .map(|bits| usize::from(bits.div_ceil(8)) * usize::from(samples))
-            .and_then(NonZeroUsize::new)
-            .ok_or_else(|| self.invalid("a block without samples"))?;
+        pixel_bytes: NonZeroUsize,
+    ) -> DecoderRegistry {
         // the header check bounds a block's pixels; this only keeps the sizes from wrapping
         let to_usize = |n: NonZeroU64| NonZeroUsize::try_from(n).unwrap_or(NonZeroUsize::MAX);
         let row = to_usize(shape.width).saturating_mul(pixel_bytes);
@@ -184,25 +178,26 @@ impl BlockSource<'_> {
             Compression::LZW => Box::new(Bounded::Lzw(block)),
             Compression::ZSTD => Box::new(Bounded::Zstd(block)),
             Compression::LZMA => Box::new(Bounded::Lzma(block)),
-            _ => return Ok(registry),
+            _ => return registry,
         };
         registry.as_mut().insert(ifd.compression(), decoder);
-        Ok(registry)
+        registry
     }
 
-    /// Fetches `blocks` of `ifd`, a level of one band, with one read of the byte source and
-    /// decodes each in the pool. Blocks without bytes (a sparse file) are left out.
+    /// Fetches `blocks` of `ifd`, a level of one band of `data_type`, with one read of the byte
+    /// source and decodes each in the pool. Blocks without bytes (a sparse file) are left out.
     pub async fn fetch_and_decode(
         &self,
         ifd: &ImageFileDirectory,
         shape: BlockShape,
+        data_type: crate::DataType,
         blocks: &[BlockPosition],
     ) -> Result<Vec<DecodedBlock>> {
         let tiles = self.fetch(ifd, blocks).await?;
-        let decoders = Arc::new(self.decoders(ifd, shape, 1)?);
+        let decoders = Arc::new(Self::decoders(ifd, shape, data_type.size()));
         let decodes = tiles.into_iter().map(|tile| {
             let at = position(&tile);
-            self.decode_block(decoders.clone(), tile, 1)
+            self.decode_block(decoders.clone(), tile, NonZeroU16::MIN)
                 .map_ok(move |mut decoded| DecodedBlock {
                     at,
                     pixels: decoded.swap_remove(0),
@@ -235,7 +230,7 @@ impl BlockSource<'_> {
         &self,
         decoders: Arc<DecoderRegistry>,
         tile: Tile,
-        bands: u16,
+        bands: NonZeroU16,
     ) -> Result<Vec<Pixels>> {
         self.decode_limit
             .run(
@@ -252,18 +247,21 @@ impl BlockSource<'_> {
     }
 
     /// As [`Self::fetch_and_decode`], for blocks that several reads need: the bands of blocks
-    /// interleaved by pixel, or a mask of several bands. With `shared`, a block is decoded once
-    /// for them, also for reads at the same time, and only the blocks not shared yet are fetched.
+    /// interleaved by pixel, or a mask of several bands. A pixel of a block holds `bands` samples of
+    /// `sample_bytes` each. With `shared`, a block is decoded once for them, also for reads at
+    /// the same time, and only the blocks not shared yet are fetched.
     pub async fn fetch_and_decode_shared(
         &self,
         ifd: &ImageFileDirectory,
         shape: BlockShape,
+        bands: NonZeroU16,
+        sample_bytes: NonZeroUsize,
         blocks: &[BlockPosition],
         shared: Option<&SharedDecodes<'_>>,
     ) -> Result<Vec<SharedBlock>> {
         let (width, height) = (to_usize(shape.width.get()), to_usize(shape.height.get()));
-        let bands = ifd.samples_per_pixel();
-        let decoders = Arc::new(self.decoders(ifd, shape, bands)?);
+        let pixel_bytes = sample_bytes.saturating_mul(NonZeroUsize::from(bands));
+        let decoders = Arc::new(Self::decoders(ifd, shape, pixel_bytes));
         let decode_tile = |tile| {
             self.decode_block(decoders.clone(), tile, bands)
                 .map_ok(move |bands| {
@@ -324,18 +322,16 @@ impl BlockSource<'_> {
             .await
             .map_err(|e| from_tiff(self.location, e))?;
 
-        // `level_of` refuses IFDs without bits per sample
-        let Some(&bits) = ifd.bits_per_sample().first() else {
-            return Err(self.invalid("no bits per sample"));
-        };
+        let sample_bytes = band.data_type.size();
         let settings = Arc::new(BandDecode {
-            decoders: self.decoders(ifd, shape, 1)?,
+            decoders: Self::decoders(ifd, shape, sample_bytes),
             compression: ifd.compression(),
             photometric: ifd.photometric_interpretation(),
             predictor: ifd.predictor().unwrap_or(Predictor::None),
             width: to_usize(shape.width.get()),
             height: to_usize(shape.height.get()),
-            bits,
+            // the header check takes the type from the bits of a sample
+            bits: (sample_bytes.get() * 8) as u16,
             data_type: band.data_type,
             endianness: band.endianness,
         });
@@ -354,7 +350,7 @@ impl BlockSource<'_> {
                     .map_err(|e| from_tiff(self.location, e))?;
                 Ok::<_, Error>(DecodedBlock {
                     at: block.at,
-                    pixels: into_bands(decoded, 1).swap_remove(0),
+                    pixels: into_bands(decoded, NonZeroU16::MIN).swap_remove(0),
                 })
             }
         });
@@ -422,7 +418,7 @@ struct BandDecode {
 /// machine's byte order.
 fn decode_band_block(bytes: Bytes, settings: &BandDecode) -> AsyncTiffResult<TypedArray> {
     let unsupported = |what| AsyncTiffError::General(format!("a block of a band with {what}"));
-    let (width, size) = (settings.width, settings.data_type.size());
+    let (width, size) = (settings.width, settings.data_type.size().get());
     let decoder = (settings.decoders.as_ref())
         .get(&settings.compression)
         .ok_or_else(|| unsupported("a compression without a decoder"))?;
@@ -484,12 +480,16 @@ pub(super) struct Band {
 
 /// The samples of a decoded block whose pixels hold `bands` samples each, as one `Pixels` per
 /// band; a block of one band without a copy, one of 1 bit as 0 and 1.
-fn into_bands(decoded: TypedArray, bands: u16) -> Vec<Pixels> {
-    fn split<T: Copy>(values: Vec<T>, bands: u16, pixels: fn(Vec<T>) -> Pixels) -> Vec<Pixels> {
-        if bands <= 1 {
+fn into_bands(decoded: TypedArray, bands: NonZeroU16) -> Vec<Pixels> {
+    fn split<T: Copy>(
+        values: Vec<T>,
+        bands: NonZeroU16,
+        pixels: fn(Vec<T>) -> Pixels,
+    ) -> Vec<Pixels> {
+        if bands == NonZeroU16::MIN {
             return vec![pixels(values)];
         }
-        let bands = usize::from(bands);
+        let bands = usize::from(bands.get());
         (0..bands)
             .map(|band| pixels(values.iter().skip(band).step_by(bands).copied().collect()))
             .collect()

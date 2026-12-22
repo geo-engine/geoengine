@@ -19,7 +19,7 @@
 
 use crate::error::{Error, Result};
 use crate::{BlockGrid, HeaderLimits};
-use std::num::{NonZeroU8, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::ops::Range;
 
 const SOC: u16 = 0xFF4F;
@@ -64,7 +64,7 @@ pub struct MainHeader {
     /// a tile
     pub tile: Extent,
     /// components, i.e. bands
-    pub components: u16,
+    pub components: NonZeroU16,
     /// of all components but `one_bit`
     pub precision: u8,
     pub signed: bool,
@@ -176,7 +176,7 @@ impl MainHeader {
                 across(rx0, rx1, precinct.x) * across(ry0, ry1, precinct.y)
             })
             .sum::<u64>()
-            * u64::from(self.components)
+            * u64::from(self.components.get())
             * u64::from(self.layers)
     }
 }
@@ -490,7 +490,7 @@ fn parse_main_header(bytes: &Window, start: u64, limits: HeaderLimits) -> Result
 
     // 5. a decode holds the samples of all components
     let tile_samples = (u64::from(siz.tile.width.get()) * u64::from(siz.tile.height.get()))
-        .saturating_mul(u64::from(siz.components));
+        .saturating_mul(u64::from(siz.components.get()));
     if tile_samples > limits.max_block_pixels {
         // a property of the file, which GDAL reads: not a limit of one read
         return Err(Stop::Error(Error::Unsupported {
@@ -534,7 +534,7 @@ fn parse_main_header(bytes: &Window, start: u64, limits: HeaderLimits) -> Result
 struct Siz {
     size: Extent,
     tile: Extent,
-    components: u16,
+    components: NonZeroU16,
     precision: u8,
     signed: bool,
     one_bit: Option<u16>,
@@ -545,21 +545,20 @@ fn parse_siz(bytes: &Window, body: &[u8]) -> Result<Siz, Stop> {
         return Err(bytes.invalid("a short SIZ marker"));
     }
     let u32_at = |i: usize| u32::from_be_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
-    let components = u16::from_be_bytes([body[34], body[35]]);
+    let Some(components) = NonZeroU16::new(u16::from_be_bytes([body[34], body[35]])) else {
+        return Err(bytes.invalid("no components"));
+    };
     // Ssiz, XRsiz and YRsiz of each component
-    let Some(sampling) = body.get(36..36 + 3 * usize::from(components)) else {
+    let Some(sampling) = body.get(36..36 + 3 * usize::from(components.get())) else {
         return Err(bytes.invalid("a SIZ marker without all its components"));
     };
-    if components == 0 {
-        return Err(bytes.invalid("no components"));
-    }
     // so that the component index of COC, QCC and RGN markers is one byte
-    if components > 256 {
+    if components.get() > 256 {
         return Err(unsupported(bytes.location, "more than 256 components"));
     }
     let first_ssiz = sampling[0];
     // besides the others, one unsigned 1-bit component, as a mask of RGB images often is
-    let differing: Vec<u16> = (0..components)
+    let differing: Vec<u16> = (0..components.get())
         .filter(|&c| sampling[3 * usize::from(c)] != first_ssiz)
         .collect();
     let one_bit = match differing[..] {
@@ -639,7 +638,7 @@ impl Cod {
         match self.order {
             LRCP => self.layers == 1,
             order if order <= RPCL => true,
-            _ => siz.components == 1 && self.precincts.iter().enumerate().all(one_precinct),
+            _ => siz.components.get() == 1 && self.precincts.iter().enumerate().all(one_precinct),
         }
     }
 }

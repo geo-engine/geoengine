@@ -3,7 +3,7 @@
 use super::pixels::{Area, DataType};
 use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
 use snafu::ensure;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::ops::Range;
 
 /// Limits on sizes read from a header, checked before anything is allocated.
@@ -120,7 +120,7 @@ pub struct Header {
     /// the EPSG code of the CRS, if the file names one
     pub epsg: Option<u32>,
     /// the bands of the raster; a TIFF of several may store each in blocks of its own
-    pub bands: u16,
+    pub bands: NonZeroU16,
     /// whether a mask says which pixels are valid, the same for all bands
     pub has_mask: bool,
     /// whether that mask is an alpha band, which a dataset may not allow as mask
@@ -157,7 +157,7 @@ impl Header {
             location: location.to_string(),
             message,
         };
-        ensure!(band < self.bands, invalid(format!("no band {band}")));
+        ensure!(band < self.bands.get(), invalid(format!("no band {band}")));
         let Some(info) = self.levels.get(level) else {
             return invalid(format!("no level {level}")).fail();
         };
@@ -180,7 +180,7 @@ impl Header {
         let height = (y.end * block_height).min(info.height) - y0;
         let decoded = width
             .saturating_mul(height)
-            .saturating_mul(self.data_type.size() as u64)
+            .saturating_mul(self.data_type.size().get() as u64)
             .saturating_mul(samples);
         ensure!(
             decoded <= limits.max_decoded_bytes_per_read,

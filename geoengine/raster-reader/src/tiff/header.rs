@@ -16,7 +16,7 @@ use quick_xml::escape::unescape;
 use quick_xml::events::Event;
 use snafu::ensure;
 use std::borrow::Cow;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::ops::Range;
 
 /// TIFF 6.0 `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
@@ -78,21 +78,20 @@ pub(super) fn check(
     };
     let sample_type =
         data_type(first_ifd).ok_or_else(|| unsupported(location, "its sample type"))?;
-    let bands = first_ifd.samples_per_pixel();
-    ensure!(
-        bands > 0,
-        InvalidSnafu {
+    let Some(bands) = NonZeroU16::new(first_ifd.samples_per_pixel()) else {
+        return InvalidSnafu {
             location: location.to_string(),
             message: "no samples per pixel".to_string(),
         }
-    );
+        .fail();
+    };
 
     // 2. the images sorted into levels and masks
     let as_level = |ifd: &ImageFileDirectory| {
         if data_type(ifd) != Some(sample_type) {
             return Err(unsupported(location, "levels of different sample types"));
         }
-        if ifd.samples_per_pixel() != bands {
+        if ifd.samples_per_pixel() != bands.get() {
             return Err(unsupported(location, "levels with other bands"));
         }
         level_of(location, ifd, limits)
@@ -394,11 +393,13 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
             &format!("{:?} images", ifd.photometric_interpretation()),
         ));
     }
-    // a block of bands interleaved by pixel decodes to all of them
-    let interleaved = if ifd.planar_configuration() == PlanarConfiguration::Planar {
-        1
+    // a block of bands interleaved by pixel decodes to all of them; planar bands have blocks
+    // of their own
+    let samples = u64::from(ifd.samples_per_pixel());
+    let (interleaved, planes) = if ifd.planar_configuration() == PlanarConfiguration::Planar {
+        (1, samples)
     } else {
-        u64::from(ifd.samples_per_pixel())
+        (samples, 1)
     };
     let block_pixels = u64::from(block_width) * u64::from(block_height);
     let shape = NonZeroU64::new(block_width.into())
@@ -418,11 +419,7 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     };
     // async-tiff takes a block's place and the bits of a sample by index
     let BlockGrid { columns, rows } = level.blocks();
-    let blocks = (columns * rows).saturating_mul(
-        u64::from(ifd.samples_per_pixel())
-            .checked_div(interleaved)
-            .unwrap_or(1),
-    );
+    let blocks = (columns * rows).saturating_mul(planes);
     let lists_all = |list: Option<&[u64]>| list.is_some_and(|list| list.len() as u64 >= blocks);
     ensure!(
         lists_all(ifd.tile_offsets())

@@ -29,6 +29,7 @@ use header::{Image, Role};
 use reader::{TiffReader, Window, from_tiff};
 use snafu::ensure;
 use std::collections::HashSet;
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -276,15 +277,22 @@ impl Tiff {
         let ifds = &self.ifds[level];
         let shape = self.header.levels[level].block;
         let ifd = &ifds.data;
-        let bands = self.header.bands;
-        if bands == 1 {
-            return source.fetch_and_decode(ifd, shape, blocks).await;
+        let (bands, data_type) = (self.header.bands, self.header.data_type);
+        if bands == NonZeroU16::MIN {
+            return source.fetch_and_decode(ifd, shape, data_type, blocks).await;
         }
         if ifd.planar_configuration() != PlanarConfiguration::Planar {
             // a block holds all bands: the reads of the bands share its decode
             let shared = self.shared_decodes(store, level, Plane::Data);
             let decoded = source
-                .fetch_and_decode_shared(ifd, shape, blocks, shared.as_ref())
+                .fetch_and_decode_shared(
+                    ifd,
+                    shape,
+                    bands,
+                    data_type.size(),
+                    blocks,
+                    shared.as_ref(),
+                )
                 .await?;
             return Ok(decoded
                 .into_iter()
@@ -297,7 +305,7 @@ impl Tiff {
         let band = Band {
             index: band,
             endianness: self.files[ifds.data_file].endianness,
-            data_type: self.header.data_type,
+            data_type,
         };
         source
             .fetch_and_decode_band(ifd, shape, &band, blocks)
@@ -316,14 +324,23 @@ impl Tiff {
     ) -> Result<Option<MaskBlocks>> {
         let ifds = &self.ifds[level];
         // the alpha band, the last one, is the mask of the others and has none itself
-        let alpha = self.header.bands - 1;
+        let alpha = self.header.bands.get() - 1;
         let for_band = ifds.mask_bands.as_ref().is_none_or(|b| b.contains(&band));
         match ifds.mask.as_ref().filter(|_| for_band) {
             Some(ifd) => {
                 let shape = self.header.levels[level].block;
                 let shared = self.shared_decodes(store, level, Plane::Mask);
+                // `level_ifds` takes only masks of one band of 1 or 8 bits
+                let (bands, sample_bytes) = (NonZeroU16::MIN, NonZeroUsize::MIN);
                 let mask = source
-                    .fetch_and_decode_shared(ifd, shape, blocks, shared.as_ref())
+                    .fetch_and_decode_shared(
+                        ifd,
+                        shape,
+                        bands,
+                        sample_bytes,
+                        blocks,
+                        shared.as_ref(),
+                    )
                     .await?;
                 Ok(Some(MaskBlocks::Mask(mask)))
             }
@@ -349,7 +366,10 @@ impl Tiff {
             Plane::Mask => ifds.mask_file,
         };
         Some(SharedDecodes {
-            blocks: store.decoded.as_ref().filter(|_| self.header.bands > 1)?,
+            blocks: store
+                .decoded
+                .as_ref()
+                .filter(|_| self.header.bands > NonZeroU16::MIN)?,
             file: &self.files[file].file,
             level,
             plane,
@@ -437,7 +457,7 @@ impl RasterFile for Tiff {
             .map(|ifds| ifds.data.planar_configuration());
         let samples_per_decode = match planar {
             Some(PlanarConfiguration::Planar) => 1,
-            _ => u64::from(self.header.bands),
+            _ => u64::from(self.header.bands.get()),
         };
         let area = (self.header).area(
             &location,

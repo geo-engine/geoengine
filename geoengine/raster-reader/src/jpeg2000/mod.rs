@@ -51,7 +51,7 @@ impl DecodedTile {
     pub fn bytes(&self) -> usize {
         self.bands
             .iter()
-            .map(|band| band.len() * band.data_type().size())
+            .map(|band| band.len() * band.data_type().size().get())
             .sum()
     }
 }

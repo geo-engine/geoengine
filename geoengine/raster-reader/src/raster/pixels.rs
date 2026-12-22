@@ -2,6 +2,7 @@
 
 use super::BlockPosition;
 use crate::to_usize;
+use std::num::NonZeroUsize;
 
 /// The type of a raster's samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,12 +21,16 @@ pub enum DataType {
 
 impl DataType {
     /// Bytes per sample.
-    pub fn size(self) -> usize {
+    pub fn size(self) -> NonZeroUsize {
         match self {
-            Self::U8 | Self::I8 => 1,
-            Self::U16 | Self::I16 => 2,
-            Self::U32 | Self::I32 | Self::F32 => 4,
-            Self::U64 | Self::I64 | Self::F64 => 8,
+            Self::U8 | Self::I8 => NonZeroUsize::MIN,
+            Self::U16 | Self::I16 => const { NonZeroUsize::new(2).expect("2 is not 0") },
+            Self::U32 | Self::I32 | Self::F32 => {
+                const { NonZeroUsize::new(4).expect("4 is not 0") }
+            }
+            Self::U64 | Self::I64 | Self::F64 => {
+                const { NonZeroUsize::new(8).expect("8 is not 0") }
+            }
         }
     }
 

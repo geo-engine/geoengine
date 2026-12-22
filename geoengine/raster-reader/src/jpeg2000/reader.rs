@@ -230,12 +230,12 @@ impl Jp2 {
         let georeference = georeference(&location, &have, &tail, long_tail);
 
         // 5. the alpha band and its mask
-        let alpha_component = alpha_component(&have, main.components);
+        let alpha_component = alpha_component(&have, main.components.get());
         if main.one_bit.is_some() && (main.one_bit != alpha_component || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
         }
-        let mask_is_alpha = alpha_component == Some(main.components - 1)
-            && last_alpha_band_is_mask(main.components, data_type);
+        let mask_is_alpha = alpha_component == Some(main.components.get() - 1)
+            && last_alpha_band_is_mask(main.components.get(), data_type);
 
         // 6. the opened file
         let jp2 = Self {
@@ -345,7 +345,7 @@ impl RasterFile for Jp2 {
         let location = self.file.location().to_string();
         let (source, limits) = (&*store.source, store.limits);
         // a decode holds the samples of all bands
-        let bands = u64::from(self.header.bands);
+        let bands = u64::from(self.header.bands.get());
         let area = (self.header).area(&location, band, level, (&x, &y), bands, limits)?;
         // `area` refuses a level beyond the header's, which are at most 33
         let reduce = u8::try_from(level).unwrap_or(u8::MAX);
