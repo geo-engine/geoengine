@@ -231,6 +231,7 @@ fn parse(xml: &str) -> Option<Georeference> {
 
 /// Two numbers separated by white space.
 fn pair(text: &str) -> Option<[f64; 2]> {
+    // correctly rounded; GDAL's `OGRFastAtof` can be one ulp off for long fractions
     let mut numbers = text.split_whitespace().map(str::parse::<f64>);
     let pair = [numbers.next()?.ok()?, numbers.next()?.ok()?];
     numbers.next().is_none().then_some(pair)
@@ -503,6 +504,32 @@ mod tests {
                 "{axes}"
             );
         }
+    }
+
+    /// Numbers with long fractions are parsed correctly rounded, not as GDAL parses them: its
+    /// `OGRFastAtof` reads the origin `4895767.000000000000000` of this file one unit in the last
+    /// place too large.
+    #[test]
+    fn it_parses_long_fractions_correctly_rounded_where_gdal_is_off() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "test_data/gdal_autotest/files/gdrivers/data/jpeg2000/\
+             gmljp2_epsg3035_easting_northing.jp2",
+        );
+        let file = std::fs::read(&path).unwrap();
+        let ours = georeference("test", &file, &[]).unwrap().unwrap();
+        // its GML: the centre of the first pixel at 4895767 2296945, offset vectors 2 0 and 0 -2,
+        // axes named easting and northing, so not swapped
+        assert_eq!(
+            ours,
+            Georeference {
+                geo_transform: [4_895_766.0, 2.0, 0.0, 2_296_946.0, 0.0, -2.0],
+                epsg: Some(3035),
+            }
+        );
+        let gdal = Dataset::open(&path).unwrap().geo_transform().unwrap();
+        let off = (gdal[0] - ours.geo_transform[0]).abs();
+        assert!(off > 0.0 && off < 1e-6, "GDAL's origin x {}", gdal[0]);
+        assert_eq!(gdal[1..], ours.geo_transform[1..]);
     }
 
     /// The header of Sentinel-2's GMLJP2, which numbers its pixels from 1.
