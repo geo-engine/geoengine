@@ -69,6 +69,10 @@ tile_shape_pixels_y = 512
 formats = []
 # decodes in flight at once, over all reads, which bounds the memory they hold; unset = one per
 # core. Each decode uses threads of the query's rayon pool ([query_context] rayon_threads).
+# A JPEG 2000 decode needs about 10 bytes per sample in all (10 MiB for a 1024 px Sentinel-2
+# tile, about 160 MiB for the largest tile max_block_pixels allows). Its working memory is
+# limited to 16 bytes x max_block_pixels (256 MiB); a decode over it fails. So decodes hold at
+# most about max_decodes x that, plus their outputs.
 # max_decodes = 16
 # decoded blocks that several reads share (bands, masks, a JPEG 2000 tile's windows); 0 keeps none
 decoded_cache_mb = 128

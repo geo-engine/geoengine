@@ -10,22 +10,27 @@
 use crate::Pixels;
 use crate::error::{Error, Result};
 use crate::jpeg2000::{DecodedTile, data_type};
-use j2k_native::{CpuDecodeParallelism, DecodeSettings, DecoderContext, Image};
+use j2k_native::{
+    CpuDecodeParallelism, DecodeErrorClass, DecodeOperationControl, DecodeSettings, DecoderContext,
+    Image,
+};
 
 /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
 /// resolutions, i.e. at 1 / 2^`reduce` of its size, where it covers `rect` (`x`, `y`, width and
 /// height in the image). `location` names the file in errors. All components at once, as a
 /// multiple component transform needs them all. It runs on the threads of the rayon pool it is
-/// called in; each call has its own image and context, so calls share no state.
+/// called in; each call has its own image and context, so calls share no state. Its working
+/// memory is limited to `max_working_bytes`.
 ///
-/// Fails with `Unsupported` for samples the reader does not handle, and `Invalid` if the decoder
-/// rejects the bytes.
+/// Fails with `Unsupported` for samples the reader does not handle, `LimitExceeded` if it
+/// needs more working memory, and `Invalid` if the decoder rejects the bytes.
 pub(crate) fn decode(
     location: &str,
     codestream: &[u8],
     tile: u32,
     rect: (u32, u32, u32, u32),
     reduce: u32,
+    max_working_bytes: usize,
 ) -> Result<DecodedTile> {
     let invalid = |message: String| Error::Invalid {
         location: location.to_string(),
@@ -37,16 +42,33 @@ pub(crate) fn decode(
     // check: with the cut length stated, it reports every tile complete; the decode fails
     // on packets it lacks.
     let settings = DecodeSettings::strict().with_partial_codestream(true);
-    let mut image = Image::new_with_reduction(codestream, &settings, reduce)
-        .map_err(|e| invalid(e.to_string()))?;
+    // a decode over the limit fails the read: GDAL would need as much
+    let decoder_error = |error: j2k_native::DecodeError| match error.classify() {
+        DecodeErrorClass::ResourceLimit { .. } => Error::LimitExceeded {
+            what: format!(
+                "the decode of tile {tile} of {location} ({error}), over {max_working_bytes} \
+                 bytes of working memory, 16 per pixel of max_block_pixels"
+            ),
+        },
+        _ => invalid(error.to_string()),
+    };
+    // `DecodeOperationControl`, `Image::new_with_operation_control` and
+    // `DecoderContext::with_operation_control` are hidden API of j2k-native 0.15, the one its
+    // `j2k` crate sets limits with; check them on every version bump. No cancellation flag: a
+    // control with one makes every decode serial, 3 times slower.
+    let control = DecodeOperationControl::new(Some(max_working_bytes), None);
+    let mut image = Image::new_with_operation_control(codestream, &settings, reduce, 0, &control)
+        .map_err(decoder_error)?;
     // a raw codestream has no channel definitions; keep every component, as GDAL does
     image.keep_ignored_components();
     let mut context = DecoderContext::default();
     // the threads of the rayon pool the decode runs in
     context.set_cpu_decode_parallelism(CpuDecodeParallelism::Auto);
-    let decoded = image
-        .decode_native_region_components_with_context(rect, &mut context)
-        .map_err(|e| invalid(e.to_string()))?;
+    let decoded = context
+        .with_operation_control(control, |context| {
+            image.decode_native_region_components_with_context(rect, context)
+        })
+        .map_err(decoder_error)?;
     let (width, height) = decoded.dimensions();
     let (width, height) = (width as usize, height as usize);
     let bands = decoded
@@ -110,6 +132,8 @@ mod tests {
         codestream: Vec<u8>,
         tile: u32,
         reduce: u32,
+        /// the tile in the image at `reduce`
+        rect: (u32, u32, u32, u32),
     }
 
     /// As the GDAL corpus test: small chunks, at most 16 MiB a read.
@@ -333,7 +357,15 @@ mod tests {
         }];
         let codestream = index::cut_out("file", &main, &file, 0, &parts).unwrap();
         let rect = main.tile_rect(tile, reduce).unwrap();
-        let decoded = decode("file", &codestream, tile.into(), rect, reduce.into()).unwrap();
+        let decoded = decode(
+            "file",
+            &codestream,
+            tile.into(),
+            rect,
+            reduce.into(),
+            usize::MAX,
+        )
+        .unwrap();
         assert_eq!(
             (decoded.width, decoded.height),
             (rect.2 as usize, rect.3 as usize)
@@ -342,7 +374,37 @@ mod tests {
             codestream,
             tile: tile.into(),
             reduce: reduce.into(),
+            rect,
         }
+    }
+
+    /// A decode over its working-memory limit fails as a limit, not as an invalid file; under the
+    /// reader's limit it gives the pixels of j2k-native's built-in cap.
+    #[test]
+    fn it_fails_a_decode_over_the_working_memory_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let cut = middle_tile(&written(dir.path())[2]);
+        let decode_with = |limit| {
+            decode(
+                "file",
+                &cut.codestream,
+                cut.tile,
+                cut.rect,
+                cut.reduce,
+                limit,
+            )
+        };
+        let reader_limit = usize::try_from(16 * HeaderLimits::default().max_block_pixels).unwrap();
+
+        let tiny = decode_with(1024);
+        assert!(
+            matches!(&tiny, Err(Error::LimitExceeded { what }) if what.contains("max_block_pixels")),
+            "{tiny:?}"
+        );
+        assert_eq!(
+            decode_with(reader_limit).unwrap(),
+            decode_with(usize::MAX).unwrap()
+        );
     }
 
     /// Reads the tile of `cut` from `bytes`, a changed copy of the cut-out, as the reader reads

@@ -434,6 +434,10 @@ impl Jp2 {
                 parts,
             )?;
             let location_owned = location.to_string();
+            // 16 bytes per pixel of the largest block; a decode needs about 10 in all
+            let max_working_bytes =
+                usize::try_from(store.limits.max_block_pixels.saturating_mul(16))
+                    .unwrap_or(usize::MAX);
             let decoded = store
                 .decode_limit
                 .run(
@@ -441,7 +445,14 @@ impl Jp2 {
                     pool,
                     location,
                     move || {
-                        j2k_native::decode(&location_owned, &cut, tile.into(), rect, reduce.into())
+                        j2k_native::decode(
+                            &location_owned,
+                            &cut,
+                            tile.into(),
+                            rect,
+                            reduce.into(),
+                            max_working_bytes,
+                        )
                     },
                 )
                 .await??;
