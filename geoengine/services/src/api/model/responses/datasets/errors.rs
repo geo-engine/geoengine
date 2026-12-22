@@ -137,8 +137,8 @@ pub enum AddDatasetTilesError {
     },
     #[snafu(display(
         "Tile file {file_path} has the spatial reference {}, not the dataset's {}{hint}",
-        spatial_reference_name(found),
-        spatial_reference_name(expected)
+        spatial_reference_name(*found),
+        spatial_reference_name(*expected)
     ))]
     TileFileSpatialReferenceMismatch {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
@@ -168,7 +168,7 @@ pub enum AddDatasetTilesError {
 
 /// The name of a spatial reference in a message, or "none": `Unreferenced` displays as nothing.
 fn spatial_reference_name(
-    spatial_reference: &geoengine_datatypes::spatial_reference::SpatialReferenceOption,
+    spatial_reference: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
 ) -> String {
     use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
     match spatial_reference {
