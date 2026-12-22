@@ -96,6 +96,15 @@ pub struct Extent {
     pub height: NonZeroU32,
 }
 
+/// Where a tile lies in the image at a resolution, in pixels of that resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// The precinct size of a resolution as exponents of 2: `PPx` and `PPy` of COD.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrecinctExponents {
@@ -143,17 +152,17 @@ impl MainHeader {
         )
     }
 
-    /// `(x, y, width, height)` of `tile` in the image at `reduce` (T.800 B.5: `ceil(x / 2^reduce)`).
-    pub fn tile_rect(&self, tile: u16, reduce: u8) -> Option<(u32, u32, u32, u32)> {
+    /// Where `tile` lies in the image at `reduce` (T.800 B.5: `ceil(x / 2^reduce)`).
+    pub fn tile_rect(&self, tile: u16, reduce: u8) -> Option<TileRect> {
         let (x0, y0, x1, y1) = self.tile_area(tile);
         let s = 1_u64 << reduce.min(32);
         let (rx0, ry0) = (x0.div_ceil(s), y0.div_ceil(s));
-        Some((
-            u32::try_from(rx0).ok()?,
-            u32::try_from(ry0).ok()?,
-            u32::try_from(x1.div_ceil(s).checked_sub(rx0)?).ok()?,
-            u32::try_from(y1.div_ceil(s).checked_sub(ry0)?).ok()?,
-        ))
+        Some(TileRect {
+            x: u32::try_from(rx0).ok()?,
+            y: u32::try_from(ry0).ok()?,
+            width: u32::try_from(x1.div_ceil(s).checked_sub(rx0)?).ok()?,
+            height: u32::try_from(y1.div_ceil(s).checked_sub(ry0)?).ok()?,
+        })
     }
 
     /// Packets of the resolutions `0..=resolution` of `tile`, of all components: with one layer,

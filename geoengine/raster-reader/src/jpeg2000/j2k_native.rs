@@ -9,6 +9,7 @@
 
 use crate::Pixels;
 use crate::error::{Error, Result};
+use crate::jpeg2000::index::TileRect;
 use crate::jpeg2000::{DecodedTile, data_type};
 use j2k_native::{
     CpuDecodeParallelism, DEFAULT_MAX_DECODE_BYTES, DecodeErrorClass, DecodeOperationControl,
@@ -16,11 +17,10 @@ use j2k_native::{
 };
 
 /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
-/// resolutions, i.e. at 1 / 2^`reduce` of its size, where it covers `rect` (`x`, `y`, width and
-/// height in the image). `location` names the file in errors. All components at once, as a
-/// multiple component transform needs them all. It runs on the threads of the rayon pool it is
-/// called in; each call has its own image and context, so calls share no state. Its working
-/// memory is limited to `max_working_bytes`.
+/// resolutions, i.e. at 1 / 2^`reduce` of its size, where it covers `rect`. `location` names the
+/// file in errors. All components at once, as a multiple component transform needs them all. It
+/// runs on the threads of the rayon pool it is called in; each call has its own image and
+/// context, so calls share no state. Its working memory is limited to `max_working_bytes`.
 ///
 /// Fails with `Unsupported` for samples the reader does not handle, `LimitExceeded` if it
 /// needs more working memory, and `Invalid` if the decoder rejects the bytes.
@@ -28,7 +28,7 @@ pub(crate) fn decode(
     location: &str,
     codestream: &[u8],
     tile: u32,
-    rect: (u32, u32, u32, u32),
+    rect: TileRect,
     reduce: u32,
     max_working_bytes: usize,
 ) -> Result<DecodedTile> {
@@ -70,7 +70,13 @@ pub(crate) fn decode(
     context.set_cpu_decode_parallelism(CpuDecodeParallelism::Auto);
     let decoded = context
         .with_operation_control(control, |context| {
-            image.decode_native_region_components_with_context(rect, context)
+            let TileRect {
+                x,
+                y,
+                width,
+                height,
+            } = rect;
+            image.decode_native_region_components_with_context((x, y, width, height), context)
         })
         .map_err(decoder_error)?;
     let (width, height) = decoded.dimensions();
@@ -137,7 +143,7 @@ mod tests {
         tile: u32,
         reduce: u32,
         /// the tile in the image at `reduce`
-        rect: (u32, u32, u32, u32),
+        rect: TileRect,
     }
 
     /// As the GDAL corpus test: small chunks, at most 16 MiB a read.
@@ -372,7 +378,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             (decoded.width, decoded.height),
-            (rect.2 as usize, rect.3 as usize)
+            (rect.width as usize, rect.height as usize)
         );
         Cut {
             codestream,
