@@ -218,7 +218,7 @@ async fn decode_block(
     location: &str,
 ) -> Result<Vec<Pixels>> {
     decode
-        .run("cog", pool, location, move || {
+        .run(crate::decode::Decoder::Tiff, pool, location, move || {
             tile.decode(&decoders)
                 .map(|array| into_bands(array.into_inner().0, bands))
         })
@@ -382,7 +382,7 @@ pub(super) async fn fetch_and_decode_band(
         let decoders = decoders.clone();
         async move {
             let decoded = decode
-                .run("cog", pool, location, move || {
+                .run(crate::decode::Decoder::Tiff, pool, location, move || {
                     let unsupported =
                         |what| AsyncTiffError::General(format!("a block of a band with {what}"));
                     let decoder = (*decoders)

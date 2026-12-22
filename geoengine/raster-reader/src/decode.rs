@@ -8,6 +8,23 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::field::Empty;
 
+/// The decoder of a decode, named in its span.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Decoder {
+    Tiff,
+    J2kNative,
+}
+
+impl Decoder {
+    /// The name in the span and the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tiff => "cog",
+            Self::J2kNative => "j2k-native",
+        }
+    }
+}
+
 /// Bounds the decodes in flight, and so the memory they hold. It has no threads: each decode
 /// runs in the rayon pool of its read.
 #[derive(Clone, Debug)]
@@ -26,18 +43,19 @@ impl DecodeLimit {
         }
     }
 
-    /// Runs `decode` of the file at `location` with the decoder named `decoder` on a blocking
+    /// Runs `decode` of the file at `location` with `decoder` on a blocking
     /// thread inside `pool`, once fewer than the limit run. [`crate::Error::Panicked`] if it
     /// panicked, logged as an error. A decode that was started runs to its end and keeps its
     /// permit until then, also if the caller is dropped.
     pub async fn run<T: Send + 'static>(
         &self,
-        decoder: &'static str,
+        decoder: Decoder,
         pool: &Arc<ThreadPool>,
         location: &str,
         decode: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T> {
         // a span of the read it decodes for, with the time it waited for a permit
+        let decoder = decoder.name();
         let span = tracing::debug_span!("raster_reader_decode", decoder, wait_ms = Empty);
         let waiting = std::time::Instant::now();
         let permit = (self.decodes.clone().acquire_owned().await)
@@ -70,7 +88,7 @@ mod tests {
         let (running, most) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
         let runs = (0..12).map(|_| {
             let (running, most) = (running.clone(), most.clone());
-            decodes.run("test", pool(), "f", move || {
+            decodes.run(Decoder::Tiff, pool(), "f", move || {
                 assert!(rayon::current_thread_index().is_some(), "outside the pool");
                 let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                 most.fetch_max(now, Ordering::SeqCst);
@@ -88,12 +106,15 @@ mod tests {
     async fn it_fails_a_decode_that_panics() {
         let decodes = DecodeLimit::new(NonZeroUsize::new(1));
         let panicked = decodes
-            .run("test", pool(), "f", || panic!("a test's decode"))
+            .run(Decoder::Tiff, pool(), "f", || panic!("a test's decode"))
             .await;
         assert!(
             matches!(panicked, Err(crate::Error::Panicked { .. })),
             "{panicked:?}"
         );
-        assert_eq!(decodes.run("test", pool(), "f", || 7).await.ok(), Some(7));
+        assert_eq!(
+            decodes.run(Decoder::Tiff, pool(), "f", || 7).await.ok(),
+            Some(7)
+        );
     }
 }

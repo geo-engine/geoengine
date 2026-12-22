@@ -372,9 +372,12 @@ impl Jp2 {
             let location_owned = location.to_string();
             let decoded = store
                 .decode_limit
-                .run("j2k-native", pool, location, move || {
-                    j2k_native::decode(&location_owned, &cut, tile, rect, reduce.into())
-                })
+                .run(
+                    crate::decode::Decoder::J2kNative,
+                    pool,
+                    location,
+                    move || j2k_native::decode(&location_owned, &cut, tile, rect, reduce.into()),
+                )
                 .await??;
             Ok(Arc::new(decoded))
         };
