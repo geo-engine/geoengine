@@ -183,6 +183,13 @@ impl<F: Send + Sync + 'static> OpenFiles<F> {
     }
 }
 
+/// The pixels of a read and what reading them cost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockRead {
+    pub block: Block,
+    pub stats: ReadStats,
+}
+
 /// A raster file in a format the store reads. A reader of several formats is generic over this
 /// and picks the format once per file.
 pub trait RasterFile: Send + Sync + Sized + 'static {
@@ -214,5 +221,5 @@ pub trait RasterFile: Send + Sync + Sized + 'static {
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
-    ) -> impl Future<Output = Result<(Block, ReadStats)>> + Send;
+    ) -> impl Future<Output = Result<BlockRead>> + Send;
 }

@@ -8,8 +8,7 @@ use crate::gdal_corpus::{Format, gdal_open};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool, values};
 use crate::test_server::RangeServer;
 use crate::{
-    Block, ByteSourceConfig, Cog, Jp2, RasterFile, RasterStore, RasterStoreConfig, ReadStats,
-    Result,
+    BlockRead, ByteSourceConfig, Cog, Jp2, RasterFile, RasterStore, RasterStoreConfig, Result,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -82,7 +81,7 @@ fn hash(pixels: &[f64], mask: Option<&[bool]>) -> u64 {
 }
 
 /// The levels of a file, as `(width, height, block width, block height)`, and its reads.
-type Reads = (Vec<(u64, u64, u64, u64)>, Vec<Result<(Block, ReadStats)>>);
+type Reads = (Vec<(u64, u64, u64, u64)>, Vec<Result<BlockRead>>);
 
 /// Opens the fixture's file from `server` and reads its blocks in order.
 async fn read_all(
@@ -152,7 +151,8 @@ async fn it_reads_recorded_sentinel_2_files_as_gdal_did() {
         let (read_levels, reads) = result.unwrap();
         assert_eq!(levels_line(read_levels), levels, "{name}: the levels");
         for ((read, hash_of_gdal), place) in reads.into_iter().zip(hashes).zip(fixture.reads) {
-            let (block, stats) = read.unwrap_or_else(|e| panic!("{name} {place:?}: {e}"));
+            let BlockRead { block, stats } =
+                read.unwrap_or_else(|e| panic!("{name} {place:?}: {e}"));
             let read = hash(&values(&block.pixels), block.mask.as_deref());
             assert_eq!(
                 read, hash_of_gdal,
@@ -241,7 +241,7 @@ async fn record_sentinel_2_files() {
 
         let mut hashes = Vec::new();
         for (read, &(level, x, y)) in reads.into_iter().zip(fixture.reads) {
-            let (block, _) = read.unwrap();
+            let BlockRead { block, .. } = read.unwrap();
             let (block_width, block_height) = (levels[level].2, levels[level].3);
             let origin = (x * block_width, y * block_height);
             let want = gdal_window(&gdal, 0, level, origin, (block.width, block.height)).unwrap();

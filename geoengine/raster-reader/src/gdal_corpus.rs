@@ -24,7 +24,7 @@ use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool};
 use crate::test_server::RangeServer;
-use crate::{Cog, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{BlockRead, Cog, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
@@ -250,7 +250,7 @@ async fn compare_bands<F: RasterFile>(
                     .read_blocks(store, pool(), band, index, columns.clone(), rows.clone())
                     .await;
                 let compared = match read {
-                    Ok((read, _)) => {
+                    Ok(BlockRead { block: read, .. }) => {
                         compare_window(&read, &gdal, level, band, index, &columns, &rows)
                     }
                     Err(error) if leaves_to_gdal(&error) => {

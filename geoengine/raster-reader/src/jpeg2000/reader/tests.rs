@@ -6,7 +6,7 @@ use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::test_data::{
     Log, difference, gdal_levels, gdal_window, location, pool, serve, write_jpeg2000,
 };
-use crate::{Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result};
+use crate::{BlockRead, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result};
 use gdal::Dataset;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -455,7 +455,7 @@ async fn assert_levels_equal_gdal(
     for band in 0..jp2.header().bands {
         for (level, info) in jp2.header().levels.iter().enumerate() {
             let (columns, rows) = info.blocks();
-            let (block, _) = jp2
+            let BlockRead { block, .. } = jp2
                 .read_blocks(store, pool(), band, level, 0..columns, 0..rows)
                 .await
                 .unwrap();
@@ -716,7 +716,11 @@ async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
             jp2.read_blocks(&store, pool(), 1, 0, 0..1, 0..1),
             jp2.read_blocks(&store, pool(), 2, 0, 0..1, 0..1),
         );
-        assert_ne!(r.unwrap().0.pixels, g.unwrap().0.pixels, "bands differ");
+        assert_ne!(
+            r.unwrap().block.pixels,
+            g.unwrap().block.pixels,
+            "bands differ"
+        );
         b.unwrap();
         assert_eq!(decodes(), per_tile, "cache of {cache_bytes} bytes");
         jp2.read_blocks(&store, pool(), 0, 0, 1..2, 0..1)
@@ -755,7 +759,7 @@ async fn assert_tiles_equal_gdal(
     let (columns, rows) = level.blocks();
     for ty in (0..rows).rev() {
         for tx in (0..columns).rev().step_by(3) {
-            let (block, _) = jp2
+            let BlockRead { block, .. } = jp2
                 .read_blocks(store, pool(), 0, 0, tx..tx + 1, ty..ty + 1)
                 .await
                 .unwrap();
@@ -830,7 +834,7 @@ async fn it_finds_tiles_next_to_a_tile_out_of_order() {
     let _ = jp2.read_blocks(&store, pool(), 0, 0, 0..1, 5..6).await;
     // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
     // nearest known tile above
-    let (block, _) = jp2
+    let BlockRead { block, .. } = jp2
         .read_blocks(&store, pool(), 0, 0, 1..2, 3..4)
         .await
         .unwrap();
@@ -867,7 +871,7 @@ async fn it_finds_no_tile_parts_in_a_tile_part_header() {
         .unwrap();
     // tile 11, which the window found, then tile 50, which it did not
     for (tx, ty) in [(3, 1), (2, 6)] {
-        let (block, _) = jp2
+        let BlockRead { block, .. } = jp2
             .read_blocks(&store, pool(), 0, 0, tx..tx + 1, ty..ty + 1)
             .await
             .unwrap();
@@ -989,7 +993,7 @@ async fn it_reads_only_the_parts_a_level_needs() {
         async move {
             let store = store();
             let jp2 = Jp2::open(&store, &location).await.unwrap();
-            let (_, stats) = jp2
+            let BlockRead { stats, .. } = jp2
                 .read_blocks(&store, pool(), 0, level, tile..tile + 1, tile..tile + 1)
                 .await
                 .unwrap();
@@ -1048,7 +1052,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
         let jp2 = Jp2::open(&store, &location(&server, "uneven.jp2"))
             .await
             .unwrap();
-        let (_, stats) = jp2
+        let BlockRead { stats, .. } = jp2
             .read_blocks(&store, pool(), 0, 0, column..column + 1, row..row + 1)
             .await
             .unwrap();
@@ -1106,12 +1110,12 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{:?} of a file of {size} bytes",
-        result.map(|(_, stats)| stats)
+        result.map(|read| read.stats)
     );
 
     let store_of_tile = store();
     let jp2 = Jp2::open(&store_of_tile, &place).await.unwrap();
-    let (_, stats) = jp2
+    let BlockRead { stats, .. } = jp2
         .read_blocks(&store_of_tile, pool(), 0, 0, 2..3, 1..2)
         .await
         .unwrap();

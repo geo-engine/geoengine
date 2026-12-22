@@ -125,6 +125,20 @@ pub struct ReadStats {
     pub shared_chunks: u64,
 }
 
+/// The bytes of the ranges of a read, in their order, and what reading them cost.
+#[derive(Debug)]
+pub struct RangesRead {
+    pub bytes: Vec<Bytes>,
+    pub stats: ReadStats,
+}
+
+/// The bytes of one range, and what reading it cost.
+#[derive(Debug)]
+pub struct RangeRead {
+    pub bytes: Bytes,
+    pub stats: ReadStats,
+}
+
 /// Whose request a download of a read is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
@@ -455,7 +469,7 @@ impl ByteSource {
         file: &OpenFile,
         ranges: &[Range<u64>],
         budget: &ReadBudget,
-    ) -> Result<(Vec<Bytes>, ReadStats)> {
+    ) -> Result<RangesRead> {
         let ranges: Vec<Range<u64>> = ranges
             .iter()
             .map(|r| r.start.min(file.size)..r.end.clamp(r.start.min(file.size), file.size))
@@ -516,7 +530,10 @@ impl ByteSource {
             .iter()
             .map(|range| assemble(range, &have, chunk_size, file))
             .collect::<Result<_>>()?;
-        Ok((assembled, stats))
+        Ok(RangesRead {
+            bytes: assembled,
+            stats,
+        })
     }
 
     /// The bytes of `range` of `file`, as [`ByteSource::read`] reads one range.
@@ -529,8 +546,8 @@ impl ByteSource {
         file: &OpenFile,
         range: Range<u64>,
         budget: &ReadBudget,
-    ) -> Result<(Bytes, ReadStats)> {
-        let (bytes, stats) = self
+    ) -> Result<RangeRead> {
+        let RangesRead { bytes, stats } = self
             .read(file, std::slice::from_ref(&range), budget)
             .await?;
         let Ok([bytes]) = <[Bytes; 1]>::try_from(bytes) else {
@@ -540,7 +557,7 @@ impl ByteSource {
             }
             .fail();
         };
-        Ok((bytes, stats))
+        Ok(RangeRead { bytes, stats })
     }
 
     /// The chunks `needed` of `file` that are cached, and for the others the downloads to wait
@@ -618,11 +635,7 @@ impl ByteSource {
         })
     }
 
-    async fn read_local(
-        &self,
-        file: &OpenFile,
-        ranges: &[Range<u64>],
-    ) -> Result<(Vec<Bytes>, ReadStats)> {
+    async fn read_local(&self, file: &OpenFile, ranges: &[Range<u64>]) -> Result<RangesRead> {
         let location = file.location();
         let store = self
             .stores
@@ -636,7 +649,7 @@ impl ByteSource {
             bytes: bytes.iter().map(|b| b.len() as u64).sum(),
             ..ReadStats::default()
         };
-        Ok((bytes, stats))
+        Ok(RangesRead { bytes, stats })
     }
 
     /// Whether nobody holds or downloads chunk `index` of `file`, whose downloads are `downloads`.

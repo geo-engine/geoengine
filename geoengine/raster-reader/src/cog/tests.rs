@@ -6,7 +6,7 @@ use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{difference, gdal_window, location, pool, serve, values};
 use crate::test_server::RangeServer;
-use crate::{Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{BlockRead, Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
 use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags, Metadata};
@@ -48,7 +48,7 @@ async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> 
     cog.read_blocks(store, pool(), band, level, 0..columns, 0..rows)
         .await
         .unwrap()
-        .0
+        .block
 }
 
 /// Every level of `path`, read from the range server, equals GDAL's reading of the file. Equal
@@ -122,7 +122,7 @@ async fn assert_band_equal_to_gdal(
         let ours = values(&block.pixels);
 
         // one block alone, which is the decoded block itself where it is a whole one
-        let (single, _) = cog
+        let BlockRead { block: single, .. } = cog
             .read_blocks(store, pool(), band, level, 0..1, 0..1)
             .await
             .unwrap();
@@ -1003,7 +1003,7 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
         .unwrap();
     assert_eq!(cog.header().bands, 4);
 
-    let (_, stats) = cog
+    let BlockRead { stats, .. } = cog
         .read_blocks(&store, pool(), 2, 0, 0..4, 0..4)
         .await
         .unwrap();
@@ -1043,7 +1043,10 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
     });
     let cog_alone = Cog::open(&alone, &location).await.unwrap();
 
-    let (first, stats) = cog
+    let BlockRead {
+        block: first,
+        stats,
+    } = cog
         .read_blocks(&store, pool(), 0, 0, 0..4, 0..3)
         .await
         .unwrap();
@@ -1051,7 +1054,10 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
     // the downloaded bytes are gone: what the next bands read is decoded blocks
     store.source.clear();
     for band in 1..3 {
-        let (shared, stats) = cog
+        let BlockRead {
+            block: shared,
+            stats,
+        } = cog
             .read_blocks(&store, pool(), band, 0, 0..4, 0..3)
             .await
             .unwrap();
@@ -1119,7 +1125,7 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     assert_eq!(cog.header().levels.len(), 4);
 
     server.reset();
-    let (block, stats) = cog
+    let BlockRead { block, stats } = cog
         .read_blocks(&store, pool(), 0, 0, 2..4, 2..4)
         .await
         .unwrap();
@@ -1386,7 +1392,7 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
     );
 
     let (columns, rows) = cog.header().levels[coarsest].blocks();
-    let (_, stats) = cog
+    let BlockRead { stats, .. } = cog
         .read_blocks(&store, pool(), 0, coarsest, 0..columns, 0..rows)
         .await
         .unwrap();

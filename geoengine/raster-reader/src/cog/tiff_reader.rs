@@ -1,6 +1,6 @@
 //! The byte source as the reader of `async-tiff`, and its errors as ours.
 
-use crate::bytes::{ByteSource, OpenFile, ReadBudget, ReadStats};
+use crate::bytes::{ByteSource, OpenFile, RangeRead, RangesRead, ReadBudget, ReadStats};
 use crate::error::Error;
 use crate::to_usize;
 use async_tiff::error::{AsyncTiffError, AsyncTiffResult};
@@ -63,7 +63,7 @@ impl TiffReader {
 #[async_trait::async_trait]
 impl AsyncFileReader for TiffReader {
     async fn get_bytes(&self, range: Range<u64>) -> AsyncTiffResult<Bytes> {
-        let (bytes, stats) = self
+        let RangeRead { bytes, stats } = self
             .source
             .read_one(&self.file, range, &self.budget)
             .await
@@ -73,7 +73,7 @@ impl AsyncFileReader for TiffReader {
     }
 
     async fn get_byte_ranges(&self, ranges: Vec<Range<u64>>) -> AsyncTiffResult<Vec<Bytes>> {
-        let (bytes, stats) = self
+        let RangesRead { bytes, stats } = self
             .source
             .read(&self.file, &ranges, &self.budget)
             .await

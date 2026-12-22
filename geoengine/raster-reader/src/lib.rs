@@ -38,7 +38,7 @@ pub use cog::Cog;
 pub use error::{Error, Result};
 pub use jpeg2000::{DecodedTile, Jp2};
 pub use raster::{Block, DataType, Header, HeaderLimits, Level, MetadataItem, Pixels};
-pub use store::{RasterFile, RasterStore, RasterStoreConfig};
+pub use store::{BlockRead, RasterFile, RasterStore, RasterStoreConfig};
 
 /// `n` as an index; a value beyond the address space saturates, and the access it is used for
 /// then fails its bounds check.

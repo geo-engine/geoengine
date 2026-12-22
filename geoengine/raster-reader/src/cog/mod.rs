@@ -7,12 +7,12 @@ mod blocks;
 mod header;
 mod tiff_reader;
 
-use crate::bytes::{ByteSource, Fetch, Location, OpenFile, ReadStats};
+use crate::bytes::{ByteSource, Fetch, Location, OpenFile};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::jpeg2000::DecodedTile;
 use crate::raster::{Area, Block, Header, HeaderLimits, Pixels, copy_mask};
 use crate::to_usize;
-use crate::{RasterFile, RasterStore};
+use crate::{BlockRead, RasterFile, RasterStore};
 use async_tiff::ImageFileDirectory;
 use async_tiff::error::AsyncTiffResult;
 use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
@@ -319,7 +319,7 @@ impl RasterFile for Cog {
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
-    ) -> Result<(Block, ReadStats)> {
+    ) -> Result<BlockRead> {
         let (source, decode, limits) = (store.source.clone(), &store.decode_limit, store.limits);
         let location = self.file().location().to_string();
         // bands that share their blocks are decoded together
@@ -380,7 +380,7 @@ impl RasterFile for Cog {
         if let Some(mask) = mask_reader {
             stats += mask.stats();
         }
-        Ok((block, stats))
+        Ok(BlockRead { block, stats })
     }
 }
 

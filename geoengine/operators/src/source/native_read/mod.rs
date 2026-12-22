@@ -48,8 +48,8 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_raster_reader::{
-    Block, Cog, Error as ReaderError, Header, Jp2, Location, RasterFile, RasterStore, RateLimited,
-    ReadStats, to_usize,
+    Block, BlockRead, Cog, Error as ReaderError, Header, Jp2, Location, RasterFile, RasterStore,
+    RateLimited, ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
@@ -500,7 +500,7 @@ impl NativeRasterReader {
                 columns,
                 rows,
             );
-            let (block, stats) = match read.await {
+            let BlockRead { block, stats } = match read.await {
                 Ok(read) => read,
                 Err(ReaderError::Changed { .. }) => continue,
                 Err(error) => {

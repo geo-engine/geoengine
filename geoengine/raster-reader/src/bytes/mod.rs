@@ -9,5 +9,8 @@ mod stores;
 
 pub use host::RateLimited;
 pub use location::{Location, StoreOptions};
-pub use source::{ByteSource, ByteSourceConfig, Fetch, OpenFile, PacePer, ReadBudget, ReadStats};
+pub use source::{
+    ByteSource, ByteSourceConfig, Fetch, OpenFile, PacePer, RangeRead, RangesRead, ReadBudget,
+    ReadStats,
+};
 pub use stores::Retries;

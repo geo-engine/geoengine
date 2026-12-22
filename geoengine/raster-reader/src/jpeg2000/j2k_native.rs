@@ -100,7 +100,7 @@ mod tests {
     use crate::jpeg2000::index::{self, CutPart, Parse};
     use crate::raster::HeaderLimits;
     use crate::test_data::{Log, difference, gdal_window, pool, write_jpeg2000};
-    use crate::{Jp2, RasterFile, RasterStore, RasterStoreConfig};
+    use crate::{BlockRead, Jp2, RasterFile, RasterStore, RasterStoreConfig};
     use gdal::Dataset;
     use std::path::{Path, PathBuf};
 
@@ -209,7 +209,7 @@ mod tests {
                         "{} band {band} level {level} block {x}, {y}",
                         path.display()
                     );
-                    let (block, _) = jp2
+                    let BlockRead { block, .. } = jp2
                         .read_blocks(&store, pool(), band, level, x..x + 1, y..y + 1)
                         .await
                         .unwrap_or_else(|e| panic!("{place}: {e}"));

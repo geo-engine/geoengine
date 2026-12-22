@@ -35,13 +35,13 @@
 use super::gml::{self, Georeference};
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, j2k_native};
-use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
+use crate::bytes::{ByteSource, Location, OpenFile, RangeRead, RangesRead, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Area, Block, DataType, Pixels, copy_mask};
 use crate::raster::{Header, HeaderLimits, Level};
 use crate::store::DecodedKey;
 use crate::to_usize;
-use crate::{RasterFile, RasterStore};
+use crate::{BlockRead, RasterFile, RasterStore};
 use bytes::Bytes;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -290,7 +290,7 @@ impl RasterFile for Jp2 {
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
-    ) -> Result<(Block, ReadStats)> {
+    ) -> Result<BlockRead> {
         let location = self.file.location().to_string();
         let (source, limits) = (&*store.source, store.limits);
         // a decode holds the samples of all bands
@@ -339,7 +339,8 @@ impl RasterFile for Jp2 {
         });
         let decoded = futures::future::try_join_all(decodes).await?;
 
-        Ok((self.compose(&location, band, &area, &decoded)?, stats))
+        let block = self.compose(&location, band, &area, &decoded)?;
+        Ok(BlockRead { block, stats })
     }
 }
 
@@ -931,7 +932,7 @@ async fn read(
     budget: &ReadBudget,
     stats: &mut ReadStats,
 ) -> Result<Vec<Bytes>> {
-    let (bytes, cost) = source.read(file, ranges, budget).await?;
+    let RangesRead { bytes, stats: cost } = source.read(file, ranges, budget).await?;
     *stats += cost;
     Ok(bytes)
 }
@@ -962,7 +963,7 @@ async fn read_one(
     budget: &ReadBudget,
     stats: &mut ReadStats,
 ) -> Result<Bytes> {
-    let (bytes, cost) = source.read_one(file, range, budget).await?;
+    let RangeRead { bytes, stats: cost } = source.read_one(file, range, budget).await?;
     *stats += cost;
     Ok(bytes)
 }
