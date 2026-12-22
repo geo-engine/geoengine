@@ -1,16 +1,16 @@
 import * as dagreD3 from 'dagre-d3';
 import {describe, expect, it} from 'vitest';
-import {TypedOperator} from '@geoengine/api-client';
+import {ProcessingGraph} from '@geoengine/api-client';
 import {LineageGraphComponent} from './lineage-graph.component';
 
-type AddOperatorsToGraph = (graph: dagreD3.graphlib.Graph, operator: TypedOperator['operator']) => void;
+type AddOperatorsToGraph = (graph: dagreD3.graphlib.Graph, operator: ProcessingGraph['operator']) => void;
 
 describe('LineageGraphComponent', () => {
     // a private static method, accessed through the class so that `this` stays bound
     const component = LineageGraphComponent as unknown as {addOperatorsToGraph: AddOperatorsToGraph};
 
     it('adds the nested source operators of a processing graph as nodes', () => {
-        // only the root of a processing graph is wrapped in a `TypedOperator`, its sources are plain operators
+        // only the root of a processing graph is wrapped in a `ProcessingGraph`, its sources are plain operators
         const processingGraph = {
             type: 'Raster',
             operator: {
@@ -21,7 +21,7 @@ describe('LineageGraphComponent', () => {
                     b: {type: 'GdalSource', params: {data: 'elevation'}},
                 },
             },
-        } as unknown as TypedOperator;
+        } as unknown as ProcessingGraph;
 
         const graph = new dagreD3.graphlib.Graph().setGraph({}).setDefaultEdgeLabel(() => ({label: ''}));
         component.addOperatorsToGraph(graph, processingGraph.operator);

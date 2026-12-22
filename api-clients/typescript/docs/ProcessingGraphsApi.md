@@ -536,6 +536,8 @@ example().catch(console.error);
 
 Registers a new processing graph.
 
+The graph may declare &#x60;parameters&#x60;. Each one names JSON Pointers (&#x60;targets&#x60;) into this graph; the values there are the defaults. The declarations are validated on registration.
+
 ### Example
 
 ```ts
@@ -555,7 +557,7 @@ async function example() {
 
   const body = {
     // ProcessingGraph
-    processingGraph: {"type":"Vector","operator":{"type":"MockPointSource","params":{"points":[{"x":0.0,"y":0.1},{"x":1.0,"y":1.1}]}}},
+    processingGraph: {"type":"Raster","operator":{"type":"Expression","params":{"expression":"A * 2","outputType":"F32","outputBand":{"name":"result","measurement":{"type":"unitless"}},"mapNoData":false},"sources":{"raster":{"type":"GdalSource","params":{"data":"ndvi"}}}},"parameters":[{"name":"expression","type":"string","title":"Expression","targets":["/operator/params/expression"]}]},
   } satisfies RegisterProcessingGraphHandlerRequest;
 
   try {

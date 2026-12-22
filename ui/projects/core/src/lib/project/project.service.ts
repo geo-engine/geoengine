@@ -13,7 +13,6 @@ import {
     ProvenanceEntry,
     TypedResultDescriptor,
     ProcessingGraphsApi,
-    TypedOperator,
 } from '@geoengine/api-client';
 import {BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {
@@ -424,7 +423,7 @@ export class ProjectService implements MapState, OnDestroy {
     /**
      * Determines a common projection for all layers and return their operator with an added a projection if necessary
      */
-    async getAutomaticallyProjectedOperatorsFromLayers(layers: Array<Layer>): Promise<Array<TypedOperator>> {
+    async getAutomaticallyProjectedOperatorsFromLayers(layers: Array<Layer>): Promise<Array<ProcessingGraph>> {
         const [descriptors, processingGraphs] = await Promise.all([
             Promise.all(layers.map((l) => this.getProcessingGraphMetaData(l.workflowId))),
             Promise.all(layers.map((l) => this.getProcessingGraph(l.workflowId))),
@@ -432,7 +431,7 @@ export class ProjectService implements MapState, OnDestroy {
         const srefs = descriptors.map((l) => SpatialReference.fromSrsString(l.spatialReference));
         const targetSref = getProjectionTarget(srefs);
 
-        const projectedOperators: Array<TypedOperator> = [];
+        const projectedOperators: Array<ProcessingGraph> = [];
         for (const [i, processingGraph] of processingGraphs.entries()) {
             if (processingGraph.type === 'Plot') continue;
             if (srefs[i].srsString === targetSref.srsString) {

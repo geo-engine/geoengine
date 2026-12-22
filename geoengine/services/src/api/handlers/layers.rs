@@ -1365,6 +1365,7 @@ mod tests {
                         ))
                         .try_into()
                         .unwrap(),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),
@@ -1495,6 +1496,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1522,6 +1524,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1604,6 +1607,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1634,6 +1638,77 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_checks_parameter_declarations_of_layers(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+        let session_id = session.id();
+        let collection_id = ctx.db().get_root_layer_collection_id().await.unwrap();
+
+        let layer = |target: &str| {
+            serde_json::json!({
+                "name": "Foo",
+                "description": "Bar",
+                "processingGraph": {
+                    "type": "Vector",
+                    "operator": {
+                        "type": "MockPointSource",
+                        "params": { "points": [{ "x": 0.0, "y": 0.1 }] }
+                    },
+                    "parameters": [{
+                        "name": "x",
+                        "type": "number",
+                        "targets": [target]
+                    }]
+                },
+                "symbology": null,
+            })
+        };
+
+        let req = TestRequest::post()
+            .uri(&format!("/layerDb/collections/{collection_id}/layers"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .set_json(layer("/operator/params/points/1/x"));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        ErrorResponse::assert(
+            response,
+            400,
+            "InvalidParameterDeclaration",
+            "Invalid declaration of parameter `x`: target `/operator/params/points/1/x` does not exist in the graph",
+        )
+        .await;
+
+        // a valid declaration is accepted and stored with the layer
+        let req = TestRequest::post()
+            .uri(&format!("/layerDb/collections/{collection_id}/layers"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .set_json(layer("/operator/params/points/0/x"));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        assert!(response.status().is_success(), "{response:?}");
+        let IdResponse { id: layer_id } = read_body_json::<IdResponse<LayerId>, _>(response).await;
+        let stored = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
+        assert_eq!(stored.processing_graph.parameters.len(), 1);
+
+        let req = TestRequest::put()
+            .uri(&format!("/layerDb/layers/{layer_id}"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .set_json(layer("/operator/params/points/0/z"));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        ErrorResponse::assert(
+            response,
+            400,
+            "InvalidParameterDeclaration",
+            "Invalid declaration of parameter `x`: target `/operator/params/points/0/z` does not exist in the graph",
+        )
+        .await;
+
+        let stored = ctx.db().load_layer(&layer_id.into()).await.unwrap();
+        assert_eq!(
+            stored.processing_graph.parameters[0].targets,
+            ["/operator/params/points/0/x"]
+        );
+    }
+
+    #[ge_context::test]
     async fn test_remove_layer(app_ctx: PostgresContext<NoTls>) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
@@ -1654,6 +1729,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1774,6 +1850,7 @@ mod tests {
                         ))
                         .try_into()
                         .unwrap(),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),
@@ -2555,6 +2632,7 @@ mod tests {
             let processing_graph = if time_shift_millis == 0 {
                 ServicesProcessingGraph {
                     operator: raster_source.into(),
+                    parameters: Vec::new(),
                 }
             } else {
                 ServicesProcessingGraph {
@@ -2569,6 +2647,7 @@ mod tests {
                             },
                         },
                     )),
+                    parameters: Vec::new(),
                 }
             };
 

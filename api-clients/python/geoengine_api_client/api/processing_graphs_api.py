@@ -2049,6 +2049,7 @@ class ProcessingGraphsApi:
     ) -> IdResponse:
         """Registers a new processing graph.
 
+        The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
 
         :param processing_graph: (required)
         :type processing_graph: ProcessingGraph
@@ -2115,6 +2116,7 @@ class ProcessingGraphsApi:
     ) -> ApiResponse[IdResponse]:
         """Registers a new processing graph.
 
+        The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
 
         :param processing_graph: (required)
         :type processing_graph: ProcessingGraph
@@ -2181,6 +2183,7 @@ class ProcessingGraphsApi:
     ) -> RESTResponseType:
         """Registers a new processing graph.
 
+        The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
 
         :param processing_graph: (required)
         :type processing_graph: ProcessingGraph

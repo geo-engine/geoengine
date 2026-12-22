@@ -256,6 +256,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = app_ctx
@@ -340,6 +341,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = app_ctx
@@ -481,6 +483,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = app_ctx
@@ -625,6 +628,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             };
 
             let id = ctx

@@ -402,6 +402,7 @@ pub async fn tile_on_grid<T>(
     Ok(Some(TileOnGrid {
         processing_graph: ProcessingGraph {
             operator: TypedOperator::Raster(wrapped.operator),
+            parameters: Vec::new(),
         },
         initialized_operator: wrapped.initialized_operator,
         grid_bounds,
@@ -560,6 +561,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let count = Arc::new(AtomicUsize::new(0));

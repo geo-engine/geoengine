@@ -354,6 +354,7 @@ pub async fn raster_stream_websocket(configuration: &configuration::Configuratio
     }
 }
 
+/// The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
 pub async fn register_processing_graph_handler(configuration: &configuration::Configuration, processing_graph: models::ProcessingGraph) -> Result<models::IdResponse, Error<RegisterProcessingGraphHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_body_processing_graph = processing_graph;

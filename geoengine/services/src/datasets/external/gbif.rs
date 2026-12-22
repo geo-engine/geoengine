@@ -802,6 +802,7 @@ impl LayerCollectionProvider for GbifDataProvider {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: None,
             properties: vec![],
@@ -3633,6 +3634,7 @@ mod tests {
                         }
                         .typed(),
                     ),
+                    parameters: Vec::new(),
                 },
                 symbology: None,
                 properties: vec![],

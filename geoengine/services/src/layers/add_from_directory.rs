@@ -9,6 +9,7 @@ use crate::{
         storage::{LayerDb, LayerProviderDb},
     },
     permissions::{Permission, PermissionDb, Role},
+    processing_graphs::bind::validate_parameters,
 };
 use geoengine_datatypes::{
     dataset::DatasetId,
@@ -32,6 +33,8 @@ pub async fn add_layers_from_directory<L: LayerDb + PermissionDb>(db: &mut L, fi
     ) -> Result<()> {
         let def: LayerDefinition =
             serde_json::from_reader(BufReader::new(File::open(entry.path())?))?;
+
+        validate_parameters(&def.processing_graph)?;
 
         db.add_layer_with_id(
             &def.id,

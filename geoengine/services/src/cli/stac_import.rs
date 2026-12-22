@@ -1219,6 +1219,7 @@ impl StacImporter {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: None,
             properties: vec![],

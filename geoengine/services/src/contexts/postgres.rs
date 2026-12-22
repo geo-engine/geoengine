@@ -1199,6 +1199,7 @@ mod tests {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             })
             .await
             .unwrap();
@@ -1224,6 +1225,7 @@ mod tests {
                 }
                 .typed()
                 .into(),
+                parameters: Vec::new(),
             })
             .await
             .unwrap();
@@ -1470,6 +1472,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -2278,6 +2281,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
@@ -2517,6 +2521,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
@@ -2876,6 +2881,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let root_collection_id = admin_layer_db.get_root_layer_collection_id().await.unwrap();
@@ -3396,6 +3402,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
@@ -3579,6 +3586,7 @@ mod tests {
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         };
 
         let root_collection_id = admin_layer_db.get_root_layer_collection_id().await.unwrap();
@@ -4115,6 +4123,7 @@ mod tests {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -4314,6 +4323,7 @@ mod tests {
                             }
                             .typed(),
                         ),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),
@@ -4384,6 +4394,7 @@ mod tests {
                             }
                             .typed(),
                         ),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),
@@ -4409,6 +4420,7 @@ mod tests {
                             }
                             .typed(),
                         ),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),

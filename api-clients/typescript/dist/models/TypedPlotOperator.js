@@ -19,6 +19,7 @@ exports.TypedPlotOperatorFromJSONTyped = TypedPlotOperatorFromJSONTyped;
 exports.TypedPlotOperatorToJSON = TypedPlotOperatorToJSON;
 exports.TypedPlotOperatorToJSONTyped = TypedPlotOperatorToJSONTyped;
 const PlotOperator_1 = require("./PlotOperator");
+const ProcessingGraphParameter_1 = require("./ProcessingGraphParameter");
 /**
  * @export
  */
@@ -46,6 +47,7 @@ function TypedPlotOperatorFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'operator': (0, PlotOperator_1.PlotOperatorFromJSON)(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : (json['parameters'].map(ProcessingGraphParameter_1.ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -58,6 +60,7 @@ function TypedPlotOperatorToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'operator': (0, PlotOperator_1.PlotOperatorToJSON)(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : (value['parameters'].map(ProcessingGraphParameter_1.ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

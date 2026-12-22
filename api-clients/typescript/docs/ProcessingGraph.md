@@ -1,13 +1,14 @@
 
 # ProcessingGraph
 
-Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
+A processing graph: a root operator and the parameters that a request can bind.  Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
 
 ## Properties
 
 Name | Type
 ------------ | -------------
 `operator` | [PlotOperator](PlotOperator.md)
+`parameters` | [Array&lt;ProcessingGraphParameter&gt;](ProcessingGraphParameter.md)
 `type` | string
 
 ## Example
@@ -18,6 +19,7 @@ import type { ProcessingGraph } from '@geoengine/api-client'
 // TODO: Update the object below with actual values
 const example = {
   "operator": null,
+  "parameters": null,
   "type": null,
 } satisfies ProcessingGraph
 

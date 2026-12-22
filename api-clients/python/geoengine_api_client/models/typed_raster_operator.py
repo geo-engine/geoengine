@@ -17,8 +17,10 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
+from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
+from geoengine_api_client.models.processing_graph_parameter import ProcessingGraphParameter
 from geoengine_api_client.models.raster_operator import RasterOperator
 from typing import Optional, Set
 from typing_extensions import Self
@@ -29,8 +31,9 @@ class TypedRasterOperator(BaseModel):
     TypedRasterOperator
     """ # noqa: E501
     operator: RasterOperator
+    parameters: Optional[Annotated[List[ProcessingGraphParameter], Field(max_length=64)]] = Field(default=None, description="The parameters of the graph. Each one names the paths in this graph that a binding sets. A graph declares at most 64 parameters.")
     type: StrictStr
-    __properties: ClassVar[List[str]] = ["operator", "type"]
+    __properties: ClassVar[List[str]] = ["operator", "parameters", "type"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -81,6 +84,12 @@ class TypedRasterOperator(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of operator
         if self.operator:
             _dict['operator'] = self.operator.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of each item in parameters (list)
+        _items = []
+        if self.parameters:
+            for _item_parameters in self.parameters:
+                _items.append(_item_parameters.to_dict() if _item_parameters is not None else None)
+            _dict['parameters'] = _items
         return _dict
 
     @classmethod
@@ -94,6 +103,7 @@ class TypedRasterOperator(BaseModel):
 
         _obj = cls.model_validate({
             "operator": RasterOperator.from_dict(obj["operator"]) if obj.get("operator") is not None else None,
+            "parameters": [ProcessingGraphParameter.from_dict(_item) for _item in obj["parameters"]] if obj.get("parameters") is not None else None,
             "type": obj.get("type")
         })
         return _obj

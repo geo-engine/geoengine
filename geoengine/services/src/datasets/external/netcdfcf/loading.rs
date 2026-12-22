@@ -152,6 +152,7 @@ pub fn create_layer(
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         },
         symbology: Some(Symbology::Raster(RasterSymbology {
             r#type: Default::default(),

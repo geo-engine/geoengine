@@ -1,3 +1,4 @@
+pub mod bind;
 mod postgres_processing_graph_registry;
 pub mod processing_graph;
 pub mod registry;
