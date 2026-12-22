@@ -776,7 +776,8 @@ mod tests {
                 ProcessingGraphOperatorPath::initialize_root(),
                 &execution_context,
             )
-            .await;
+            .await
+            .map_err(Error::without_operator_context);
 
         assert!(
             matches!(result, Err(Error::NoSpatialBoundsAvailable)),
