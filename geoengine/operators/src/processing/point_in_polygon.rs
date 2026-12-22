@@ -155,6 +155,7 @@ pub struct InitializedPointInPolygonFilter {
     result_descriptor: VectorResultDescriptor,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedPointInPolygonFilter {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         let point_processor = self
@@ -187,15 +188,15 @@ impl InitializedVectorOperator for InitializedPointInPolygonFilter {
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(PointInPolygonFilter {
             params: PointInPolygonFilterParams {},
             sources: PointInPolygonFilterSource {
-                points: self.points.optimize(target_resolution)?,
-                polygons: self.polygons.optimize(target_resolution)?,
+                points: self.points.optimize(target_resolution).await?,
+                polygons: self.polygons.optimize(target_resolution).await?,
             },
         }
         .typed())

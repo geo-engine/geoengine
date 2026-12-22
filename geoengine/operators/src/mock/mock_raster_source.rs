@@ -394,6 +394,7 @@ pub struct InitializedMockRasterSource<T: Pixel> {
     tiling_specification: TilingSpecification,
 }
 
+#[async_trait::async_trait]
 impl<T: Pixel> InitializedRasterOperator for InitializedMockRasterSource<T>
 where
     TypedRasterQueryProcessor: From<BoxRasterQueryProcessor<T>>,
@@ -428,7 +429,7 @@ where
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {

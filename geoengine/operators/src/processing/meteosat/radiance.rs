@@ -141,6 +141,7 @@ impl RasterOperator for Radiance {
     span_fn!(Radiance);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRadiance {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -195,14 +196,14 @@ impl InitializedRasterOperator for InitializedRadiance {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(Radiance {
             params: RadianceParams {},
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

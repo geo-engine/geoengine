@@ -1,3 +1,4 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::model::{
@@ -27,13 +28,14 @@ use std::num::NonZeroU64;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_user_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_user_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         register_user_handler,
         anonymous_handler,
         login_handler,

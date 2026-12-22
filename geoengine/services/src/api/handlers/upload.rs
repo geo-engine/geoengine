@@ -5,6 +5,7 @@ use crate::error::Result;
 use crate::error::{self, Error};
 use crate::util::extractors::Path;
 use crate::util::path_with_base_path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use axum::extract::multipart::MultipartRejection;
@@ -19,17 +20,18 @@ use tokio::{fs, io::AsyncWriteExt};
 use utoipa::{PartialSchema, ToResponse, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_upload_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_upload_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    let upload_routes = routes!(OpenApiRouter::new(), upload_handler)
+    let upload_routes = routes!(OpenApiRouter::new(), filter, upload_handler)
         // uploads have no size limit; files are streamed to disk, not held in memory
         .layer(DefaultBodyLimit::disable());
 
     routes!(
         upload_routes,
+        filter,
         list_upload_files_handler,
         list_upload_file_layers_handler,
     )

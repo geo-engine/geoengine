@@ -261,6 +261,7 @@ pub struct InitializedRasterVectorJoin {
     new_column_names: Vec<String>,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedRasterVectorJoin {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -350,18 +351,16 @@ impl InitializedVectorOperator for InitializedRasterVectorJoin {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<TypedVectorOperator, crate::optimization::OptimizationError> {
         Ok(RasterVectorJoin {
             params: self.state.clone(),
             sources: SingleVectorMultipleRasterSources {
-                vector: self.vector_source.optimize(target_resolution)?,
-                rasters: self
-                    .raster_sources
-                    .iter()
-                    .map(|r| {
+                vector: self.vector_source.optimize(target_resolution).await?,
+                rasters: futures::future::try_join_all(self.raster_sources.iter().map(
+                    |r| async move {
                         // optimize the raster source to the next best overview level w.r.t. the target resolution
                         let rd = r.result_descriptor();
                         let mut res = rd.spatial_grid.spatial_resolution();
@@ -370,9 +369,10 @@ impl InitializedVectorOperator for InitializedRasterVectorJoin {
                             res = find_next_best_overview_level_resolution(res, target_resolution);
                         }
 
-                        r.optimize(res)
-                    })
-                    .collect::<Result<Vec<_>, crate::optimization::OptimizationError>>()?,
+                        r.optimize(res).await
+                    },
+                ))
+                .await?,
             },
         }
         .typed())

@@ -403,14 +403,15 @@ impl InitializedRasterOperator for ErrorContextOperator<Box<dyn InitializedRaste
         self.operator.data()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.operator.optimize(resolution)
+        self.operator.optimize(resolution).await
     }
 }
 
+#[async_trait]
 impl InitializedVectorOperator for ErrorContextOperator<Box<dyn InitializedVectorOperator>> {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         self.operator.result_descriptor()
@@ -443,14 +444,15 @@ impl InitializedVectorOperator for ErrorContextOperator<Box<dyn InitializedVecto
         self.operator.data()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
-        self.operator.optimize(resolution)
+        self.operator.optimize(resolution).await
     }
 }
 
+#[async_trait]
 impl InitializedPlotOperator for ErrorContextOperator<Box<dyn InitializedPlotOperator>> {
     fn result_descriptor(&self) -> &PlotResultDescriptor {
         self.operator.result_descriptor()
@@ -478,11 +480,11 @@ impl InitializedPlotOperator for ErrorContextOperator<Box<dyn InitializedPlotOpe
         self.operator.canonic_name()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
-        self.operator.optimize(resolution)
+        self.operator.optimize(resolution).await
     }
 }
 
@@ -986,6 +988,7 @@ mod tests {
         }
     }
 
+    #[async_trait]
     impl InitializedRasterOperator for TestOperator {
         fn result_descriptor(&self) -> &RasterResultDescriptor {
             &self.descriptor
@@ -1020,7 +1023,7 @@ mod tests {
             ProcessingGraphOperatorPath::initialize_root()
         }
 
-        fn optimize(
+        async fn optimize(
             &self,
             _resolution: SpatialResolution,
         ) -> Result<TypedRasterOperator, OptimizationError> {

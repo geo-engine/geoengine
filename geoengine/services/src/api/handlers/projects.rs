@@ -8,6 +8,7 @@ use crate::projects::{
     ProjectVersion, ProjectVersionId,
 };
 use crate::util::extractors::{Path, ValidatedJson, ValidatedQuery};
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use axum::extract::{FromRequestParts, State};
@@ -20,13 +21,14 @@ use std::fmt;
 use strum::IntoStaticStr;
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_project_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_project_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         list_projects_handler,
         create_project_handler,
         load_project_latest_handler,

@@ -101,6 +101,7 @@ pub struct InitializedLineSimplification {
     epsilon: f64,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedLineSimplification {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -171,7 +172,7 @@ impl InitializedVectorOperator for InitializedLineSimplification {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
@@ -181,7 +182,7 @@ impl InitializedVectorOperator for InitializedLineSimplification {
                 epsilon: self.epsilon,
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

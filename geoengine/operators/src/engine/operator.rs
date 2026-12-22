@@ -223,7 +223,7 @@ pub trait InitializedRasterOperator: Send + Sync {
     }
 
     /// Optimize the operator graph for a given resolution
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError>;
@@ -236,6 +236,7 @@ pub trait InitializedRasterOperator: Send + Sync {
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let optimized = self
             .optimize(resolution)
+            .await
             .context(crate::error::Optimization)?;
         // the optimized graph is not the submitted one, so its paths must not be shown to users
         optimized
@@ -247,6 +248,7 @@ pub trait InitializedRasterOperator: Send + Sync {
     }
 }
 
+#[async_trait::async_trait]
 pub trait InitializedVectorOperator: Send + Sync {
     /// Get the result descriptor of the `Operator`
     fn result_descriptor(&self) -> &VectorResultDescriptor;
@@ -278,7 +280,7 @@ pub trait InitializedVectorOperator: Send + Sync {
     }
 
     /// Optimize the operator graph for a given resolution
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError>;
@@ -326,6 +328,7 @@ impl std::fmt::Display for CanonicOperatorName {
     }
 }
 
+#[async_trait::async_trait]
 pub trait InitializedPlotOperator: Send + Sync {
     /// Get the result descriptor of the `Operator`
     fn result_descriptor(&self) -> &PlotResultDescriptor;
@@ -345,12 +348,13 @@ pub trait InitializedPlotOperator: Send + Sync {
     fn canonic_name(&self) -> CanonicOperatorName;
 
     /// Optimize the operator graph for a given resolution
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError>;
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for Box<dyn InitializedRasterOperator> {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         self.as_ref().result_descriptor()
@@ -376,14 +380,15 @@ impl InitializedRasterOperator for Box<dyn InitializedRasterOperator> {
         self.as_ref().data()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.as_ref().optimize(resolution)
+        self.as_ref().optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for Box<dyn InitializedVectorOperator> {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         self.as_ref().result_descriptor()
@@ -409,14 +414,15 @@ impl InitializedVectorOperator for Box<dyn InitializedVectorOperator> {
         self.as_ref().data()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
-        self.as_ref().optimize(resolution)
+        self.as_ref().optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for Box<dyn InitializedPlotOperator> {
     fn result_descriptor(&self) -> &PlotResultDescriptor {
         self.as_ref().result_descriptor()
@@ -430,11 +436,11 @@ impl InitializedPlotOperator for Box<dyn InitializedPlotOperator> {
         self.as_ref().canonic_name()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
-        self.as_ref().optimize(resolution)
+        self.as_ref().optimize(resolution).await
     }
 }
 

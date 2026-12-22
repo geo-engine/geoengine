@@ -339,6 +339,26 @@ describe('TileLoader', () => {
         expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
+    it('leaves a tile without content empty, without an error or another request', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({ok: true, status: 204, blob: () => Promise.resolve(mockBlob('', ''))});
+        vi.stubGlobal('fetch', fetchMock);
+        const onStateChange = vi.fn();
+        const onError = vi.fn();
+
+        const image = document.createElement('img');
+        const {tile, setState} = makeTile(image);
+        new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onStateChange, onError}).load(
+            tile,
+            'https://example.com/tile',
+        );
+
+        await vi.waitFor(() => expect(setState).toHaveBeenCalledWith(TileState.EMPTY));
+        await vi.waitFor(() => expect(onStateChange).toHaveBeenLastCalledWith('idle'));
+        expect(image.src).toBe('');
+        expect(onError).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it('does not retry a request that is rejected as broken', async () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue({ok: false, status: 404, blob: () => Promise.resolve(mockBlob('', ''))});
@@ -1077,6 +1097,24 @@ describe('TileLoader', () => {
         expect(jsonUrl).toBe('blob:metadata');
         expect(signals[0].aborted).toBe(true);
         expect(revokeObjectUrl).toHaveBeenCalledWith('blob:metadata');
+    });
+
+    it('returns no metadata URL for a document that does not exist, without reporting an error', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: false, status: 404, blob: () => Promise.resolve(mockBlob('', ''))}));
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).resolves.toBeUndefined();
+        expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('reports and throws other failures of a metadata request', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: false, status: 500, blob: () => Promise.resolve(mockBlob('', ''))}));
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).rejects.toThrow('500');
+        expect(onError).toHaveBeenCalledOnce();
     });
 
     describe('cancelUnwanted', () => {

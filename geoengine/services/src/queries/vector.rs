@@ -86,7 +86,8 @@ pub async fn features_geojson<C: SessionContext>(
             initialized,
             request_spatial_ref,
             &execution_context,
-        )?
+        )
+        .await?
     };
 
     let processor = initialized.query_processor()?;
@@ -119,7 +120,7 @@ pub async fn features_geojson<C: SessionContext>(
 /// with the `Reprojection` as its root: the operators of the submitted graph keep their paths, and
 /// the injected `Reprojection` has a derived path, so that an error names the operator of the
 /// submitted graph that failed, and none for an error of the `Reprojection` itself.
-fn inject_reprojection(
+async fn inject_reprojection(
     operator: TypedVectorOperator,
     initialized: Box<dyn InitializedVectorOperator>,
     target_spatial_ref: SpatialReference,
@@ -148,6 +149,7 @@ fn inject_reprojection(
         initialized,
         execution_context.crs_metadata().clone(),
     )
+    .await
     .map_err(|error| {
         error.in_operator(|| OperatorContext::of_initialization(Reprojection::TYPE_NAME, &path))
     })?;

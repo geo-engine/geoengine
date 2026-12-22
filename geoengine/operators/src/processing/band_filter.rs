@@ -147,6 +147,7 @@ pub struct InitializedBandFilter {
     output_band_to_input_band_idx: Vec<u32>,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedBandFilter {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -176,7 +177,7 @@ impl InitializedRasterOperator for InitializedBandFilter {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -185,7 +186,7 @@ impl InitializedRasterOperator for InitializedBandFilter {
                 bands: self.bands.clone(),
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
