@@ -401,6 +401,17 @@ mod tests {
              gmljp2_epsg3035_easting_northing.jp2",
         ))
         .unwrap();
+        // A comment of the alternate offset vector order in place of one of the same length,
+        // which the native reader refuses. GDAL follows it only where it swaps the axes, which it
+        // does not for these, named easting and northing.
+        let comment = b"first axis easting: urn:ogc:def:axis-name:EPSG::3035";
+        let alt_order = b"GDAL_JP2K_ALT_OFFSETVECTOR_ORDER=TRUE";
+        let at = file
+            .windows(comment.len())
+            .position(|w| w == comment)
+            .unwrap();
+        file[at..at + comment.len()].fill(b' ');
+        file[at..at + alt_order.len()].copy_from_slice(alt_order);
         let codestream = std::fs::read(write("plain.j2k", "CODEC=J2K")).unwrap();
         let jp2c = file.windows(4).position(|w| w == b"jp2c").unwrap() - 4;
         file.truncate(jp2c);
