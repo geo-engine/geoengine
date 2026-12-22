@@ -8,7 +8,8 @@ use crate::source::level_reader::LevelReadError;
 use geoengine_raster_reader::{Location, StoreOptions};
 
 /// An open option of JPEG 2000 datasets that the reader accepts: it changes no block or level in
-/// GDAL's `JP2OpenJPEG` driver, which takes a tile as a block anyway.
+/// GDAL's `JP2OpenJPEG` driver, whose `preferPerBlockDeCompress` is true with `OpenJPEG`, so that it
+/// decides how it decodes a block after reading the option.
 pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 
 /// An open option the format does not accept may change what GDAL reads.
@@ -143,7 +144,7 @@ impl NativeRasterReader {
         let option = |name| self.option(params, name);
         let flag = |name, default| option(name).map_or(default, cpl_test_bool);
         let https = flag("AWS_HTTPS", true);
-        // as in GDAL, a scheme in the endpoint decides, and else `AWS_HTTPS`
+        // as in GDAL 3.9 or later, a scheme in the endpoint decides, and else `AWS_HTTPS`
         let endpoint = option("AWS_S3_ENDPOINT").map(|host| {
             if host.contains("://") {
                 host.to_string()

@@ -23,6 +23,9 @@ use std::sync::Arc;
 pub(crate) fn data_type(bits: u32, signed: bool) -> Option<DataType> {
     Some(match (bits, signed) {
         (1..=8, false) => DataType::U8,
+        // Deliberately not as GDAL, whose driver reports Byte and clamps negative samples to 0:
+        // a dataset declared U8 does not match and goes to the GDAL workers, one declared I8
+        // reads the true values.
         (1..=8, true) => DataType::I8,
         (9..=16, false) => DataType::U16,
         (9..=16, true) => DataType::I16,

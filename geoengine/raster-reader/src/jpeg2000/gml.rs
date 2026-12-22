@@ -4,8 +4,8 @@
 //!
 //! The GMLJP2 box is an `asoc` box labelled `gml.data`, holding an `asoc` box labelled
 //! `gml.root-instance` with an `xml ` box: a GML `RectifiedGrid` with an origin and two offset
-//! vectors in a CRS (`srsName`). Like GDAL, the origin is taken as the centre of the first pixel,
-//! so the geo transform starts half a pixel before it.
+//! vectors in a CRS (`srsName`). In GML the origin is the centre of the first cell, so the geo
+//! transform starts half a pixel before it, as in GDAL.
 //!
 //! A CRS that lists northing or latitude first has its numbers in that order, and GDAL swaps
 //! them, unless the grid names its first axis east or longitude and its second north or latitude;
@@ -56,6 +56,7 @@ pub fn georeference(
             gml = true;
             xml = xml.or_else(|| gml_root_instance(content));
         } else if uuid(&MSIG) || kind == b"jumb" {
+            // without a georeference read here, the GDAL workers give it
             let skipped = if kind == b"jumb" {
                 "a JUMBF box"
             } else {

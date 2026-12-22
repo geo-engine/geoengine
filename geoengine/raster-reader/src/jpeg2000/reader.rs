@@ -1088,7 +1088,8 @@ async fn read(
 }
 
 /// The georeference in the boxes `head` before and `tail` after the codestream, of which more than
-/// `MAX_TAIL_BYTES` were not read if `long_tail`; logs a georeference that is there but not read.
+/// `MAX_TAIL_BYTES` were not read if `long_tail`; logs a georeference that is there but not read,
+/// which the GDAL workers then give.
 fn georeference(location: &str, head: &[u8], tail: &[u8], long_tail: bool) -> Option<Georeference> {
     let (georeference, unread) = match gml::georeference(location, head, tail) {
         Ok(None) if long_tail => (None, Some("more than 1 MiB of boxes after its codestream")),
