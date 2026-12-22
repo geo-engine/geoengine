@@ -26,6 +26,7 @@ pub mod openapi_visitors;
 pub mod operators;
 pub mod parsing;
 pub mod postgres;
+pub mod problem;
 pub mod retry;
 pub mod route_filter;
 pub mod sentinel_2_utm_zones;

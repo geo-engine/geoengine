@@ -1,7 +1,7 @@
 use geoengine_datatypes::dataset::{DatasetId, NamedData};
+use geoengine_error::classified_error;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize, de::Visitor};
-use snafu::Snafu;
 use std::str::FromStr;
 use strum::IntoStaticStr;
 use utoipa::{IntoParams, PartialSchema, ToSchema};
@@ -14,15 +14,14 @@ pub struct DatasetName {
     pub name: String,
 }
 
-#[derive(Snafu, IntoStaticStr, Debug)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
+#[derive(IntoStaticStr)]
 pub enum DatasetNameError {
-    #[snafu(display("DatasetName is empty"))]
+    #[error(invalid_input, "DatasetName is empty")]
     IsEmpty,
-    #[snafu(display("invalid character '{invalid_char}' in named data"))]
+    #[error(invalid_input, "invalid character '{invalid_char}' in named data")]
     InvalidCharacter { invalid_char: String },
-    #[snafu(display("named data must consist of at most two parts"))]
+    #[error(invalid_input, "named data must consist of at most two parts")]
     TooManyParts,
 }
 

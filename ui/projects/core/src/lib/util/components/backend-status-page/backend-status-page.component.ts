@@ -5,7 +5,7 @@ import {MatLine} from '@angular/material/grid-list';
 import {MatIcon} from '@angular/material/icon';
 import {MatListItem} from '@angular/material/list';
 import {Router} from '@angular/router';
-import {UserService, FxLayoutDirective, FxLayoutAlignDirective} from '@geoengine/common';
+import {ErrorMessageComponent, UserService, FxLayoutDirective, FxLayoutAlignDirective} from '@geoengine/common';
 
 /** The status of the backend, which the app shows while the backend is not available */
 @Component({
@@ -14,6 +14,7 @@ import {UserService, FxLayoutDirective, FxLayoutAlignDirective} from '@geoengine
     styleUrls: ['./backend-status-page.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         FxLayoutDirective,
         FxLayoutAlignDirective,
         MatCard,

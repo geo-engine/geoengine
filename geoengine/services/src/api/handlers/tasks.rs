@@ -168,6 +168,7 @@ pub(crate) async fn abort_handler<C: ApplicationContext>(
 mod tests {
 
     use super::*;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::ge_context;
@@ -178,7 +179,7 @@ mod tests {
     use crate::util::tests::{Bearer, TestRequest, read_body_json, send_test_request};
     use axum::http::header;
     use futures::{channel::oneshot, lock::Mutex};
-    use geoengine_datatypes::error::ErrorSource;
+    use geoengine_error::ErrorSource;
     use serde_json::json;
     use std::{pin::Pin, sync::Arc};
     use tokio_postgres::NoTls;
@@ -622,17 +623,14 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400);
-
-        let status = read_body_json(res).await;
-
-        assert_eq!(
-            status,
-            json!({
-                "error": "Task",
-                "message": format!("TaskError: Task was already aborted by the user: {task_id}"),
-            })
-        );
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "task-already-aborted",
+            &format!("Task was already aborted by the user: {task_id}"),
+        )
+        .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
 
         // 5. Abort again with force
 

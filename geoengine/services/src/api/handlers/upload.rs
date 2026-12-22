@@ -204,7 +204,7 @@ async fn list_upload_file_layers_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::model::responses::ErrorResponse;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::ge_context;
@@ -249,13 +249,8 @@ mod tests {
             }
             let res = send_test_request(req, app_ctx.clone()).await;
 
-            ErrorResponse::assert(
-                res,
-                400,
-                "Multipart",
-                "Failed loading multipart body: Invalid `boundary` for `multipart/form-data` request",
-            )
-            .await;
+            // the reason of the multipart extractor is only logged
+            ProblemDetails::assert(res, 400, "multipart", "The request is invalid.").await;
         }
     }
 

@@ -591,7 +591,7 @@ mod tests {
                 MockPointSource, MockPointSourceParameters, SpatialBoundsDerive, TypedOperator,
                 VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
         },
         contexts::{PostgresContext, Session},
         datasets::DatasetIdAndName,
@@ -888,11 +888,12 @@ x;y
         ).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }
@@ -1041,11 +1042,12 @@ x;y
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }

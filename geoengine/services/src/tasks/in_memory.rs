@@ -5,10 +5,8 @@ use super::{
 use crate::{contexts::Db, error::Result};
 use futures::StreamExt;
 use futures::channel::oneshot;
-use geoengine_datatypes::{
-    error::{ErrorReport, ErrorSource},
-    util::Identifier,
-};
+use geoengine_datatypes::util::Identifier;
+use geoengine_error::{ErrorReport, ErrorSource};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,

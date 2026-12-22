@@ -548,7 +548,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             .external()
             .ok_or(Error::InvalidDataId)
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
             .layer_id
             .0

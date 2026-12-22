@@ -9,7 +9,6 @@ use crate::util::server::routes;
 use crate::{error::Error, error::Result};
 use axum::Json;
 use axum::extract::{FromRequestParts, State};
-use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
 use geoengine_datatypes::spatial_reference::{
@@ -17,6 +16,7 @@ use geoengine_datatypes::spatial_reference::{
     MixedCrsMetadataProvider, ProjCrsMetadataProvider, ProjDefinition, ProjJsonCrs,
 };
 use geoengine_datatypes::util::FiniteF64;
+use geoengine_error::ErrorReport;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use std::sync::Arc;

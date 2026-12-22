@@ -41,7 +41,6 @@ import {
     PlotsService,
     PROJECTS_PROVIDER_ID,
     Session,
-    errorMessage,
     ToDict,
     UUID,
 } from '@geoengine/common';
@@ -644,7 +643,7 @@ export class ProjectService implements MapState, OnDestroy {
             }
         } catch (error) {
             if (this.userService.session() !== session) return;
-            this.notificationService.error(`Could not load a project: ${errorMessage(error)}`);
+            await this.notificationService.errorOf(error, 'Unknown error', 'Could not load a project');
         }
     }
 
@@ -693,7 +692,7 @@ export class ProjectService implements MapState, OnDestroy {
             return Project.fromDict(await this.projectsApi(session.sessionToken).loadProjectLatestHandler({project: projectId}));
         } catch (error) {
             // e.g., the project was deleted meanwhile
-            this.notificationService.error(`Could not load the last project, so a new one is created: ${errorMessage(error)}`);
+            await this.notificationService.errorOf(error, 'Unknown error', 'Could not load the last project, so a new one is created');
             return await this.createDefaultProject();
         }
     }

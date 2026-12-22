@@ -407,7 +407,7 @@ impl LayerCollectionProvider for CopernicusDataspaceDataProvider {
 
         match id {
             CopernicusDataspaceLayerCollectionId::Datasets => Ok(self.root_collection()),
-            CopernicusDataspaceLayerCollectionId::Sentinel1 => Err(Error::NotImplemented {
+            CopernicusDataspaceLayerCollectionId::Sentinel1 => Err(Error::UnsupportedRequest {
                 message: "Sentinel-1 not implemented yet".to_string(),
             }),
             CopernicusDataspaceLayerCollectionId::Sentinel2(sentinel2) => {
@@ -446,7 +446,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
             id.clone()
                 .try_into()
                 .map_err(|_| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(Error::DataIdTypeMissMatch),
+                    source: geoengine_error::ClassifiedBox::boxed(Error::DataIdTypeMissMatch),
                 })?;
 
         match id.0 {

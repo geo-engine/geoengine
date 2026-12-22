@@ -9,14 +9,13 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
     api::model::{
-        datatypes::MlModelName as ApiMlModelName,
-        responses::{ErrorResponse, ml_models::MlModelNameResponse},
+        datatypes::MlModelName as ApiMlModelName, responses::ml_models::MlModelNameResponse,
         services::MlModel,
     },
     contexts::{ApplicationContext, SessionContext},
     machine_learning::{MlModelDb, MlModelListOptions, error::MachineLearningError},
     util::extractors::{Json, Path, Query},
-    util::server::{AppState, error_response},
+    util::server::AppState,
 };
 
 pub(crate) fn init_ml_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
@@ -33,50 +32,7 @@ where
     )
 }
 
-impl MachineLearningError {
-    /// The HTTP status code of the error response.
-    pub fn status_code(&self) -> axum::http::StatusCode {
-        match self {
-            MachineLearningError::Postgres { .. } | MachineLearningError::Bb8 { .. } => {
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR
-            }
-            MachineLearningError::MachineLearning { source } => operator_error_status(source),
-            _ => axum::http::StatusCode::BAD_REQUEST,
-        }
-    }
-}
-
-impl axum::response::IntoResponse for MachineLearningError {
-    fn into_response(self) -> axum::response::Response {
-        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
-    }
-}
-
-/// Faults of the inference worker or of its connection are the server's, not the request's.
-fn operator_error_status(
-    error: &geoengine_operators::machine_learning::MachineLearningError,
-) -> axum::http::StatusCode {
-    use axum::http::StatusCode;
-    use geoengine_operators::machine_learning::MachineLearningError as Error;
-
-    match error {
-        Error::ModelLoading { source } => operator_error_status(source),
-        Error::WorkerAnswer { status, .. } if status.as_u16() == 503 => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
-        // a wrong key is the server's settings; other answers in 4xx reject the model
-        Error::WorkerAnswer { status, .. }
-            if status.is_server_error() || matches!(status.as_u16(), 401 | 403) =>
-        {
-            StatusCode::BAD_GATEWAY
-        }
-        Error::WorkerRequest { .. } | Error::InvalidWorkerAnswer { .. } => StatusCode::BAD_GATEWAY,
-        Error::InvalidWorkerSettings { .. } | Error::ModelFile { .. } => {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
-        _ => StatusCode::BAD_REQUEST,
-    }
-}
+crate::util::problem::problem_response_error!(MachineLearningError);
 
 /// Create a new ml model.
 #[utoipa::path(
@@ -207,19 +163,20 @@ mod tests {
 
     #[tokio::test]
     async fn it_answers_worker_faults_as_server_errors() {
+        use crate::util::problem::status_of_kind;
+        use geoengine_error::ClassifiedError;
         use geoengine_operators::machine_learning::MachineLearningError as Error;
 
-        let status = |error: Error| MachineLearningError::from(error).status_code();
+        let status = |error: Error| status_of_kind(MachineLearningError::from(error).kind());
         let answer = |code: u16| Error::WorkerAnswer {
             status: reqwest::StatusCode::from_u16(code).unwrap(),
             message: String::new(),
         };
 
-        assert_eq!(
-            status(answer(503)),
-            axum::http::StatusCode::SERVICE_UNAVAILABLE
-        );
+        assert_eq!(status(answer(503)), axum::http::StatusCode::BAD_GATEWAY);
+        assert!(MachineLearningError::from(answer(503)).is_transient());
         assert_eq!(status(answer(500)), axum::http::StatusCode::BAD_GATEWAY);
+        assert!(!MachineLearningError::from(answer(500)).is_transient());
         assert_eq!(status(answer(401)), axum::http::StatusCode::BAD_GATEWAY);
         assert_eq!(status(answer(400)), axum::http::StatusCode::BAD_REQUEST);
         assert_eq!(
@@ -390,7 +347,7 @@ mod tests {
         assert_eq!(res.status(), 400);
         let error: serde_json::Value = read_body_json_as(res).await;
         assert!(
-            error["message"]
+            error["detail"]
                 .as_str()
                 .unwrap()
                 .contains("do not fit the metadata input shape"),

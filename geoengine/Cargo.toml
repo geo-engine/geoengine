@@ -2,6 +2,7 @@
 members = [
     "crs-constants",
     "datatypes",
+    "error",
     "expression",
     "inference-worker",
     "macros",
@@ -196,6 +197,7 @@ tracing = { version = "0.1", features = ["release_max_level_debug"] }
 tracing-appender = "0.2"
 tracing-opentelemetry = "0.34" # As of 0.26, tracing-opentelemetry is one version ahead of the opentelemetry crates
 tracing-subscriber = { version = "0.3", features = ["local-time", "ansi", "tracing-log"] }
+trybuild = "1.0"
 typed_floats = { version = "1.0.7", features = ["serde"] }
 url = { version = "2.5", features = ["serde"] }
 utoipa = { version = "6.0", features = ["axum_extras", "chrono", "debug", "url", "uuid"] }

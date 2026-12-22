@@ -5,7 +5,7 @@ import {equivalent, transformExtent, type Projection} from 'ol/proj';
 import Tile from 'ol/Tile';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import TileState from 'ol/TileState';
-import {olExtentToTuple} from '@geoengine/common';
+import {GeoEngineError, olExtentToTuple} from '@geoengine/common';
 import {Extent} from './map.service';
 
 export type TileLoadState = 'idle' | 'loading' | 'error';
@@ -16,31 +16,45 @@ const MAX_TILE_ATTEMPTS = 3;
 /** Delay before the first retry, multiplied by the attempt number. */
 const RETRY_DELAY = 1000;
 
-/** The statuses OpenLayers recommends retrying; everything else is a broken request. */
-const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+/** The client error statuses OpenLayers recommends retrying, for responses without problem details. */
+const TRANSIENT_CLIENT_ERROR_STATUSES = new Set([408, 429]);
 
-/** An exception document the server answered instead of a tile. */
-interface ServiceException {
-    /** The variant name of the server-side error, e.g. `QueryCanceled`. */
-    readonly error?: string;
-    readonly message: string;
-}
+/** The lowest status of an error of the server or of an external service. */
+const MIN_SERVER_ERROR_STATUS = 500;
+
+/** The text of an error response without a message for the user, e.g., the HTML page of a proxy. */
+const UNEXPECTED_RESPONSE_TEXT = 'The server answered with an unexpected response';
 
 /**
- * The exception documents worth another try. Only `QueryCanceled` is known to be transient: the
- * server gave up on the query itself, so a new request is a new query. The others are transport
- * shaped (`Io`, `Reqwest`) or wrap one (`QueryingProcessorFailed`), but they also wrap permanent
- * failures, so a retry can be wasted. A wasted retry costs one request and a few seconds, while a
- * wrongly terminal classification leaves the tile blank, which is the bug this set exists to avoid.
- * The backend has no notion of retryability to ask, so this stays a judgement call.
+ * Whether another request for a tile may succeed after the server answered with `exception` instead of the tile.
+ *
+ * The rule, within the bounded attempt budget of a tile:
+ * - `retryable: true` and a cancelled query (499) are retried.
+ * - An error of the server or of an external service (5xx, the status of the problem, which a WMS answers with HTTP status
+ *   200) is retried even if it is not `retryable`: for a tile, `retryable: false` is final only below 500.
+ *   The backend cannot tell a one-off failure, e.g., of the file system or of a GDAL worker, from a permanent one and marks
+ *   such errors as not retryable, but a tile that is given up on after a one-off failure stays blank. A wasted retry only
+ *   costs a request and a few seconds.
+ * - Any other error is final, except a response without problem details whose status is one OpenLayers recommends retrying.
+ *
+ * The backend never marks a cancellation as retryable, since it cannot tell whether the caller cancelled it, and a retry
+ * must not undo that. But a cancellation that reaches the loader was not its own, as an aborted request is never read: the
+ * server gave up on the query by itself, e.g., at its request timeout or because it took the connection for closed. A new
+ * request is a new query.
  */
-const TRANSIENT_EXCEPTIONS = new Set(['QueryCanceled', 'QueryingProcessorFailed', 'Io', 'Reqwest']);
+function mayRetry(exception: GeoEngineError): boolean {
+    const {status, retryable} = exception;
+    if (retryable === true || exception.isCancelled) return true;
+    if (status === undefined) return false;
+    if (status >= MIN_SERVER_ERROR_STATUS) return true;
+    return retryable === undefined && TRANSIENT_CLIENT_ERROR_STATUSES.has(status);
+}
 
 /** A request that did not produce a tile, and whether another attempt could still help. */
 interface Failure {
     readonly transient: boolean;
-    /** The exception document the server sent instead of a tile, if any. */
-    readonly exception?: ServiceException;
+    /** The error the server sent instead of a tile, if any. */
+    readonly exception?: GeoEngineError;
 }
 
 /** The listener that gives up on the requests of a tile once its signal aborts */
@@ -97,8 +111,11 @@ interface TileLoaderOptions {
     /** Emits the aggregated state of all tiles of this loader. */
     readonly onStateChange?: (state: TileLoadState) => void;
 
-    /** Emits the message of an exception document that the server answered instead of a tile. */
-    readonly onError?: (message: string) => void;
+    /**
+     * Emits the message of an exception document that the server answered instead of a tile, together with the error, e.g.,
+     * to offer its request id.
+     */
+    readonly onError?: (message: string, error: GeoEngineError) => void;
 
     /** Reports the two failures a tile load can hide. Only for debugging, see {@link TileDiagnostic}. */
     readonly onDiagnostic?: (diagnostic: TileDiagnostic) => void;
@@ -355,7 +372,7 @@ export class TileLoader {
         }
         if (!response.ok) {
             // There is no retry for metadata, so the failure is final from the start.
-            this.reportError(await this.readException(await response.blob()));
+            this.reportError(await this.readException(response, await response.blob()));
             throw new Error(`Request failed with status ${response.status}: ${url}`);
         }
 
@@ -461,12 +478,9 @@ export class TileLoader {
             if (!response.ok) {
                 const blob = await response.blob();
                 this.throwIfAborted(signal);
-                const exception = await this.readException(blob);
+                const exception = await this.readException(response, blob);
                 this.throwIfAborted(signal);
-                return this.fail(tile, {
-                    transient: TRANSIENT_STATUSES.has(response.status),
-                    exception,
-                });
+                return this.fail(tile, {transient: mayRetry(exception), exception});
             }
 
             if (response.status === NO_CONTENT) {
@@ -480,7 +494,7 @@ export class TileLoader {
 
             const blob = await response.blob();
             this.throwIfAborted(signal);
-            const result = await this.assignImage(tile, blob);
+            const result = await this.assignImage(tile, response, blob);
             this.throwIfAborted(signal);
             if (result !== 'ok') {
                 return this.fail(tile, result);
@@ -584,7 +598,7 @@ export class TileLoader {
     }
 
     /** Returns how the tile should be treated after it got the given blob. */
-    private async assignImage(tile: ImageTile, blob: Blob): Promise<'ok' | Failure> {
+    private async assignImage(tile: ImageTile, response: Response, blob: Blob): Promise<'ok' | Failure> {
         const image = tile.getImage() as HTMLImageElement | null;
         if (!image) {
             // the tile was dropped from the cache while the request was in flight
@@ -592,10 +606,9 @@ export class TileLoader {
         }
 
         if (!blob.type.startsWith('image/')) {
-            // The WMS endpoint answers failed requests with HTTP 200 and an exception document,
-            // so a successful response is not necessarily a tile.
-            const exception = await this.readException(blob);
-            return {transient: TRANSIENT_EXCEPTIONS.has(exception.error ?? ''), exception};
+            // A successful response is not necessarily a tile, e.g., an exception document.
+            const exception = await this.readException(response, blob);
+            return {transient: mayRetry(exception), exception};
         }
 
         this.lastError = undefined;
@@ -659,28 +672,25 @@ export class TileLoader {
         this.options.onDiagnostic?.(diagnostic);
     }
 
-    /** Parses the exception document a server answered instead of a tile. */
-    private async readException(blob: Blob): Promise<ServiceException> {
-        const body = await blob.text();
-
-        try {
-            const {error, message} = JSON.parse(body) as {error?: string; message?: string};
-            return {error, message: message ?? body};
-        } catch {
-            // not an exception document, report the raw body
-            return {message: body};
-        }
+    /** Parses the error, usually problem details, that a server answered instead of a tile. */
+    private async readException(response: Response, blob: Blob): Promise<GeoEngineError> {
+        const {status, statusText} = response;
+        return GeoEngineError.fromResponseBody(await blob.text(), {status, statusText});
     }
 
     /**
-     * Surfaces the message of an exception document, e.g. `{"error": …, "message": …}` of the WMS
-     * endpoint. Repeating the same message for every failing tile would flood the user with
+     * Surfaces the message of an error response, i.e., the problem details of the backend.
+     * Repeating the same message for every failing tile would flood the user with
      * notifications, so it is reported once until a tile loads again.
+     * The request id differs for every tile, so it is not part of the comparison; the error that is reported is the first
+     * one of its kind, so its request id is the one to report.
      */
-    private reportError(exception: ServiceException): void {
-        if (exception.message !== this.lastError) {
-            this.lastError = exception.message;
-            this.options.onError?.(exception.message);
+    private reportError(exception: GeoEngineError): void {
+        const message = exception.toText(UNEXPECTED_RESPONSE_TEXT);
+        const key = [exception.message, ...exception.causes].join(': ');
+        if (key !== this.lastError) {
+            this.lastError = key;
+            this.options.onError?.(message, exception);
         }
     }
 }

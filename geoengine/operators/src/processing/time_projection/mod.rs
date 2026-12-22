@@ -1,3 +1,4 @@
+use geoengine_error::classified_error;
 use std::sync::Arc;
 
 use crate::engine::{
@@ -20,7 +21,7 @@ use geoengine_datatypes::util::arrow::ArrowTyped;
 use rayon::ThreadPool;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ResultExt, ensure};
 use tracing::debug;
 
 /// Projection of time information in queries and data
@@ -43,18 +44,17 @@ pub struct TimeProjectionParams {
     pub step_reference: Option<TimeInstance>,
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error)]
 pub enum TimeProjectionError {
-    #[snafu(display("Time step must be larger than zero"))]
+    #[error(invalid_input, "Time step must be larger than zero")]
     WindowSizeMustNotBeZero,
 
-    #[snafu(display("Query rectangle expansion failed: {}", source))]
+    #[error(wrapping, "Query rectangle expansion failed: {}", source)]
     CannotExpandQueryRectangle {
         source: geoengine_datatypes::error::Error,
     },
 
-    #[snafu(display("Feature time interval expansion failed: {}", source))]
+    #[error(wrapping, "Feature time interval expansion failed: {}", source)]
     CannotExpandFeatureTimeInterval {
         source: geoengine_datatypes::error::Error,
     },

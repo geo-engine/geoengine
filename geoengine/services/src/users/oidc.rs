@@ -5,8 +5,9 @@ use crate::util::encryption::{
     AesGcmStringPasswordEncryption, EncryptionError, MaybeEncryptedBytes, OptionalStringEncryption,
     U96,
 };
-use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::Duration;
+use geoengine_error::ErrorSource;
+use geoengine_error::{Classification, ErrorLevel, classified_error};
 use oauth2::basic::{BasicErrorResponseType, BasicRevocationErrorResponse};
 use oauth2::{
     AccessToken, ConfigurationError, EndpointMaybeSet, EndpointNotSet, EndpointSet, RefreshToken,
@@ -26,7 +27,7 @@ use openidconnect::{
     StandardErrorResponse, SubjectIdentifier, TokenResponse,
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 use url::{ParseError, Url};
@@ -285,56 +286,100 @@ impl From<MaybeEncryptedOidcTokens> for FlatMaybeEncryptedOidcTokens {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))]
+#[classified_error]
 pub enum OidcError {
+    #[error(invalid_input)]
     OidcDisabled,
-    IllegalProviderConfig {
-        source: ParseError,
-    },
-    #[snafu(context(false), display("ProviderDiscoveryError: {}", source))]
+    #[error(internal)]
+    IllegalProviderConfig { source: ParseError },
+    #[error(
+        with = provider_discovery_classification,
+        no_context,
+        "ProviderDiscoveryError: {}",
+        source
+    )]
     ProviderDiscovery {
         source: DiscoveryError<oauth2::HttpClientError<oauth2::reqwest::Error>>,
     },
-    #[snafu(context(false))]
+    #[error(with = request_token_classification, no_context)]
     IllegalRequestToken {
         source: RequestTokenError<
             oauth2::HttpClientError<oauth2::reqwest::Error>,
             StandardErrorResponse<BasicErrorResponseType>,
         >,
     },
-    #[snafu(display("Illegal OIDC Provider: {}", reason))]
-    IllegalProvider {
-        reason: String,
-    },
-    #[snafu(display("Verification failed: {}", reason))]
+    #[error(internal, "Illegal OIDC Provider: {}", reason)]
+    IllegalProvider { reason: String },
+    #[error(with = token_exchange_classification, "Verification failed: {}", reason)]
     TokenExchangeError {
         reason: String,
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("Response error regarding field: {}, reason: {}", field, reason))]
-    ResponseFieldError {
-        field: String,
-        reason: String,
-    },
-    #[snafu(display("Login failed: {}", reason))]
-    LoginFailed {
-        reason: String,
-    },
-    #[snafu(context(false))]
-    Encryption {
-        source: EncryptionError,
-    },
-    #[snafu(context(false), display("Configuration error: {source}"))]
-    Configuration {
-        source: ConfigurationError,
-    },
+    #[error(
+        external,
+        "Response error regarding field: {}, reason: {}",
+        field,
+        reason
+    )]
+    ResponseFieldError { field: String, reason: String },
+    #[error(unauthenticated, "Login failed: {}", reason)]
+    LoginFailed { reason: String },
+    #[error(internal, "Could not generate a unique state for the login")]
+    UniqueStateGeneration,
+    #[error(label, no_context)]
+    Encryption { source: EncryptionError },
+    #[error(internal, no_context, "Configuration error: {source}")]
+    Configuration { source: ConfigurationError },
 
-    #[snafu(display("Cannot create HTTP client"))]
-    HttpClient {
-        source: reqwest::Error,
-    },
+    #[error(internal, "Cannot create HTTP client")]
+    HttpClient { source: reqwest::Error },
+}
+
+/// The discovery of the provider failed: only a failed request to the provider is transient.
+fn provider_discovery_classification(
+    source: &DiscoveryError<oauth2::HttpClientError<oauth2::reqwest::Error>>,
+) -> ErrorLevel<'static> {
+    let classification = Classification::external().internal_message();
+    if matches!(source, DiscoveryError::Request(_)) {
+        classification.transient().into()
+    } else {
+        classification.into()
+    }
+}
+
+/// The token request failed: the provider rejected the request (unauthenticated), the request
+/// failed (transient) or the response was invalid.
+fn request_token_classification(
+    source: &RequestTokenError<
+        oauth2::HttpClientError<oauth2::reqwest::Error>,
+        StandardErrorResponse<BasicErrorResponseType>,
+    >,
+) -> ErrorLevel<'static> {
+    match source {
+        RequestTokenError::ServerResponse(_) => Classification::unauthenticated().into(),
+        RequestTokenError::Request(_) => Classification::external().transient().into(),
+        RequestTokenError::Parse(..) | RequestTokenError::Other(_) => {
+            Classification::external().into()
+        }
+    }
+}
+
+/// The classification of [`OidcError::TokenExchangeError`]: the one of the token request
+/// ([`request_token_classification`]) if the exchange failed there, e.g. external and transient
+/// if the identity provider was unreachable, and unauthenticated if the token did not verify.
+#[allow(
+    clippy::borrowed_box,
+    reason = "`with = ...` in `#[error(...)]` passes the boxed field by reference"
+)]
+fn token_exchange_classification(source: &Box<dyn ErrorSource>) -> ErrorLevel<'static> {
+    let source: &(dyn std::error::Error + 'static) = source.as_ref();
+    match source.downcast_ref::<RequestTokenError<
+        oauth2::HttpClientError<oauth2::reqwest::Error>,
+        StandardErrorResponse<BasicErrorResponseType>,
+    >>() {
+        Some(request_error) => request_token_classification(request_error),
+        None => Classification::unauthenticated().into(),
+    }
 }
 
 impl From<ParseError> for OidcError {
@@ -430,9 +475,7 @@ impl OidcRequestDb {
         let mut user_db = self.users.write().await;
 
         if user_db.contains_key(csrf_token.secret()) {
-            return Err(OidcError::LoginFailed {
-                reason: "Failed to generate unique state".to_string(),
-            });
+            return Err(OidcError::UniqueStateGeneration);
         }
 
         user_db.insert(
@@ -954,9 +997,10 @@ mod tests {
 
         let second_request = request_db.generate_request(&client).await;
 
-        assert!(
-            matches!(second_request, Err(LoginFailed{reason}) if reason == "Failed to generate unique state")
-        );
+        assert!(matches!(
+            second_request,
+            Err(OidcError::UniqueStateGeneration)
+        ));
     }
 
     #[tokio::test]
