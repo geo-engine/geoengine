@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 #[classified_error]
 pub enum QuotaError {
-    #[error(permission_denied)]
+    #[error(permission_denied, "The quota of the user is exhausted")]
     QuotaExhausted,
 }
 

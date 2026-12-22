@@ -2193,7 +2193,7 @@ mod tests {
         );
         assert_eq!(problem.status, 403);
         assert_eq!(problem.detail, "Creating processor failed");
-        assert_eq!(problem.causes, Vec::<String>::new());
+        assert_eq!(problem.causes, vec!["The quota of the user is exhausted"]);
 
         admin_db
             .update_quota_available_by_user(&session.user.id, 9999)
