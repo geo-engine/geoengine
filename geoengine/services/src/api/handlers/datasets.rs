@@ -308,14 +308,14 @@ async fn validate_tile(
     let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     params.file_path = absolute_path;
     // the native reader names a CRS only by its EPSG code; the GDAL workers identify others too
-    let rd = readers
+    let header = readers
         .raster_info_with_georeference(&params)
         .await
         .context(CannotOpenTileFile {
             file_path: tile.params.file_path.to_string_lossy().to_string(),
         })?
-        .context(missing)?
-        .info;
+        .context(missing)?;
+    let rd = header.info;
 
     // TODO: move this inside the db? we do not want to open datasets while keeping a database transaction, though
     ensure!(
@@ -333,6 +333,14 @@ async fn validate_tile(
             expected: dataset_descriptor.spatial_reference,
             found: rd.spatial_reference,
             file_path: tile.params.file_path.to_string_lossy().to_string(),
+            hint: if header.reader.is_native()
+                && rd.spatial_reference == SpatialReferenceOption::Unreferenced
+            {
+                ": the native reader names a spatial reference only by its EPSG code and found \
+                 none, though the file may have one; with GDAL workers it is checked"
+            } else {
+                ""
+            },
         }
     );
 
@@ -6017,7 +6025,7 @@ mod tests {
         descriptor.spatial_reference = SpatialReference::web_mercator().into();
         assert!(matches!(
             check(descriptor).await,
-            Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { .. })
+            Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { hint: "", .. })
         ));
     }
 
@@ -6081,12 +6089,14 @@ mod tests {
         let with_workers = readers(crate::util::tests::gdal_process_pool_with_workers(1));
         assert!(check(with_workers).await.is_ok());
         let without_workers = readers(crate::util::tests::gdal_process_pool_without_workers());
+        let error = check(without_workers).await;
         assert!(
             matches!(
-                check(without_workers).await,
-                Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { .. })
+                &error,
+                Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { hint, .. })
+                    if hint.contains("native reader")
             ),
-            "the native header as it is"
+            "the native header as it is, with a hint: {error:?}"
         );
     }
 }

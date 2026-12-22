@@ -135,10 +135,15 @@ pub enum AddDatasetTilesError {
         found: geoengine_datatypes::raster::RasterDataType,
         file_path: String,
     },
+    #[snafu(display(
+        "Tile file {file_path} does not have the dataset's spatial reference {expected}{hint}"
+    ))]
     TileFileSpatialReferenceMismatch {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         found: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         file_path: String,
+        /// why `found` may be wrong, or empty
+        hint: &'static str,
     },
     TileFileBandDoesNotExist {
         band_count: u32,
