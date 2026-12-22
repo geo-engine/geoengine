@@ -186,9 +186,8 @@ impl<P: Pixel> FoldTileAccu for TileAccumulator<P> {
         } = self;
 
         let grid: GridOrEmpty2D<P> = if states.has_states() && !all_no_data {
-            spawn_blocking_with_thread_pool(pool, move || match states.finish() {
-                Some(values) => values_to_grid(tile_shape, &values),
-                None => Ok(GridOrEmpty::new_empty_shape(tile_shape)),
+            spawn_blocking_with_thread_pool(pool, move || {
+                values_to_grid(tile_shape, &states.finish().unwrap_or_default())
             })
             .await??
         } else {
