@@ -37,6 +37,7 @@ impl WebsocketStreamTask {
         mut query_ctx: C,
     ) -> Result<Self> {
         let spatial_reference = initialized_operator.result_descriptor().spatial_reference;
+        let query_bounds = query_rectangle.spatial_bounds();
 
         let query_processor = initialized_operator.query_processor()?;
 
@@ -51,7 +52,7 @@ impl WebsocketStreamTask {
             spawn_stream(&runtime, QUERY_TASK_CHANNEL_CAPACITY, async move {
                 Ok(tile_stream.await?.and_then(
                     move |tile| crate::util::spawn_blocking(
-                        move || raster_tile_2d_to_arrow_ipc_file(tile, spatial_reference).map_err(Into::into)
+                        move || raster_tile_2d_to_arrow_ipc_file(tile, spatial_reference, query_bounds).map_err(Into::into)
                     ).err_into().map(| r | r.and_then(std::convert::identity))
                 ).boxed())
             })

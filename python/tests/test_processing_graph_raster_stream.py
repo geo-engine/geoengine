@@ -14,6 +14,7 @@ import xarray as xr
 
 import geoengine as ge
 from geoengine.types import RasterBandDescriptor
+from tests.ge_test import GeoEngineTestInstance
 
 from . import UrllibMocker
 
@@ -75,16 +76,41 @@ def arrow_bytes(data: xr.DataArray, time: ge.TimeInterval, band: int) -> bytes:
 
     array = pa.array(data.to_numpy().reshape(-1))
     batch = pa.RecordBatch.from_arrays([array], ["data"])
+    whole = rioxarray.open_rasterio("tests/responses/ndvi.tiff")
+    if isinstance(whole, list):
+        raise TypeError("Expected Dataset not List")
+    global_bounds = whole.rio.bounds()
+    tile_bounds = data.rio.bounds()
+    tile_x_start = round((tile_bounds[0] - global_bounds[0]) / 45.0)
+    tile_y_start = round((global_bounds[3] - tile_bounds[3]) / 22.5)
     schema = batch.schema.with_metadata(
         {
             "geoTransform": json.dumps(
                 {
                     "originCoordinate": {
-                        "x": data.rio.bounds()[0],
-                        "y": data.rio.bounds()[3],
+                        "x": global_bounds[0],
+                        "y": global_bounds[3],
                     },
                     "xPixelSize": 45.0,
                     "yPixelSize": -22.5,
+                }
+            ),
+            "tilePixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": tile_x_start, "yIdx": tile_y_start},
+                    "bottomRightIdx": {
+                        "xIdx": tile_x_start + data.sizes["x"] - 1,
+                        "yIdx": tile_y_start + data.sizes["y"] - 1,
+                    },
+                }
+            ),
+            "queryPixelBounds": json.dumps(
+                {
+                    "topLeftIdx": {"xIdx": 0, "yIdx": 0},
+                    "bottomRightIdx": {
+                        "xIdx": whole.sizes["x"] - 1,
+                        "yIdx": whole.sizes["y"] - 1,
+                    },
                 }
             ),
             "xSize": "4",
@@ -175,3 +201,18 @@ class ProcessingGraphRasterStreamTests(unittest.TestCase):
                 assert array.isel({"band": 0, "time": 0}, drop=True).equals(original_array)
 
             asyncio.run(inner2())
+
+    def test_clipping_a_stream_to_the_query(self):
+        """The clip keeps the query's pixels, also where tiles have floating point edges like 51.2"""
+        with GeoEngineTestInstance() as ge_instance:
+            ge_instance.wait_for_ready()
+            ge.initialize(ge_instance.address())
+
+            processing_graph = ge.register_processing_graph(
+                {"type": "Raster", "operator": {"type": "GdalSource", "params": {"data": "ndvi"}}}
+            )
+            query = ge.QueryRectangle(ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0), ge.TimeInterval(datetime(2014, 1, 1)))
+
+            array = asyncio.run(processing_graph.raster_stream_into_xarray(query, clip_to_query_rectangle=True))
+
+            self.assertEqual(array.shape, (1, 1, 800, 1200))  # time, band, y, x

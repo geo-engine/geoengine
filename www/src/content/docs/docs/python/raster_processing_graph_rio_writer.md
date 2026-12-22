@@ -36,13 +36,13 @@ def close_current_dataset()
 
 Close the current dataset
 
-#### create\_gdal\_geo\_transform\_width\_height
+#### set\_dataset\_grid
 
 ```python
-def create_gdal_geo_transform_width_height(query: QueryRectangle)
+def set_dataset_grid(tile: RasterTile2D)
 ```
 
-Create the tiling geo transform, width and height for the current query.
+Set the geo transform, width and height of the datasets to the pixels of the query.
 
 #### query\_and\_write
 

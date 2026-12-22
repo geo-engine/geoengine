@@ -769,8 +769,6 @@ class ProcessingGraph:
 
         timestep_xarrays: list[xr.DataArray] = []
 
-        spatial_clip_bounds = query_rectangle.spatial_bounds if clip_to_query_rectangle else None
-
         async def read_tiles(
             remainder_tile: RasterTile2D | None,
         ) -> tuple[list[xr.DataArray], RasterTile2D | None]:
@@ -779,7 +777,7 @@ class ProcessingGraph:
 
             if remainder_tile is not None:
                 last_timestep = remainder_tile.time_start_ms
-                xr_tile = remainder_tile.to_xarray(clip_with_bounds=spatial_clip_bounds)
+                xr_tile = remainder_tile.to_xarray(clip_to_query=clip_to_query_rectangle)
                 tiles.append(xr_tile)
 
             async for tile in tile_stream:
@@ -789,7 +787,7 @@ class ProcessingGraph:
                 elif last_timestep != timestep:
                     return tiles, tile
 
-                xr_tile = tile.to_xarray(clip_with_bounds=spatial_clip_bounds)
+                xr_tile = tile.to_xarray(clip_to_query=clip_to_query_rectangle)
                 tiles.append(xr_tile)
 
             # this seems to be the last time step, so just return tiles
