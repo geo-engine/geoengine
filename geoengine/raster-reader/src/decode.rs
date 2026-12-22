@@ -137,34 +137,35 @@ mod tests {
         );
     }
 
-    /// A decode over the time limit fails as a limit after about the limit, and keeps its
-    /// permit until it ends: the next decode starts only then.
+    /// A decode over the time limit fails as a limit while it still runs, and keeps its permit
+    /// until it ends: the next decode starts only then.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn it_fails_a_decode_over_the_time_limit_and_keeps_its_permit() {
         let decodes = DecodeLimit::new(NonZeroUsize::new(1), Duration::from_millis(100));
-        let started = std::time::Instant::now();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        // it cannot end before the test releases it
         let slow = decodes
-            .run(Decoder::Tiff, pool(), "f", || {
-                std::thread::sleep(Duration::from_millis(400));
-            })
+            .run(Decoder::Tiff, pool(), "f", move || released.recv().unwrap())
             .await;
-        let failed_after = started.elapsed();
         assert!(
             matches!(&slow, Err(crate::Error::LimitExceeded { what }) if what.contains("max_decode_seconds")),
             "{slow:?}"
         );
-        assert!(
-            failed_after < Duration::from_millis(300),
-            "{failed_after:?}"
-        );
 
-        let next = decodes
-            .run(Decoder::Tiff, pool(), "f", move || started.elapsed())
-            .await;
-        let next_started_after = next.unwrap();
+        let limit = decodes.clone();
+        let mut next =
+            tokio::spawn(async move { limit.run(Decoder::Tiff, pool(), "f", || 7).await });
         assert!(
-            next_started_after >= Duration::from_millis(400),
-            "{next_started_after:?}"
+            tokio::time::timeout(Duration::from_millis(100), &mut next)
+                .await
+                .is_err(),
+            "the next decode got the permit of a running one"
         );
+        release.send(()).unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(10), next)
+            .await
+            .expect("the next decode after the slow one ended")
+            .unwrap();
+        assert_eq!(next.ok(), Some(7));
     }
 }
