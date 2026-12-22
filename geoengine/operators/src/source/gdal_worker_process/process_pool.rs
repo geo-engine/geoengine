@@ -40,9 +40,9 @@ const CLEAR_CACHES_TIMEOUT: Duration = Duration::from_secs(60);
 /// Prevents an incoming flood of requests from starving the dispatch execution logic.
 const BATCH_RECEIVE_LIMIT: usize = 256;
 
-/// Staggers process forks in milliseconds so the kernel handles initial
-/// page-table allocations cleanly without thrashing.
-const INITIAL_SPAWN_DELAY_MS: u64 = 15;
+/// How long to wait before retrying a failed respawn of a worker; doubles after each failure.
+const RESPAWN_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+const RESPAWN_MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 /// Latency budget warning threshold in milliseconds. If an update cycle inside the broker loop
 /// blocks the execution context past this point, a performance warning trace is issued.
@@ -598,7 +598,6 @@ impl GdalProcessPool {
                         pending_clears: 0,
                         throttled: None,
                     });
-                    std::thread::sleep(Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
                 }
                 w
             })
@@ -858,32 +857,50 @@ impl GdalProcessPool {
 
         let b_tx = broker_tx.clone();
         let wc = worker_config.clone();
-        tokio::task::spawn_blocking(move || {
-            std::thread::sleep(std::time::Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
+        tokio::spawn(Self::respawn_until_replaced(
+            worker_id,
+            broker_tx.clone(),
+            move || {
+                let (child_guard, _join_handle, job_tx) =
+                    Self::create_worker_with_id(worker_id, b_tx.clone(), &wc)?;
+                Ok(BrokerCommand::WorkerReplaced {
+                    worker_id,
+                    child_guard,
+                    job_tx,
+                })
+            },
+        ));
+    }
 
-            match Self::create_worker_with_id(worker_id, b_tx.clone(), &wc) {
-                Ok((child_guard, _join_handle, job_tx)) => {
+    /// Runs `create` until it succeeds and sends its replacement to the broker, waiting longer
+    /// after each failure. Stops when the broker is gone.
+    async fn respawn_until_replaced(
+        worker_id: WorkerId,
+        broker_tx: mpsc::Sender<BrokerCommand>,
+        create: impl Fn() -> Result<BrokerCommand, GdalProcessPoolError> + Clone + Send + 'static,
+    ) {
+        let mut backoff = RESPAWN_INITIAL_BACKOFF;
+        while !broker_tx.is_closed() {
+            let created = tokio::task::spawn_blocking(create.clone())
+                .await
+                .unwrap_or(Err(GdalProcessPoolError::WorkerPanic));
+            match created {
+                Ok(replaced) => {
                     tracing::info!("Successfully respawned GDAL Worker {}", worker_id);
-                    if let Err(e) = b_tx.blocking_send(BrokerCommand::WorkerReplaced {
-                        worker_id,
-                        child_guard,
-                        job_tx,
-                    }) {
+                    if let Err(e) = broker_tx.send(replaced).await {
                         tracing::error!(
                             "Failed to send WorkerReplaced for GDAL Worker {worker_id}: {e:?}",
                         );
                     }
+                    return;
                 }
-                Err(e) => {
-                    // Prevent silent failures if the respawn itself crashes
-                    tracing::error!(
-                        "FATAL: Failed to respawn GDAL Worker {}: {:?}",
-                        worker_id,
-                        e
-                    );
-                }
+                Err(e) => tracing::error!(
+                    "Failed to respawn GDAL Worker {worker_id}, retrying in {backoff:?}: {e:?}",
+                ),
             }
-        });
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(RESPAWN_MAX_BACKOFF);
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2700,6 +2717,56 @@ mod tests {
             Err(GdalProcessPoolError::WorkerPanic)
         ));
         broker.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_retries_a_failed_respawn_until_it_succeeds() {
+        let (broker_tx, mut broker_rx) = mpsc::channel(1);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let start = tokio::time::Instant::now();
+
+        GdalProcessPool::respawn_until_replaced(WorkerId(0), broker_tx, move || {
+            if counted.fetch_add(1, Ordering::Relaxed) < 3 {
+                Err(GdalProcessPoolError::WorkerPanic)
+            } else {
+                Ok(BrokerCommand::WorkerCachesCleared {
+                    worker_id: WorkerId(0),
+                })
+            }
+        })
+        .await;
+
+        assert_eq!(attempts.load(Ordering::Relaxed), 4);
+        assert!(start.elapsed() >= Duration::from_secs(1 + 2 + 4));
+        assert!(matches!(
+            broker_rx.try_recv(),
+            Ok(BrokerCommand::WorkerCachesCleared { .. })
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_stops_retrying_a_respawn_when_the_broker_is_gone() {
+        let (broker_tx, broker_rx) = mpsc::channel(1);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let respawn = tokio::spawn(GdalProcessPool::respawn_until_replaced(
+            WorkerId(0),
+            broker_tx,
+            move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Err(GdalProcessPoolError::WorkerPanic)
+            },
+        ));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        drop(broker_rx);
+
+        tokio::time::timeout(RESPAWN_MAX_BACKOFF, respawn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test(start_paused = true)]

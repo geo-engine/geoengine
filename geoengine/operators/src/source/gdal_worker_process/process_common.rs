@@ -617,6 +617,12 @@ pub enum IpcProcessError {
     #[snafu(display("Unhandled worker exception: {msg}"))]
     IpcOther { msg: String },
 
+    #[snafu(display("The GDAL worker exited before connecting: {status}"))]
+    WorkerExitedBeforeConnecting { status: String },
+
+    #[snafu(display("The GDAL worker did not connect within {timeout:?}"))]
+    WorkerConnectTimeout { timeout: std::time::Duration },
+
     #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
     MissingOverviewLevel { file: String, factor: NonZeroUsize },
 
