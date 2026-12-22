@@ -11,8 +11,8 @@ use crate::Pixels;
 use crate::error::{Error, Result};
 use crate::jpeg2000::{DecodedTile, data_type};
 use j2k_native::{
-    CpuDecodeParallelism, DecodeErrorClass, DecodeOperationControl, DecodeSettings, DecoderContext,
-    Image,
+    CpuDecodeParallelism, DEFAULT_MAX_DECODE_BYTES, DecodeErrorClass, DecodeOperationControl,
+    DecodeSettings, DecoderContext, Image,
 };
 
 /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
@@ -43,11 +43,15 @@ pub(crate) fn decode(
     // on packets it lacks.
     let settings = DecodeSettings::strict().with_partial_codestream(true);
     // a decode over the limit fails the read: GDAL would need as much
+    // the decoder lowers a larger limit to its own cap
+    let applied = max_working_bytes.min(DEFAULT_MAX_DECODE_BYTES);
     let decoder_error = |error: j2k_native::DecodeError| match error.classify() {
         DecodeErrorClass::ResourceLimit { .. } => Error::LimitExceeded {
             what: format!(
-                "the decode of tile {tile} of {location} ({error}), over {max_working_bytes} \
-                 bytes of working memory, which follow from max_block_pixels"
+                "the decode of tile {tile} of {location} ({error}), over {applied} bytes of \
+                 working memory, which follow from max_block_pixels, at most {} MiB, the \
+                 decoder's own cap",
+                DEFAULT_MAX_DECODE_BYTES >> 20
             ),
         },
         _ => invalid(error.to_string()),

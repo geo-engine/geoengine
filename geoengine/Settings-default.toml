@@ -147,7 +147,9 @@ max_read_mb = 256
 max_decoded_mb_per_read = 512
 # the most blocks (tiles) one read may read; a read of more fails, as each decode costs time
 max_tiles_per_read = 2048
-# the most pixels a block may have; GDAL reads files with larger blocks
+# the most pixels a block may have; GDAL reads files with larger blocks. A JPEG 2000 decode has at
+# most 512 MiB of working memory (j2k-native's cap), so raising this above about 100 million
+# samples makes such tiles fail, not go to GDAL.
 max_block_pixels = 16777216
 # the most values the tags of a TIFF header may have together, about two per block; GDAL reads
 # files with more
