@@ -1143,7 +1143,7 @@ impl NativeRasterReader {
                             + self.requests.retry_timeout_seconds,
                     )),
                     retries: Retries {
-                        max: self.requests.retries,
+                        max_retry_count: self.requests.retries,
                         timeout: Duration::from_secs(self.requests.retry_timeout_seconds),
                         rate_limit_timeout: Duration::from_secs(
                             self.requests.rate_limit_retry_seconds,

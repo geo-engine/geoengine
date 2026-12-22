@@ -928,7 +928,7 @@ async fn it_waits_out_rate_limits_and_tells_the_listener() {
     let unlimited = RangeServer::start(directory, Duration::ZERO);
     let mut config = NativeReaderConfig::test_default();
     // without the store's own retries, so that each rate limit reaches the reader
-    config.store.bytes.retries.max = 0;
+    config.store.bytes.retries.max_retry_count = 0;
     let native = Arc::new(NativeRasterReader::new(&config));
     let listener = Arc::new(CountingListener::default());
     let pool = pool();
@@ -992,7 +992,7 @@ async fn it_reports_a_pause_that_a_read_meets_at_its_start() {
     let server =
         RangeServer::start_rate_limited(test_data!("raster").into(), Duration::ZERO, limit);
     let mut config = NativeReaderConfig::test_default();
-    config.store.bytes.retries.max = 0;
+    config.store.bytes.retries.max_retry_count = 0;
     config.store.bytes.retries.rate_limit_pause = Duration::from_secs(5);
     let native = NativeRasterReader::new(&config);
     let params = remote(
@@ -1405,7 +1405,7 @@ fn noise_file(max_retries: usize) -> (tempfile::TempDir, RangeServer, GdalDatase
 /// A reader of `config` whose store does not retry itself, so that each failed request fails
 /// an attempt of the reader.
 fn without_store_retries(mut config: NativeReaderConfig) -> Arc<NativeRasterReader> {
-    config.store.bytes.retries.max = 0;
+    config.store.bytes.retries.max_retry_count = 0;
     Arc::new(NativeRasterReader::new(&config))
 }
 

@@ -75,7 +75,7 @@ impl Default for ByteSourceConfig {
             version_check: Duration::from_secs(60),
             idle_host: Duration::from_secs(3600),
             retries: Retries {
-                max: 3,
+                max_retry_count: 3,
                 timeout: Duration::from_secs(30),
                 rate_limit_timeout: Duration::from_secs(180),
                 rate_limit_pause: Duration::from_secs(1),
@@ -210,7 +210,7 @@ pub struct OpenFile {
     /// the misses of its reads, with `miss_bytes` a multiple of the chunk size
     fetch: Fetch,
     /// its reads widen a miss only inside these bytes; `None`: anywhere
-    ahead: Option<Range<u64>>,
+    read_ahead_within: Option<Range<u64>>,
 }
 
 impl OpenFile {
@@ -248,7 +248,7 @@ impl OpenFile {
     #[must_use]
     pub fn reading_ahead_within(&self, bytes: Range<u64>) -> Self {
         Self {
-            ahead: Some(bytes),
+            read_ahead_within: Some(bytes),
             ..self.clone()
         }
     }
@@ -361,10 +361,13 @@ impl ByteSource {
     /// # Errors
     /// Fails if the file is missing, access is denied or the request fails.
     pub async fn open(&self, location: &Location, fetch: Fetch) -> Result<OpenFile> {
-        let cs = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size;
         let fetch = Fetch {
             open_bytes: fetch.open_bytes.max(1),
-            miss_bytes: fetch.miss_bytes.max(cs).next_multiple_of(cs),
+            miss_bytes: fetch
+                .miss_bytes
+                .max(chunk_size)
+                .next_multiple_of(chunk_size),
         };
         let version = if location.is_local() {
             // one `stat`, so that a file rewritten in place is never read with its old header
@@ -379,7 +382,7 @@ impl ByteSource {
                 open_bytes: fetch.open_bytes,
                 budget: self.bytes_in_flight.clone(),
                 chunks: self.chunks.clone(),
-                chunk_size: cs,
+                chunk_size,
             };
             let versions = self.versions.clone();
             // A task of its own, as the STAC caches load: the opens of a file share the request,
@@ -408,7 +411,7 @@ impl ByteSource {
             size: version.size,
             unchanged: version.unchanged.clone(),
             fetch,
-            ahead: None,
+            read_ahead_within: None,
         })
     }
 
@@ -446,13 +449,13 @@ impl ByteSource {
             .iter()
             .map(|r| r.start.min(file.size)..r.end.clamp(r.start.min(file.size), file.size))
             .collect();
-        let cs = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size;
         let needed: BTreeSet<u64> = ranges
             .iter()
             .filter(|r| r.start < r.end)
-            .flat_map(|r| r.start / cs..=(r.end - 1) / cs)
+            .flat_map(|r| r.start / chunk_size..=(r.end - 1) / chunk_size)
             .collect();
-        budget.take_chunks(file, &needed, cs)?;
+        budget.take_chunks(file, &needed, chunk_size)?;
         #[cfg(test)]
         for &index in &needed {
             self.needed.insert(file.chunk(index));
@@ -491,13 +494,13 @@ impl ByteSource {
                 }
             };
             for &index in taken {
-                have.insert(index, run.chunk(index, cs));
+                have.insert(index, run.chunk(index, chunk_size));
             }
         }
 
         let assembled = ranges
             .iter()
-            .map(|range| assemble(range, &have, cs, file))
+            .map(|range| assemble(range, &have, chunk_size, file))
             .collect::<Result<_>>()?;
         Ok((assembled, stats))
     }
@@ -510,16 +513,16 @@ impl ByteSource {
         needed: Vec<u64>,
         stats: &mut ReadStats,
     ) -> Result<(BTreeMap<u64, Bytes>, Vec<(Shared<Download>, Vec<u64>)>)> {
-        let cs = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size;
         let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
         // the downloads this read waits for, and the chunks it takes from each
         let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
-        let mut open = needed;
+        let mut unresolved = needed;
         // Until every chunk is cached or has a download. A chunk whose download ends between the
         // look into the cache and the look at the downloads is in the cache in the next round.
-        while !open.is_empty() {
+        while !unresolved.is_empty() {
             let mut uncached = Vec::new();
-            for index in std::mem::take(&mut open) {
+            for index in std::mem::take(&mut unresolved) {
                 if let Some(chunk) = self.chunks.get(&file.chunk(index)).await {
                     stats.cached_chunks += 1;
                     have.insert(index, chunk);
@@ -541,14 +544,15 @@ impl ByteSource {
                         stats.shared_chunks += 1;
                         pending.push((download, vec![index]));
                     } else if self.chunks.contains_key(&file.chunk(index)) {
-                        open.push(index);
+                        unresolved.push(index);
                     } else {
                         missing.push(index);
                     }
                 }
                 let requests = self.plan(file, &downloads, &missing);
                 let bytes_of = |request: &Range<u64>| {
-                    request.end.saturating_mul(cs).min(file.size) - request.start * cs
+                    request.end.saturating_mul(chunk_size).min(file.size)
+                        - request.start * chunk_size
                 };
                 for request in requests {
                     let taken = missing
@@ -590,7 +594,7 @@ impl ByteSource {
     }
 
     /// Whether nobody holds or downloads chunk `index` of `file`, whose downloads are `downloads`.
-    fn free(&self, file: &OpenFile, downloads: &FileDownloads, index: u64) -> bool {
+    fn is_free_chunk(&self, file: &OpenFile, downloads: &FileDownloads, index: u64) -> bool {
         !self.chunks.contains_key(&file.chunk(index)) && running(downloads, index).is_none()
     }
 
@@ -601,9 +605,9 @@ impl ByteSource {
         if missing.is_empty() || file.size == 0 {
             return Vec::new();
         }
-        let cs = self.config.chunk_size;
-        let last = (file.size - 1) / cs;
-        let per_fetch = file.fetch.miss_bytes / cs;
+        let chunk_size = self.config.chunk_size;
+        let last = (file.size - 1) / chunk_size;
+        let per_fetch = file.fetch.miss_bytes / chunk_size;
 
         let mut runs: Vec<Range<u64>> = Vec::new();
         for &index in missing {
@@ -615,21 +619,24 @@ impl ByteSource {
         for run in &mut runs {
             let mut low = run.start / per_fetch * per_fetch;
             let mut high = ((run.end - 1) / per_fetch * per_fetch + per_fetch - 1).min(last);
-            if let Some(ahead) = &file.ahead {
-                let (first, last) = (ahead.start / cs, ahead.end.saturating_sub(1) / cs);
-                if run.start > last || run.end - 1 < first {
+            if let Some(within) = &file.read_ahead_within {
+                let (within_first, within_last) = (
+                    within.start / chunk_size,
+                    within.end.saturating_sub(1) / chunk_size,
+                );
+                if run.start > within_last || run.end - 1 < within_first {
                     // outside the bound: only the missing chunks
                     (low, high) = (run.start, run.end - 1);
                 } else {
                     // never narrower than the run: its missing chunks are fetched in any case
-                    low = low.max(first).min(run.start);
-                    high = high.min(last).max(run.end - 1);
+                    low = low.max(within_first).min(run.start);
+                    high = high.min(within_last).max(run.end - 1);
                 }
             }
-            while run.start > low && self.free(file, downloads, run.start - 1) {
+            while run.start > low && self.is_free_chunk(file, downloads, run.start - 1) {
                 run.start -= 1;
             }
-            while run.end - 1 < high && self.free(file, downloads, run.end) {
+            while run.end - 1 < high && self.is_free_chunk(file, downloads, run.end) {
                 run.end += 1;
             }
         }
@@ -638,7 +645,8 @@ impl ByteSource {
         for run in runs {
             match merged.last_mut() {
                 Some(previous)
-                    if (run.start.saturating_sub(previous.end)) * cs <= self.config.merge_gap =>
+                    if (run.start.saturating_sub(previous.end)) * chunk_size
+                        <= self.config.merge_gap =>
                 {
                     previous.end = previous.end.max(run.end);
                 }
@@ -646,7 +654,7 @@ impl ByteSource {
             }
         }
 
-        let per_request = (self.config.max_request_size / cs).max(1);
+        let per_request = (self.config.max_request_size / chunk_size).max(1);
         merged
             .into_iter()
             .flat_map(|run| {
@@ -671,17 +679,17 @@ impl ByteSource {
         downloads: &mut FileDownloads,
         request: Range<u64>,
     ) -> Result<(Shared<Download>, bool)> {
-        let cs = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size;
         let free: Vec<u64> = request
             .clone()
-            .filter(|&i| self.free(file, downloads, i))
+            .filter(|&i| self.is_free_chunk(file, downloads, i))
             .collect();
 
         // forgets the downloads whose readers went before they started
         downloads
             .waiting
             .retain(|_, waiting| waiting.download.upgrade().is_some());
-        let per_request = (self.config.max_request_size / cs).max(1);
+        let per_request = (self.config.max_request_size / chunk_size).max(1);
         let joined = downloads.waiting.iter_mut().find_map(|(&id, waiting)| {
             let chunks = &waiting.chunks;
             let touches = chunks.end == request.start || request.end == chunks.start;
@@ -711,7 +719,7 @@ impl ByteSource {
                 chunks: self.chunks.clone(),
                 in_flight: self.in_flight.clone(),
                 id,
-                chunk_size: cs,
+                chunk_size,
             };
             // A span of the read that starts the download, so the request shows in the trace of
             // its query; reads that join the download later do not get one. The download records
@@ -948,18 +956,18 @@ fn version_of(meta: &object_store::ObjectMeta) -> FileVersion {
 fn assemble(
     range: &Range<u64>,
     have: &BTreeMap<u64, Bytes>,
-    cs: u64,
+    chunk_size: u64,
     file: &OpenFile,
 ) -> Result<Bytes> {
     if range.start >= range.end {
         return Ok(Bytes::new());
     }
-    let (first, last) = (range.start / cs, (range.end - 1) / cs);
+    let (first, last) = (range.start / chunk_size, (range.end - 1) / chunk_size);
     if first == last
         && let Some(chunk) = have.get(&first)
     {
-        let from = to_usize(range.start - first * cs);
-        let to = to_usize(range.end - first * cs).min(chunk.len());
+        let from = to_usize(range.start - first * chunk_size);
+        let to = to_usize(range.end - first * chunk_size).min(chunk.len());
         return Ok(chunk.slice(from.min(to)..to));
     }
     let mut out = Vec::with_capacity(to_usize(range.end - range.start));
@@ -971,9 +979,9 @@ fn assemble(
             }
             .fail();
         };
-        let chunk_start = index * cs;
+        let chunk_start = index * chunk_size;
         let from = to_usize(range.start.max(chunk_start) - chunk_start).min(chunk.len());
-        let to = to_usize(range.end.min(chunk_start + cs) - chunk_start).min(chunk.len());
+        let to = to_usize(range.end.min(chunk_start + chunk_size) - chunk_start).min(chunk.len());
         out.extend_from_slice(&chunk[from..to]);
     }
     Ok(out.into())

@@ -15,11 +15,11 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug)]
 pub struct Retries {
     /// how often a failed request is sent again
-    pub max: usize,
+    pub max_retry_count: usize,
     /// the time after which a request is not retried any more
     pub timeout: Duration,
     /// How long a request that the host rate limits (HTTP 429 or 503) is sent again, from its
-    /// first attempt on. Rate limits do not count against `max`.
+    /// first attempt on. Rate limits do not count against `max_retry_count`.
     pub rate_limit_timeout: Duration,
     /// The time between two requests to a host once it rate limits; each further rate limit
     /// doubles it, each answered request shortens it.
@@ -89,7 +89,7 @@ fn build_store(
 ) -> Result<Arc<dyn ObjectStore>> {
     let options = &location.store.options;
     let retry = RetryConfig {
-        max_retries: retries.max,
+        max_retries: retries.max_retry_count,
         retry_timeout: retries.timeout,
         ..RetryConfig::default()
     };
@@ -102,7 +102,7 @@ fn build_store(
             .with_client_options(
                 client.with_allow_http(options.allow_http || base.starts_with("http://")),
             )
-            .with_http_connector(Told(host.clone()))
+            .with_http_connector(RateLimitReporting(host.clone()))
             .with_retry(retry)
             .build()
             .map(|store| Arc::new(store) as _),
@@ -123,7 +123,7 @@ fn build_store(
                 .with_virtual_hosted_style_request(options.virtual_hosted_style)
                 .with_skip_signature(options.skip_signature)
                 .with_client_options(client)
-                .with_http_connector(Told(host.clone()))
+                .with_http_connector(RateLimitReporting(host.clone()))
                 .with_retry(retry);
             if let Some(region) = &options.region {
                 builder = builder.with_region(region.as_str());
@@ -164,11 +164,11 @@ fn build_store(
 /// `object_store` keeps the headers to itself. While the host takes no requests, none is sent; the
 /// store's own retries of a rate limit then cost no requests either.
 #[derive(Debug)]
-struct Told(Arc<Host>);
+struct RateLimitReporting(Arc<Host>);
 
-impl HttpConnector for Told {
+impl HttpConnector for RateLimitReporting {
     fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
-        Ok(HttpClient::new(ToldClient {
+        Ok(HttpClient::new(RateLimitReportingClient {
             client: ReqwestConnector::default().connect(options)?,
             host: self.0.clone(),
         }))
@@ -176,13 +176,13 @@ impl HttpConnector for Told {
 }
 
 #[derive(Debug)]
-struct ToldClient {
+struct RateLimitReportingClient {
     client: HttpClient,
     host: Arc<Host>,
 }
 
 #[async_trait::async_trait]
-impl HttpService for ToldClient {
+impl HttpService for RateLimitReportingClient {
     async fn call(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         if self.host.takes_no_requests() {
             // the answer the host would give, without asking it
@@ -243,7 +243,7 @@ mod tests {
         )
         .unwrap();
         let retries = Retries {
-            max: 0,
+            max_retry_count: 0,
             timeout: Duration::from_secs(1),
             rate_limit_timeout: Duration::from_secs(1),
             rate_limit_pause: Duration::from_millis(1),

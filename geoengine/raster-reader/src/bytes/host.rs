@@ -1,7 +1,7 @@
 //! What the byte source knows of a host: its connection limit, and how it rate limits.
 //!
 //! Object stores answer too many requests with HTTP 429, S3 also with 503 (`SlowDown`). The
-//! stores retry such a request a few times at once ([`Retries::max`]). If it is still rate
+//! stores retry such a request a few times at once ([`Retries::max_retry_count`]). If it is still rate
 //! limited then, the host is paced: its requests are sent one after the other with a time between
 //! them, the rate limited one again among them.
 //!
@@ -139,12 +139,12 @@ impl Pace {
         // of the rate limits of requests sent before the last one raised the pace, none raises it
         // again: they are the same burst
         if self.limited_at.is_none_or(|at| sent_at > at) {
-            let first = retries.rate_limit_pause.max(Duration::from_millis(1));
+            let min_interval = retries.rate_limit_pause.max(Duration::from_millis(1));
             let interval = self
                 .interval
                 .unwrap_or_default()
                 .saturating_mul(2)
-                .clamp(first, first.saturating_mul(MAX_PAUSE_FACTOR));
+                .clamp(min_interval, min_interval.saturating_mul(MAX_PAUSE_FACTOR));
             self.interval = Some(interval);
             self.limited_at = Some(now);
             self.next_turn = self.next_turn.max(Some(now + interval));
@@ -310,7 +310,7 @@ mod tests {
 
     fn retries(pause_ms: u64) -> Retries {
         Retries {
-            max: 0,
+            max_retry_count: 0,
             timeout: Duration::from_secs(30),
             rate_limit_timeout: Duration::from_secs(60),
             rate_limit_pause: Duration::from_millis(pause_ms),
@@ -442,7 +442,7 @@ mod tests {
                     sent += 1;
                     // without pacing the requests come back at once and time never passes
                     assert!(sent <= 50, "resent without a pause");
-                    // as `ToldClient` does with `Retry-After: 0`
+                    // as `RateLimitReportingClient` does with `Retry-After: 0`
                     host.told_to_wait(Duration::ZERO);
                     async { rate_limited() }
                 },

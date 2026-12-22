@@ -24,7 +24,7 @@ fn config() -> ByteSourceConfig {
         version_check: Duration::from_secs(60),
         idle_host: Duration::from_secs(3600),
         retries: Retries {
-            max: 2,
+            max_retry_count: 2,
             timeout: Duration::from_secs(10),
             rate_limit_timeout: Duration::from_secs(10),
             rate_limit_pause: Duration::from_millis(50),
@@ -548,7 +548,7 @@ async fn it_keeps_the_answer_of_a_store_out_of_every_level_of_its_error() {
             .respond_with(status_code(400).body("<Token>secret-marker</Token>")),
     );
     let mut config = config();
-    config.retries.max = 0;
+    config.retries.max_retry_count = 0;
     let options = StoreOptions {
         allow_http: true,
         ..StoreOptions::default()
@@ -664,7 +664,7 @@ async fn it_waits_for_the_window_the_host_names() {
     };
     let server = RangeServer::start_with_window(dir.path().into(), Duration::ZERO, window);
     let mut config = config();
-    config.retries.max = 3;
+    config.retries.max_retry_count = 3;
     config.retries.rate_limit_pause = Duration::from_secs(10);
     let source = Arc::new(ByteSource::new(config));
     let file = source
@@ -727,7 +727,7 @@ async fn it_holds_no_byte_budget_while_it_waits_for_a_connection() {
         connections_per_host: NonZeroUsize::new(2).unwrap(),
         // no retries in the store: each rate limit is paced
         retries: Retries {
-            max: 0,
+            max_retry_count: 0,
             ..config().retries
         },
         ..config()
@@ -773,7 +773,7 @@ async fn it_paces_the_requests_of_a_rate_limited_host() {
     let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
     let mut config = config();
     // without the store's own retries, so that each rejected request is one of the source
-    config.retries.max = 0;
+    config.retries.max_retry_count = 0;
     let source = Arc::new(ByteSource::new(config));
     let file = source
         .open(&location(&server, "a.bin"), FETCH)
@@ -815,7 +815,7 @@ async fn paced_reads(per_second: u32, reads: u64) -> (Duration, u64) {
     let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
     let mut config = config();
     // without the store's own retries, so that each rejected request is one of the source
-    config.retries.max = 0;
+    config.retries.max_retry_count = 0;
     config.retries.rate_limit_timeout = Duration::from_secs(120);
     let source = Arc::new(ByteSource::new(config));
     let file = source
@@ -922,7 +922,7 @@ async fn it_takes_no_turn_for_a_download_nobody_waits_for_after_a_rate_limit() {
     };
     let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
     let mut config = config();
-    config.retries.max = 0;
+    config.retries.max_retry_count = 0;
     config.retries.rate_limit_pause = Duration::from_millis(300);
     let source = Arc::new(ByteSource::new(config));
     let location = location(&server, "a.bin");
@@ -1070,7 +1070,7 @@ async fn it_forgets_hosts_that_were_idle() {
 async fn it_gives_up_on_a_rate_limit_after_its_time() {
     for status in [429, 503] {
         let mut config = config();
-        config.retries.max = 0;
+        config.retries.max_retry_count = 0;
         config.retries.rate_limit_timeout = Duration::from_millis(200);
         let started = Instant::now();
         let error = open_failing(status, 1.., config).await.unwrap_err();

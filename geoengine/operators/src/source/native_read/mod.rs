@@ -765,7 +765,7 @@ impl TestDefault for NativeReaderConfig {
                     version_check: Duration::from_secs(60),
                     idle_host: Duration::from_secs(3600),
                     retries: Retries {
-                        max: 3,
+                        max_retry_count: 3,
                         timeout: Duration::from_secs(30),
                         rate_limit_timeout: Duration::from_secs(10),
                         rate_limit_pause: Duration::from_millis(50),

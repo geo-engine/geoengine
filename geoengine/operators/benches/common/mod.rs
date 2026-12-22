@@ -857,7 +857,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 version_check: Duration::from_secs(native("cache.version_check_seconds")),
                 idle_host: Duration::from_secs(native("cache.idle_host_seconds")),
                 retries: Retries {
-                    max: native("requests.retries") as usize,
+                    max_retry_count: native("requests.retries") as usize,
                     timeout: Duration::from_secs(native("requests.retry_timeout_seconds")),
                     rate_limit_timeout: Duration::from_secs(native(
                         "requests.rate_limit_retry_seconds",
