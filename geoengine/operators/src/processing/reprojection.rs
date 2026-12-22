@@ -21,7 +21,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use futures::{StreamExt, stream};
+use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::{
     collections::FeatureCollection,
     operations::reproject::{Reproject, ReprojectClipped, reproject_spatial_query},
@@ -87,7 +87,7 @@ impl InitializedVectorReprojection {
     /// # Errors
     /// This function errors if the `source`'s `SpatialReference` is `None`.
     /// This function errors if the source's bounding box cannot be reprojected to the target's `SpatialReference`.
-    pub fn try_new_with_input(
+    pub async fn try_new_with_input(
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
         params: ReprojectionParams,
@@ -100,12 +100,17 @@ impl InitializedVectorReprojection {
             .ok_or(Error::AllSourcesMustHaveSameSpatialReference)?;
 
         let bbox = if let Some(bbox) = in_desc.bbox {
-            let projector = DefaultCoordinateProjector::from_known_srs(
-                in_srs,
-                params.target_spatial_reference,
-            )?;
-
-            bbox.reproject_clipped(&projector, crs_metadata.as_ref())? // TODO: if this is none then we could skip the whole reprojection similar to raster?
+            let crs_metadata = crs_metadata.clone();
+            // PROJ work, which does not run on the async runtime
+            crate::util::spawn_blocking(move || {
+                let projector = DefaultCoordinateProjector::from_known_srs(
+                    in_srs,
+                    params.target_spatial_reference,
+                )?;
+                // TODO: if this is none then we could skip the whole reprojection similar to raster?
+                bbox.reproject_clipped(&projector, crs_metadata.as_ref())
+            })
+            .await??
         } else {
             None
         };
@@ -189,7 +194,8 @@ impl VectorOperator for Reprojection {
             self.params,
             initialized_source.vector,
             context.crs_metadata().clone(),
-        )?;
+        )
+        .await?;
 
         Ok(initialized_operator.boxed())
     }
@@ -197,6 +203,7 @@ impl VectorOperator for Reprojection {
     span_fn!(Reprojection);
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedVectorReprojection {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -207,6 +214,7 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
         let target_srs = self.target_srs;
         let crs_metadata = self.crs_metadata.clone();
         match self.source.query_processor()? {
+            // PROJ work, which `MapQueryProcessor` does not run on the async runtime
             TypedVectorQueryProcessor::Data(source) => Ok(TypedVectorQueryProcessor::Data(
                 MapQueryProcessor::new(source, move |query: VectorQueryRectangle| {
                     reproject_spatial_query::<_, DefaultCoordinateProjector>(
@@ -276,12 +284,13 @@ impl InitializedVectorOperator for InitializedVectorReprojection {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         self.source
             .optimize(target_resolution)
+            .await
             .map(|optimized_source| {
                 VectorOperator::typed(Reprojection {
                     params: self.params,
@@ -335,7 +344,7 @@ where
             ResultDescription = VectorResultDescriptor,
         >,
     FeatureCollection<G>: Reproject<DefaultCoordinateProjector, Out = FeatureCollection<G>>, // NOTE: this uses the `DefaultCoordinateProjector`, which may change.
-    G: Geometry + ArrowTyped,
+    G: Geometry + ArrowTyped + 'static,
 {
     type Output = FeatureCollection<G>;
     type SpatialBounds = BoundingBox2D;
@@ -347,13 +356,19 @@ where
         query: VectorQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        let rewritten_spatial_query = reproject_spatial_query::<_, DefaultCoordinateProjector>(
-            query.spatial_bounds(),
-            self.from,
-            self.to,
-            false,
-            self.crs_metadata.as_ref(),
-        )?;
+        let (spatial_bounds, from, to) = (query.spatial_bounds(), self.from, self.to);
+        let crs_metadata = self.crs_metadata.clone();
+        // PROJ work, which does not run on the async runtime
+        let rewritten_spatial_query = crate::util::spawn_blocking(move || {
+            reproject_spatial_query::<_, DefaultCoordinateProjector>(
+                spatial_bounds,
+                from,
+                to,
+                false,
+                crs_metadata.as_ref(),
+            )
+        })
+        .await??;
 
         let rewritten_query = rewritten_spatial_query.map(|rwq| query.select_spatial_bounds(rwq));
 
@@ -362,12 +377,20 @@ where
                 .source
                 .query(rewritten_query, ctx)
                 .await?
-                .map(move |collection_result| {
-                    collection_result.and_then(|collection| {
-                        DefaultCoordinateProjector::from_known_srs(self.from, self.to)
-                            .and_then(|projector| collection.reproject(&projector))
-                            .map_err(Into::into)
-                    })
+                .and_then(move |collection| {
+                    let (from, to) = (self.from, self.to);
+                    // PROJ work, which does not run on the async runtime; a thread of the blocking
+                    // pool creates its projector once and reuses it for the next chunks
+                    async move {
+                        Ok::<_, Error>(
+                            crate::util::spawn_blocking(move || {
+                                crate::adapters::with_projector(from, to, |projector| {
+                                    collection.reproject(projector)
+                                })
+                            })
+                            .await???,
+                        )
+                    }
                 })
                 .boxed())
         } else {
@@ -406,13 +429,17 @@ impl RasterOperator for Reprojection {
         let in_descriptor = raster_source.result_descriptor();
         let in_srs = Option::<SpatialReference>::from(in_descriptor.spatial_reference)
             .ok_or(Error::AllSourcesMustHaveSameSpatialReference)?;
-        let out_grid = compute_output_spatial_grid(
+        let (in_grid, in_bounds, params) = (
             *in_descriptor.spatial_grid_descriptor(),
             in_descriptor.spatial_bounds(),
-            in_srs,
             self.params,
-            context.crs_metadata().as_ref(),
-        )?;
+        );
+        let crs_metadata = context.crs_metadata().clone();
+        // PROJ work, which does not run on the async runtime
+        let out_grid = crate::util::spawn_blocking(move || {
+            compute_output_spatial_grid(in_grid, in_bounds, in_srs, params, crs_metadata.as_ref())
+        })
+        .await??;
 
         // `Warp` with nearest neighbour does the same, onto the grid of `Reprojection`, which may
         // be derived from the data bounds; it projects the coordinates even within the same spatial
@@ -437,6 +464,7 @@ impl RasterOperator for Reprojection {
             out_grid,
             context,
         )
+        .await
         .map(InitializedRasterOperator::boxed)
     }
 
@@ -1772,7 +1800,10 @@ mod tests {
                 .1
         );
 
-        let optimized = data_bounds.optimize(grid.spatial_resolution()).unwrap();
+        let optimized = data_bounds
+            .optimize(grid.spatial_resolution())
+            .await
+            .unwrap();
         let optimized = initialize(optimized).await.unwrap();
 
         assert_eq!(

@@ -125,6 +125,7 @@ pub struct InitializedVectorTimeProjection {
     step_reference: TimeInstance,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedVectorTimeProjection {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -155,7 +156,7 @@ impl InitializedVectorOperator for InitializedVectorTimeProjection {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
@@ -165,7 +166,7 @@ impl InitializedVectorOperator for InitializedVectorTimeProjection {
                 step_reference: Some(self.step_reference),
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

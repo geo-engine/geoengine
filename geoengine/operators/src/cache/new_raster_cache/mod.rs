@@ -1121,6 +1121,7 @@ struct WorkItem {
     tile_info: TileInformation,
 }
 
+#[async_trait::async_trait]
 impl<Source> InitializedRasterOperator for RasterCacheOperator<Source>
 where
     Source: InitializedRasterOperator,
@@ -1178,11 +1179,11 @@ where
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 

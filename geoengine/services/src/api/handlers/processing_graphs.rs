@@ -1,3 +1,4 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::{
@@ -70,13 +71,14 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-pub(crate) fn init_processing_graph_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_processing_graph_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         register_processing_graph_handler,
         load_processing_graph_handler,
         get_processing_graph_metadata_handler,
