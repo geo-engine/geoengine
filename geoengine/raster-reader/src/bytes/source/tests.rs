@@ -1344,3 +1344,37 @@ fn it_takes_the_status_of_a_rate_limit_and_not_one_in_the_body() {
     let shown = error("non-2xx status code: 400: <Token>secret</Token>").to_string();
     assert!(shown.ends_with("status code: 400"), "{shown}");
 }
+
+/// GDAL takes `AWS_S3_ENDPOINT` with or without a `/` at its end: path-style requests reach the
+/// same object either way.
+#[tokio::test]
+async fn it_reads_s3_by_path_with_and_without_a_slash_after_the_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("bucket")).unwrap();
+    let bytes = content(4 * 1024, 5);
+    std::fs::write(dir.path().join("bucket/a.bin"), &bytes).unwrap();
+    // unsigned requests only
+    let server = RangeServer::start_s3(dir.path().into(), None);
+    let with_slash = server.url("");
+    let without = with_slash.trim_end_matches('/').to_string();
+    for endpoint in [without, with_slash] {
+        let options = StoreOptions {
+            endpoint: Some(endpoint.clone()),
+            region: Some("eu-central-1".to_string()),
+            skip_signature: true,
+            allow_http: true,
+            ..StoreOptions::default()
+        };
+        let location = Location::parse("s3://bucket/a.bin", options).unwrap();
+        let source = ByteSource::new(config());
+        let file = source
+            .open(&location, FETCH)
+            .await
+            .unwrap_or_else(|e| panic!("{endpoint}: {e}"));
+        let (read, _) = source
+            .read(&file, &[100..3000], &source.budget())
+            .await
+            .unwrap_or_else(|e| panic!("{endpoint}: {e}"));
+        assert_eq!(read[0], bytes[100..3000], "{endpoint}");
+    }
+}
