@@ -357,7 +357,7 @@ impl RasterFile for Jp2 {
 
         // Without a tile index each tile is searched for. The searches of a group run together,
         // as their windows lie all over the file, and what one finds, the others take from
-        // `parts`. Each group has a budget of its own and drops its windows when it ends.
+        // `first_parts`. Each group has a budget of its own and drops its windows when it ends.
         let mut starts = Vec::with_capacity(blocks.len());
         for group in blocks.chunks(SEARCH_GROUP) {
             let (location_ref, budget) = (&location, &source.budget());
