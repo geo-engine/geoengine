@@ -76,6 +76,12 @@ impl Error {
     /// The HTTP status of a store that rate limits requests, if this is its answer: 429, or 503 as
     /// S3 answers.
     pub fn rate_limit_status(&self) -> Option<u16> {
+        self.http_status()
+            .filter(|status| [429, 503].contains(status))
+    }
+
+    /// The HTTP status of a store's answer, if this is one.
+    pub fn http_status(&self) -> Option<u16> {
         let Self::Store { source, .. } = self else {
             return None;
         };
@@ -84,8 +90,7 @@ impl Error {
         // The first one: the answer's body follows it and may name others.
         let text = source.to_string();
         let (_, status) = text.split_once("status code: ")?;
-        let status = status.get(..3)?.parse().ok()?;
-        [429, 503].contains(&status).then_some(status)
+        status.get(..3)?.parse().ok()
     }
 
     /// The error of a store operation on `location`. Missing and denied files are told apart from

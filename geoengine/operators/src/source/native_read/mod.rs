@@ -699,13 +699,19 @@ impl NativeRasterReader {
 
 /// Whether a failed read may pass if it is read again: a failure of the store after its own
 /// retries, or a download that broke off. Not a rate limit, which the requests waited out already,
-/// nor a read over a limit, a missing file, a denied access or a file the reader refuses.
+/// nor a client error other than a timeout (4xx but 408), whose answer does not change, nor a
+/// read over a limit, a missing file, a denied access or a file the reader refuses.
 fn is_temporary(error: &LevelReadError) -> bool {
     let LevelReadError::Failed { source, .. } = error else {
         return false;
     };
     match source.downcast_ref::<ReaderError>() {
-        Some(error @ ReaderError::Store { .. }) => error.rate_limit_status().is_none(),
+        Some(error @ ReaderError::Store { .. }) => {
+            let is_client_error = error
+                .http_status()
+                .is_some_and(|status| (400..500).contains(&status) && status != 408);
+            error.rate_limit_status().is_none() && !is_client_error
+        }
         Some(ReaderError::Transient { .. }) => true,
         _ => false,
     }

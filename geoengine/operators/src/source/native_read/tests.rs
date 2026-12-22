@@ -1560,6 +1560,35 @@ async fn it_does_not_retry_a_missing_file() {
     );
 }
 
+/// A client error other than a timeout does not change when asked again: one attempt, though
+/// the dataset allows retries.
+#[tokio::test]
+async fn it_does_not_retry_a_client_error() {
+    use httptest::{Expectation, Server, matchers::any, responders::status_code};
+
+    for status in [400, 416] {
+        let mut server = Server::run();
+        server.expect(
+            Expectation::matching(any())
+                .times(1)
+                .respond_with(status_code(status)),
+        );
+        let (_dir, _range_server, mut params) = noise_file(3);
+        params.file_path = server.url_str("/a.tif").into();
+        let native = without_store_retries(NativeReaderConfig::test_default());
+        let target = native.target(&params).unwrap();
+
+        let read = native.raster_info(&target, &params).await;
+
+        assert!(
+            matches!(&read, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains(&status.to_string())),
+            "{status}: {:?}",
+            read.err()
+        );
+        server.verify_and_clear();
+    }
+}
+
 /// A store may repeat in its answer what was sent, e.g. a token: no level of the report of a
 /// failed read shows the answer's body, nor of the errors of the sources that wrap it.
 #[tokio::test]
