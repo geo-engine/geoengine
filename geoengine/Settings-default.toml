@@ -74,6 +74,11 @@ formats = []
 # limited to 16 bytes x max_block_pixels (256 MiB); a decode over it fails. So decodes hold at
 # most about max_decodes x that, plus their outputs.
 # max_decodes = 16
+# How long a decode may take once it runs, on threads of the query's rayon pool, waiting for them
+# included. A file whose decode does not end in time fails the read and is not left to GDAL. The
+# slowest decode measured, of the largest tile, took 2 s on one thread. The decode itself is not
+# stopped: it keeps its slot of max_decodes and a core until it ends.
+max_decode_seconds = 30
 # decoded blocks that several reads share (bands, masks, a JPEG 2000 tile's windows); 0 keeps none
 decoded_cache_mb = 128
 # how long GDAL reads a file the reader could not read, before the reader tries it again

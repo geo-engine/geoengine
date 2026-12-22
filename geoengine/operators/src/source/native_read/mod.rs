@@ -796,6 +796,7 @@ impl TestDefault for NativeReaderConfig {
                 },
                 header_cache_bytes: 64 << 20,
                 max_decodes: None,
+                max_decode_seconds: NonZeroU64::new(30).expect("not zero"),
                 decoded_bytes: NonZeroU64::new(128 << 20),
                 wavelet_9_7: false,
             },

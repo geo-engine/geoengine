@@ -10,6 +10,7 @@ use crate::tiff::Tiff;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// How a raster store reads.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +30,8 @@ pub struct RasterStoreConfig {
     /// The decodes in flight at once, over all reads, which bounds the memory they hold; `None` is
     /// one per core. Each decode runs in the rayon pool its read passes, and uses its threads.
     pub max_decodes: Option<NonZeroUsize>,
+    /// The seconds a decode may take after it got its turn; a decode over it fails the read.
+    pub max_decode_seconds: NonZeroU64,
     /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
     /// bands, a TIFF's mask, and the reads of a JPEG 2000 tile; `None` keeps none.
     pub decoded_bytes: Option<NonZeroU64>,
@@ -54,6 +57,7 @@ impl Default for RasterStoreConfig {
             limits: HeaderLimits::default(),
             header_cache_bytes: 64 * 1024 * 1024,
             max_decodes: None,
+            max_decode_seconds: NonZeroU64::new(30).unwrap(),
             decoded_bytes: NonZeroU64::new(64 * 1024 * 1024),
             wavelet_9_7: false,
         }
@@ -102,7 +106,10 @@ impl RasterStore {
     pub fn new(config: RasterStoreConfig) -> Self {
         Self {
             source: Arc::new(ByteSource::new(config.bytes)),
-            decode_limit: DecodeLimit::new(config.max_decodes),
+            decode_limit: DecodeLimit::new(
+                config.max_decodes,
+                Duration::from_secs(config.max_decode_seconds.get()),
+            ),
             limits: config.limits,
             tiffs: OpenFiles::new(config.header_cache_bytes, config.tiff, Tiff::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
