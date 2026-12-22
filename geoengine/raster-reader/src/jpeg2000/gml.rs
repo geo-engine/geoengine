@@ -31,6 +31,9 @@ const MSIG: [u8; 16] = [
     0x96, 0xa9, 0xf1, 0xf1, 0xdc, 0x98, 0x40, 0x2d, 0xa7, 0xae, 0xd6, 0x8e, 0x34, 0x45, 0x18, 0x09,
 ];
 
+/// The text that makes GDAL read the offset vectors of a GMLJP2 grid in another order.
+const ALT_ORDER: &[u8] = b"GDAL_JP2K_ALT_OFFSETVECTOR_ORDER=TRUE";
+
 /// The georeference in the boxes of a file: `head` is the file from offset 0 up to at least its
 /// codestream box, `tail` the boxes after it. `None` if it has none, `Err` naming what it has
 /// that GDAL reads a georeference from and that is not read here. Logs the georeferences of
@@ -82,6 +85,10 @@ pub fn georeference(
         }
     }
     if gml {
+        // GDAL then swaps the offset vectors otherwise, which is not followed here
+        if xml.is_some_and(|xml| xml.windows(ALT_ORDER.len()).any(|text| text == ALT_ORDER)) {
+            return Err("a GMLJP2 georeference of the alternate offset vector order");
+        }
         return xml
             .and_then(|xml| parse(std::str::from_utf8(xml).ok()?))
             .map(Some)
@@ -435,6 +442,17 @@ mod tests {
             Ok(None),
             "no GML"
         );
+    }
+
+    /// GDAL reads the offset vectors in another order where the GML says so in a comment: not
+    /// read here, so the GDAL workers give the georeference.
+    #[test]
+    fn it_does_not_read_the_alternate_offset_vector_order() {
+        let xml = UTM_GRID.replace(
+            "<gml:offsetVector>",
+            "<!-- GDAL_JP2K_ALT_OFFSETVECTOR_ORDER=TRUE --><gml:offsetVector>",
+        );
+        assert!(georeference("test", &gml_data_box(&xml), &[]).is_err());
     }
 
     /// GDAL swaps the numbers of a CRS that lists latitude first unless the grid's first axis is
