@@ -3,8 +3,9 @@
 //!
 //! Its pixels equal GDAL's for the reversible 5/3 wavelet, but are up to one off for the
 //! irreversible 9/7 wavelet, without an error. So the reader refuses 9/7 tiles
-//! (`Unsupported`, see `Coding::supported`), which GDAL then reads; the cut-outs it hands over
-//! hold only headers it parsed.
+//! (`Unsupported`, see `Coding::supported`), which GDAL then reads, unless
+//! `[raster.native_reader.jp2] wavelet_9_7` is set; the cut-outs it hands over hold only headers
+//! it parsed.
 
 use crate::Pixels;
 use crate::error::{Error, Result};
