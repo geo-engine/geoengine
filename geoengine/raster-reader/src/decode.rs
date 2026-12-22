@@ -19,7 +19,7 @@ impl Decoder {
     /// The name in the span and the log.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Tiff => "cog",
+            Self::Tiff => "tiff",
             Self::J2kNative => "j2k-native",
         }
     }
