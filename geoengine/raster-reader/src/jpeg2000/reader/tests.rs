@@ -95,7 +95,10 @@ async fn it_lists_the_levels_gdal_does_with_the_tiles_as_blocks() {
         let gdal = gdal_levels(&Dataset::open(path).unwrap()).unwrap();
         let gdal: Vec<_> = gdal.into_iter().map(|(w, h, _, _)| (w, h)).collect();
         assert_eq!(sizes, gdal, "{name}");
-        let (tile_width, tile_height) = (u64::from(jp2.main.tile.0), u64::from(jp2.main.tile.1));
+        let (tile_width, tile_height) = (
+            u64::from(jp2.main.tile.width.get()),
+            u64::from(jp2.main.tile.height.get()),
+        );
         for (n, level) in levels.iter().enumerate() {
             let tile = (tile_width.div_ceil(1 << n), tile_height.div_ceil(1 << n));
             let block = (level.block.width.get(), level.block.height.get());
@@ -171,7 +174,7 @@ fn tile_parts_of(file: &[u8]) -> (MainHeader, Vec<(u16, u8, Range<usize>)>) {
             file.len() as u64 - 2,
         ));
         let end = at + part.length as usize;
-        parts.push((part.tile, part.index, at..end));
+        parts.push((part.tile, part.part_index, at..end));
         at = end;
     }
     assert_eq!(file[at..at + 2], [0xFF, 0xD9], "the codestream ends");
@@ -204,7 +207,7 @@ fn interleave_parts(path: &Path) {
     out.extend_from_slice(&file[end..]);
 
     // the marker segments of the main header, after SOC
-    let mut at = usize::try_from(header.segments[0].0).unwrap();
+    let mut at = usize::try_from(header.segments[0].start).unwrap();
     while at < first {
         let length = usize::from(u16::from_be_bytes([out[at + 2], out[at + 3]]));
         if out[at..at + 2] == [0xFF, 0x55] {
@@ -676,9 +679,11 @@ async fn it_reads_every_band_of_rgb_files_as_gdal_does() {
         let cod = header
             .segments
             .iter()
-            .find(|&&(at, _)| file[at as usize..at as usize + 2] == [0xFF, 0x52])
+            .find(|segment| {
+                file[segment.start as usize..segment.start as usize + 2] == [0xFF, 0x52]
+            })
             .unwrap()
-            .0 as usize;
+            .start as usize;
         assert_eq!(file[cod + 8], *mct, "{name}");
         paths.push(path);
     }

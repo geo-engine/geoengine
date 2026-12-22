@@ -33,7 +33,7 @@
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
 use super::gml::{self, Georeference};
-use super::index::{self, CutPart, MainHeader, Parse, TilePart};
+use super::index::{self, CutPart, MainHeader, Parse, TilePart, TlmEntry};
 use super::{DecodedTile, SharedBlock, j2k_native};
 use crate::bytes::{ByteSource, Location, OpenFile, RangeRead, RangesRead, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
@@ -115,7 +115,7 @@ struct TileRead {
     /// whether each of `parts` lists its packets
     counted: bool,
     /// the tile's number of parts, if one of `parts` states it
-    count: u8,
+    count: Option<std::num::NonZeroU8>,
     /// whether `parts` are all the read needs
     done: bool,
 }
@@ -162,8 +162,8 @@ impl Jp2 {
             let bits = main.precision;
             return unsupported(&location, &format!("samples of {bits} bits"));
         };
-        let (columns, rows) = main.tiles();
-        let tiles = usize::try_from(u64::from(columns) * u64::from(rows)).unwrap_or(usize::MAX);
+        let grid = main.tiles();
+        let tiles = usize::try_from(grid.columns * grid.rows).unwrap_or(usize::MAX);
         let parts: Box<[OnceLock<PartAt>]> = (0..tiles).map(|_| OnceLock::new()).collect();
         let main_end = usize::try_from(main.first_tile_part).unwrap_or(usize::MAX);
         let indexed = (main.tile_parts.as_ref())
@@ -234,14 +234,14 @@ impl Jp2 {
 /// of every tile-part from `first` on, in a file of `size` bytes.
 fn indexed(
     location: &str,
-    index: &[(u16, u32)],
+    index: &[TlmEntry],
     first: u64,
     tiles: usize,
     size: u64,
 ) -> Result<Box<[Positions]>> {
     let mut by_tile = vec![Vec::new(); tiles];
     let mut at = first;
-    for &(tile, length) in index {
+    for &TlmEntry { tile, length } in index {
         let Some(of_tile) = by_tile.get_mut(usize::from(tile)) else {
             return invalid(
                 location,
@@ -360,8 +360,8 @@ impl Jp2 {
         block: BlockPosition,
         level: usize,
     ) -> Result<Arc<DecodedTile>> {
-        let (columns, _) = self.main.tiles();
-        let tile = u32::try_from(block.row * u64::from(columns) + block.column).unwrap_or(u32::MAX);
+        let columns = self.main.tiles().columns;
+        let tile = u16::try_from(block.row * columns + block.column).unwrap_or(u16::MAX);
         let reduce = u8::try_from(level).unwrap_or(u8::MAX);
         let decoded = async move {
             let Some(rect) = self.main.tile_rect(tile, reduce) else {
@@ -381,7 +381,9 @@ impl Jp2 {
                     crate::decode::Decoder::J2kNative,
                     pool,
                     location,
-                    move || j2k_native::decode(&location_owned, &cut, tile, rect, reduce.into()),
+                    move || {
+                        j2k_native::decode(&location_owned, &cut, tile.into(), rect, reduce.into())
+                    },
                 )
                 .await??;
             Ok(Arc::new(decoded))
@@ -481,12 +483,12 @@ impl Jp2 {
                 tile,
                 want: self
                     .main
-                    .packets_up_to(u32::try_from(tile).unwrap_or(u32::MAX), resolution),
+                    .packets_up_to(u16::try_from(tile).unwrap_or(u16::MAX), resolution),
                 parts: Vec::new(),
                 packets: 0,
                 whole: false,
                 counted: true,
-                count: 0,
+                count: None,
                 done: false,
             })
             .collect();
@@ -627,22 +629,22 @@ impl Jp2 {
         reduce: u8,
     ) -> Result<()> {
         let have = tile.parts.len();
-        if usize::from(part.tile) != tile.tile || usize::from(part.index) != have {
+        if usize::from(part.tile) != tile.tile || usize::from(part.part_index) != have {
             return unsupported(
                 location,
                 "tile-parts of a tile that do not follow each other",
             );
         }
-        if part.count != 0 {
-            tile.count = part.count;
+        if part.part_count.is_some() {
+            tile.count = part.part_count;
         }
         let listed = self
             .indexed
             .as_ref()
             .and_then(|indexed| indexed.get(tile.tile));
         if let Some(listed) = listed
-            && part.count != 0
-            && usize::from(part.count) != listed.len()
+            && let Some(count) = part.part_count
+            && usize::from(count.get()) != listed.len()
         {
             // the read would end with the listed parts, and the decode would miss the others
             return invalid(
@@ -659,7 +661,9 @@ impl Jp2 {
                 Some(indexed) => indexed
                     .get(tile.tile)
                     .is_none_or(|parts| have + 1 >= parts.len()),
-                None => tile.count != 0 && have + 1 >= usize::from(tile.count),
+                None => tile
+                    .count
+                    .is_some_and(|count| have + 1 >= usize::from(count.get())),
             };
         // only packet lengths tell that the decode's packets are all there before the last part,
         // and only where the first packets are those of the coarse resolutions. With EPH markers,
@@ -890,8 +894,14 @@ fn widen(bits: &Pixels, data_type: DataType, scale: u8) -> Option<Pixels> {
 /// over 1024 pixels, or if the image is smaller than its tile. The block of each level is the
 /// tile, cut to the level.
 fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
-    let (width, height) = (u64::from(main.size.0), u64::from(main.size.1));
-    let (tile_width, tile_height) = (u64::from(main.tile.0), u64::from(main.tile.1));
+    let (width, height) = (
+        u64::from(main.size.width.get()),
+        u64::from(main.size.height.get()),
+    );
+    let (tile_width, tile_height) = (
+        u64::from(main.tile.width.get()),
+        u64::from(main.tile.height.get()),
+    );
     let one_tile = width <= tile_width && height <= tile_height;
     let halving = !((width <= 1024 && height <= 1024 && tile_width < 32 && tile_height < 32)
         || ((width, height) == (tile_width, tile_height) && (width > 1024 || height > 1024))

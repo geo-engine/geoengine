@@ -17,8 +17,9 @@
 //! parts, in the order of the parts. Which parts a read needs is decided in the reader;
 //! [`cut_out`] joins them.
 
-use crate::HeaderLimits;
 use crate::error::{Error, Result};
+use crate::{BlockGrid, HeaderLimits};
+use std::num::{NonZeroU8, NonZeroU32};
 use std::ops::Range;
 
 const SOC: u16 = 0xFF4F;
@@ -58,10 +59,10 @@ pub enum Parse<T> {
 /// The main header of a codestream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MainHeader {
-    /// width and height of the image; it and the tile grid start at 0
-    pub size: (u32, u32),
-    /// width and height of a tile
-    pub tile: (u32, u32),
+    /// the image; it and the tile grid start at 0
+    pub size: Extent,
+    /// a tile
+    pub tile: Extent,
     /// components, i.e. bands
     pub components: u16,
     /// of all components but `one_bit`
@@ -78,42 +79,72 @@ pub struct MainHeader {
     pub levels: u8,
     /// how all components are coded (the main header has no COC, which is refused)
     pub coding: Coding,
-    /// `(PPx, PPy)` per resolution, coarsest first
-    pub precincts: Vec<(u8, u8)>,
-    /// `(tile, length)` of every tile-part in file order, from TLM markers
-    pub tile_parts: Option<Vec<(u16, u32)>>,
+    /// the precinct size per resolution, coarsest first
+    pub precincts: Vec<PrecinctExponents>,
+    /// every tile-part in file order, from TLM markers
+    pub tile_parts: Option<Vec<TlmEntry>>,
     /// file ranges of the marker segments a cut-out repeats: all but SOC and TLM
-    pub segments: Vec<(u64, u64)>,
+    pub segments: Vec<Range<u64>>,
     /// file offset of the first tile-part
     pub first_tile_part: u64,
 }
 
+/// The width and height of an image or a tile, in pixels; SIZ allows neither to be 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub width: NonZeroU32,
+    pub height: NonZeroU32,
+}
+
+/// The precinct size of a resolution as exponents of 2: `PPx` and `PPy` of COD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrecinctExponents {
+    pub x: u8,
+    pub y: u8,
+}
+
+/// A tile-part in a TLM marker: its tile and its length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TlmEntry {
+    pub tile: u16,
+    pub length: u32,
+}
+
 impl MainHeader {
     /// Tiles per row and per column.
-    pub fn tiles(&self) -> (u32, u32) {
-        (
-            self.size.0.div_ceil(self.tile.0),
-            self.size.1.div_ceil(self.tile.1),
-        )
+    pub fn tiles(&self) -> BlockGrid {
+        let across =
+            |size: NonZeroU32, tile: NonZeroU32| u64::from(size.get().div_ceil(tile.get()));
+        BlockGrid {
+            columns: across(self.size.width, self.tile.width),
+            rows: across(self.size.height, self.tile.height),
+        }
     }
 
     /// The area of `tile` in the reference grid: `(x0, y0, x1, y1)`, empty for a tile beyond
     /// the grid.
-    pub(crate) fn tile_area(&self, tile: u32) -> (u64, u64, u64, u64) {
-        let columns = self.tiles().0;
-        let (tx, ty) = (u64::from(tile % columns), u64::from(tile / columns));
-        let (xt, yt) = (u64::from(self.tile.0), u64::from(self.tile.1));
+    pub(crate) fn tile_area(&self, tile: u16) -> (u64, u64, u64, u64) {
+        let columns = self.tiles().columns;
+        let (tx, ty) = (u64::from(tile) % columns, u64::from(tile) / columns);
+        let (xt, yt) = (
+            u64::from(self.tile.width.get()),
+            u64::from(self.tile.height.get()),
+        );
         let (x0, y0) = (tx * xt, ty * yt);
         (
             x0,
             y0,
-            ((tx + 1) * xt).min(u64::from(self.size.0)).max(x0),
-            ((ty + 1) * yt).min(u64::from(self.size.1)).max(y0),
+            ((tx + 1) * xt)
+                .min(u64::from(self.size.width.get()))
+                .max(x0),
+            ((ty + 1) * yt)
+                .min(u64::from(self.size.height.get()))
+                .max(y0),
         )
     }
 
     /// `(x, y, width, height)` of `tile` in the image at `reduce` (T.800 B.5: `ceil(x / 2^reduce)`).
-    pub fn tile_rect(&self, tile: u32, reduce: u8) -> Option<(u32, u32, u32, u32)> {
+    pub fn tile_rect(&self, tile: u16, reduce: u8) -> Option<(u32, u32, u32, u32)> {
         let (x0, y0, x1, y1) = self.tile_area(tile);
         let s = 1_u64 << reduce.min(32);
         let (rx0, ry0) = (x0.div_ceil(s), y0.div_ceil(s));
@@ -127,14 +158,14 @@ impl MainHeader {
 
     /// Packets of the resolutions `0..=resolution` of `tile`, of all components: with one layer,
     /// the progressions read here store them first.
-    pub fn packets_up_to(&self, tile: u32, resolution: u8) -> u64 {
+    pub fn packets_up_to(&self, tile: u16, resolution: u8) -> u64 {
         let (x0, y0, x1, y1) = self.tile_area(tile);
         (0..=resolution.min(self.levels))
             .map(|r| {
                 let d = 1_u64 << (self.levels - r);
                 let (rx0, ry0) = (x0.div_ceil(d), y0.div_ceil(d));
                 let (rx1, ry1) = (x1.div_ceil(d), y1.div_ceil(d));
-                let (ppx, ppy) = self.precincts[usize::from(r)];
+                let precinct = self.precincts[usize::from(r)];
                 let across = |from: u64, to: u64, pp: u8| {
                     if to <= from {
                         0
@@ -142,7 +173,7 @@ impl MainHeader {
                         to.div_ceil(1 << pp) - (from >> pp)
                     }
                 };
-                across(rx0, rx1, ppx) * across(ry0, ry1, ppy)
+                across(rx0, rx1, precinct.x) * across(ry0, ry1, precinct.y)
             })
             .sum::<u64>()
             * u64::from(self.components)
@@ -158,13 +189,14 @@ pub struct TilePart {
     pub start: u64,
     /// its length from SOT to its end
     pub length: u32,
-    pub index: u8,
-    /// tile-parts of the tile; 0 if not given
-    pub count: u8,
+    /// its index among the tile's parts
+    pub part_index: u8,
+    /// tile-parts of the tile, if stated
+    pub part_count: Option<NonZeroU8>,
     /// lengths of its packets in order, from PLT markers; empty without them
     pub packets: Vec<u32>,
     /// file offset of its first packet, after SOD
-    pub data: u64,
+    pub data_start: u64,
     /// whether it states a coding style or progression of the tile's own, so that a read needs
     /// all of the tile
     pub own_coding: bool,
@@ -247,7 +279,7 @@ impl TilePart {
             .take(packets)
             .map(|&n| u64::from(n))
             .sum();
-        (self.data - self.start + bytes).min(u64::from(self.length))
+        (self.data_start - self.start + bytes).min(u64::from(self.length))
     }
 }
 
@@ -318,48 +350,51 @@ fn unsupported(location: &str, what: &str) -> Stop {
 /// Where the codestream is in a file of `size` bytes, of which `bytes` are the start: from after the
 /// header of the `jp2c` box to its end, or the whole file for a raw codestream.
 pub fn codestream(location: &str, bytes: &[u8], size: u64) -> Result<Parse<Range<u64>>> {
-    let b = Window {
+    let bytes = Window {
         bytes,
         base: 0,
         location,
     };
-    finish((|| {
-        if u16::from_be_bytes(b.be(0)?) == SOC {
-            return Ok(0..size);
+    finish(find_codestream(&bytes, size))
+}
+
+/// [`codestream`] in the file's start `bytes`.
+fn find_codestream(bytes: &Window, size: u64) -> Result<Range<u64>, Stop> {
+    if u16::from_be_bytes(bytes.be(0)?) == SOC {
+        return Ok(0..size);
+    }
+    let mut position = 0_u64;
+    // boxes before the codestream are few; this bounds a file of empty boxes
+    for _ in 0..1024 {
+        let (length, kind) = (
+            u64::from(u32::from_be_bytes(bytes.be(position)?)),
+            bytes.get(position + 4, 4)?,
+        );
+        let (length, header) = if length == 1 {
+            (u64::from_be_bytes(bytes.be(position + 8)?), 16)
+        } else {
+            (length, 8)
+        };
+        if length != 0 && length < header {
+            return Err(bytes.invalid("a box shorter than its header"));
         }
-        let mut position = 0_u64;
-        // boxes before the codestream are few; this bounds a file of empty boxes
-        for _ in 0..1024 {
-            let (length, kind) = (
-                u64::from(u32::from_be_bytes(b.be(position)?)),
-                b.get(position + 4, 4)?,
-            );
-            let (length, header) = if length == 1 {
-                (u64::from_be_bytes(b.be(position + 8)?), 16)
+        if kind == b"jp2c" {
+            // a box of length 0 runs to the end of the file
+            let end = if length == 0 {
+                size
             } else {
-                (length, 8)
+                position.saturating_add(length).min(size)
             };
-            if length != 0 && length < header {
-                return Err(b.invalid("a box shorter than its header"));
-            }
-            if kind == b"jp2c" {
-                // a box of length 0 runs to the end of the file
-                let end = if length == 0 {
-                    size
-                } else {
-                    position.saturating_add(length).min(size)
-                };
-                return Ok(position + header..end);
-            }
-            if length < header {
-                return Err(b.invalid("a box before the codestream reaches to the end of the file"));
-            }
-            position = position
-                .checked_add(length)
-                .ok_or_else(|| b.invalid("a box beyond any file"))?;
+            return Ok(position + header..end);
         }
-        Err(b.invalid("no codestream box"))
-    })())
+        if length < header {
+            return Err(bytes.invalid("a box before the codestream reaches to the end of the file"));
+        }
+        position = position
+            .checked_add(length)
+            .ok_or_else(|| bytes.invalid("a box beyond any file"))?;
+    }
+    Err(bytes.invalid("no codestream box"))
 }
 
 /// The main header of the codestream at file offset `start`; `bytes` are the file from offset
@@ -371,182 +406,212 @@ pub fn main_header(
     start: u64,
     limits: HeaderLimits,
 ) -> Result<Parse<MainHeader>> {
-    let b = Window {
+    let bytes = Window {
         bytes,
         base,
         location,
     };
-    finish((|| {
-        if u16::from_be_bytes(b.be(start)?) != SOC {
-            return Err(b.invalid("no start of codestream"));
-        }
-        let mut position = start + 2;
-        let mut siz = None;
-        let mut cod = None;
-        let mut tlm = Vec::new();
-        let mut changes_progression = false;
-        let (mut quantized, mut roi) = (false, false);
-        let mut segments = Vec::new();
-        loop {
-            if position - start > MAX_HEADER_BYTES {
-                return Err(Stop::Error(Error::Unsupported {
-                    what: format!(
-                        "a JPEG 2000 main header of more than {MAX_HEADER_BYTES} bytes ({location})"
-                    ),
-                }));
-            }
-            let marker = u16::from_be_bytes(b.be(position)?);
-            if marker == SOT {
-                break;
-            }
-            let length = u64::from(u16::from_be_bytes(b.be(position + 2)?));
-            if length < 2 {
-                return Err(b.invalid("a marker segment shorter than its length field"));
-            }
-            let body = b.get(position + 4, length - 2)?;
-            match marker {
-                SIZ => siz = Some(parse_siz(&b, body)?),
-                COD => cod = Some(parse_cod(&b, body)?),
-                TLM => tlm.push(body),
-                COC => {
-                    return Err(unsupported(
-                        location,
-                        "a component's own coding style (COC)",
-                    ));
-                }
-                QCD | QCC => quantized |= quantization_style(&b, marker, body)? != 0,
-                RGN => roi = true,
-                POC => changes_progression = true,
-                PPM => return Err(unsupported(location, "packed packet headers (PPM)")),
-                _ => {}
-            }
-            if marker != TLM {
-                segments.push((position, 2 + length));
-            }
-            position += 2 + length;
-        }
-        let Some(siz) = siz else {
-            return Err(b.invalid("no SIZ marker"));
-        };
-        let Some(cod) = cod else {
-            return Err(b.invalid("no COD marker"));
-        };
-        let whole_tiles = changes_progression || cod.eph || !cod.by_resolution(&siz);
-        // a decode holds the samples of all components
-        let tile_samples = (u64::from(siz.tile.0) * u64::from(siz.tile.1))
-            .saturating_mul(u64::from(siz.components));
-        if tile_samples > limits.max_block_pixels {
-            // a property of the file, which GDAL reads: not a limit of one read
+    finish(parse_main_header(&bytes, start, limits))
+}
+
+/// [`main_header`] of the codestream at `start` in `bytes`, in its steps:
+///
+/// 1. the start of the codestream (SOC);
+/// 2. its marker segments up to the first tile-part (SOT);
+/// 3. SIZ and COD, which it must have;
+/// 4. whether a read of a coarse level needs all of a tile;
+/// 5. the tile's samples against the limit;
+/// 6. the tile index of the TLM markers;
+/// 7. the `MainHeader`.
+fn parse_main_header(bytes: &Window, start: u64, limits: HeaderLimits) -> Result<MainHeader, Stop> {
+    let location = bytes.location;
+    // 1. the start of the codestream
+    if u16::from_be_bytes(bytes.be(start)?) != SOC {
+        return Err(bytes.invalid("no start of codestream"));
+    }
+
+    // 2. the marker segments up to the first tile-part
+    let mut position = start + 2;
+    let mut siz = None;
+    let mut cod = None;
+    let mut tlm = Vec::new();
+    let mut changes_progression = false;
+    let (mut quantized, mut roi) = (false, false);
+    let mut segments = Vec::new();
+    loop {
+        if position - start > MAX_HEADER_BYTES {
             return Err(Stop::Error(Error::Unsupported {
                 what: format!(
-                    "JPEG 2000 tiles of {} by {} pixels ({location})",
-                    siz.tile.0, siz.tile.1
+                    "a JPEG 2000 main header of more than {MAX_HEADER_BYTES} bytes ({location})"
                 ),
             }));
         }
-        let tile_parts = if tlm.is_empty() {
-            None
-        } else {
-            Some(parse_tlm(&b, &mut tlm)?)
-        };
-        Ok(MainHeader {
-            size: siz.size,
-            tile: siz.tile,
-            components: siz.components,
-            precision: siz.precision,
-            one_bit: siz.one_bit,
-            signed: siz.signed,
-            layers: cod.layers,
-            whole_tiles,
-            levels: cod.levels,
-            coding: Coding {
-                wavelet: cod.wavelet,
-                quantized,
-                roi,
-            },
-            precincts: cod.precincts,
-            tile_parts,
-            segments,
-            first_tile_part: position,
-        })
-    })())
+        let marker = u16::from_be_bytes(bytes.be(position)?);
+        if marker == SOT {
+            break;
+        }
+        let length = u64::from(u16::from_be_bytes(bytes.be(position + 2)?));
+        if length < 2 {
+            return Err(bytes.invalid("a marker segment shorter than its length field"));
+        }
+        let body = bytes.get(position + 4, length - 2)?;
+        match marker {
+            SIZ => siz = Some(parse_siz(bytes, body)?),
+            COD => cod = Some(parse_cod(bytes, body)?),
+            TLM => tlm.push(body),
+            COC => {
+                return Err(unsupported(
+                    location,
+                    "a component's own coding style (COC)",
+                ));
+            }
+            QCD | QCC => quantized |= quantization_style(bytes, marker, body)? != 0,
+            RGN => roi = true,
+            POC => changes_progression = true,
+            PPM => return Err(unsupported(location, "packed packet headers (PPM)")),
+            _ => {}
+        }
+        if marker != TLM {
+            segments.push(position..position + 2 + length);
+        }
+        position += 2 + length;
+    }
+
+    // 3. SIZ and COD
+    let Some(siz) = siz else {
+        return Err(bytes.invalid("no SIZ marker"));
+    };
+    let Some(cod) = cod else {
+        return Err(bytes.invalid("no COD marker"));
+    };
+
+    // 4. whether a coarse level needs all of a tile
+    let whole_tiles = changes_progression || cod.eph || !cod.by_resolution(&siz);
+
+    // 5. a decode holds the samples of all components
+    let tile_samples = (u64::from(siz.tile.width.get()) * u64::from(siz.tile.height.get()))
+        .saturating_mul(u64::from(siz.components));
+    if tile_samples > limits.max_block_pixels {
+        // a property of the file, which GDAL reads: not a limit of one read
+        return Err(Stop::Error(Error::Unsupported {
+            what: format!(
+                "JPEG 2000 tiles of {} by {} pixels ({location})",
+                siz.tile.width, siz.tile.height
+            ),
+        }));
+    }
+
+    // 6. the tile index
+    let tile_parts = if tlm.is_empty() {
+        None
+    } else {
+        Some(parse_tlm(bytes, &mut tlm)?)
+    };
+
+    // 7. the main header
+    Ok(MainHeader {
+        size: siz.size,
+        tile: siz.tile,
+        components: siz.components,
+        precision: siz.precision,
+        one_bit: siz.one_bit,
+        signed: siz.signed,
+        layers: cod.layers,
+        whole_tiles,
+        levels: cod.levels,
+        coding: Coding {
+            wavelet: cod.wavelet,
+            quantized,
+            roi,
+        },
+        precincts: cod.precincts,
+        tile_parts,
+        segments,
+        first_tile_part: position,
+    })
 }
 
 struct Siz {
-    size: (u32, u32),
-    tile: (u32, u32),
+    size: Extent,
+    tile: Extent,
     components: u16,
     precision: u8,
     signed: bool,
     one_bit: Option<u16>,
 }
 
-fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
+fn parse_siz(bytes: &Window, body: &[u8]) -> Result<Siz, Stop> {
     if body.len() < 37 {
-        return Err(b.invalid("a short SIZ marker"));
+        return Err(bytes.invalid("a short SIZ marker"));
     }
-    let n = |i: usize| u32::from_be_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
+    let u32_at = |i: usize| u32::from_be_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
     let components = u16::from_be_bytes([body[34], body[35]]);
     // Ssiz, XRsiz and YRsiz of each component
     let Some(sampling) = body.get(36..36 + 3 * usize::from(components)) else {
-        return Err(b.invalid("a SIZ marker without all its components"));
+        return Err(bytes.invalid("a SIZ marker without all its components"));
     };
     if components == 0 {
-        return Err(b.invalid("no components"));
+        return Err(bytes.invalid("no components"));
     }
     // so that the component index of COC, QCC and RGN markers is one byte
     if components > 256 {
-        return Err(unsupported(b.location, "more than 256 components"));
+        return Err(unsupported(bytes.location, "more than 256 components"));
     }
-    let first = sampling[0];
+    let first_ssiz = sampling[0];
     // besides the others, one unsigned 1-bit component, as a mask of RGB images often is
-    let other: Vec<u16> = (0..components)
-        .filter(|&c| sampling[3 * usize::from(c)] != first)
+    let differing: Vec<u16> = (0..components)
+        .filter(|&c| sampling[3 * usize::from(c)] != first_ssiz)
         .collect();
-    let one_bit = match other[..] {
+    let one_bit = match differing[..] {
         [] => None,
         [c] if sampling[3 * usize::from(c)] == 0 => Some(c),
         _ => {
             return Err(unsupported(
-                b.location,
+                bytes.location,
                 "components of different precisions",
             ));
         }
     };
     if sampling.chunks(3).any(|c| c[1..] != [1, 1]) {
-        return Err(unsupported(b.location, "subsampled components"));
+        return Err(unsupported(bytes.location, "subsampled components"));
     }
-    if [n(10), n(14), n(26), n(30)] != [0; 4] {
+    if [u32_at(10), u32_at(14), u32_at(26), u32_at(30)] != [0; 4] {
         return Err(unsupported(
-            b.location,
+            bytes.location,
             "an image or tile grid that does not start at 0",
         ));
     }
-    let siz = Siz {
-        size: (n(2), n(6)),
-        tile: (n(18), n(22)),
-        components,
-        precision: (first & 0x7F) + 1,
-        signed: first & 0x80 != 0,
-        one_bit,
+    let extent = |at: usize| {
+        Some(Extent {
+            width: NonZeroU32::new(u32_at(at))?,
+            height: NonZeroU32::new(u32_at(at + 4))?,
+        })
     };
-    let valid = siz.tile.0 > 0 && siz.tile.1 > 0 && siz.size.0 > 0 && siz.size.1 > 0;
-    if !valid {
-        return Err(b.invalid("an image or tile grid that SIZ does not allow"));
-    }
+    let (Some(size), Some(tile)) = (extent(2), extent(18)) else {
+        return Err(bytes.invalid("an image or tile grid that SIZ does not allow"));
+    };
     // the tile grid's far edges must fit into u32 arithmetic
     let (columns, rows) = (
-        siz.size.0.div_ceil(siz.tile.0),
-        siz.size.1.div_ceil(siz.tile.1),
+        size.width.get().div_ceil(tile.width.get()),
+        size.height.get().div_ceil(tile.height.get()),
     );
-    let fits = |count: u32, tile: u32| u32::try_from(u64::from(count) * u64::from(tile)).is_ok();
-    if !fits(columns, siz.tile.0)
-        || !fits(rows, siz.tile.1)
+    let fits = |count: u32, tile: NonZeroU32| {
+        u32::try_from(u64::from(count) * u64::from(tile.get())).is_ok()
+    };
+    if !fits(columns, tile.width)
+        || !fits(rows, tile.height)
         || u64::from(columns) * u64::from(rows) > u64::from(u16::MAX) + 1
     {
-        return Err(b.invalid("a tile grid larger than the standard allows"));
+        return Err(bytes.invalid("a tile grid larger than the standard allows"));
     }
-    Ok(siz)
+    Ok(Siz {
+        size,
+        tile,
+        components,
+        precision: (first_ssiz & 0x7F) + 1,
+        signed: first_ssiz & 0x80 != 0,
+        one_bit,
+    })
 }
 
 /// What the reader needs of the COD marker.
@@ -557,8 +622,8 @@ struct Cod {
     layers: u16,
     levels: u8,
     wavelet: Wavelet,
-    /// `(PPx, PPy)` per resolution, coarsest first
-    precincts: Vec<(u8, u8)>,
+    /// the precinct size per resolution, coarsest first
+    precincts: Vec<PrecinctExponents>,
 }
 
 impl Cod {
@@ -566,10 +631,10 @@ impl Cod {
     /// ones: LRCP goes by layer first, PCRL and CPRL by position or component, so these only with
     /// one of each.
     fn by_resolution(&self, siz: &Siz) -> bool {
-        let one_precinct = |(r, &(ppx, ppy)): (usize, &(u8, u8))| {
+        let one_precinct = |(r, precinct): (usize, &PrecinctExponents)| {
             let d = 1_u64 << (usize::from(self.levels) - r);
-            u64::from(siz.size.0).div_ceil(d) <= 1 << ppx
-                && u64::from(siz.size.1).div_ceil(d) <= 1 << ppy
+            u64::from(siz.size.width.get()).div_ceil(d) <= 1 << precinct.x
+                && u64::from(siz.size.height.get()).div_ceil(d) <= 1 << precinct.y
         };
         match self.order {
             LRCP => self.layers == 1,
@@ -579,9 +644,9 @@ impl Cod {
     }
 }
 
-fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
+fn parse_cod(bytes: &Window, body: &[u8]) -> Result<Cod, Stop> {
     if body.len() < 10 {
-        return Err(b.invalid("a short COD marker"));
+        return Err(bytes.invalid("a short COD marker"));
     }
     let (scod, order, layers, mct, levels, style, transform) = (
         body[0],
@@ -592,47 +657,54 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
         body[8],
         body[9],
     );
-    // Values that not every decoder checks, refused here so that none reads other pixels than
-    // GDAL. Bit 6 of the code-block style is HT (Part 15), bit 7 only valid with it.
+    // Values that T.800 does not define and not every decoder checks, refused here so that none
+    // reads other pixels than GDAL: a multiple component transform other than 0 and 1, and bits 6
+    // and 7 of the code-block style. Bit 6 is HT (JPEG 2000 Part 15), bit 7 only valid with it.
     if mct > 1 {
-        return Err(b.invalid(&format!("a multiple component transform {mct}")));
+        return Err(bytes.invalid(&format!("a multiple component transform {mct}")));
     }
     if style & 0x40 != 0 {
-        return Err(unsupported(b.location, "HT code-blocks (HTJ2K)"));
+        return Err(unsupported(bytes.location, "HT code-blocks (HTJ2K)"));
     }
     if style & 0x80 != 0 {
-        return Err(b.invalid("a reserved code-block style bit"));
+        return Err(bytes.invalid("a reserved code-block style bit"));
     }
     let wavelet = match transform {
         0 => Wavelet::Irreversible,
         1 => Wavelet::Reversible,
         other => {
             return Err(unsupported(
-                b.location,
+                bytes.location,
                 &format!("wavelet transform {other}"),
             ));
         }
     };
     if order > CPRL {
         return Err(unsupported(
-            b.location,
+            bytes.location,
             &format!("progression order {order}"),
         ));
     }
     if layers == 0 {
-        return Err(b.invalid("no quality layers"));
+        return Err(bytes.invalid("no quality layers"));
     }
     if levels > MAX_LEVELS {
-        return Err(b.invalid("more decomposition levels than the standard allows"));
+        return Err(bytes.invalid("more decomposition levels than the standard allows"));
     }
     let resolutions = usize::from(levels) + 1;
     let precincts = if scod & 1 == 0 {
-        vec![(15, 15); resolutions]
+        vec![PrecinctExponents { x: 15, y: 15 }; resolutions]
     } else {
         let sizes = body
             .get(10..10 + resolutions)
-            .ok_or_else(|| b.invalid("a COD marker without its precinct sizes"))?;
-        sizes.iter().map(|p| (p & 0x0F, p >> 4)).collect()
+            .ok_or_else(|| bytes.invalid("a COD marker without its precinct sizes"))?;
+        sizes
+            .iter()
+            .map(|p| PrecinctExponents {
+                x: p & 0x0F,
+                y: p >> 4,
+            })
+            .collect()
     };
     Ok(Cod {
         order,
@@ -647,38 +719,41 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
 /// The quantization style of a QCD or QCC body (`Sqcd`, `Sqcc`): 0 none, else steps are
 /// stated. A QCC starts with a component index of one byte, as SIZ allows at most 256
 /// components here.
-fn quantization_style(b: &Window, marker: u16, body: &[u8]) -> Result<u8, Stop> {
+fn quantization_style(bytes: &Window, marker: u16, body: &[u8]) -> Result<u8, Stop> {
     let at = usize::from(marker == QCC);
     body.get(at)
         .map(|style| style & 0x1F)
-        .ok_or_else(|| b.invalid("a short quantization marker"))
+        .ok_or_else(|| bytes.invalid("a short quantization marker"))
 }
 
-/// `(tile, length)` of every tile-part, from the TLM marker bodies in index order.
-fn parse_tlm(b: &Window, bodies: &mut [&[u8]]) -> Result<Vec<(u16, u32)>, Stop> {
+/// Every tile-part, from the TLM marker bodies in index order.
+fn parse_tlm(bytes: &Window, bodies: &mut [&[u8]]) -> Result<Vec<TlmEntry>, Stop> {
     bodies.sort_by_key(|body| body.first().copied());
     let mut parts = Vec::new();
     let mut tile = 0_u16;
     for body in bodies.iter() {
         let [_, stlm, entries @ ..] = body else {
-            return Err(b.invalid("a short TLM marker"));
+            return Err(bytes.invalid("a short TLM marker"));
         };
         let tile_bytes = usize::from((stlm >> 4) & 3);
         let length_bytes = if (stlm >> 6) & 1 == 1 { 4 } else { 2 };
         if tile_bytes == 3 {
-            return Err(b.invalid("a TLM marker with a reserved tile field size"));
+            return Err(bytes.invalid("a TLM marker with a reserved tile field size"));
         }
         let entry = tile_bytes + length_bytes;
         if entries.len() % entry != 0 {
-            return Err(b.invalid("a TLM marker with a partial entry"));
+            return Err(bytes.invalid("a TLM marker with a partial entry"));
         }
         for e in entries.chunks(entry) {
             let number = |bytes: &[u8]| bytes.iter().fold(0_u32, |n, &x| (n << 8) | u32::from(x));
             if tile_bytes > 0 {
                 tile = u16::try_from(number(&e[..tile_bytes]))
-                    .map_err(|_| b.invalid("a tile index beyond 65535"))?;
+                    .map_err(|_| bytes.invalid("a tile index beyond 65535"))?;
             }
-            parts.push((tile, number(&e[tile_bytes..])));
+            parts.push(TlmEntry {
+                tile,
+                length: number(&e[tile_bytes..]),
+            });
             if tile_bytes == 0 {
                 tile = tile.wrapping_add(1);
             }
@@ -687,31 +762,41 @@ fn parse_tlm(b: &Window, bodies: &mut [&[u8]]) -> Result<Vec<(u16, u32)>, Stop> 
     Ok(parts)
 }
 
-/// Tile, length, index and number of parts of the tile-part at `start`. A last tile-part may state
-/// no length: it runs to the end marker of the codestream at `eoc`.
-fn sot(b: &Window, start: u64, eoc: u64) -> Result<(u16, u32, u8, u8), Stop> {
-    let marker = b.get(start, 12)?;
+/// The fields of an SOT marker.
+struct Sot {
+    tile: u16,
+    /// from SOT to the end of the tile-part
+    length: u32,
+    part_index: u8,
+    /// tile-parts of the tile, if stated
+    part_count: Option<NonZeroU8>,
+}
+
+/// The SOT marker of the tile-part at `start`. A last tile-part may state no length: it runs to
+/// the end marker of the codestream at `eoc`.
+fn sot(bytes: &Window, start: u64, eoc: u64) -> Result<Sot, Stop> {
+    let marker = bytes.get(start, 12)?;
     if u16::from_be_bytes([marker[0], marker[1]]) != SOT
         || u16::from_be_bytes([marker[2], marker[3]]) != 10
     {
-        return Err(b.invalid("no tile-part where one should start"));
+        return Err(bytes.invalid("no tile-part where one should start"));
     }
     let length = match u32::from_be_bytes([marker[6], marker[7], marker[8], marker[9]]) {
         0 => eoc
             .checked_sub(start)
             .and_then(|length| u32::try_from(length).ok())
-            .ok_or_else(|| b.invalid("a last tile-part beyond the end of the codestream"))?,
+            .ok_or_else(|| bytes.invalid("a last tile-part beyond the end of the codestream"))?,
         length => length,
     };
     if length < 14 {
-        return Err(b.invalid("a tile-part shorter than its header"));
+        return Err(bytes.invalid("a tile-part shorter than its header"));
     }
-    Ok((
-        u16::from_be_bytes([marker[4], marker[5]]),
+    Ok(Sot {
+        tile: u16::from_be_bytes([marker[4], marker[5]]),
         length,
-        marker[10],
-        marker[11],
-    ))
+        part_index: marker[10],
+        part_count: NonZeroU8::new(marker[11]),
+    })
 }
 
 /// The header of the tile-part at file offset `start`; `bytes` are the file from offset `base`, and
@@ -723,79 +808,99 @@ pub fn tile_part(
     start: u64,
     eoc: u64,
 ) -> Result<Parse<TilePart>> {
-    let b = Window {
+    let bytes = Window {
         bytes,
         base,
         location,
     };
-    finish((|| {
-        let (tile, length, index, count) = sot(&b, start, eoc)?;
-        let mut packets = Vec::new();
-        let mut own_coding = false;
-        let mut wavelet = None;
-        let (mut quantized, mut roi) = (false, false);
-        let mut position = start + 12;
-        loop {
-            if position - start > MAX_HEADER_BYTES || position - start >= u64::from(length) {
-                return Err(b.invalid("a tile-part header without its end (SOD)"));
-            }
-            let marker = u16::from_be_bytes(b.be(position)?);
-            if marker == SOD {
-                return Ok(TilePart {
-                    tile,
-                    start,
-                    length,
-                    index,
-                    count,
-                    packets,
-                    data: position + 2,
-                    own_coding,
-                    wavelet,
-                    quantized,
-                    roi,
-                });
-            }
-            let segment = u64::from(u16::from_be_bytes(b.be(position + 2)?));
-            if segment < 2 {
-                return Err(b.invalid("a marker segment shorter than its length field"));
-            }
-            match marker {
-                PLT => {
-                    let body = b.get(position + 4, segment - 2)?;
-                    let mut value = 0_u32;
-                    for &byte in body.get(1..).unwrap_or_default() {
-                        value = value
-                            .checked_mul(128)
-                            .ok_or_else(|| b.invalid("a packet length beyond 4 GB"))?
-                            | u32::from(byte & 0x7F);
-                        if byte & 0x80 == 0 {
-                            packets.push(value);
-                            value = 0;
-                        }
-                    }
-                }
-                COD => {
-                    own_coding = true;
-                    wavelet = Some(parse_cod(&b, b.get(position + 4, segment - 2)?)?.wavelet);
-                }
-                QCD | QCC => {
-                    let body = b.get(position + 4, segment - 2)?;
-                    quantized |= quantization_style(&b, marker, body)? != 0;
-                }
-                RGN => roi = true,
-                POC => own_coding = true,
-                COC => {
-                    return Err(unsupported(
-                        location,
-                        "a component's own coding style in a tile (COC)",
-                    ));
-                }
-                PPT => return Err(unsupported(location, "packed packet headers (PPT)")),
-                _ => {}
-            }
-            position += 2 + segment;
+    finish(parse_tile_part(&bytes, start, eoc))
+}
+
+/// [`tile_part`] at `start` in `bytes`, in its steps:
+///
+/// 1. the SOT marker;
+/// 2. the marker segments up to the data (SOD): packet lengths, and the coding, quantization,
+///    region of interest and progression it states for the tile;
+/// 3. at SOD, the `TilePart`.
+fn parse_tile_part(bytes: &Window, start: u64, eoc: u64) -> Result<TilePart, Stop> {
+    let location = bytes.location;
+    // 1. the SOT marker
+    let sot = sot(bytes, start, eoc)?;
+
+    // 2. the marker segments up to SOD
+    let mut packets = Vec::new();
+    let mut own_coding = false;
+    let mut wavelet = None;
+    let (mut quantized, mut roi) = (false, false);
+    let mut position = start + 12;
+    loop {
+        if position - start > MAX_HEADER_BYTES || position - start >= u64::from(sot.length) {
+            return Err(bytes.invalid("a tile-part header without its end (SOD)"));
         }
-    })())
+        let marker = u16::from_be_bytes(bytes.be(position)?);
+        if marker == SOD {
+            break;
+        }
+        let segment = u64::from(u16::from_be_bytes(bytes.be(position + 2)?));
+        if segment < 2 {
+            return Err(bytes.invalid("a marker segment shorter than its length field"));
+        }
+        match marker {
+            PLT => parse_plt(bytes, bytes.get(position + 4, segment - 2)?, &mut packets)?,
+            COD => {
+                own_coding = true;
+                let body = bytes.get(position + 4, segment - 2)?;
+                wavelet = Some(parse_cod(bytes, body)?.wavelet);
+            }
+            QCD | QCC => {
+                let body = bytes.get(position + 4, segment - 2)?;
+                quantized |= quantization_style(bytes, marker, body)? != 0;
+            }
+            RGN => roi = true,
+            POC => own_coding = true,
+            COC => {
+                return Err(unsupported(
+                    location,
+                    "a component's own coding style in a tile (COC)",
+                ));
+            }
+            PPT => return Err(unsupported(location, "packed packet headers (PPT)")),
+            _ => {}
+        }
+        position += 2 + segment;
+    }
+
+    // 3. the tile-part, whose data starts after SOD
+    Ok(TilePart {
+        tile: sot.tile,
+        start,
+        length: sot.length,
+        part_index: sot.part_index,
+        part_count: sot.part_count,
+        packets,
+        data_start: position + 2,
+        own_coding,
+        wavelet,
+        quantized,
+        roi,
+    })
+}
+
+/// Adds the packet lengths of the PLT marker `body` to `packets`.
+fn parse_plt(bytes: &Window, body: &[u8], packets: &mut Vec<u32>) -> Result<(), Stop> {
+    let mut value = 0_u32;
+    // after the marker's index, each length in 7-bit groups, the last without the high bit
+    for &byte in body.get(1..).unwrap_or_default() {
+        value = value
+            .checked_mul(128)
+            .ok_or_else(|| bytes.invalid("a packet length beyond 4 GB"))?
+            | u32::from(byte & 0x7F);
+        if byte & 0x80 == 0 {
+            packets.push(value);
+            value = 0;
+        }
+    }
+    Ok(())
 }
 
 /// A tile-part for a cut-out: its header, how many of its bytes the cut-out takes, and its bytes
@@ -820,7 +925,7 @@ pub fn cut_out<B: AsRef<[u8]>>(
     header_base: u64,
     parts: &[CutPart<B>],
 ) -> Result<Vec<u8>> {
-    let h = Window {
+    let header_bytes = Window {
         bytes: header_bytes,
         base: header_base,
         location,
@@ -833,12 +938,13 @@ pub fn cut_out<B: AsRef<[u8]>>(
         },
     };
     let count = u8::try_from(parts.len())
-        .map_err(|_| stopped(h.invalid("a tile of more than 255 tile-parts")))?;
+        .map_err(|_| stopped(header_bytes.invalid("a tile of more than 255 tile-parts")))?;
     let bytes: u64 = parts.iter().map(|cut| cut.needed).sum();
     let mut out = Vec::with_capacity(usize::try_from(bytes).unwrap_or(0) + 4096);
     out.extend_from_slice(&SOC.to_be_bytes());
-    for &(start, length) in &header.segments {
-        out.extend_from_slice(h.get(start, length).map_err(stopped)?);
+    for segment in &header.segments {
+        let length = segment.end - segment.start;
+        out.extend_from_slice(header_bytes.get(segment.start, length).map_err(stopped)?);
     }
     for CutPart {
         part,
@@ -846,15 +952,15 @@ pub fn cut_out<B: AsRef<[u8]>>(
         bytes,
     } in parts
     {
-        let p = Window {
+        let part_bytes = Window {
             bytes: bytes.as_ref(),
             base: part.start,
             location,
         };
-        let needed32 =
-            u32::try_from(*needed).map_err(|_| stopped(p.invalid("a tile-part beyond 4 GB")))?;
+        let needed32 = u32::try_from(*needed)
+            .map_err(|_| stopped(part_bytes.invalid("a tile-part beyond 4 GB")))?;
         let tile_part_start = out.len();
-        out.extend_from_slice(p.get(part.start, *needed).map_err(stopped)?);
+        out.extend_from_slice(part_bytes.get(part.start, *needed).map_err(stopped)?);
         // Psot: the cut tile-part's length
         out[tile_part_start + 6..tile_part_start + 10].copy_from_slice(&needed32.to_be_bytes());
         // TNsot: the parts of the tile in this cut-out
@@ -908,11 +1014,18 @@ mod tests {
                 start,
                 HeaderLimits::default(),
             ));
+            let extent = |e: Extent| (e.width.get(), e.height.get());
             assert_eq!(
-                (header.size, header.tile, header.levels),
+                (extent(header.size), extent(header.tile), header.levels),
                 ((300, 260), (128, 128), 2)
             );
-            assert_eq!(header.tiles(), (3, 3));
+            assert_eq!(
+                header.tiles(),
+                BlockGrid {
+                    columns: 3,
+                    rows: 3
+                }
+            );
             assert_eq!(header.tile_parts.as_ref().map(Vec::len), tlm.then_some(9));
 
             let part = done(tile_part(
@@ -922,7 +1035,7 @@ mod tests {
                 header.first_tile_part,
                 file.len() as u64 - 2,
             ));
-            assert_eq!((part.tile, part.index), (0, 0));
+            assert_eq!((part.tile, part.part_index), (0, 0));
             // one packet per resolution with the default precincts
             assert_eq!(part.packets.len(), 3);
             assert_eq!(header.packets_up_to(0, 0), 1);

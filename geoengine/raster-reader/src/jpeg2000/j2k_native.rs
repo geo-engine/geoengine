@@ -300,7 +300,7 @@ mod tests {
                 Parse::Need(n) => panic!("the whole file should be enough, not {n} bytes"),
             }
         }
-        let (tile, reduce): (u32, u8) = (4, 1);
+        let (tile, reduce): (u16, u8) = (4, 1);
         let file = std::fs::read(path).unwrap();
         let size = file.len() as u64;
         let start = done(index::codestream("file", &file, size)).start;
@@ -314,7 +314,7 @@ mod tests {
         let mut at = main.first_tile_part;
         let part = loop {
             let part = done(index::tile_part("file", &file, 0, at, size - 2));
-            if u32::from(part.tile) == tile {
+            if part.tile == tile {
                 break part;
             }
             at += u64::from(part.length);
@@ -332,14 +332,14 @@ mod tests {
         }];
         let codestream = index::cut_out("file", &main, &file, 0, &parts).unwrap();
         let rect = main.tile_rect(tile, reduce).unwrap();
-        let decoded = decode("file", &codestream, tile, rect, reduce.into()).unwrap();
+        let decoded = decode("file", &codestream, tile.into(), rect, reduce.into()).unwrap();
         assert_eq!(
             (decoded.width, decoded.height),
             (rect.2 as usize, rect.3 as usize)
         );
         Cut {
             codestream,
-            tile,
+            tile: tile.into(),
             reduce: reduce.into(),
         }
     }
