@@ -62,8 +62,9 @@ pub(super) struct Host {
     pace: Mutex<Pace>,
     /// The requests of a paced host pass it one at a time, in the order they came: each takes the
     /// next turn with the pace of that moment, so a change of the pace reaches the requests that
-    /// wait. Guards no data: tokio's mutex is fair and may be held across `.await`.
-    turns: tokio::sync::Mutex<()>,
+    /// wait. A semaphore of one permit, not a mutex: it guards no data, queues fairly, and its
+    /// permit is made to be held across `.await`.
+    one_request_at_a_time: Semaphore,
 }
 
 /// How a host is paced. Its methods take the time as an argument and do no I/O.
@@ -175,7 +176,7 @@ impl Host {
             retries,
             rate_limit: watch::Sender::new(None),
             pace: Mutex::default(),
-            turns: tokio::sync::Mutex::default(),
+            one_request_at_a_time: Semaphore::new(1),
         }
     }
 
@@ -206,12 +207,14 @@ impl Host {
         // the host may have been paced while this request waited for the connection; it holds no
         // connection while it waits for its turn
         drop(connection);
+        let my_turn = self.one_request_at_a_time.acquire();
         let my_turn = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, self.turns.lock())
+            Some(deadline) => tokio::time::timeout_at(deadline, my_turn)
                 .await
                 .map_err(|_| NoTurn::Deadline)?,
-            None => self.turns.lock().await,
-        };
+            None => my_turn.await,
+        }
+        .expect("the turns of a host are never closed");
         loop {
             if !wanted() {
                 return Err(NoTurn::Unwanted);
