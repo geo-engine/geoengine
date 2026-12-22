@@ -439,7 +439,7 @@ async fn it_reads_local_files_without_the_cache() {
     // rewritten in place: the next open sees it, without waiting for a version check
     std::fs::write(&path, content(20_000, 4)).unwrap();
     let rewritten = source.open(&location, FETCH).await.unwrap();
-    assert_ne!(rewritten.version(), file.version());
+    assert_ne!(rewritten.version_tag(), file.version_tag());
     assert_eq!(rewritten.size(), 20_000);
 }
 

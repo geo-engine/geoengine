@@ -243,7 +243,7 @@ impl Kept<'_> {
     fn key(&self, block: (u64, u64)) -> DecodedKey {
         DecodedKey {
             location: self.file.location().clone(),
-            version: self.file.version().to_string(),
+            version_tag: self.file.version_tag().to_string(),
             level: self.level,
             mask: self.mask,
             block,

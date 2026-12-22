@@ -221,8 +221,9 @@ impl OpenFile {
         &self.id.location
     }
 
-    /// The version it was opened in: its `ETag`, or its size and modification time.
-    pub fn version(&self) -> &str {
+    /// The tag of the content it was opened with: the server's `ETag`, or else its size and
+    /// modification time.
+    pub fn version_tag(&self) -> &str {
         &self.id.tag
     }
 

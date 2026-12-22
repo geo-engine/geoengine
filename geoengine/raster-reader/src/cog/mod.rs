@@ -298,9 +298,12 @@ impl RasterFile for Cog {
         let source = &store.source;
         let opened = Self::open_files(source, location, store.cogs.fetch).await?;
         // of all its files: one next to the raster may change alone
-        let versions: Vec<&str> = opened.iter().map(|(_, file)| file.version()).collect();
+        let version_tags: Vec<&str> = opened.iter().map(|(_, file)| file.version_tag()).collect();
         let parse = Self::parse(source.clone(), opened.clone(), store.limits);
-        store.cogs.header(location, versions.join("|"), parse).await
+        store
+            .cogs
+            .header(location, version_tags.join("|"), parse)
+            .await
     }
 
     fn header(&self) -> &Header {

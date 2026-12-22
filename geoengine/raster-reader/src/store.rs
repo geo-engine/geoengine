@@ -77,7 +77,8 @@ pub struct RasterStore {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct DecodedKey {
     pub location: Location,
-    pub version: String,
+    /// the tag of the file's content: its `ETag`, or its size and modification time
+    pub version_tag: String,
     pub level: usize,
     pub mask: bool,
     pub block: (u64, u64),
@@ -165,16 +166,16 @@ impl<F: Send + Sync + 'static> OpenFiles<F> {
         Self { headers, fetch }
     }
 
-    /// The file at `location` in `version`, its header from the cache or parsed by `parse` once
-    /// for concurrent callers.
+    /// The file at `location` with `version_tag` (its `ETag`, or its size and modification time),
+    /// its header from the cache or parsed by `parse` once for concurrent callers.
     pub(crate) async fn header(
         &self,
         location: &Location,
-        version: String,
+        version_tag: String,
         parse: impl Future<Output = Result<F>>,
     ) -> Result<Arc<F>> {
         self.headers
-            .try_get_with((location.clone(), version), async {
+            .try_get_with((location.clone(), version_tag), async {
                 parse.await.map(Arc::new)
             })
             .await

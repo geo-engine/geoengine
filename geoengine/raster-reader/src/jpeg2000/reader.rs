@@ -265,7 +265,7 @@ impl RasterFile for Jp2 {
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
         let source = &store.source;
         let file = source.open(location, store.jp2s.fetch).await?;
-        let version = file.version().to_string();
+        let version_tag = file.version_tag().to_string();
         let parse = async {
             let jp2 = Self::parse(source, file, store.limits).await?;
             // a refusal by the main header's coding style, before any tile is read
@@ -274,7 +274,7 @@ impl RasterFile for Jp2 {
                 .supported(&jp2.file.location().to_string())?;
             Ok(jp2)
         };
-        store.jp2s.header(location, version, parse).await
+        store.jp2s.header(location, version_tag, parse).await
     }
 
     fn header(&self) -> &Header {
@@ -383,7 +383,7 @@ impl Jp2 {
         };
         let key = DecodedKey {
             location: self.file.location().clone(),
-            version: self.file.version().to_string(),
+            version_tag: self.file.version_tag().to_string(),
             level,
             mask: false,
             block,
