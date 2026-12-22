@@ -28,6 +28,27 @@ impl DataType {
             Self::U64 | Self::I64 | Self::F64 => 8,
         }
     }
+
+    /// Whether `value` lies between the smallest and the largest value of the type; for float
+    /// types also what is not a finite number. The type need not hold the value exactly: 1.5 is in
+    /// the range of `U8`. GDAL masks by no nodata value outside the range
+    /// (`GDALNoDataMaskBand::IsNoDataInRange`).
+    pub fn is_in_value_range(self, value: f64) -> bool {
+        let (min, max) = match self {
+            Self::U8 => (f64::from(u8::MIN), f64::from(u8::MAX)),
+            Self::U16 => (f64::from(u16::MIN), f64::from(u16::MAX)),
+            Self::U32 => (f64::from(u32::MIN), f64::from(u32::MAX)),
+            Self::U64 => (u64::MIN as f64, u64::MAX as f64),
+            Self::I8 => (f64::from(i8::MIN), f64::from(i8::MAX)),
+            Self::I16 => (f64::from(i16::MIN), f64::from(i16::MAX)),
+            Self::I32 => (f64::from(i32::MIN), f64::from(i32::MAX)),
+            Self::I64 => (i64::MIN as f64, i64::MAX as f64),
+            Self::F32 => (f64::from(f32::MIN), f64::from(f32::MAX)),
+            Self::F64 => (f64::MIN, f64::MAX),
+        };
+        let float = matches!(self, Self::F32 | Self::F64);
+        (min..=max).contains(&value) || (float && !value.is_finite())
+    }
 }
 
 /// Samples of one type, row by row.

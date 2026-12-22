@@ -579,7 +579,8 @@ async fn it_reads_each_band_of_a_file_of_bands_interleaved_by_pixel_as_gdal_does
 }
 
 /// GDAL takes the last band as mask of the others if it is alpha, there are 2 or 4 bands of 8 or
-/// 16 bits and the file has no nodata value. Otherwise an alpha band is a band as the others.
+/// 16 bits and the file has no nodata value in the type's range. Otherwise an alpha band is a band
+/// as the others.
 #[tokio::test]
 async fn it_reads_an_alpha_band_as_gdal_does() {
     const TILED: [&str; 4] = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", "ALPHA=YES"];
@@ -678,6 +679,41 @@ async fn it_reads_an_alpha_band_as_gdal_does() {
 }
 
 /// The data and the mask in a file of its own are read within one limit per read.
+/// GDAL ignores a nodata value outside the type's range, and then takes the alpha band as mask.
+#[tokio::test]
+async fn it_reads_an_alpha_band_next_to_a_nodata_value_outside_the_range_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "TILED=YES",
+        "ALPHA=YES",
+        "PHOTOMETRIC=RGB",
+        "INTERLEAVE=PIXEL",
+    ];
+    let path = write_bands::<u8>(
+        dir.path(),
+        "rgba_nodata_out_of_range.tif",
+        "GTiff",
+        (600, 400),
+        4,
+        shifted(noise_u8),
+        &options,
+        Some(-9999.0),
+        false,
+    );
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let cog = Cog::open(&store, &location(&server, "rgba_nodata_out_of_range.tif"))
+        .await
+        .unwrap();
+    assert_eq!(cog.header().nodata, Some(-9999.0));
+    assert!(cog.header().mask_is_alpha);
+    let gdal = Dataset::open(&path).unwrap();
+    let (_, mask) = gdal_window(&gdal, 0, 0, (0, 0), (600, 400)).unwrap();
+    let mask = mask.expect("GDAL's alpha mask");
+    assert!(mask.contains(&true) && mask.contains(&false));
+    assert_equal_to_gdal(&path).await;
+}
+
 #[tokio::test]
 async fn it_counts_a_mask_file_into_the_limit_of_the_read() {
     let dir = tempfile::tempdir().unwrap();

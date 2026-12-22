@@ -134,9 +134,12 @@ pub(super) fn grid<T: Pixel>(
             MaskedGrid::new(data, valid).map_err(mismatch)?,
         ));
     }
-    // GDAL does not mask by a file's value outside the type's range
-    // (`GDALNoDataMaskBand::IsNoDataInRange`); the dataset's own is cast, as the workers do
-    let of_file = read.nodata.filter(|&value| T::is_in_value_range(value));
+    // GDAL does not mask by a file's value outside the type's range; the dataset's own is cast,
+    // as the workers do
+    let data_type = read.block.pixels.data_type();
+    let of_file = read
+        .nodata
+        .filter(|&value| data_type.is_in_value_range(value));
     Ok(match params.no_data_value.or(of_file) {
         // converts all-nodata grids to empty ones
         Some(value) => NoDataValueGrid::new(data, Some(T::from_(value))).into(),

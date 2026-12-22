@@ -118,8 +118,11 @@ pub(super) fn check(
     let nodata: Option<f64> = full_resolution
         .gdal_nodata()
         .and_then(|v| v.trim().parse().ok());
-    let mask_is_alpha =
-        masks.is_empty() && nodata.is_none() && ends_with_alpha(full_resolution, sample_type);
+    // GDAL takes the alpha band as mask next to a nodata value outside the type's range
+    let masking_nodata = nodata.filter(|&value| sample_type.is_in_value_range(value));
+    let mask_is_alpha = masks.is_empty()
+        && masking_nodata.is_none()
+        && ends_with_alpha(full_resolution, sample_type);
     let (transform, epsg) = georeference(location, full_resolution);
     let header = Header {
         levels: levels.iter().map(|image| image.level).collect(),
