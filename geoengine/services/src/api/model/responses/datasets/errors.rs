@@ -136,7 +136,9 @@ pub enum AddDatasetTilesError {
         file_path: String,
     },
     #[snafu(display(
-        "Tile file {file_path} does not have the dataset's spatial reference {expected}{hint}"
+        "Tile file {file_path} has the spatial reference {}, not the dataset's {}{hint}",
+        spatial_reference_name(found),
+        spatial_reference_name(expected)
     ))]
     TileFileSpatialReferenceMismatch {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
@@ -162,6 +164,19 @@ pub enum AddDatasetTilesError {
         overview_level: u32,
         file_path: String,
     },
+}
+
+/// The name of a spatial reference in a message, or "none": `Unreferenced` displays as nothing.
+fn spatial_reference_name(
+    spatial_reference: &geoengine_datatypes::spatial_reference::SpatialReferenceOption,
+) -> String {
+    use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
+    match spatial_reference {
+        SpatialReferenceOption::SpatialReference(spatial_reference) => {
+            spatial_reference.to_string()
+        }
+        SpatialReferenceOption::Unreferenced => "none".to_string(),
+    }
 }
 
 impl axum::response::IntoResponse for AddDatasetTilesError {

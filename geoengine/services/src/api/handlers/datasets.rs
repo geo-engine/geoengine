@@ -6023,10 +6023,19 @@ mod tests {
 
         assert!(check(descriptor.clone()).await.is_ok());
         descriptor.spatial_reference = SpatialReference::web_mercator().into();
-        assert!(matches!(
-            check(descriptor).await,
-            Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { hint: "", .. })
-        ));
+        let error = check(descriptor).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                AddDatasetTilesError::TileFileSpatialReferenceMismatch { hint: "", .. }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "Tile file raster/cloud_optimized_geotiff_from_stream_compressed.tiff has the spatial \
+             reference EPSG:4326, not the dataset's EPSG:3857"
+        );
     }
 
     /// The native reader names no CRS without an EPSG code, so the GDAL workers, if there are
@@ -6089,14 +6098,20 @@ mod tests {
         let with_workers = readers(crate::util::tests::gdal_process_pool_with_workers(1));
         assert!(check(with_workers).await.is_ok());
         let without_workers = readers(crate::util::tests::gdal_process_pool_without_workers());
-        let error = check(without_workers).await;
+        let error = check(without_workers).await.unwrap_err();
         assert!(
             matches!(
                 &error,
-                Err(AddDatasetTilesError::TileFileSpatialReferenceMismatch { hint, .. })
+                AddDatasetTilesError::TileFileSpatialReferenceMismatch { hint, .. }
                     if hint.contains("native reader")
             ),
             "the native header as it is, with a hint: {error:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .starts_with("Tile file a.tif has the spatial reference none, not the dataset's EPSG:4326: the native reader"),
+            "{error}"
         );
     }
 }
