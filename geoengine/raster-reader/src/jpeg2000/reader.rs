@@ -43,7 +43,7 @@ use crate::store::{DecodedKey, Plane};
 use crate::to_usize;
 use crate::{BlockRead, RasterFile, RasterStore};
 use bytes::Bytes;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU8, NonZeroU64};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -71,17 +71,17 @@ pub struct Jp2 {
     main_bytes: Bytes,
     main_base: u64,
     /// start and length of each tile's first tile-part, once known
-    parts: Box<[OnceLock<PartAt>]>,
+    first_parts: Box<[OnceLock<PartAt>]>,
     /// with a tile index: start and length of every tile-part of each tile, in file order
-    indexed: Option<Box<[Positions]>>,
+    indexed_parts: Option<Box<[Positions]>>,
     /// the longest tile-part seen, so that a search window holds at least two
     longest: AtomicU32,
     /// the most tile-parts a tile was seen to have, so that a search window reaches past a tile
     most_parts: AtomicU32,
     /// the offset of the codestream's end marker, where a last tile-part without length ends
-    eoc: u64,
+    end_of_codestream: u64,
     /// the component that is the alpha band; the mask of the other bands if the header says so
-    alpha: Option<u16>,
+    alpha_component: Option<u16>,
 }
 
 /// Start and length of tile-parts.
@@ -98,24 +98,51 @@ struct PartAt {
 /// its start.
 type ReadPart = CutPart<Bytes>;
 
+/// A tile of a read and where its first tile-part is.
+#[derive(Clone, Copy)]
+struct TileStart {
+    tile: u16,
+    first_part: PartAt,
+}
+
+/// A tile-part whose header a read fetches next: its start and, where known, its length.
+#[derive(Clone, Copy)]
+struct NextPart {
+    start: u64,
+    length: Option<u32>,
+}
+
+/// A [`NextPart`] of the tile in slot `slot` of a read.
+struct PlannedPart {
+    slot: usize,
+    part: NextPart,
+}
+
+/// The bytes at `range` that a read still needs of part `part` of the tile in slot `tile_slot`.
+struct MissingBytes {
+    tile_slot: usize,
+    part: usize,
+    range: Range<u64>,
+}
+
 /// Tiles searched for together under one budget: a Sentinel-2 file of 121 tiles stays one group.
 const SEARCH_GROUP: usize = 128;
 
 /// What a read knows of one of its tiles while it takes the tile's parts.
 struct TileRead {
-    tile: usize,
+    tile: u16,
     /// the packets the decode needs: those of the resolutions it keeps
-    want: u64,
+    packets_needed: u64,
     /// the tile's first parts, in order
     parts: Vec<ReadPart>,
     /// the packets of `parts`
     packets: u64,
     /// whether the decode needs all of the tile, see [`MainHeader::whole_tiles`]
-    whole: bool,
+    needs_whole_tile: bool,
     /// whether each of `parts` lists its packets
-    counted: bool,
+    parts_list_packets: bool,
     /// the tile's number of parts, if one of `parts` states it
-    count: Option<std::num::NonZeroU8>,
+    part_count: Option<NonZeroU8>,
     /// whether `parts` are all the read needs
     done: bool,
 }
@@ -124,18 +151,34 @@ impl Jp2 {
     /// The bytes its header takes in memory, about: the main header and the tiles' positions.
     pub(crate) fn header_bytes(&self) -> u64 {
         let position = size_of::<OnceLock<PartAt>>() + size_of::<Positions>();
-        let indexed = self.indexed.iter().flatten().map(Vec::len).sum::<usize>();
-        (self.main_bytes.len() + self.parts.len() * position + indexed * size_of::<PartAt>()) as u64
+        let indexed = self
+            .indexed_parts
+            .iter()
+            .flatten()
+            .map(Vec::len)
+            .sum::<usize>();
+        let first_parts = self.first_parts.len() * position;
+        (self.main_bytes.len() + first_parts + indexed * size_of::<PartAt>()) as u64
     }
 
     /// Reads and checks the main header of `file`. With a tile index, the tiles' positions come
-    /// with it; without, reads search for them.
+    /// with it; without, reads search for them. Its steps:
+    ///
+    /// 1. the file's start, read until the main header parses;
+    /// 2. the levels and the sample type;
+    /// 3. a slot per tile for its first tile-part, and the tile index if there is one;
+    /// 4. the boxes after the codestream, and the georeference;
+    /// 5. the alpha band and whether it is the mask of the others;
+    /// 6. the `Jp2`;
+    /// 7. the first tile-parts from the tile index, or those that came with the header.
     async fn parse(source: &ByteSource, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
         let location = file.location().to_string();
         let mut stats = ReadStats::default();
         // the header read is a read of its own
         let budget = source.budget();
         let size = file.size();
+
+        // 1. the file's start up to the end of the main header
         let mut have = Bytes::new();
         let mut want = file.fetch().open_bytes.get().min(size);
         let (main, main_base, end) = loop {
@@ -157,20 +200,25 @@ impl Jp2 {
                 Parse::Need(n) => want = n.max(want * 2).min(size.max(n)),
             }
         };
+
+        // 2. the levels and the sample type
         let levels = levels(&location, &main)?;
         let Some(data_type) = super::data_type(main.precision.into(), main.signed) else {
             let bits = main.precision;
             return unsupported(&location, &format!("samples of {bits} bits"));
         };
+
+        // 3. the tiles' slots and the tile index
         let grid = main.tiles();
         let tiles = usize::try_from(grid.columns * grid.rows).unwrap_or(usize::MAX);
-        let parts: Box<[OnceLock<PartAt>]> = (0..tiles).map(|_| OnceLock::new()).collect();
+        let first_parts: Box<[OnceLock<PartAt>]> = (0..tiles).map(|_| OnceLock::new()).collect();
         let main_end = usize::try_from(main.first_tile_part).unwrap_or(usize::MAX);
-        let indexed = (main.tile_parts.as_ref())
+        let indexed_parts = (main.tile_parts.as_ref())
             .map(|index| indexed(&location, index, main.first_tile_part, tiles, size))
             .transpose()?;
-        // the boxes before the codestream are in what was read to find it; GDAL reads the boxes
-        // after it too, where it writes a georeference changed in place
+
+        // 4. the boxes before the codestream are in what was read to find it; GDAL reads the
+        // boxes after it too, where it writes a georeference changed in place
         let long_tail = size.saturating_sub(end) > MAX_TAIL_BYTES;
         let tail = if end >= size || long_tail {
             Bytes::new()
@@ -180,12 +228,16 @@ impl Jp2 {
             read_one(source, &file, end..size, &budget, &mut stats).await?
         };
         let georeference = georeference(&location, &have, &tail, long_tail);
-        let alpha = alpha_component(&have, main.components);
-        if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
+
+        // 5. the alpha band and its mask
+        let alpha_component = alpha_component(&have, main.components);
+        if main.one_bit.is_some() && (main.one_bit != alpha_component || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
         }
-        let mask_is_alpha = alpha == Some(main.components - 1)
+        let mask_is_alpha = alpha_component == Some(main.components - 1)
             && last_alpha_band_is_mask(main.components, data_type);
+
+        // 6. the opened file
         let jp2 = Self {
             header: Header {
                 levels,
@@ -206,18 +258,20 @@ impl Jp2 {
                     .unwrap_or_default(),
             ),
             main_base,
-            parts,
-            indexed,
+            first_parts,
+            indexed_parts,
             longest: AtomicU32::new(0),
             most_parts: AtomicU32::new(1),
             // the codestream ends with its end marker
-            eoc: end.saturating_sub(2),
-            alpha,
+            end_of_codestream: end.saturating_sub(2),
+            alpha_component,
             main,
             file,
         };
-        if let Some(indexed) = &jp2.indexed {
-            for (slot, of_tile) in jp2.parts.iter().zip(indexed) {
+
+        // 7. the first tile-parts that are known already
+        if let Some(indexed) = &jp2.indexed_parts {
+            for (slot, of_tile) in jp2.first_parts.iter().zip(indexed) {
                 slot.get_or_init(|| of_tile[0]);
             }
         } else {
@@ -293,7 +347,8 @@ impl RasterFile for Jp2 {
         // a decode holds the samples of all bands
         let bands = u64::from(self.header.bands);
         let area = (self.header).area(&location, band, level, (&x, &y), bands, limits)?;
-        let columns = self.header.levels[level].blocks().columns;
+        // `area` refuses a level beyond the header's, which are at most 33
+        let reduce = u8::try_from(level).unwrap_or(u8::MAX);
         let mut stats = ReadStats::default();
         // the tiles of the read are its blocks
         let blocks: Vec<BlockPosition> = y
@@ -303,27 +358,26 @@ impl RasterFile for Jp2 {
         // Without a tile index each tile is searched for. The searches of a group run together,
         // as their windows lie all over the file, and what one finds, the others take from
         // `parts`. Each group has a budget of its own and drops its windows when it ends.
-        let mut positions = Vec::with_capacity(blocks.len());
+        let mut starts = Vec::with_capacity(blocks.len());
         for group in blocks.chunks(SEARCH_GROUP) {
             let (location_ref, budget) = (&location, &source.budget());
             let searches = group.iter().map(|&at| async move {
-                let tile = usize::try_from(at.row * columns + at.column).unwrap_or(usize::MAX);
+                let tile = self.tile_index(location_ref, at)?;
                 let mut stats = ReadStats::default();
-                let at = self
+                let first_part = self
                     .locate(source, location_ref, tile, budget, &mut stats)
                     .await?;
-                Ok::<_, Error>((tile, at, stats))
+                Ok::<_, Error>((TileStart { tile, first_part }, stats))
             });
-            for (tile, at, searched) in futures::future::try_join_all(searches).await? {
+            for (start, searched) in futures::future::try_join_all(searches).await? {
                 stats += searched;
-                positions.push((tile, at));
+                starts.push(start);
             }
         }
 
-        let reduce = u8::try_from(level).unwrap_or(u8::MAX);
         let budget = source.budget();
         let parts = self
-            .tile_parts(source, &location, &positions, reduce, &budget, &mut stats)
+            .tile_parts(source, &location, &starts, reduce, &budget, &mut stats)
             .await?;
         // a refusal by a tile's own coding style, before its decode
         for parts in &parts {
@@ -333,7 +387,7 @@ impl RasterFile for Jp2 {
         }
 
         let decodes = blocks.iter().zip(&parts).map(|(&at, parts)| {
-            let decoded = self.decode_tile(store, pool, &location, parts, at, level);
+            let decoded = self.decode_tile(store, pool, &location, parts, at, reduce);
             async move {
                 Ok::<_, Error>(SharedBlock {
                     at,
@@ -349,8 +403,15 @@ impl RasterFile for Jp2 {
 }
 
 impl Jp2 {
-    /// The tile at `block` of `level`, decoded from `parts`. The reads of a tile share one decode:
-    /// those of its bands, and those of the windows of a tile larger than a read's unit.
+    /// The index of the tile that is `block` of every level.
+    fn tile_index(&self, location: &str, block: BlockPosition) -> Result<u16> {
+        let index = block.row * self.main.tiles().columns + block.column;
+        // `parse_siz` refuses a grid of more than 65536 tiles
+        u16::try_from(index).or_else(|_| invalid(location, &format!("no tile {index}")))
+    }
+
+    /// The tile at `block` of level `reduce`, decoded from `parts`. The reads of a tile share one
+    /// decode: those of its bands, and those of the windows of a tile larger than a read's unit.
     async fn decode_tile(
         &self,
         store: &RasterStore,
@@ -358,11 +419,9 @@ impl Jp2 {
         location: &str,
         parts: &[ReadPart],
         block: BlockPosition,
-        level: usize,
+        reduce: u8,
     ) -> Result<Arc<DecodedTile>> {
-        let columns = self.main.tiles().columns;
-        let tile = u16::try_from(block.row * columns + block.column).unwrap_or(u16::MAX);
-        let reduce = u8::try_from(level).unwrap_or(u8::MAX);
+        let tile = self.tile_index(location, block)?;
         let decoded = async move {
             let Some(rect) = self.main.tile_rect(tile, reduce) else {
                 return invalid(location, &format!("tile {tile} outside the grid"));
@@ -391,7 +450,7 @@ impl Jp2 {
         let key = DecodedKey {
             location: self.file.location().clone(),
             version_tag: self.file.version_tag().to_string(),
-            level,
+            level: usize::from(reduce),
             plane: Plane::Data,
             block,
         };
@@ -410,7 +469,7 @@ impl Jp2 {
         let mut pixels = Pixels::filled(self.header.data_type, samples, 0.0);
         // the alpha band is the mask of the others, and has none itself
         let alpha = self
-            .alpha
+            .alpha_component
             .filter(|&alpha| alpha != band && self.header.mask_is_alpha);
         let mut mask = alpha.map(|_| vec![false; samples]);
         for SharedBlock { at, tile } in decoded {
@@ -427,17 +486,7 @@ impl Jp2 {
                     &format!("tile {bx}, {by} decoded to {size} pixels"),
                 );
             }
-            let band_of = |band: u16| {
-                let bands = tile.bands.len();
-                let wrong = || {
-                    invalid(
-                        location,
-                        &format!("tile {bx}, {by} decoded to {bands} bands"),
-                    )
-                };
-                tile.bands.get(usize::from(band)).map_or_else(wrong, Ok)
-            };
-            let samples = band_of(band)?;
+            let samples = band_of(location, tile, *at, band)?;
             // GDAL reads a 1-bit alpha band in the others' type, as 0 and 255 next to 8-bit bands
             let scale = if self.main.precision == 8 { 255 } else { 1 };
             let widened = (self.main.one_bit == Some(band))
@@ -451,7 +500,13 @@ impl Jp2 {
                 );
             }
             if let (Some(mask), Some(alpha)) = (&mut mask, alpha) {
-                copy_mask(mask, band_of(alpha)?, tile.width, *at, area);
+                copy_mask(
+                    mask,
+                    band_of(location, tile, *at, alpha)?,
+                    tile.width,
+                    *at,
+                    area,
+                );
             }
         }
         Ok(Block {
@@ -463,50 +518,50 @@ impl Jp2 {
         })
     }
 
-    /// The tile-parts a decode without `reduce` resolutions needs of each tile at `positions` (a
-    /// tile and where its first part is), with the bytes it needs of each. See the module's
-    /// documentation for which parts these are and what reading them costs.
+    /// The tile-parts a decode without `reduce` resolutions needs of each tile at `starts`, with
+    /// the bytes it needs of each. See the module's documentation for which parts these are and
+    /// what reading them costs. Its steps:
+    ///
+    /// 1. a `TileRead` per tile;
+    /// 2. in rounds: the next parts each unfinished tile needs, their prefixes read at once, and
+    ///    each part's header parsed (reading more until it fits), checked against the tile index
+    ///    and the file, and added to its tile;
+    /// 3. the missing bytes of all parts, with one read.
     async fn tile_parts(
         &self,
         source: &ByteSource,
         location: &str,
-        positions: &[(usize, PartAt)],
+        starts: &[TileStart],
         reduce: u8,
         budget: &ReadBudget,
         stats: &mut ReadStats,
     ) -> Result<Vec<Vec<ReadPart>>> {
         let size = self.file.size();
+
+        // 1. a read per tile
         let resolution = self.main.levels.saturating_sub(reduce);
-        let mut tiles: Vec<TileRead> = positions
+        let mut tiles: Vec<TileRead> = starts
             .iter()
-            .map(|&(tile, _)| TileRead {
-                tile,
-                want: self
-                    .main
-                    .packets_up_to(u16::try_from(tile).unwrap_or(u16::MAX), resolution),
+            .map(|start| TileRead {
+                tile: start.tile,
+                packets_needed: self.main.packets_up_to(start.tile, resolution),
                 parts: Vec::new(),
                 packets: 0,
-                whole: false,
-                counted: true,
-                count: None,
+                needs_whole_tile: false,
+                parts_list_packets: true,
+                part_count: None,
                 done: false,
             })
             .collect();
 
-        // each round takes at least one part of every unfinished tile, and a tile has at most
+        // 2. each round takes at least one part of every unfinished tile, and a tile has at most
         // 256: a part is only taken with the index that follows the part before
         loop {
-            // the tile-parts whose headers this round reads: the tile's slot, the part's start
-            // and, where known, its length
             let mut next = Vec::new();
-            for (slot, (tile, &(_, first))) in tiles.iter().zip(positions).enumerate() {
+            for (slot, (tile, start)) in tiles.iter().zip(starts).enumerate() {
                 if !tile.done {
-                    let parts = self.next_parts(location, tile, first, reduce)?;
-                    next.extend(
-                        parts
-                            .into_iter()
-                            .map(|(start, length)| (slot, start, length)),
-                    );
+                    let parts = self.next_parts(location, tile, start.first_part, reduce)?;
+                    next.extend(parts.into_iter().map(|part| PlannedPart { slot, part }));
                 }
             }
             if next.is_empty() {
@@ -514,7 +569,8 @@ impl Jp2 {
             }
             let prefixes: Vec<Range<u64>> = next
                 .iter()
-                .map(|&(_, start, length)| {
+                .map(|planned| {
+                    let NextPart { start, length } = planned.part;
                     let prefix = length.map_or(TILE_PART_PREFIX, |length| {
                         u64::from(length).min(TILE_PART_PREFIX)
                     });
@@ -522,77 +578,99 @@ impl Jp2 {
                 })
                 .collect();
             let prefix_bytes = read(source, &self.file, &prefixes, budget, stats).await?;
-            for (&(slot, start, length), mut bytes) in next.iter().zip(prefix_bytes) {
+            for (PlannedPart { slot, part }, mut bytes) in next.into_iter().zip(prefix_bytes) {
                 if tiles[slot].done {
                     // read ahead for a tile that needed fewer parts
                     continue;
                 }
-                // a part of unknown length ends with the file at the latest
-                let limit = length.map_or(size - start, u64::from);
-                let part = loop {
-                    match index::tile_part(location, &bytes, start, start, self.eoc)? {
-                        Parse::Done(part) => break part,
-                        Parse::Need(n) if n <= limit && n > bytes.len() as u64 => {
-                            // at least twice as much: the header is parsed anew each time
-                            let more = n.max(2 * bytes.len() as u64).min(limit);
-                            bytes =
-                                read_one(source, &self.file, start..start + more, budget, stats)
-                                    .await?;
-                        }
-                        Parse::Need(_) => {
-                            return invalid(location, "a tile-part header beyond its tile-part");
-                        }
-                    }
-                };
-                if length.is_some_and(|length| length != part.length)
-                    || part.start + u64::from(part.length) > size
-                {
-                    return invalid(
-                        location,
-                        "a tile-part of another length than the tile index or the file allows",
-                    );
-                }
-                self.take(location, &mut tiles[slot], part, bytes, reduce)?;
+                let part = self
+                    .parse_part(source, location, part, &mut bytes, budget, stats)
+                    .await?;
+                self.add_part(location, &mut tiles[slot], part, bytes, reduce)?;
             }
         }
         if tiles.iter().any(|tile| !tile.done) {
             return invalid(location, "a tile without the tile-parts of its tile index");
         }
 
-        let missing: Vec<(usize, usize, Range<u64>)> = tiles
+        // 3. the bytes of the parts that their prefixes did not bring
+        let missing: Vec<MissingBytes> = tiles
             .iter()
             .enumerate()
-            .flat_map(|(t, tile)| {
+            .flat_map(|(tile_slot, tile)| {
                 tile.parts
                     .iter()
                     .enumerate()
                     .filter(|(_, read)| read.needed > read.bytes.len() as u64)
-                    .map(move |(p, read)| (t, p, read.part.start..read.part.start + read.needed))
+                    .map(move |(part, read)| MissingBytes {
+                        tile_slot,
+                        part,
+                        range: read.part.start..read.part.start + read.needed,
+                    })
             })
             .collect();
         if !missing.is_empty() {
-            let ranges: Vec<Range<u64>> = missing.iter().map(|(_, _, r)| r.clone()).collect();
+            let ranges: Vec<Range<u64>> = missing.iter().map(|m| m.range.clone()).collect();
             let fetched = read(source, &self.file, &ranges, budget, stats).await?;
-            for (&(t, p, _), bytes) in missing.iter().zip(fetched) {
-                tiles[t].parts[p].bytes = bytes;
+            for (missing, bytes) in missing.iter().zip(fetched) {
+                tiles[missing.tile_slot].parts[missing.part].bytes = bytes;
             }
         }
         Ok(tiles.into_iter().map(|tile| tile.parts).collect())
     }
 
-    /// Start and, where known, length of the parts of `tile` whose headers its read fetches
-    /// next; `first` is where its first part is.
+    /// The header of the tile-part `next`, of which `bytes` are the start, checked against the
+    /// tile index and the file. Until the header fits, `bytes` grow by reading more of the part.
+    async fn parse_part(
+        &self,
+        source: &ByteSource,
+        location: &str,
+        next: NextPart,
+        bytes: &mut Bytes,
+        budget: &ReadBudget,
+        stats: &mut ReadStats,
+    ) -> Result<TilePart> {
+        let (size, start) = (self.file.size(), next.start);
+        // a part of unknown length ends with the file at the latest
+        let limit = next.length.map_or(size - start, u64::from);
+        let part = loop {
+            match index::tile_part(location, bytes, start, start, self.end_of_codestream)? {
+                Parse::Done(part) => break part,
+                Parse::Need(n) if n <= limit && n > bytes.len() as u64 => {
+                    // at least twice as much: the header is parsed anew each time
+                    let more = n.max(2 * bytes.len() as u64).min(limit);
+                    *bytes =
+                        read_one(source, &self.file, start..start + more, budget, stats).await?;
+                }
+                Parse::Need(_) => {
+                    return invalid(location, "a tile-part header beyond its tile-part");
+                }
+            }
+        };
+        if next.length.is_some_and(|length| length != part.length)
+            || part.start + u64::from(part.length) > size
+        {
+            return invalid(
+                location,
+                "a tile-part of another length than the tile index or the file allows",
+            );
+        }
+        Ok(part)
+    }
+
+    /// The parts of `tile` whose headers its read fetches next; `first` is where its first part
+    /// is.
     fn next_parts(
         &self,
         location: &str,
         tile: &TileRead,
         first: PartAt,
         reduce: u8,
-    ) -> Result<Vec<(u64, Option<u32>)>> {
+    ) -> Result<Vec<NextPart>> {
         let have = tile.parts.len();
-        if let Some(indexed) = &self.indexed {
+        if let Some(indexed) = &self.indexed_parts {
             let rest = indexed
-                .get(tile.tile)
+                .get(usize::from(tile.tile))
                 .and_then(|parts| parts.get(have..))
                 .unwrap_or_default();
             // full resolution needs every part, so their headers come with one read; a coarser
@@ -601,11 +679,17 @@ impl Jp2 {
             return Ok(rest
                 .iter()
                 .take(ahead)
-                .map(|at| (at.start, Some(at.length)))
+                .map(|at| NextPart {
+                    start: at.start,
+                    length: Some(at.length),
+                })
                 .collect());
         }
         let Some(CutPart { part: last, .. }) = tile.parts.last() else {
-            return Ok(vec![(first.start, Some(first.length))]);
+            return Ok(vec![NextPart {
+                start: first.start,
+                length: Some(first.length),
+            }]);
         };
         // without a tile index, a further part is only looked for where the part before ends
         let start = last.start + u64::from(last.length);
@@ -615,12 +699,15 @@ impl Jp2 {
                 "tiles that do not tell where their tile-parts end",
             );
         }
-        Ok(vec![(start, None)])
+        Ok(vec![NextPart {
+            start,
+            length: None,
+        }])
     }
 
     /// Adds `part`, the next of `tile`'s parts, with its `bytes` to the tile's read, and decides
     /// how much of it the read needs and whether it is the last the read takes.
-    fn take(
+    fn add_part(
         &self,
         location: &str,
         tile: &mut TileRead,
@@ -629,19 +716,19 @@ impl Jp2 {
         reduce: u8,
     ) -> Result<()> {
         let have = tile.parts.len();
-        if usize::from(part.tile) != tile.tile || usize::from(part.part_index) != have {
+        if part.tile != tile.tile || usize::from(part.part_index) != have {
             return unsupported(
                 location,
                 "tile-parts of a tile that do not follow each other",
             );
         }
         if part.part_count.is_some() {
-            tile.count = part.part_count;
+            tile.part_count = part.part_count;
         }
         let listed = self
-            .indexed
+            .indexed_parts
             .as_ref()
-            .and_then(|indexed| indexed.get(tile.tile));
+            .and_then(|indexed| indexed.get(usize::from(tile.tile)));
         if let Some(listed) = listed
             && let Some(count) = part.part_count
             && usize::from(count.get()) != listed.len()
@@ -654,25 +741,27 @@ impl Jp2 {
         }
         let before = tile.packets;
         tile.packets += part.packets.len() as u64;
-        tile.counted &= !part.packets.is_empty();
+        tile.parts_list_packets &= !part.packets.is_empty();
         // a part that ends with the codestream is the last of all
-        let last = part.start + u64::from(part.length) >= self.eoc
-            || match &self.indexed {
+        let last = part.start + u64::from(part.length) >= self.end_of_codestream
+            || match &self.indexed_parts {
                 Some(indexed) => indexed
-                    .get(tile.tile)
+                    .get(usize::from(tile.tile))
                     .is_none_or(|parts| have + 1 >= parts.len()),
                 None => tile
-                    .count
+                    .part_count
                     .is_some_and(|count| have + 1 >= usize::from(count.get())),
             };
         // only packet lengths tell that the decode's packets are all there before the last part,
         // and only where the first packets are those of the coarse resolutions. With EPH markers,
         // decoders such as OpenJPEG read on into the next packet's header and fail at a missing
         // one, also where the read ends with a tile-part: such tiles are read whole.
-        tile.whole |= self.main.whole_tiles || part.own_coding;
-        let enough = !tile.whole && tile.counted && tile.packets >= tile.want;
+        tile.needs_whole_tile |= self.main.whole_tiles || part.own_coding;
+        let enough = !tile.needs_whole_tile
+            && tile.parts_list_packets
+            && tile.packets >= tile.packets_needed;
         let needed = if enough && reduce > 0 {
-            part.needed(tile.want - before)
+            part.needed(tile.packets_needed - before)
         } else {
             u64::from(part.length)
         };
@@ -685,19 +774,27 @@ impl Jp2 {
         Ok(())
     }
 
-    /// Where `tile`'s first tile-part is: known, or searched for. Each step reads a window and keeps
-    /// every tile-part it finds there; a guess first, then halving the unknown range, then hops
-    /// from the nearest tile-part before.
+    /// Where `tile`'s first tile-part is: known, or searched for. Each round reads a window and
+    /// keeps every tile-part it finds there; a guess first, then halving the unknown range, then
+    /// hops from the nearest tile-part before. A round's steps:
+    ///
+    /// 1. return the position if a search has found it;
+    /// 2. the nearest tiles before and after whose position is known;
+    /// 3. the window's size;
+    /// 4. the window's start: after the tile before, or a guess between the known tiles;
+    /// 5. a window the round before scanned already is not read again;
+    /// 6. read and scan the window, or widen the next one.
     async fn locate(
         &self,
         source: &ByteSource,
         location: &str,
-        tile: usize,
+        tile: u16,
         budget: &ReadBudget,
         stats: &mut ReadStats,
     ) -> Result<PartAt> {
         let size = self.file.size();
-        let tiles = self.parts.len();
+        let tiles = self.first_parts.len();
+        let tile = usize::from(tile);
         if tile >= tiles {
             return invalid(location, &format!("no tile {tile}"));
         }
@@ -705,30 +802,36 @@ impl Jp2 {
         // a window shows none, the parts are longer than it: the next one is twice as long. It
         // stays that wide after a hit on purpose: smaller windows would need more requests for
         // the next hops.
-        let mut widen = 0;
+        let mut doublings = 0;
         // rounds whose window showed a tile-part; a round that widens searches the same place again
-        let mut step = 0;
+        let mut hits = 0;
         // the window of the round before: the same bytes show nothing new
         let mut scanned = None;
         // each round finds a tile-part or widens, so this bounds a search through every one
         for _ in 0..tiles + 48 {
-            if let Some(&found) = self.parts[tile].get() {
+            // 1. a position found
+            if let Some(&found) = self.first_parts[tile].get() {
                 return Ok(found);
             }
+
+            // 2. the nearest known tiles
             let below = (0..tile)
                 .rev()
-                .find_map(|t| self.parts[t].get().map(|&p| (t, p)));
-            let above = (tile + 1..tiles).find_map(|t| self.parts[t].get().map(|&p| (t, p)));
-            // two tiles of the longest parts seen, so that a hop from a tile reaches the next
+                .find_map(|t| self.first_parts[t].get().map(|&p| (t, p)));
+            let above = (tile + 1..tiles).find_map(|t| self.first_parts[t].get().map(|&p| (t, p)));
+
+            // 3. two tiles of the longest parts seen, so that a hop from a tile reaches the next
             let window = MIN_SEARCH_WINDOW
                 .max(
                     2 * u64::from(self.longest.load(Ordering::Relaxed))
                         * u64::from(self.most_parts.load(Ordering::Relaxed)),
                 )
-                .saturating_mul(1 << widen)
+                .saturating_mul(1 << doublings)
                 .min(size);
+
+            // 4. the window's start
             let from = match below {
-                Some((t, at)) if tile - t == 1 || step >= 2 * GUESSES => {
+                Some((t, at)) if tile - t == 1 || hits >= 2 * GUESSES => {
                     at.start + u64::from(at.length)
                 }
                 _ => {
@@ -738,11 +841,11 @@ impl Jp2 {
                     let (low, low_tile) = (0..tile)
                         .rev()
                         .find_map(|t| {
-                            let start = self.parts[t].get()?.start;
+                            let start = self.first_parts[t].get()?.start;
                             (start < high).then_some((start, t))
                         })
                         .unwrap_or((self.main.first_tile_part.min(high), 0));
-                    let guess = if step < GUESSES {
+                    let guess = if hits < GUESSES {
                         let share = (tile - low_tile) as u64;
                         low + (high - low) * share / ((high_tile - low_tile) as u64).max(1)
                     } else {
@@ -759,19 +862,23 @@ impl Jp2 {
             if from >= end {
                 break;
             }
+
+            // 5. a window scanned already
             if scanned.replace((from, end)) == Some((from, end)) {
-                if step >= 2 * GUESSES {
+                if hits >= 2 * GUESSES {
                     // the last way to look, from the nearest tile before, found no further one
                     break;
                 }
-                step += 1;
+                hits += 1;
                 continue;
             }
+
+            // 6. read and scan, or widen
             let bytes = read_one(source, &self.file, from..end, budget, stats).await?;
             if self.scan(location, &bytes, from)? {
-                step += 1;
+                hits += 1;
             } else {
-                widen = (widen + 1).min(32);
+                doublings = (doublings + 1).min(32);
             }
         }
         unsupported(
@@ -796,10 +903,10 @@ impl Jp2 {
             let start = base + at as u64;
             // a last tile-part may state no length: it ends with the codestream
             let length = match u32::from_be_bytes([sot[6], sot[7], sot[8], sot[9]]) {
-                0 => u32::try_from(self.eoc.saturating_sub(start)).unwrap_or(0),
+                0 => u32::try_from(self.end_of_codestream.saturating_sub(start)).unwrap_or(0),
                 length => length,
             };
-            let (part, parts) = (sot[10], sot[11]);
+            let (part_index, part_count) = (sot[10], sot[11]);
             let end = start + u64::from(length);
             let next = usize::try_from(end - base)
                 .ok()
@@ -807,10 +914,10 @@ impl Jp2 {
             // Only a marker that another tile-part or the codestream's end follows counts. One
             // whose end lies beyond the window may be bytes of a marker segment, e.g. of packet
             // lengths, and is looked at again by a window that shows its end.
-            let confirmed = usize::from(tile) < self.parts.len()
+            let confirmed = usize::from(tile) < self.first_parts.len()
                 && length >= 14
                 && end <= size
-                && (parts == 0 || part < parts)
+                && (part_count == 0 || part_index < part_count)
                 && next.is_some_and(|n| n == [0xFF, 0x90] || n == [0xFF, 0xD9]);
             if !confirmed {
                 i = at + 2;
@@ -818,10 +925,10 @@ impl Jp2 {
             }
             seen = true;
             self.longest.fetch_max(length, Ordering::Relaxed);
-            self.most_parts
-                .fetch_max(u32::from(parts).max(u32::from(part) + 1), Ordering::Relaxed);
+            let parts_seen = u32::from(part_count).max(u32::from(part_index) + 1);
+            self.most_parts.fetch_max(parts_seen, Ordering::Relaxed);
             // a further part of a tile is read after the tile's part before, not searched for
-            if part == 0 {
+            if part_index == 0 {
                 self.register(location, tile, start, length)?;
             }
             i = usize::try_from(end - base).unwrap_or(usize::MAX);
@@ -830,7 +937,7 @@ impl Jp2 {
     }
 
     fn register(&self, location: &str, tile: u16, start: u64, length: u32) -> Result<()> {
-        let Some(slot) = self.parts.get(usize::from(tile)) else {
+        let Some(slot) = self.first_parts.get(usize::from(tile)) else {
             return invalid(
                 location,
                 &format!("a tile-part of tile {tile}, beyond the tiles"),
@@ -842,6 +949,25 @@ impl Jp2 {
         }
         Ok(())
     }
+}
+
+/// The samples of `band` of `tile`, the decoded block at `at`.
+fn band_of<'a>(
+    location: &str,
+    tile: &'a DecodedTile,
+    at: BlockPosition,
+    band: u16,
+) -> Result<&'a Pixels> {
+    tile.bands.get(usize::from(band)).map_or_else(
+        || {
+            let (bx, by, bands) = (at.column, at.row, tile.bands.len());
+            invalid(
+                location,
+                &format!("tile {bx}, {by} decoded to {bands} bands"),
+            )
+        },
+        Ok,
+    )
 }
 
 /// The offset of the next SOT marker with its fixed segment length in `bytes`.
