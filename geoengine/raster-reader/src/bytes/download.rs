@@ -49,13 +49,13 @@ impl ByteBudget {
 
     /// Waits for the share of a request of `bytes`, which it holds until it is dropped. A request
     /// asks for at most the whole budget, or it would wait forever.
-    pub async fn share(&self, bytes: u64) -> Option<OwnedSemaphorePermit> {
+    pub async fn share(&self, bytes: u64) -> OwnedSemaphorePermit {
         let kib = u32::try_from(bytes.div_ceil(1024).max(1)).unwrap_or(u32::MAX);
         self.kib
             .clone()
             .acquire_many_owned(kib.min(self.total_kib))
             .await
-            .ok()
+            .expect("the byte budget is never closed")
     }
 }
 
@@ -64,7 +64,7 @@ pub(super) struct Answer {
     pub meta: ObjectMeta,
     pub bytes: Bytes,
     /// the request's share of the byte budget, given back when it is dropped
-    pub budget_share: Option<OwnedSemaphorePermit>,
+    pub budget_share: OwnedSemaphorePermit,
 }
 
 /// A request of `range` of `location` with the conditions of `options`, under the byte `budget`,
@@ -258,9 +258,8 @@ impl DownloadJob {
                     Some((chunks, mine.map(|(&index, _)| index).collect::<Vec<u64>>()))
                 })
         });
-        let connection = connection.ok().flatten();
         let location = &self.file.location;
-        let Some((chunks, keys)) = claimed else {
+        let (Ok(connection), Some((chunks, keys))) = (connection, claimed) else {
             return TransientSnafu {
                 location: location.to_string(),
                 message: "a download lost its chunks".to_string(),

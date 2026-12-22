@@ -851,8 +851,7 @@ impl FirstRequest {
                 .host
                 .connection(&self.connections, || true, None)
                 .await
-                .ok()
-                .flatten();
+                .expect("an open always has a reader and no deadline");
             let request = || async {
                 let (range, options) = (0..open_bytes, GetOptions::default());
                 let expected = |meta: &ObjectMeta| open_bytes.min(meta.size);

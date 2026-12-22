@@ -194,8 +194,12 @@ impl Host {
         connections: &Arc<Semaphore>,
         wanted: impl Fn() -> bool,
         deadline: Option<Instant>,
-    ) -> Result<Option<OwnedSemaphorePermit>, NoTurn> {
-        let connection = connections.clone().acquire_owned().await.ok();
+    ) -> Result<OwnedSemaphorePermit, NoTurn> {
+        let connection = connections
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("the connections of a host are never closed");
         if self.pace().interval.is_none() {
             return Ok(connection);
         }
@@ -228,10 +232,10 @@ impl Host {
         let connection = match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, free)
                 .await
-                .map_err(|_| NoTurn::Deadline)?
-                .ok(),
-            None => free.await.ok(),
-        };
+                .map_err(|_| NoTurn::Deadline)?,
+            None => free.await,
+        }
+        .expect("the connections of a host are never closed");
         self.pace().sent(Instant::now());
         drop(my_turn);
         Ok(connection)
@@ -260,7 +264,7 @@ impl Host {
     pub async fn send<T, F>(
         &self,
         connections: &Arc<Semaphore>,
-        mut connection: Option<OwnedSemaphorePermit>,
+        mut connection: OwnedSemaphorePermit,
         wanted: impl Fn() -> bool,
         mut request: impl FnMut() -> F,
     ) -> Result<T>
@@ -283,7 +287,7 @@ impl Host {
                 return result;
             }
             // other hosts' requests and the reads of the cache go on meanwhile
-            drop(connection.take());
+            drop(connection);
             tracing::debug!(
                 http_status,
                 retry_in_ms = retry_in.as_millis(),
@@ -333,7 +337,7 @@ mod tests {
                 let (host, free) = (host.clone(), free.clone());
                 tokio::spawn(async move {
                     let connection = host.connection(&free, || true, None).await;
-                    assert!(matches!(connection, Ok(Some(_))));
+                    assert!(connection.is_ok());
                     started.elapsed()
                 })
             })
@@ -393,10 +397,7 @@ mod tests {
             );
         }
         let started = Instant::now();
-        assert!(matches!(
-            host.connection(&free, || true, None).await,
-            Ok(Some(_))
-        ));
+        assert!(host.connection(&free, || true, None).await.is_ok());
         assert_eq!(started.elapsed(), Duration::from_millis(200));
     }
 
@@ -432,11 +433,13 @@ mod tests {
     async fn it_paces_a_host_that_says_to_wait_no_time() {
         let host = Host::new(retries(100));
         let mut sent = 0;
+        let connections = Arc::new(Semaphore::new(8));
+        let connection = connections.clone().acquire_owned().await.unwrap();
         let started = Instant::now();
         let result: Result<()> = host
             .send(
-                &Arc::new(Semaphore::new(8)),
-                None,
+                &connections,
+                connection,
                 || true,
                 || {
                     sent += 1;
