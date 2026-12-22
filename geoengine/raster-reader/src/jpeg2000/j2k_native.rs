@@ -47,7 +47,7 @@ pub(crate) fn decode(
         DecodeErrorClass::ResourceLimit { .. } => Error::LimitExceeded {
             what: format!(
                 "the decode of tile {tile} of {location} ({error}), over {max_working_bytes} \
-                 bytes of working memory, 16 per pixel of max_block_pixels"
+                 bytes of working memory, which follow from max_block_pixels"
             ),
         },
         _ => invalid(error.to_string()),
@@ -394,7 +394,7 @@ mod tests {
                 limit,
             )
         };
-        let reader_limit = usize::try_from(16 * HeaderLimits::default().max_block_pixels).unwrap();
+        let reader_limit = HeaderLimits::default().max_decode_working_bytes();
 
         let tiny = decode_with(1024);
         assert!(

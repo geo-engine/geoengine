@@ -23,6 +23,13 @@ pub struct HeaderLimits {
     pub max_header_values: u64,
 }
 
+impl HeaderLimits {
+    /// 16 bytes per pixel of the largest block; a decode needs about 10 in all.
+    pub fn max_decode_working_bytes(&self) -> usize {
+        usize::try_from(self.max_block_pixels.saturating_mul(16)).unwrap_or(usize::MAX)
+    }
+}
+
 /// Values for tests; a server sets every field from its settings.
 #[cfg(test)]
 impl Default for HeaderLimits {

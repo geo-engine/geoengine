@@ -434,10 +434,7 @@ impl Jp2 {
                 parts,
             )?;
             let location_owned = location.to_string();
-            // 16 bytes per pixel of the largest block; a decode needs about 10 in all
-            let max_working_bytes =
-                usize::try_from(store.limits.max_block_pixels.saturating_mul(16))
-                    .unwrap_or(usize::MAX);
+            let max_working_bytes = store.limits.max_decode_working_bytes();
             let decoded = store
                 .decode_limit
                 .run(
