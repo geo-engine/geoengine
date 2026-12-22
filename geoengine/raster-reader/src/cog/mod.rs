@@ -196,7 +196,7 @@ impl Cog {
         // the header read is a read of its own
         let budget = Arc::new(source.budget());
         let reader = TiffReader::new(source, file.clone(), budget);
-        let cache = Window::new(reader, file.fetch().open_bytes);
+        let cache = Window::new(reader, file.fetch().open_bytes.get());
         let location = file.location().to_string();
         // shortcut: async-tiff 0.4 panics on some broken headers (missing required tags, unknown
         // tag types); a panic is an invalid file. Drop this once async-tiff returns errors.

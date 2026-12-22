@@ -17,11 +17,11 @@ const KIB: u64 = 1024;
 fn store() -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
-            chunk_size: 16 * KIB,
+            chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             ..ByteSourceConfig::default()
         },
         jp2: Fetch {
-            open_bytes: 16 * KIB,
+            open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             miss_bytes: 16 * KIB,
         },
         ..RasterStoreConfig::default()
@@ -1081,14 +1081,14 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     let store = || {
         RasterStore::new(RasterStoreConfig {
             bytes: ByteSourceConfig {
-                chunk_size: 16 * KIB,
+                chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
                 // one request per range, so that no request of the read comes near the limit
                 merge_gap: 0,
                 max_bytes_per_read: size / 2,
                 ..ByteSourceConfig::default()
             },
             jp2: Fetch {
-                open_bytes: 16 * KIB,
+                open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
                 miss_bytes: 16 * KIB,
             },
             ..RasterStoreConfig::default()
@@ -1176,13 +1176,13 @@ async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
     let (_served, server) = serve(&[&path]);
     let store = RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
-            chunk_size: 16 * KIB,
+            chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             // a whole level's searches need nearly all of the file, a group's about half
             max_bytes_per_read: size * 3 / 4,
             ..ByteSourceConfig::default()
         },
         jp2: Fetch {
-            open_bytes: 16 * KIB,
+            open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             miss_bytes: 16 * KIB,
         },
         ..RasterStoreConfig::default()

@@ -136,7 +136,7 @@ impl Jp2 {
         let budget = source.budget();
         let size = file.size();
         let mut have = Bytes::new();
-        let mut want = file.fetch().open_bytes.min(size);
+        let mut want = file.fetch().open_bytes.get().min(size);
         let (main, main_base, end) = loop {
             if want > size {
                 return invalid(&location, "the file ends inside its header");

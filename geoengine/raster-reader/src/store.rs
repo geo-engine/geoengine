@@ -41,11 +41,11 @@ impl Default for RasterStoreConfig {
         Self {
             bytes: ByteSourceConfig::default(),
             cog: Fetch {
-                open_bytes: 64 * 1024,
+                open_bytes: std::num::NonZeroU64::new(64 * 1024).unwrap(),
                 miss_bytes: 1024 * 1024,
             },
             jp2: Fetch {
-                open_bytes: 64 * 1024,
+                open_bytes: std::num::NonZeroU64::new(64 * 1024).unwrap(),
                 miss_bytes: 1024 * 1024,
             },
             limits: HeaderLimits::default(),

@@ -95,15 +95,15 @@ fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
 fn store() -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
-            chunk_size: 16 * 1024,
+            chunk_size: std::num::NonZeroU64::new(16 * 1024).unwrap(),
             ..ByteSourceConfig::default()
         },
         cog: Fetch {
-            open_bytes: 16 * 1024,
+            open_bytes: std::num::NonZeroU64::new(16 * 1024).unwrap(),
             miss_bytes: 64 * 1024,
         },
         jp2: Fetch {
-            open_bytes: 16 * 1024,
+            open_bytes: std::num::NonZeroU64::new(16 * 1024).unwrap(),
             miss_bytes: 64 * 1024,
         },
         limits: HeaderLimits {

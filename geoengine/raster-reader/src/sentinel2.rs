@@ -49,7 +49,7 @@ const FIXTURES: &[Fixture] = &[
 
 /// The byte source's default chunk size, in which the chunks are recorded.
 fn chunk_size() -> u64 {
-    ByteSourceConfig::default().chunk_size
+    ByteSourceConfig::default().chunk_size.get()
 }
 
 fn fixtures() -> PathBuf {

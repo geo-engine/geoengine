@@ -20,7 +20,7 @@ use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, ObjectMeta, ObjectStore};
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,7 +33,7 @@ use tracing::field::Empty;
 #[derive(Clone, Copy, Debug)]
 pub struct ByteSourceConfig {
     /// The unit of the cache and of sharing downloads.
-    pub chunk_size: u64,
+    pub chunk_size: NonZeroU64,
     /// Missing ranges closer than this are fetched with one request.
     pub merge_gap: u64,
     /// The most one request may ask for; longer runs are split and fetched in parallel.
@@ -46,7 +46,7 @@ pub struct ByteSourceConfig {
     /// Which requests are paced together after a rate limit.
     pub pace_per: PacePer,
     /// Bytes of all requests under way together; requests beyond it wait.
-    pub max_bytes_in_flight: u64,
+    pub max_bytes_in_flight: NonZeroU64,
     /// The most one read, or one step of it, may need, over all its calls of [`ByteSource::read`]:
     /// see [`ReadBudget`].
     pub max_bytes_per_read: u64,
@@ -64,13 +64,13 @@ impl Default for ByteSourceConfig {
     fn default() -> Self {
         const MIB: u64 = 1024 * 1024;
         Self {
-            chunk_size: 64 * 1024,
+            chunk_size: NonZeroU64::new(64 * 1024).unwrap(),
             merge_gap: MIB,
             max_request_size: 16 * MIB,
             cache_size: 2048 * MIB,
             connections_per_host: NonZeroUsize::new(8).unwrap(),
             pace_per: PacePer::Credentials,
-            max_bytes_in_flight: 256 * MIB,
+            max_bytes_in_flight: NonZeroU64::new(256 * MIB).unwrap(),
             max_bytes_per_read: 256 * MIB,
             version_check: Duration::from_secs(60),
             idle_host: Duration::from_secs(3600),
@@ -99,7 +99,7 @@ pub enum PacePer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fetch {
     /// what an open fetches of a file's start, where the header is
-    pub open_bytes: u64,
+    pub open_bytes: NonZeroU64,
     /// The least a miss downloads: missing chunks are widened to aligned multiples of it, as far
     /// as the chunks around them are missing too. More bytes, fewer requests; the chunk size for
     /// a format whose reads know their bytes exactly.
@@ -291,10 +291,9 @@ pub struct ByteSource {
 impl ByteSource {
     /// A byte source without anything cached.
     pub fn new(config: ByteSourceConfig) -> Self {
-        let chunk_size = config.chunk_size.max(1);
+        let chunk_size = config.chunk_size.get();
         let bytes_in_flight = ByteBudget::new(config.max_bytes_in_flight);
         let config = ByteSourceConfig {
-            chunk_size,
             // a request must fit into the budget, or it would wait forever; a chunk larger than
             // the budget takes all of it
             max_request_size: config
@@ -361,9 +360,9 @@ impl ByteSource {
     /// # Errors
     /// Fails if the file is missing, access is denied or the request fails.
     pub async fn open(&self, location: &Location, fetch: Fetch) -> Result<OpenFile> {
-        let chunk_size = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size.get();
         let fetch = Fetch {
-            open_bytes: fetch.open_bytes.max(1),
+            open_bytes: fetch.open_bytes,
             miss_bytes: fetch
                 .miss_bytes
                 .max(chunk_size)
@@ -379,7 +378,7 @@ impl ByteSource {
                 host,
                 connections: self.connections(location),
                 location: location.clone(),
-                open_bytes: fetch.open_bytes,
+                open_bytes: fetch.open_bytes.get(),
                 budget: self.bytes_in_flight.clone(),
                 chunks: self.chunks.clone(),
                 chunk_size,
@@ -449,7 +448,7 @@ impl ByteSource {
             .iter()
             .map(|r| r.start.min(file.size)..r.end.clamp(r.start.min(file.size), file.size))
             .collect();
-        let chunk_size = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size.get();
         let needed: BTreeSet<u64> = ranges
             .iter()
             .filter(|r| r.start < r.end)
@@ -513,7 +512,7 @@ impl ByteSource {
         needed: Vec<u64>,
         stats: &mut ReadStats,
     ) -> Result<(BTreeMap<u64, Bytes>, Vec<(Shared<Download>, Vec<u64>)>)> {
-        let chunk_size = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size.get();
         let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
         // the downloads this read waits for, and the chunks it takes from each
         let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
@@ -605,7 +604,7 @@ impl ByteSource {
         if missing.is_empty() || file.size == 0 {
             return Vec::new();
         }
-        let chunk_size = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size.get();
         let last = (file.size - 1) / chunk_size;
         let per_fetch = file.fetch.miss_bytes / chunk_size;
 
@@ -654,7 +653,7 @@ impl ByteSource {
             }
         }
 
-        let per_request = (self.config.max_request_size / chunk_size).max(1);
+        let per_request = self.chunks_per_request();
         merged
             .into_iter()
             .flat_map(|run| {
@@ -679,7 +678,7 @@ impl ByteSource {
         downloads: &mut FileDownloads,
         request: Range<u64>,
     ) -> Result<(Shared<Download>, bool)> {
-        let chunk_size = self.config.chunk_size;
+        let chunk_size = self.config.chunk_size.get();
         let free: Vec<u64> = request
             .clone()
             .filter(|&i| self.is_free_chunk(file, downloads, i))
@@ -689,7 +688,7 @@ impl ByteSource {
         downloads
             .waiting
             .retain(|_, waiting| waiting.download.upgrade().is_some());
-        let per_request = (self.config.max_request_size / chunk_size).max(1);
+        let per_request = self.chunks_per_request();
         let joined = downloads.waiting.iter_mut().find_map(|(&id, waiting)| {
             let chunks = &waiting.chunks;
             let touches = chunks.end == request.start || request.end == chunks.start;
@@ -761,6 +760,12 @@ impl ByteSource {
             }
         }
         Ok((download, new))
+    }
+
+    /// The most chunks one request asks for, at least one: [`ByteSource::new`] keeps the request
+    /// size at least a chunk.
+    fn chunks_per_request(&self) -> u64 {
+        self.config.max_request_size / self.config.chunk_size
     }
 
     /// The host of `location`: its endpoint as its credentials reach it, or as all do.

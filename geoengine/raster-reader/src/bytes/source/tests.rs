@@ -6,20 +6,20 @@ const KIB: u64 = 1024;
 
 /// Opens fetch one chunk, misses fetch what they need.
 const FETCH: Fetch = Fetch {
-    open_bytes: KIB,
+    open_bytes: std::num::NonZeroU64::new(KIB).unwrap(),
     miss_bytes: KIB,
 };
 
 /// Small sizes, so that the tests count chunks of one KiB.
 fn config() -> ByteSourceConfig {
     ByteSourceConfig {
-        chunk_size: KIB,
+        chunk_size: std::num::NonZeroU64::new(KIB).unwrap(),
         merge_gap: 0,
         max_request_size: 64 * KIB,
         cache_size: 1024 * KIB,
         connections_per_host: NonZeroUsize::new(8).unwrap(),
         pace_per: PacePer::Credentials,
-        max_bytes_in_flight: 1024 * KIB,
+        max_bytes_in_flight: std::num::NonZeroU64::new(1024 * KIB).unwrap(),
         max_bytes_per_read: 1024 * KIB,
         version_check: Duration::from_secs(60),
         idle_host: Duration::from_secs(3600),
@@ -197,7 +197,7 @@ async fn it_limits_the_connections_per_host() {
 async fn it_waits_for_the_byte_budget() {
     let (_dir, server, _) = serve(Duration::from_millis(200));
     let source = ByteSource::new(ByteSourceConfig {
-        max_bytes_in_flight: 2 * KIB,
+        max_bytes_in_flight: std::num::NonZeroU64::new(2 * KIB).unwrap(),
         ..config()
     });
     let file = source
@@ -219,9 +219,9 @@ async fn it_waits_for_the_byte_budget() {
 async fn it_reads_with_a_budget_smaller_than_a_chunk() {
     let (_dir, server, data) = serve(Duration::ZERO);
     let source = ByteSource::new(ByteSourceConfig {
-        chunk_size: 4 * KIB,
-        // one KiB, less than a chunk
-        max_bytes_in_flight: 0,
+        chunk_size: std::num::NonZeroU64::new(4 * KIB).unwrap(),
+        // one byte, which is one KiB, less than a chunk
+        max_bytes_in_flight: NonZeroU64::MIN,
         ..config()
     });
     let file = source
@@ -723,7 +723,7 @@ async fn it_holds_no_byte_budget_while_it_waits_for_a_connection() {
     let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
     // the budget of one request, and fewer connections than requests
     let source = Arc::new(ByteSource::new(ByteSourceConfig {
-        max_bytes_in_flight: KIB,
+        max_bytes_in_flight: std::num::NonZeroU64::new(KIB).unwrap(),
         connections_per_host: NonZeroUsize::new(2).unwrap(),
         // no retries in the store: each rate limit is paced
         retries: Retries {
@@ -1090,7 +1090,7 @@ async fn it_downloads_a_block_once_for_reads_that_start_together() {
     let server = RangeServer::start(dir.path().into(), Duration::from_millis(20));
     let source = Arc::new(ByteSource::new(config()));
     let fetch = Fetch {
-        open_bytes: KIB,
+        open_bytes: std::num::NonZeroU64::new(KIB).unwrap(),
         miss_bytes: BLOCK,
     };
     let file = source
@@ -1230,7 +1230,7 @@ async fn it_finishes_a_sent_download_and_drops_a_waiting_one_without_readers() {
 async fn it_reads_ahead_only_within_the_bound_of_a_read() {
     let (_dir, server, bytes) = serve(Duration::ZERO);
     let fetch = Fetch {
-        open_bytes: KIB,
+        open_bytes: std::num::NonZeroU64::new(KIB).unwrap(),
         miss_bytes: 16 * KIB,
     };
     let read = |bounded: bool, range: Range<u64>| {

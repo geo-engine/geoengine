@@ -22,11 +22,11 @@ fn store() -> RasterStore {
 fn store_with(limits: HeaderLimits) -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
-            chunk_size: 16 * KIB,
+            chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             ..ByteSourceConfig::default()
         },
         cog: Fetch {
-            open_bytes: 16 * KIB,
+            open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             miss_bytes: 16 * KIB,
         },
         limits,
@@ -713,7 +713,7 @@ async fn it_counts_a_mask_file_into_the_limit_of_the_read() {
     let fits = async |path: &Path, bytes: u64| {
         let store = RasterStore::new(RasterStoreConfig {
             bytes: ByteSourceConfig {
-                chunk_size: 16 * KIB,
+                chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
                 max_bytes_per_read: bytes,
                 ..ByteSourceConfig::default()
             },
@@ -1365,11 +1365,11 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
     let (_served, server) = serve(&[&path]);
     let store = RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
-            chunk_size: 16 * KIB,
+            chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             ..ByteSourceConfig::default()
         },
         cog: Fetch {
-            open_bytes: 16 * KIB,
+            open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             miss_bytes: 1024 * KIB,
         },
         ..RasterStoreConfig::default()

@@ -835,7 +835,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
         formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
         store: RasterStoreConfig {
             bytes: ByteSourceConfig {
-                chunk_size: native("cache.chunk_kb") * KB,
+                chunk_size: std::num::NonZeroU64::new(native("cache.chunk_kb") * KB).unwrap(),
                 merge_gap: native("requests.merge_gap_kb") * KB,
                 max_request_size: native("requests.max_size_in_mb") * MB,
                 cache_size: env_number(
@@ -852,7 +852,10 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 } else {
                     PacePer::Credentials
                 },
-                max_bytes_in_flight: native("limits.max_download_mb") * MB,
+                max_bytes_in_flight: std::num::NonZeroU64::new(
+                    native("limits.max_download_mb") * MB,
+                )
+                .unwrap(),
                 max_bytes_per_read: native("limits.max_read_mb") * MB,
                 version_check: Duration::from_secs(native("cache.version_check_seconds")),
                 idle_host: Duration::from_secs(native("cache.idle_host_seconds")),
@@ -866,11 +869,11 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 },
             },
             cog: Fetch {
-                open_bytes: native("cog.header_kb") * KB,
+                open_bytes: std::num::NonZeroU64::new(native("cog.header_kb") * KB).unwrap(),
                 miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", native("cog.fetch_kb")) * KB,
             },
             jp2: Fetch {
-                open_bytes: native("jp2.header_kb") * KB,
+                open_bytes: std::num::NonZeroU64::new(native("jp2.header_kb") * KB).unwrap(),
                 miss_bytes: env_number("GEOENGINE_BENCH_JP2_FETCH_KB", native("jp2.fetch_kb")) * KB,
             },
             limits: HeaderLimits {

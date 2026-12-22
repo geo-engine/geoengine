@@ -754,13 +754,13 @@ impl TestDefault for NativeReaderConfig {
             formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
             store: RasterStoreConfig {
                 bytes: ByteSourceConfig {
-                    chunk_size: 64 * 1024,
+                    chunk_size: std::num::NonZeroU64::new(64 * 1024).expect("not zero"),
                     merge_gap: 64 * 1024,
                     max_request_size: 16 * MIB,
                     cache_size: 100 * MIB,
                     connections_per_host: NonZeroUsize::new(8).expect("not zero"),
                     pace_per: PacePer::Credentials,
-                    max_bytes_in_flight: 256 * MIB,
+                    max_bytes_in_flight: std::num::NonZeroU64::new(256 * MIB).expect("not zero"),
                     max_bytes_per_read: 256 * MIB,
                     version_check: Duration::from_secs(60),
                     idle_host: Duration::from_secs(3600),
@@ -772,11 +772,11 @@ impl TestDefault for NativeReaderConfig {
                     },
                 },
                 cog: Fetch {
-                    open_bytes: 64 * 1024,
+                    open_bytes: std::num::NonZeroU64::new(64 * 1024).expect("not zero"),
                     miss_bytes: 64 * 1024,
                 },
                 jp2: Fetch {
-                    open_bytes: 64 * 1024,
+                    open_bytes: std::num::NonZeroU64::new(64 * 1024).expect("not zero"),
                     miss_bytes: 64 * 1024,
                 },
                 limits: HeaderLimits {

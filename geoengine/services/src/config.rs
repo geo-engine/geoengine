@@ -1059,10 +1059,14 @@ pub struct NativeReaderCog {
     pub fetch_kb: NonZeroU64,
 }
 
+/// To scale settings in KiB and MiB that cannot be zero.
+const KIB: NonZeroU64 = NonZeroU64::new(1024).expect("not zero");
+const MIB: NonZeroU64 = NonZeroU64::new(1024 * 1024).expect("not zero");
+
 /// What the reads of a format fetch.
 fn fetch(header_kb: NonZeroU64, fetch_kb: NonZeroU64) -> Fetch {
     Fetch {
-        open_bytes: header_kb.get() * 1024,
+        open_bytes: header_kb.saturating_mul(KIB),
         miss_bytes: fetch_kb.get() * 1024,
     }
 }
@@ -1124,7 +1128,7 @@ impl NativeRasterReader {
             formats: self.formats.clone(),
             store: RasterStoreConfig {
                 bytes: ByteSourceConfig {
-                    chunk_size: self.cache.chunk_kb.get() * 1024,
+                    chunk_size: self.cache.chunk_kb.saturating_mul(KIB),
                     merge_gap: self.requests.merge_gap_kb * 1024,
                     max_request_size: self.requests.max_size_in_mb.get() * MB,
                     cache_size: self.cache.size_in_mb * MB,
@@ -1133,7 +1137,7 @@ impl NativeRasterReader {
                         PaceRequestsPer::Credentials => PacePer::Credentials,
                         PaceRequestsPer::Endpoint => PacePer::Endpoint,
                     },
-                    max_bytes_in_flight: self.limits.max_download_mb.get() * MB,
+                    max_bytes_in_flight: self.limits.max_download_mb.saturating_mul(MIB),
                     max_bytes_per_read: self.limits.max_read_mb.get() * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
                     // a host forgotten while its requests wait for their turns would meet the

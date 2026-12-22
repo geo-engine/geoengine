@@ -15,6 +15,7 @@ use futures::StreamExt;
 use futures::future::{BoxFuture, Shared, WeakShared};
 use object_store::{GetOptions, GetRange, GetResult, ObjectMeta, ObjectStore};
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,9 +31,9 @@ pub(super) struct ByteBudget {
 }
 
 impl ByteBudget {
-    /// A budget of `bytes`, at least one KiB.
-    pub fn new(bytes: u64) -> Self {
-        let total_kib = u32::try_from(bytes.div_ceil(1024).max(1))
+    /// A budget of `bytes`, rounded up to KiB.
+    pub fn new(bytes: NonZeroU64) -> Self {
+        let total_kib = u32::try_from(bytes.get().div_ceil(1024))
             .unwrap_or(u32::MAX)
             .min(u32::try_from(Semaphore::MAX_PERMITS).unwrap_or(u32::MAX));
         Self {
