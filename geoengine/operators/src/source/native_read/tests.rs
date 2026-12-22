@@ -2027,6 +2027,7 @@ fn it_names_the_server_settings_with_which_gdal_may_read_otherwise() {
         "gdal_http_headers",
         "AWS_REGION",
         "GTIFF_HONOUR_NEGATIVE_SCALEY",
+        "JP2OPENJPEG_PROMOTE_1BIT_ALPHA_AS_8BIT",
         "GDAL_CACHEMAX",
         "GDAL_DISABLE_READDIR_ON_OPEN",
         "OPJ_TILE_SEARCH",
@@ -2049,6 +2050,7 @@ fn it_names_the_server_settings_with_which_gdal_may_read_otherwise() {
             "GDAL_HTTP_PROXY",
             "https_proxy",
             "gdal_http_headers",
+            "JP2OPENJPEG_PROMOTE_1BIT_ALPHA_AS_8BIT",
             "LD_LIBRARY_PATH",
             "RUST_LOG",
             "TMPDIR"
@@ -2062,6 +2064,7 @@ fn it_names_the_server_settings_with_which_gdal_may_read_otherwise() {
             "gdal_http_headers",
             "AWS_REGION",
             "GTIFF_HONOUR_NEGATIVE_SCALEY",
+            "JP2OPENJPEG_PROMOTE_1BIT_ALPHA_AS_8BIT",
             "GDAL_DISABLE_READDIR_ON_OPEN"
         ],
         "environment"

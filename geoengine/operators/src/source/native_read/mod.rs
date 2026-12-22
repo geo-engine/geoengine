@@ -144,7 +144,7 @@ impl NativeRasterReader {
     ) -> Vec<&'a str> {
         let read_by_gdal = |key: &str| {
             let key = key.to_ascii_uppercase();
-            ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_"]
+            ["AWS_", "GDAL_", "CPL_", "VSI", "GTIFF_", "JP2OPENJPEG_"]
                 .iter()
                 .any(|prefix| key.starts_with(prefix))
         };
