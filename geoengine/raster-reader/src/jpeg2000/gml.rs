@@ -8,7 +8,8 @@
 //! so the geo transform starts half a pixel before it.
 //!
 //! A CRS that lists northing or latitude first has its numbers in that order, and GDAL swaps
-//! them; which CRS does is taken from the EPSG registry of `crs-constants`.
+//! them, unless the grid names its first axis east or longitude and its second north or latitude;
+//! which CRS does is taken from the EPSG registry of `crs-constants`.
 
 use super::geojp2::GeoJp2;
 use crs_constants::{Authority, AxisOrder, CrsBounds};
@@ -189,15 +190,16 @@ fn parse(xml: &str) -> Option<Georeference> {
     let srs = srs?;
     let epsg = epsg(&srs)?;
 
-    // 3. axes named by their direction say the order themselves, and GDAL follows them
-    let named = |prefixes: [&str; 2]| {
-        let named = |axis: &String| prefixes.iter().any(|prefix| axis.starts_with(prefix));
-        axes.iter().any(named)
+    // 3. GDAL does not swap where the first axis is named east or longitude and the second north
+    // or latitude (`gdaljp2metadata.cpp`)
+    let named = |axis: Option<&String>, prefixes: [&str; 2]| {
+        axis.is_some_and(|axis| prefixes.iter().any(|prefix| axis.starts_with(prefix)))
     };
-    let says_order = named(["east", "long"]) || named(["north", "lat"]);
+    let east_north = named(axes.first(), ["east", "long"]) && named(axes.get(1), ["north", "lat"]);
     match CrsBounds::lookup(Authority::Epsg, epsg)?.axis_order? {
         AxisOrder::EastNorth => {}
-        AxisOrder::NorthEast if srs.starts_with("urn:ogc:def:crs:EPSG:") && !says_order => {
+        AxisOrder::NorthEast if east_north => {}
+        AxisOrder::NorthEast if srs.starts_with("urn:ogc:def:crs:EPSG:") => {
             for pair in [&mut origin, &mut x, &mut y] {
                 pair.swap(0, 1);
             }
@@ -401,8 +403,6 @@ mod tests {
         };
         let urn = "urn:ogc:def:crs:EPSG::4326";
         assert!(parse(&grid(urn, "")).is_some());
-        let named = "<gml:axisName>Easting</gml:axisName>";
-        assert_eq!(parse(&grid(urn, named)), None, "northing first, named axes");
         assert_eq!(
             parse(&grid("EPSG:4326", "")),
             None,
@@ -435,6 +435,55 @@ mod tests {
             Ok(None),
             "no GML"
         );
+    }
+
+    /// GDAL swaps the numbers of a CRS that lists latitude first unless the grid's first axis is
+    /// named east or longitude and its second north or latitude. The GML box is put after the
+    /// codestream of a file without a georeference of its own, which GDAL reads too.
+    #[test]
+    fn it_reads_named_axes_as_gdal_does() {
+        let dir = tempfile::tempdir().unwrap();
+        // latitude first, as EPSG:4326 lists it, and longitude first
+        let (lat_long, long_lat) = (["80 -10", "0 0.1", "-0.1 0"], ["-10 80", "0.1 0", "0 -0.1"]);
+        for (axes, [origin, x, y]) in [
+            (&["Lat", "Long"][..], lat_long),
+            (&["Long", "Lat"], long_lat),
+            (&["Easting", "Northing"], long_lat),
+            (&["Easting"], lat_long),
+            (&["Lat", "Easting"], lat_long),
+        ] {
+            let axes = axes
+                .iter()
+                .map(|axis| ["<gml:axisName>", axis, "</gml:axisName>"].concat())
+                .collect::<String>();
+            let xml = format!(
+                r#"<gml:RectifiedGrid xmlns:gml="http://www.opengis.net/gml" dimension="2">
+                {axes}<gml:origin><gml:Point srsName="urn:ogc:def:crs:EPSG::4326">
+                <gml:pos>{origin}</gml:pos></gml:Point></gml:origin>
+                <gml:offsetVector>{x}</gml:offsetVector><gml:offsetVector>{y}</gml:offsetVector>
+                </gml:RectifiedGrid>"#
+            );
+            let file = write(
+                dir.path(),
+                4326,
+                [0.0, 1.0, 0.0, 0.0, 0.0, -1.0],
+                &["GMLJP2=NO", "GeoJP2=NO"],
+            );
+            let path = dir.path().join("4326.jp2");
+            // a georeference that GDAL could not write into the file
+            let _ = std::fs::remove_file(dir.path().join("4326.jp2.aux.xml"));
+            let gml = gml_data_box(&xml);
+            std::fs::write(&path, [&file[..], &gml].concat()).unwrap();
+            let gdal = Dataset::open(&path).unwrap();
+            assert_eq!(
+                georeference("test", &file, &gml),
+                Ok(Some(Georeference {
+                    geo_transform: gdal.geo_transform().unwrap(),
+                    epsg: Some(4326),
+                })),
+                "{axes}"
+            );
+        }
     }
 
     /// The header of Sentinel-2's GMLJP2, which numbers its pixels from 1.
