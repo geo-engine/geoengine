@@ -1,6 +1,6 @@
 [package]
 name = "geoengine-raster-reader"
-description = "Reads blocks of remote raster files (COG, JPEG 2000) without GDAL: range requests, a shared chunk cache and decoding."
+description = "Reads blocks of remote raster files (tiled TIFF, JPEG 2000) without GDAL: range requests, a shared chunk cache and decoding."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
