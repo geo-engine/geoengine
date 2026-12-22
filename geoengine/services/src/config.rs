@@ -1025,6 +1025,20 @@ impl Cache {
         }
         Ok(())
     }
+
+    /// Fails for more than one sub-query at a time with the old cache for rasters. A sub-query that
+    /// waits for the lock of the old cache gets it even if it is not polled again, and then blocks
+    /// the cache for all queries, also for the other inputs of its own query.
+    pub fn validate_query_parallelism(&self, available_parallelism_per_query: usize) -> Result<()> {
+        if self.enabled && !self.enable_new_raster_cache && available_parallelism_per_query > 1 {
+            return Err(crate::error::Error::InvalidConfig {
+                reason: format!(
+                    "[query_context] available_parallelism_per_query = {available_parallelism_per_query} needs [cache] enable_new_raster_cache = true or the cache disabled: with the old raster cache, parallel sub-queries can block the cache"
+                ),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl TestDefault for Cache {
@@ -1562,6 +1576,19 @@ mod tests {
         assert!(cache(&["Expression"]).caches_raster_operator("Expression"));
         assert!(!cache(&["Expression"]).caches_raster_operator("Reprojection"));
         assert!(!cache(&[]).caches_raster_operator("Expression"));
+    }
+
+    #[test]
+    fn it_rejects_parallel_sub_queries_with_the_old_raster_cache() {
+        let cache = |enabled, enable_new_raster_cache| Cache {
+            enabled,
+            enable_new_raster_cache,
+            ..Cache::test_default()
+        };
+        assert!(cache(true, false).validate_query_parallelism(1).is_ok());
+        assert!(cache(true, false).validate_query_parallelism(2).is_err());
+        assert!(cache(true, true).validate_query_parallelism(2).is_ok());
+        assert!(cache(false, false).validate_query_parallelism(2).is_ok());
     }
 
     #[test]

@@ -59,9 +59,9 @@ multi_band_gdal_source_read_ahead = 16
 # sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
 # Not a strict limit: below an operator with several inputs, e.g. a RasterStacker of reprojections,
 # each input runs one sub-query for each parallel sub-query above it.
-# Experimental above 1: with the old cache (`[cache] enabled` without `enable_new_raster_cache`), a
-# query whose client pauses can block the cache for all others. With the new raster cache, the setting
-# has almost no effect.
+# Experimental above 1. The server does not start with a value above 1 and the old raster cache
+# (`[cache] enabled` without `enable_new_raster_cache`), because parallel sub-queries can block that
+# cache. With the new raster cache, the setting has almost no effect.
 available_parallelism_per_query = 1
 # A footprint tells for one time step of a raster (one interval of its time dimension) where it may
 # have data, as rectangles ("boxes") in its pixel space; outside of them there is none. The term is
