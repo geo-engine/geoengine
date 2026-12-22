@@ -1827,13 +1827,12 @@ async fn it_reads_a_file_with_gdal_after_a_late_refusal() {
     assert!(after.reads > stats.reads, "the workers read it");
 }
 
-/// A decode that panics is a bug of the reader, not a file to leave to GDAL: the read fails
-/// and the file is not turned down.
+/// A decode that panics may be a bug of the decoder on a file GDAL reads: the read is declined,
+/// the file is turned down, and the next read of it goes to the workers before any decode.
 #[tokio::test]
-async fn it_fails_a_read_whose_decode_panics() {
+async fn it_turns_down_a_file_whose_decode_panics() {
+    let (_dir, _server, params) = noise_file(0);
     let native = native();
-    let mut params = at("http://127.0.0.1:1/a.jp2", (600, 600));
-    params.properties_mapping = None;
     let Target { location, .. } = native.target(&params).unwrap();
     let panicked = ReaderError::Panicked {
         location: location.to_string(),
@@ -1842,10 +1841,25 @@ async fn it_fails_a_read_whose_decode_panics() {
     let read = native.missing_or_error(panicked, &params, &location).await;
 
     assert!(
-        matches!(&read, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains("panicked")),
+        matches!(&read, Err(LevelReadError::Declined { source, .. }) if source.to_string().contains("panicked")),
         "{read:?}"
     );
-    assert!(native.target(&params).is_ok(), "not turned down");
+    assert!(native.target(&params).is_err(), "turned down");
+    let pool = pool();
+    let gdal_worker = pool.get_gdal_worker();
+    let blocks = block_io(&gdal_worker, Some(native));
+    let tile = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks)
+        .await
+        .unwrap();
+    assert!(same_grid(
+        &tile.grid_array,
+        &gdal_tile::<u8>(&params, [0, 0]).await.grid_array
+    ));
+    assert_eq!(
+        pool.request_stats().headers,
+        1,
+        "the workers read the header"
+    );
 }
 
 /// A TIFF in blocks of 128 whose block (1, 1) decodes to 10 bytes: a valid DEFLATE stream

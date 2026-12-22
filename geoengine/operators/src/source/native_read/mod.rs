@@ -678,19 +678,20 @@ impl NativeRasterReader {
             }
             ReaderError::NotFound { .. } => NotFoundSnafu { file }.fail(),
             ReaderError::Denied { .. } => DeniedSnafu { file }.fail(),
-            // what the reader cannot read, another source may
+            // what the reader cannot read, another source may; a panic may be a decoder's bug on
+            // a file GDAL reads, and the workers run GDAL apart from the server
             ReaderError::Unsupported { .. }
             | ReaderError::Invalid { .. }
             | ReaderError::Tiff { .. }
+            | ReaderError::Panicked { .. }
             | ReaderError::InvalidLocation { .. } => {
                 self.turn_down(location.clone(), &error).await;
                 Err(LevelReadError::declined(params, error))
             }
             // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`,
-            // `max_tiles_per_read`), not of the file; a panic is a bug of the reader
+            // `max_tiles_per_read`), not of the file
             ReaderError::Changed { .. }
             | ReaderError::LimitExceeded { .. }
-            | ReaderError::Panicked { .. }
             | ReaderError::Store { .. }
             | ReaderError::Transient { .. } => Err(LevelReadError::failed(params, error)),
         }

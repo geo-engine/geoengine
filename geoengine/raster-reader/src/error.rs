@@ -49,7 +49,7 @@ pub enum Error {
         source: Arc<async_tiff::error::AsyncTiffError>,
     },
 
-    /// A decode panicked: a bug of the reader, not of the file, so no other source reads it.
+    /// A decode panicked: a bug of the reader or its decoder, which another source may not have.
     #[snafu(display("A decode of {location} panicked"))]
     Panicked { location: String },
 
