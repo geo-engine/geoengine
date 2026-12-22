@@ -233,51 +233,31 @@ pub(super) struct DownloadJob {
 }
 
 impl DownloadJob {
+    /// Runs the download, in steps:
+    /// 1. registers the guard that takes it out of the table of downloads when it ends,
+    /// 2. waits for a connection while reads still want it,
+    /// 3. claims its chunks: it leaves the waiting downloads, becomes a sent one, and its chunks
+    ///    are fixed,
+    /// 4. requests their bytes under the byte budget,
+    /// 5. puts each chunk into the cache.
     pub async fn run(self) -> Result<DownloadedRun> {
-        // dropped last: the chunks are in the cache before they leave the table of downloads,
+        // 1. dropped last: the chunks are in the cache before they leave the table of downloads,
         // so a read that misses both finds them
         let _registered = Registered {
             in_flight: self.in_flight.clone(),
             file: self.file.clone(),
             id: self.id,
         };
+
+        // 2.
         let waiting = Instant::now();
-        // a read may still join it while it waits; no turn once no read waits for it. Once sent,
-        // it is held among the sent downloads: a retry after a rate limit is wanted while a read
-        // holds it besides that
-        let wanted = || {
-            self.in_flight
-                .get_mut(&self.file)
-                .is_some_and(|mut downloads| {
-                    if let Some(waiting) = downloads.waiting.get(&self.id) {
-                        return waiting.download.upgrade().is_some();
-                    }
-                    let Some(sent) = downloads.sent.get(&self.id) else {
-                        return false;
-                    };
-                    if sent.strong_count().is_some_and(|n| n > 1) {
-                        return true;
-                    }
-                    // unwanted for good: under the same lock, no read joins it any more and fails
-                    // with its rate limit
-                    downloads.chunks.retain(|_, chunk| chunk.id != self.id);
-                    false
-                })
-        };
-        let connection = self.host.connection(&self.connections, &wanted, None).await;
-        // with the connection, the request is fixed: it leaves the waiting downloads
-        let claimed = connection.as_ref().ok().and_then(|_| {
-            self.in_flight
-                .get_mut(&self.file)
-                .and_then(|mut downloads| {
-                    let waiting = downloads.waiting.remove(&self.id)?;
-                    // no request if no read waits for it any more
-                    downloads.sent.insert(self.id, waiting.download.upgrade()?);
-                    let chunks = waiting.chunks;
-                    let mine = downloads.chunks.iter().filter(|(_, c)| c.id == self.id);
-                    Some((chunks, mine.map(|(&index, _)| index).collect::<Vec<u64>>()))
-                })
-        });
+        let connection = self
+            .host
+            .connection(&self.connections, || self.wanted(), None)
+            .await;
+
+        // 3. with the connection, the request is fixed: it leaves the waiting downloads
+        let claimed = connection.as_ref().ok().and_then(|_| self.claim());
         let location = &self.file.location;
         let (Ok(connection), Some((chunks, keys))) = (connection, claimed) else {
             return TransientSnafu {
@@ -295,6 +275,7 @@ impl DownloadJob {
         span.record("offset", range.start);
         span.record("bytes", range.end - range.start);
 
+        // 4.
         let request = || {
             let options = (*self.unchanged).clone();
             let expected = |_: &ObjectMeta| range.end - range.start;
@@ -315,9 +296,10 @@ impl DownloadJob {
             ..
         } = self
             .host
-            .send(&self.connections, connection, &wanted, request)
+            .send(&self.connections, connection, || self.wanted(), request)
             .await?;
 
+        // 5.
         let run = DownloadedRun {
             start: range.start,
             bytes,
@@ -338,6 +320,41 @@ impl DownloadJob {
             }
         }
         Ok(run)
+    }
+
+    /// Whether a read still waits for the download. A read may still join it while it waits; it
+    /// takes no turn once no read waits for it. Once sent, it is held among the sent downloads: a
+    /// retry after a rate limit is wanted while a read holds it besides that. Once it is unwanted
+    /// for good, its chunks leave the table.
+    fn wanted(&self) -> bool {
+        self.in_flight
+            .get_mut(&self.file)
+            .is_some_and(|mut downloads| {
+                if let Some(waiting) = downloads.waiting.get(&self.id) {
+                    return waiting.download.upgrade().is_some();
+                }
+                let Some(sent) = downloads.sent.get(&self.id) else {
+                    return false;
+                };
+                if sent.strong_count().is_some_and(|n| n > 1) {
+                    return true;
+                }
+                // unwanted for good: under the same lock, no read joins it any more and fails
+                // with its rate limit
+                downloads.chunks.retain(|_, chunk| chunk.id != self.id);
+                false
+            })
+    }
+
+    /// Moves the download from the waiting to the sent ones, and returns the chunks it requests
+    /// and those of them that are its own in the table; `None` if no read waits for it any more.
+    fn claim(&self) -> Option<(Range<u64>, Vec<u64>)> {
+        let mut downloads = self.in_flight.get_mut(&self.file)?;
+        let waiting = downloads.waiting.remove(&self.id)?;
+        // no request if no read waits for it any more
+        downloads.sent.insert(self.id, waiting.download.upgrade()?);
+        let mine = downloads.chunks.iter().filter(|(_, c)| c.id == self.id);
+        Some((waiting.chunks, mine.map(|(&index, _)| index).collect()))
     }
 }
 

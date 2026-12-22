@@ -717,6 +717,10 @@ impl ByteSource {
     /// neighbouring reads become one request when the connections are the limit, and separate
     /// requests at the same time when they are not. It starts when it is first awaited.
     ///
+    /// In steps: list the chunks of the request that are free, drop the waiting downloads whose
+    /// reads are gone, join a waiting neighbour or else start a new download, register its chunks
+    /// and a new download among the waiting ones.
+    ///
     /// # Errors
     /// Fails if the store of a new download cannot be built; nothing of it is registered then.
     fn start_download(
@@ -725,7 +729,6 @@ impl ByteSource {
         downloads: &mut FileDownloads,
         request: Range<u64>,
     ) -> Result<(Shared<Download>, Request)> {
-        let chunk_size = self.config.chunk_size.get();
         let free: Vec<u64> = request
             .clone()
             .filter(|&i| self.is_free_chunk(file, downloads, i))
@@ -739,38 +742,7 @@ impl ByteSource {
         let (id, download, whose) = if let Some((id, download)) = joined {
             (id, download, Request::Joined)
         } else {
-            let id = DownloadId(self.next_download.fetch_add(1, Ordering::Relaxed));
-            let host = self.host(file.location());
-            let job = DownloadJob {
-                store: self
-                    .stores
-                    .store(file.location(), self.config.retries, &host)?,
-                file: file.id.clone(),
-                file_size: file.size,
-                unchanged: file.unchanged.clone(),
-                budget: self.bytes_in_flight.clone(),
-                host,
-                connections: self.connections(file.location()),
-                chunks: self.chunks.clone(),
-                in_flight: self.in_flight.clone(),
-                id,
-                chunk_size,
-            };
-            // A span of the read that starts the download, so the request shows in the trace of
-            // its query; reads that join the download later do not get one. The download records
-            // what it requests when it has a connection.
-            let span = tracing::debug_span!(
-                "raster_reader_request",
-                file = %file.location(),
-                offset = Empty,
-                bytes = Empty,
-                wait_ms = Empty,
-            );
-            // a task of its own, which goes on when the reads that wait for it are dropped
-            let download: Shared<Download> =
-                async move { tokio::spawn(job.run().instrument(span)).await.ok() }
-                    .boxed()
-                    .shared();
+            let (id, download) = self.new_download(file)?;
             (id, download, Request::Own)
         };
 
@@ -796,6 +768,47 @@ impl ByteSource {
             }
         }
         Ok((download, whose))
+    }
+
+    /// A new download of chunks of `file`: its job, the span of its request and its task. It
+    /// starts when it is first awaited.
+    ///
+    /// # Errors
+    /// Fails if its store cannot be built.
+    fn new_download(&self, file: &OpenFile) -> Result<(DownloadId, Shared<Download>)> {
+        let id = DownloadId(self.next_download.fetch_add(1, Ordering::Relaxed));
+        let host = self.host(file.location());
+        let job = DownloadJob {
+            store: self
+                .stores
+                .store(file.location(), self.config.retries, &host)?,
+            file: file.id.clone(),
+            file_size: file.size,
+            unchanged: file.unchanged.clone(),
+            budget: self.bytes_in_flight.clone(),
+            host,
+            connections: self.connections(file.location()),
+            chunks: self.chunks.clone(),
+            in_flight: self.in_flight.clone(),
+            id,
+            chunk_size: self.config.chunk_size.get(),
+        };
+        // A span of the read that starts the download, so the request shows in the trace of
+        // its query; reads that join the download later do not get one. The download records
+        // what it requests when it has a connection.
+        let span = tracing::debug_span!(
+            "raster_reader_request",
+            file = %file.location(),
+            offset = Empty,
+            bytes = Empty,
+            wait_ms = Empty,
+        );
+        // a task of its own, which goes on when the reads that wait for it are dropped
+        let download: Shared<Download> =
+            async move { tokio::spawn(job.run().instrument(span)).await.ok() }
+                .boxed()
+                .shared();
+        Ok((id, download))
     }
 
     /// The most chunks one request asks for, at least one: [`ByteSource::new`] keeps the request
