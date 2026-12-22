@@ -5,7 +5,7 @@
 
 mod blocks;
 mod header;
-mod tiff_reader;
+mod reader;
 
 use crate::bytes::{ByteSource, Fetch, Location, OpenFile};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
@@ -25,12 +25,12 @@ use blocks::{Band, BlockSource, SharedDecodes};
 use futures::FutureExt;
 pub(crate) use header::epsg_of_geo_keys;
 use header::{Image, Role};
+use reader::{TiffReader, Window, from_tiff};
 use snafu::ensure;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use tiff_reader::{TiffReader, Window, from_tiff};
 
 /// What a COG has per level: the image file directories (IFDs) of its data and of its mask, and
 /// the bytes of their blocks.
@@ -70,7 +70,7 @@ struct TiffFile {
 
 /// An opened COG: its header and the IFDs of its levels and masks.
 #[derive(Debug)]
-pub struct Cog {
+pub struct Tiff {
     /// the raster's own file first
     files: Vec<TiffFile>,
     header: Header,
@@ -138,7 +138,7 @@ const SIDECARS: [(&str, Role); 3] = [
     (".msk.ovr", Role::Masks),
 ];
 
-impl Cog {
+impl Tiff {
     /// The file it was opened from, in the version it had then.
     pub fn file(&self) -> &OpenFile {
         &self.files[0].file
@@ -400,17 +400,17 @@ impl MaskBlocks {
     }
 }
 
-impl RasterFile for Cog {
+impl RasterFile for Tiff {
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
         let source = &store.source;
-        let opened = Self::open_files(source, location, store.cogs.fetch).await?;
+        let opened = Self::open_files(source, location, store.tiffs.fetch).await?;
         // of all its files: one next to the raster may change alone
         let version_tag = (opened.iter())
             .map(|opened| opened.file.version_tag())
             .collect::<Vec<_>>()
             .join("|");
         let parse = Self::parse(source.clone(), opened, store.limits);
-        store.cogs.header(location, version_tag, parse).await
+        store.tiffs.header(location, version_tag, parse).await
     }
 
     fn header(&self) -> &Header {
@@ -477,7 +477,7 @@ impl RasterFile for Cog {
     }
 }
 
-impl Cog {
+impl Tiff {
     /// The pixels and the mask of `area` from the decoded blocks of the data and of the mask.
     fn compose(
         &self,

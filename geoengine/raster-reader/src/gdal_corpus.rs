@@ -24,7 +24,7 @@ use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool};
 use crate::test_server::RangeServer;
-use crate::{BlockGrid, BlockRead, Cog, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{BlockGrid, BlockRead, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig, Tiff};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
@@ -53,7 +53,7 @@ enum Outcome {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Format {
-    Cog,
+    Tiff,
     Jp2,
 }
 
@@ -63,7 +63,7 @@ impl Format {
         let mut start = [0; 12];
         std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut start).ok()?;
         match start {
-            [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Some(Format::Cog),
+            [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Some(Format::Tiff),
             [0, 0, 0, 12, b'j', b'P', b' ', b' ', ..] | [0xff, 0x4f, 0xff, 0x51, ..] => {
                 Some(Format::Jp2)
             }
@@ -98,7 +98,7 @@ fn store() -> RasterStore {
             chunk_size: std::num::NonZeroU64::new(16 * 1024).unwrap(),
             ..ByteSourceConfig::default()
         },
-        cog: Fetch {
+        tiff: Fetch {
             open_bytes: std::num::NonZeroU64::new(16 * 1024).unwrap(),
             miss_bytes: 64 * 1024,
         },
@@ -118,7 +118,7 @@ fn store() -> RasterStore {
 /// without the files next to it, as the workers read remote files.
 pub(crate) fn gdal_open(path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
     let (drivers, open_options): (&[&str], Option<&[&str]>) = match format {
-        Format::Cog => (&["GTiff"], None),
+        Format::Tiff => (&["GTiff"], None),
         Format::Jp2 => (&["JP2OpenJPEG"], Some(&["USE_TILE_AS_BLOCK=YES"])),
     };
     Dataset::open_ex(
@@ -167,7 +167,7 @@ async fn compare<F: RasterFile>(
     };
     // a JPEG 2000 file's blocks are its tiles, not GDAL's blocks
     let blocks = |(width, height, block_width, block_height)| match format {
-        Format::Cog => (width, height, block_width, block_height),
+        Format::Tiff => (width, height, block_width, block_height),
         Format::Jp2 => (width, height, 0, 0),
     };
     let levels: Vec<_> = levels.into_iter().map(blocks).collect();
@@ -221,7 +221,7 @@ async fn compare_bands<F: RasterFile>(
 ) -> Outcome {
     let header = ours.header();
     for band in 0..header.bands {
-        if format == Format::Cog {
+        if format == Format::Tiff {
             let nodata = gdal
                 .rasterband(usize::from(band) + 1)
                 .ok()
@@ -436,7 +436,7 @@ async fn outcome(store: &Arc<RasterStore>, place: (String, Location), format: Fo
     let (store, shown) = (store.clone(), place.to_string());
     let task = tokio::spawn(async move {
         match format {
-            Format::Cog => compare::<Cog>(&store, &gdal_path, &place, format).await,
+            Format::Tiff => compare::<Tiff>(&store, &gdal_path, &place, format).await,
             Format::Jp2 => compare::<Jp2>(&store, &gdal_path, &place, format).await,
         }
     });

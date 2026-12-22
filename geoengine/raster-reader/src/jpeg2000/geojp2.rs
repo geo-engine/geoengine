@@ -142,7 +142,7 @@ impl Tags {
 
     /// The EPSG code, as of a COG.
     fn epsg(&self) -> Option<u32> {
-        crate::cog::epsg_of_geo_keys(
+        crate::tiff::epsg_of_geo_keys(
             self.key(MODEL_TYPE),
             self.key(PROJECTED_TYPE),
             self.key(GEOGRAPHIC_TYPE),

@@ -8,7 +8,7 @@ use crate::gdal_corpus::{Format, gdal_open};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool, values};
 use crate::test_server::RangeServer;
 use crate::{
-    BlockRead, ByteSourceConfig, Cog, Jp2, RasterFile, RasterStore, RasterStoreConfig, Result,
+    BlockRead, ByteSourceConfig, Jp2, RasterFile, RasterStore, RasterStoreConfig, Result, Tiff,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -41,7 +41,7 @@ const FIXTURES: &[Fixture] = &[
     },
     Fixture {
         name: "B04.tif",
-        format: Format::Cog,
+        format: Format::Tiff,
         reads: &[(0, 0, 0), (4, 0, 0)],
     },
 ];
@@ -94,7 +94,7 @@ async fn read_all(
         if fixture.format == Format::Jp2 {
             read_file(Jp2::open(store, &location).await?, store, fixture).await
         } else {
-            read_file(Cog::open(store, &location).await?, store, fixture).await
+            read_file(Tiff::open(store, &location).await?, store, fixture).await
         }
     };
     (location.clone(), opened.await)

@@ -137,10 +137,11 @@ max_block_pixels = 16777216
 # files with more
 max_header_values = 1048576
 
-[raster.native_reader.cog]
-# what opening a COG fetches of its start, where its header is (and often its coarsest level)
+[raster.native_reader.tif]
+# what opening a TIFF file fetches of its start, where a COG has its header (and often its coarsest
+# level)
 header_kb = 256
-# the least a miss of a COG read fetches; more is fewer requests for more bytes
+# the least a miss of a TIFF read fetches; more is fewer requests for more bytes
 fetch_kb = 2048
 
 [raster.native_reader.jp2]

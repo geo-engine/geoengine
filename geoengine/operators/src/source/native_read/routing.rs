@@ -17,7 +17,7 @@ const OPEN_OPTIONS: &str = "open options";
 
 /// A COG accepts no open option. Its header gives the items of `GDAL_METADATA` and
 /// `AREA_OR_POINT`, not the TIFF tags and other domains GDAL reports.
-pub(super) fn cog_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
+pub(super) fn tiff_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
     if params.gdal_open_options.iter().flatten().next().is_some() {
         return Some(OPEN_OPTIONS);
     }
@@ -124,7 +124,7 @@ impl NativeRasterReader {
 
         // 6. What the format's reader does not serve: open options, mapped metadata
         let left_to_gdal = match format {
-            NativeFormat::Tif => cog_left_to_gdal(params),
+            NativeFormat::Tif => tiff_left_to_gdal(params),
             NativeFormat::Jp2 => jp2_left_to_gdal(params),
         };
         match left_to_gdal {
@@ -291,7 +291,7 @@ pub(super) async fn without_sidecars(
     // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have; list
     // the directory as GDAL does if files with other names turn up
     const AFTER_NAME: [&str; 4] = ["aux.xml", "wld", "OVR", "MSK"];
-    const READ_WITH_A_COG: [&str; 3] = ["ovr", "msk", "msk.ovr"];
+    const READ_WITH_A_TIFF: [&str; 3] = ["ovr", "msk", "msk.ovr"];
     const FOR_EXTENSION: [&str; 10] = [
         "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
     ];
@@ -302,7 +302,7 @@ pub(super) async fn without_sidecars(
     let unread = if target.format == NativeFormat::Tif {
         &[][..]
     } else {
-        &READ_WITH_A_COG[..]
+        &READ_WITH_A_TIFF[..]
     };
     let path = params.file_path.clone();
     let found = crate::util::spawn_blocking(move || {

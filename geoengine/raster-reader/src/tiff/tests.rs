@@ -6,7 +6,7 @@ use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{difference, gdal_window, location, pool, serve, values};
 use crate::test_server::RangeServer;
-use crate::{BlockGrid, BlockRead, Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{BlockGrid, BlockRead, Error, RasterFile, RasterStore, RasterStoreConfig, Tiff};
 use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
 use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags, Metadata};
@@ -25,7 +25,7 @@ fn store_with(limits: HeaderLimits) -> RasterStore {
             chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             ..ByteSourceConfig::default()
         },
-        cog: Fetch {
+        tiff: Fetch {
             open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             miss_bytes: 16 * KIB,
         },
@@ -43,9 +43,9 @@ fn test_data(path: &str) -> PathBuf {
 }
 
 /// All blocks of `band` (from 0) of `level`.
-async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> Block {
-    let BlockGrid { columns, rows } = cog.header().levels[level].blocks();
-    cog.read_blocks(store, pool(), band, level, 0..columns, 0..rows)
+async fn read_level(store: &RasterStore, tiff: &Tiff, band: u16, level: usize) -> Block {
+    let BlockGrid { columns, rows } = tiff.header().levels[level].blocks();
+    tiff.read_blocks(store, pool(), band, level, 0..columns, 0..rows)
         .await
         .unwrap()
         .block
@@ -63,33 +63,33 @@ async fn assert_equal_to_gdal(path: &Path) {
 async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Path) {
     let name = path.file_name().unwrap().to_str().unwrap();
     let store = store();
-    let cog = Cog::open(&store, &location(server, name)).await.unwrap();
-    assert_cog_equal_to_gdal(&store, &cog, &dir.join(name)).await;
+    let tiff = Tiff::open(&store, &location(server, name)).await.unwrap();
+    assert_tiff_equal_to_gdal(&store, &tiff, &dir.join(name)).await;
 }
 
 /// As [`assert_equal_to_gdal`], for an opened file and the path GDAL reads it from.
 #[allow(clippy::float_cmp, reason = "the stored values, exactly")]
-async fn assert_cog_equal_to_gdal(store: &RasterStore, cog: &Cog, local: &Path) {
+async fn assert_tiff_equal_to_gdal(store: &RasterStore, tiff: &Tiff, local: &Path) {
     let name = local.file_name().unwrap().to_str().unwrap();
     let gdal = Dataset::open(local).unwrap();
     let overviews = gdal.rasterband(1).unwrap().overview_count().unwrap();
     assert_eq!(
-        cog.header().levels.len(),
+        tiff.header().levels.len(),
         usize::try_from(overviews).unwrap() + 1,
         "{name}: as many levels as GDAL"
     );
 
     assert_eq!(
-        usize::from(cog.header().bands),
+        usize::from(tiff.header().bands),
         gdal.raster_count(),
         "{name}: as many bands as GDAL"
     );
-    for band in 0..cog.header().bands {
-        assert_band_equal_to_gdal(store, cog, &gdal, local, band).await;
+    for band in 0..tiff.header().bands {
+        assert_band_equal_to_gdal(store, tiff, &gdal, local, band).await;
     }
 
     assert_eq!(
-        cog.header().geo_transform,
+        tiff.header().geo_transform,
         gdal.geo_transform().ok(),
         "{name}: transform"
     );
@@ -98,14 +98,14 @@ async fn assert_cog_equal_to_gdal(store: &RasterStore, cog: &Cog, local: &Path) 
         .ok()
         .and_then(|srs| srs.auth_code().ok())
         .map(|code| u32::try_from(code).unwrap());
-    assert_eq!(cog.header().epsg, epsg, "{name}: EPSG code");
+    assert_eq!(tiff.header().epsg, epsg, "{name}: EPSG code");
 }
 
 /// Every level of `band` (from 0) and its properties equal GDAL's reading of the file at `local`.
 #[allow(clippy::float_cmp, reason = "the stored values, exactly")]
 async fn assert_band_equal_to_gdal(
     store: &RasterStore,
-    cog: &Cog,
+    tiff: &Tiff,
     gdal: &Dataset,
     local: &Path,
     band: u16,
@@ -114,15 +114,15 @@ async fn assert_band_equal_to_gdal(
         "{} band {band}",
         local.file_name().unwrap().to_str().unwrap()
     );
-    for level in 0..cog.header().levels.len() {
-        let block = read_level(store, cog, band, level).await;
+    for level in 0..tiff.header().levels.len() {
+        let block = read_level(store, tiff, band, level).await;
         let size = (block.width, block.height);
         let want = gdal_window(gdal, band, level, (0, 0), size).unwrap();
         assert_eq!(difference(&block, &want), None, "{name} level {level}");
         let ours = values(&block.pixels);
 
         // one block alone, which is the decoded block itself where it is a whole one
-        let BlockRead { block: single, .. } = cog
+        let BlockRead { block: single, .. } = tiff
             .read_blocks(store, pool(), band, level, 0..1, 0..1)
             .await
             .unwrap();
@@ -137,7 +137,7 @@ async fn assert_band_equal_to_gdal(
         assert!(same, "{name} level {level}: the first block alone");
     }
 
-    let role = |role: &str| cog.header().band_role(band, role).map(str::to_string);
+    let role = |role: &str| tiff.header().band_role(band, role).map(str::to_string);
     let band = gdal.rasterband(usize::from(band) + 1).unwrap();
     assert_eq!(
         role("scale").and_then(|v| v.parse::<f64>().ok()),
@@ -153,7 +153,7 @@ async fn assert_band_equal_to_gdal(
     assert_eq!(role("description"), description, "{name}: description");
     let nodata = band.no_data_value();
     assert_eq!(
-        cog.header().nodata.map(f64::to_bits),
+        tiff.header().nodata.map(f64::to_bits),
         nodata.map(f64::to_bits),
         "{name}: nodata"
     );
@@ -664,10 +664,10 @@ async fn it_reads_an_alpha_band_as_gdal_does() {
     for (path, alpha_is_mask) in &cases {
         let (_served, server) = serve(&[path]);
         let name = path.file_name().unwrap().to_str().unwrap();
-        let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
-        assert_eq!(cog.header().mask_is_alpha, *alpha_is_mask, "{name}");
+        let tiff = Tiff::open(&store, &location(&server, name)).await.unwrap();
+        assert_eq!(tiff.header().mask_is_alpha, *alpha_is_mask, "{name}");
         if *alpha_is_mask {
-            let size = cog.header().levels[0];
+            let size = tiff.header().levels[0];
             let size = (size.width as usize, size.height as usize);
             let gdal = Dataset::open(path).unwrap();
             let (_, mask) = gdal_window(&gdal, 0, 0, (0, 0), size).unwrap();
@@ -702,11 +702,11 @@ async fn it_reads_an_alpha_band_next_to_a_nodata_value_outside_the_range_as_gdal
     );
     let (_served, server) = serve(&[&path]);
     let store = store();
-    let cog = Cog::open(&store, &location(&server, "rgba_nodata_out_of_range.tif"))
+    let tiff = Tiff::open(&store, &location(&server, "rgba_nodata_out_of_range.tif"))
         .await
         .unwrap();
-    assert_eq!(cog.header().nodata, Some(-9999.0));
-    assert!(cog.header().mask_is_alpha);
+    assert_eq!(tiff.header().nodata, Some(-9999.0));
+    assert!(tiff.header().mask_is_alpha);
     let gdal = Dataset::open(&path).unwrap();
     let (_, mask) = gdal_window(&gdal, 0, 0, (0, 0), (600, 400)).unwrap();
     let mask = mask.expect("GDAL's alpha mask");
@@ -756,9 +756,9 @@ async fn it_counts_a_mask_file_into_the_limit_of_the_read() {
             ..RasterStoreConfig::default()
         });
         let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
-        let cog = Cog::open(&store, &local).await.unwrap();
-        assert_eq!(cog.header().has_mask, path == masked);
-        match cog.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await {
+        let tiff = Tiff::open(&store, &local).await.unwrap();
+        assert_eq!(tiff.header().has_mask, path == masked);
+        match tiff.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await {
             Ok(_) => true,
             Err(Error::LimitExceeded { .. }) => false,
             Err(error) => panic!("{error}"),
@@ -845,28 +845,32 @@ async fn it_reads_overview_and_mask_files_next_to_a_local_file_as_gdal_does() {
         }
 
         let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
-        let cog = Cog::open(&store, &local).await.unwrap();
-        assert_eq!(cog.header().levels.len(), 3, "{name}");
-        assert_eq!(cog.header().has_mask, mask, "{name}");
-        assert_cog_equal_to_gdal(&store, &cog, &path).await;
+        let tiff = Tiff::open(&store, &local).await.unwrap();
+        assert_eq!(tiff.header().levels.len(), 3, "{name}");
+        assert_eq!(tiff.header().has_mask, mask, "{name}");
+        assert_tiff_equal_to_gdal(&store, &tiff, &path).await;
 
         // alone, as GDAL reads it where it takes the directory as empty, and over HTTP
         let levels = if inside { 3 } else { 1 };
-        let alone = Cog::open(&store, &local.clone().without_sidecar_files())
+        let alone = Tiff::open(&store, &local.clone().without_sidecar_files())
             .await
             .unwrap();
         assert_eq!(alone.header().levels.len(), levels, "{name} alone");
         assert!(!alone.header().has_mask, "{name} alone");
         let (_served, server) = serve(&[&path]);
-        let remote = Cog::open(&store, &location(&server, name)).await.unwrap();
+        let remote = Tiff::open(&store, &location(&server, name)).await.unwrap();
         assert_eq!(remote.header().levels.len(), levels, "{name} over HTTP");
         assert!(!remote.header().has_mask, "{name} over HTTP");
 
         // a file next to the raster that changes alone, here one that goes, is seen
         if sidecars.contains(&"ovr") {
             std::fs::remove_file(d.join(format!("{name}.ovr"))).unwrap();
-            let cog = Cog::open(&store, &local).await.unwrap();
-            assert_eq!(cog.header().levels.len(), 1, "{name} without its overviews");
+            let tiff = Tiff::open(&store, &local).await.unwrap();
+            assert_eq!(
+                tiff.header().levels.len(),
+                1,
+                "{name} without its overviews"
+            );
         }
     }
     gdal::config::clear_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK").unwrap();
@@ -905,7 +909,7 @@ async fn it_opens_a_file_with_directories_at_its_end_without_downloading_the_blo
 
     let (_served, server) = serve(&[&path]);
     let store = store();
-    let cog = Cog::open(&store, &location(&server, "plain.tif"))
+    let tiff = Tiff::open(&store, &location(&server, "plain.tif"))
         .await
         .unwrap();
     let (requests, downloaded) = server.totals();
@@ -913,7 +917,7 @@ async fn it_opens_a_file_with_directories_at_its_end_without_downloading_the_blo
         downloaded < 512 * 1024,
         "{downloaded} bytes in {requests} requests"
     );
-    assert_eq!(cog.header().levels.len(), 3);
+    assert_eq!(tiff.header().levels.len(), 3);
 }
 
 /// A projection of the file's own has no EPSG code, for GDAL and for this reader: the code of its
@@ -953,9 +957,9 @@ async fn it_names_no_epsg_code_for_a_projection_without_one() {
     assert_ne!(authority.as_deref(), Some("EPSG"));
 
     let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
-    let cog = Cog::open(&store(), &local).await.unwrap();
-    assert_eq!(cog.header().epsg, None);
-    assert_eq!(cog.header().geo_transform, gdal.geo_transform().ok());
+    let tiff = Tiff::open(&store(), &local).await.unwrap();
+    assert_eq!(tiff.header().epsg, None);
+    assert_eq!(tiff.header().geo_transform, gdal.geo_transform().ok());
 }
 
 /// GDAL takes a geo transform from `ModelTransformation` only with all 16 values of the matrix.
@@ -978,10 +982,10 @@ async fn it_reads_no_geo_transform_from_a_transformation_matrix_of_other_than_16
         dataset.create_copy(&tiff, &path, &options).unwrap();
     }
     let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
-    let cog = Cog::open(&store(), &local).await.unwrap();
+    let tiff = Tiff::open(&store(), &local).await.unwrap();
     let gdal = Dataset::open(&path).unwrap();
     assert!(gdal.geo_transform().is_ok());
-    assert_eq!(cog.header().geo_transform, gdal.geo_transform().ok());
+    assert_eq!(tiff.header().geo_transform, gdal.geo_transform().ok());
 
     // the matrix's tag of a classic little-endian TIFF, with 12 of its values
     let mut bytes = std::fs::read(&path).unwrap();
@@ -1000,10 +1004,10 @@ async fn it_reads_no_geo_transform_from_a_transformation_matrix_of_other_than_16
     std::fs::write(&short, bytes).unwrap();
 
     let local = Location::parse(short.to_str().unwrap(), StoreOptions::default()).unwrap();
-    let cog = Cog::open(&store(), &local).await.unwrap();
+    let tiff = Tiff::open(&store(), &local).await.unwrap();
     let gdal = Dataset::open(&short).unwrap();
     assert!(gdal.geo_transform().is_err());
-    assert_eq!(cog.header().geo_transform, None);
+    assert_eq!(tiff.header().geo_transform, None);
 }
 
 /// The pixels of a palette image are indices into its colours, for GDAL and for this reader.
@@ -1082,12 +1086,12 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     let file_size = std::fs::metadata(&path).unwrap().len();
     let (_served, server) = serve(&[&path]);
     let store = store();
-    let cog = Cog::open(&store, &location(&server, "four.tif"))
+    let tiff = Tiff::open(&store, &location(&server, "four.tif"))
         .await
         .unwrap();
-    assert_eq!(cog.header().bands, 4);
+    assert_eq!(tiff.header().bands, 4);
 
-    let BlockRead { stats, .. } = cog
+    let BlockRead { stats, .. } = tiff
         .read_blocks(&store, pool(), 2, 0, 0..4, 0..4)
         .await
         .unwrap();
@@ -1097,7 +1101,7 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
         downloaded < file_size * 2 / 5,
         "{downloaded} of {file_size} bytes"
     );
-    let result = cog.read_blocks(&store, pool(), 4, 0, 0..1, 0..1).await;
+    let result = tiff.read_blocks(&store, pool(), 4, 0, 0..1, 0..1).await;
     assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
 }
 
@@ -1120,17 +1124,17 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
     let (_served, server) = serve(&[&path]);
     let location = location(&server, "rgb_mask.tif");
     let store = store();
-    let cog = Cog::open(&store, &location).await.unwrap();
+    let tiff = Tiff::open(&store, &location).await.unwrap();
     let alone = RasterStore::new(RasterStoreConfig {
         decoded_bytes: None,
         ..RasterStoreConfig::default()
     });
-    let cog_alone = Cog::open(&alone, &location).await.unwrap();
+    let tiff_alone = Tiff::open(&alone, &location).await.unwrap();
 
     let BlockRead {
         block: first,
         stats,
-    } = cog
+    } = tiff
         .read_blocks(&store, pool(), 0, 0, 0..4, 0..3)
         .await
         .unwrap();
@@ -1141,12 +1145,12 @@ async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
         let BlockRead {
             block: shared,
             stats,
-        } = cog
+        } = tiff
             .read_blocks(&store, pool(), band, 0, 0..4, 0..3)
             .await
             .unwrap();
         assert_eq!(stats, ReadStats::default(), "band {band}");
-        assert_eq!(shared, read_level(&alone, &cog_alone, band, 0).await);
+        assert_eq!(shared, read_level(&alone, &tiff_alone, band, 0).await);
         assert_ne!(shared.pixels, first.pixels);
     }
     // of the bands' blocks and of the mask's
@@ -1202,14 +1206,14 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     let (_served, server) = serve(&[&path]);
     let store = store();
 
-    let cog = Cog::open(&store, &location(&server, "big.tif"))
+    let tiff = Tiff::open(&store, &location(&server, "big.tif"))
         .await
         .unwrap();
     assert_eq!(server.totals().0, 1, "the header");
-    assert_eq!(cog.header().levels.len(), 4);
+    assert_eq!(tiff.header().levels.len(), 4);
 
     server.reset();
-    let BlockRead { block, stats } = cog
+    let BlockRead { block, stats } = tiff
         .read_blocks(&store, pool(), 0, 0, 2..4, 2..4)
         .await
         .unwrap();
@@ -1224,12 +1228,12 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
 async fn it_leaves_a_file_with_too_large_blocks_to_gdal() {
     let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
     let (_served, server) = serve(&[&test_data(&format!("raster/{file}"))]);
-    assert!(Cog::open(&store(), &location(&server, file)).await.is_ok());
+    assert!(Tiff::open(&store(), &location(&server, file)).await.is_ok());
     let small_blocks = store_with(HeaderLimits {
         max_block_pixels: 100,
         ..HeaderLimits::default()
     });
-    let result = Cog::open(&small_blocks, &location(&server, file)).await;
+    let result = Tiff::open(&small_blocks, &location(&server, file)).await;
     assert!(
         matches!(result, Err(Error::Unsupported { .. })),
         "{result:?}"
@@ -1310,7 +1314,7 @@ async fn it_refuses_broken_headers() {
     let (_served, server) = serve(&files);
     let store = store();
 
-    let result = Cog::open(&store, &location(&server, "wide_mask.tif")).await;
+    let result = Tiff::open(&store, &location(&server, "wide_mask.tif")).await;
     assert!(
         matches!(result, Err(Error::Unsupported { .. })),
         "{result:?}"
@@ -1318,7 +1322,7 @@ async fn it_refuses_broken_headers() {
 
     for name in ["circle.tif", "many_values.tif", "few_offsets.tif"] {
         let place = location(&server, name);
-        let open = Cog::open(&store, &place);
+        let open = Tiff::open(&store, &place);
         let result = tokio::time::timeout(std::time::Duration::from_secs(20), open)
             .await
             .expect(name);
@@ -1339,7 +1343,7 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
         max_decoded_bytes_per_read: 1000,
         ..HeaderLimits::default()
     });
-    let cog = Cog::open(
+    let tiff = Tiff::open(
         &store,
         &location(
             &server,
@@ -1348,7 +1352,7 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
     )
     .await
     .unwrap();
-    let result = cog.read_blocks(&store, pool(), 0, 0, 0..1, 0..1).await;
+    let result = tiff.read_blocks(&store, pool(), 0, 0, 0..1, 0..1).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
@@ -1382,8 +1386,8 @@ async fn it_counts_all_bands_of_shared_blocks_for_the_decoded_limit() {
             max_decoded_bytes_per_read: 2 * block,
             ..HeaderLimits::default()
         });
-        let cog = Cog::open(&store, &location(&server, &name)).await.unwrap();
-        let result = cog.read_blocks(&store, pool(), 0, 0, 0..1, 0..1).await;
+        let tiff = Tiff::open(&store, &location(&server, &name)).await.unwrap();
+        let result = tiff.read_blocks(&store, pool(), 0, 0, 0..1, 0..1).await;
         assert_eq!(result.is_ok(), fits, "{name}: {:?}", result.err());
     }
 }
@@ -1458,25 +1462,25 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
             chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             ..ByteSourceConfig::default()
         },
-        cog: Fetch {
+        tiff: Fetch {
             open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
             miss_bytes: 1024 * KIB,
         },
         ..RasterStoreConfig::default()
     });
-    let cog = Cog::open(&store, &location(&server, "levels.tif"))
+    let tiff = Tiff::open(&store, &location(&server, "levels.tif"))
         .await
         .unwrap();
-    let coarsest = cog.header().levels.len() - 1;
-    let span = cog.ifds[coarsest].span.clone().unwrap();
-    let next = cog.ifds[coarsest - 1].span.clone().unwrap();
+    let coarsest = tiff.header().levels.len() - 1;
+    let span = tiff.ifds[coarsest].span.clone().unwrap();
+    let next = tiff.ifds[coarsest - 1].span.clone().unwrap();
     assert!(
         span.end <= next.start,
         "GDAL writes the coarsest level first"
     );
 
-    let BlockGrid { columns, rows } = cog.header().levels[coarsest].blocks();
-    let BlockRead { stats, .. } = cog
+    let BlockGrid { columns, rows } = tiff.header().levels[coarsest].blocks();
+    let BlockRead { stats, .. } = tiff
         .read_blocks(&store, pool(), 0, coarsest, 0..columns, 0..rows)
         .await
         .unwrap();
@@ -1577,8 +1581,8 @@ async fn it_reads_a_packbits_block_cut_at_the_image_as_gdal_does() {
         } else {
             let (_served, server) = serve(&[&path]);
             let store = store();
-            let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
-            let result = cog.read_blocks(&store, pool(), 0, 0, 0..1, 1..2).await;
+            let tiff = Tiff::open(&store, &location(&server, name)).await.unwrap();
+            let result = tiff.read_blocks(&store, pool(), 0, 0, 0..1, 1..2).await;
             assert!(result.is_err(), "{name}: {result:?}");
         }
     }
@@ -1617,15 +1621,15 @@ async fn it_refuses_a_cog_with_a_short_block_in_a_composed_read() {
     let store = store();
 
     for name in ["data.tif", "mask.tif"] {
-        let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
+        let tiff = Tiff::open(&store, &location(&server, name)).await.unwrap();
         assert_eq!(
-            cog.header().levels[0].blocks(),
+            tiff.header().levels[0].blocks(),
             BlockGrid {
                 columns: 2,
                 rows: 2
             }
         );
-        let result = cog.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await;
+        let result = tiff.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await;
         assert!(
             matches!(result, Err(Error::Invalid { .. } | Error::Tiff { .. })),
             "{name}: {result:?}"
@@ -1674,12 +1678,12 @@ mod s3 {
         let store = store();
 
         let other = s3_location(&server, "cog.tif", signed_by("other-key", "eu-central-1"));
-        let denied = Cog::open(&store, &other).await;
+        let denied = Tiff::open(&store, &other).await;
         assert!(matches!(denied, Err(Error::Denied { .. })), "{denied:?}");
 
         let location = s3_location(&server, "cog.tif", signed_by("dataset-key", "eu-central-1"));
-        let cog = Cog::open(&store, &location).await.unwrap();
-        assert_cog_equal_to_gdal(&store, &cog, &dir.path().join("bucket/cog.tif")).await;
+        let tiff = Tiff::open(&store, &location).await.unwrap();
+        assert_tiff_equal_to_gdal(&store, &tiff, &dir.path().join("bucket/cog.tif")).await;
         assert!(server.gets() > 1, "the blocks were read from the server");
     }
 
@@ -1692,10 +1696,10 @@ mod s3 {
             ..signed_by("dataset-key", "eu-central-1")
         };
 
-        let cog = Cog::open(&store, &s3_location(&server, "cog.tif", unsigned))
+        let tiff = Tiff::open(&store, &s3_location(&server, "cog.tif", unsigned))
             .await
             .unwrap();
-        assert_cog_equal_to_gdal(&store, &cog, &dir.path().join("bucket/cog.tif")).await;
+        assert_tiff_equal_to_gdal(&store, &tiff, &dir.path().join("bucket/cog.tif")).await;
     }
 
     #[tokio::test]
@@ -1706,7 +1710,7 @@ mod s3 {
             ..StoreOptions::default()
         };
 
-        let missing = Cog::open(&store(), &s3_location(&server, "missing.tif", unsigned)).await;
+        let missing = Tiff::open(&store(), &s3_location(&server, "missing.tif", unsigned)).await;
         assert!(
             matches!(missing, Err(Error::NotFound { .. })),
             "{missing:?}"

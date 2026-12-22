@@ -1866,7 +1866,7 @@ fn write_tiff_with_a_short_block(path: &std::path::Path) {
 /// the native reader refuses the file at the block read, and the read gives what the workers
 /// give for the file, never zeros in the block's place.
 #[tokio::test]
-async fn it_leaves_a_cog_with_a_short_block_to_gdal() {
+async fn it_leaves_a_tiff_with_a_short_block_to_gdal() {
     let dir = tempfile::tempdir().unwrap();
     write_tiff_with_a_short_block(&dir.path().join("short.tif"));
     let server = RangeServer::start(dir.path().into(), Duration::ZERO);

@@ -1,7 +1,7 @@
 //! The blocks of a read: fetched with one read of the byte source, decoded, and copied into the
 //! read's pixels.
 
-use super::tiff_reader::{TiffReader, from_tiff};
+use super::reader::{TiffReader, from_tiff};
 use crate::bytes::OpenFile;
 use crate::decode::DecodeLimit;
 use crate::error::{Error, InvalidSnafu, Result};

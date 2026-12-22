@@ -48,8 +48,8 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_raster_reader::{
-    Block, BlockRead, Cog, Error as ReaderError, Header, Jp2, Location, RasterFile, RasterStore,
-    RateLimited, ReadStats, to_usize,
+    Block, BlockRead, Error as ReaderError, Header, Jp2, Location, RasterFile, RasterStore,
+    RateLimited, ReadStats, Tiff, to_usize,
 };
 pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
@@ -300,7 +300,7 @@ impl NativeRasterReader {
                 let location = location.clone();
                 async move {
                     match target.format {
-                        NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
+                        NativeFormat::Tif => self.header_in::<Tiff>(params, location).await,
                         NativeFormat::Jp2 => self.header_in::<Jp2>(params, location).await,
                     }
                 }
@@ -352,7 +352,7 @@ impl NativeRasterReader {
                 async move {
                     match target.format {
                         NativeFormat::Tif => {
-                            self.read_in::<Cog>(params, location, request, thread_pool)
+                            self.read_in::<Tiff>(params, location, request, thread_pool)
                                 .await
                         }
                         NativeFormat::Jp2 => {
@@ -772,7 +772,7 @@ impl TestDefault for NativeReaderConfig {
                         rate_limit_pause: Duration::from_millis(50),
                     },
                 },
-                cog: Fetch {
+                tiff: Fetch {
                     open_bytes: std::num::NonZeroU64::new(64 * 1024).expect("not zero"),
                     miss_bytes: 64 * 1024,
                 },

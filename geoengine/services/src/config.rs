@@ -977,7 +977,7 @@ pub struct NativeRasterReader {
     pub cache: NativeReaderCache,
     pub requests: NativeReaderRequests,
     pub limits: NativeReaderLimits,
-    pub cog: NativeReaderCog,
+    pub tif: NativeReaderTif,
     pub jp2: NativeReaderJp2,
 }
 
@@ -1050,9 +1050,9 @@ pub struct NativeReaderLimits {
     pub max_header_values: NonZeroU64,
 }
 
-/// How COGs are read (`[raster.native_reader.cog]`).
+/// How TIFF files are read (`[raster.native_reader.tif]`).
 #[derive(Debug, Deserialize, Clone, Copy)]
-pub struct NativeReaderCog {
+pub struct NativeReaderTif {
     /// what an open fetches of a file's start, where its header is
     pub header_kb: NonZeroU64,
     /// the least a miss of a read downloads
@@ -1157,7 +1157,7 @@ impl NativeRasterReader {
                         rate_limit_pause: Duration::from_millis(self.requests.rate_limit_pause_ms),
                     },
                 },
-                cog: fetch(self.cog.header_kb, self.cog.fetch_kb),
+                tiff: fetch(self.tif.header_kb, self.tif.fetch_kb),
                 jp2: fetch(self.jp2.header_kb, self.jp2.fetch_kb),
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels.get(),
@@ -1724,14 +1724,14 @@ mod tests {
         let reader = native_settings(&[
             ("JP2__FETCH_KB", "512"),
             ("JP2__HEADER_KB", "32"),
-            ("COG__FETCH_KB", "256"),
+            ("TIF__FETCH_KB", "256"),
         ])
         .unwrap();
         assert_eq!(
             (reader.jp2.fetch_kb.get(), reader.jp2.header_kb.get()),
             (512, 32)
         );
-        assert_eq!(reader.cog.fetch_kb.get(), 256);
+        assert_eq!(reader.tif.fetch_kb.get(), 256);
     }
 
     /// The native reader paces per credentials by default, per endpoint if set so.

@@ -16,7 +16,6 @@
 #![forbid(unsafe_code)]
 
 mod bytes;
-mod cog;
 mod decode;
 mod error;
 #[cfg(test)]
@@ -30,11 +29,11 @@ mod store;
 mod test_data;
 #[cfg(any(test, feature = "test-server"))]
 pub mod test_server;
+mod tiff;
 
 pub use bytes::{
     ByteSourceConfig, Fetch, Location, PacePer, RateLimited, ReadStats, Retries, StoreOptions,
 };
-pub use cog::Cog;
 pub use error::{Error, Result};
 pub use jpeg2000::{DecodedTile, Jp2};
 pub use raster::{
@@ -42,6 +41,7 @@ pub use raster::{
     MetadataItem, Pixels,
 };
 pub use store::{BlockRead, RasterFile, RasterStore, RasterStoreConfig};
+pub use tiff::Tiff;
 
 /// `n` as an index; a value beyond the address space saturates, and the access it is used for
 /// then fails its bounds check.

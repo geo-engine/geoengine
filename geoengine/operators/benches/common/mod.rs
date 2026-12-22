@@ -868,9 +868,9 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                     rate_limit_pause: Duration::from_millis(native("requests.rate_limit_pause_ms")),
                 },
             },
-            cog: Fetch {
-                open_bytes: std::num::NonZeroU64::new(native("cog.header_kb") * KB).unwrap(),
-                miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", native("cog.fetch_kb")) * KB,
+            tiff: Fetch {
+                open_bytes: std::num::NonZeroU64::new(native("tif.header_kb") * KB).unwrap(),
+                miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", native("tif.fetch_kb")) * KB,
             },
             jp2: Fetch {
                 open_bytes: std::num::NonZeroU64::new(native("jp2.header_kb") * KB).unwrap(),

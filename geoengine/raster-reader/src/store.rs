@@ -2,11 +2,11 @@
 
 use crate::bytes::Location;
 use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
-use crate::cog::Cog;
 use crate::decode::DecodeLimit;
 use crate::error::Result;
 use crate::jpeg2000::{DecodedTile, Jp2};
 use crate::raster::{Block, BlockPosition, Header, HeaderLimits};
+use crate::tiff::Tiff;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ pub struct RasterStoreConfig {
     pub bytes: ByteSourceConfig,
     /// What COG reads fetch. The header of a COG is at its start; a miss reads ahead, because
     /// requests cost more than bytes.
-    pub cog: Fetch,
+    pub tiff: Fetch,
     /// What JPEG 2000 reads fetch. The main header is at the start; misses read ahead, as a
     /// tile's bytes are known only after its tile-part header.
     pub jp2: Fetch,
@@ -43,7 +43,7 @@ impl Default for RasterStoreConfig {
     fn default() -> Self {
         Self {
             bytes: ByteSourceConfig::default(),
-            cog: Fetch {
+            tiff: Fetch {
                 open_bytes: std::num::NonZeroU64::new(64 * 1024).unwrap(),
                 miss_bytes: 1024 * 1024,
             },
@@ -70,7 +70,7 @@ pub struct RasterStore {
     pub(crate) source: Arc<ByteSource>,
     pub(crate) decode_limit: DecodeLimit,
     pub(crate) limits: HeaderLimits,
-    pub(crate) cogs: OpenFiles<Cog>,
+    pub(crate) tiffs: OpenFiles<Tiff>,
     pub(crate) jp2s: OpenFiles<Jp2>,
     /// see [`RasterStoreConfig::wavelet_9_7`]
     pub(crate) wavelet_9_7: bool,
@@ -104,7 +104,7 @@ impl RasterStore {
             source: Arc::new(ByteSource::new(config.bytes)),
             decode_limit: DecodeLimit::new(config.max_decodes),
             limits: config.limits,
-            cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
+            tiffs: OpenFiles::new(config.header_cache_bytes, config.tiff, Tiff::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
             wavelet_9_7: config.wavelet_9_7,
             decoded: config.decoded_bytes.map(|bytes| {
@@ -133,7 +133,7 @@ impl RasterStore {
     /// Forgets everything cached: downloaded bytes, file versions and headers.
     pub fn clear(&self) {
         self.source.clear();
-        self.cogs.headers.invalidate_all();
+        self.tiffs.headers.invalidate_all();
         self.jp2s.headers.invalidate_all();
         if let Some(decoded) = &self.decoded {
             decoded.invalidate_all();

@@ -154,7 +154,7 @@ pub(super) fn grid<T: Pixel>(
 /// Only a COG has items to map: those of its `GDAL_METADATA` tag and `AREA_OR_POINT`, in the
 /// default domain. What GDAL reports besides is not in the header: the `TIFFTAG_*` items, the
 /// other domains (`IMAGE_STRUCTURE`, `RPC`, `xml:XMP`, …) and all metadata of a JPEG 2000 file.
-/// A dataset that maps one of those is read by the workers, see `cog_left_to_gdal` and
+/// A dataset that maps one of those is read by the workers, see `tiff_left_to_gdal` and
 /// `jp2_left_to_gdal`.
 pub(super) fn properties(
     header: &Header,
