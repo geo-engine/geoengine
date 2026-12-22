@@ -683,8 +683,10 @@ impl GdalProcessPool {
         let server: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
-        let ignored = native_read::NativeRasterReader::ignored_server_settings;
-        let options = ignored(self.worker.gdal_config_options.iter().flatten(), false);
+        let options = native_read::NativeRasterReader::ignored_server_settings(
+            self.worker.gdal_config_options.iter().flatten(),
+            false,
+        );
         // the workers inherit the server's environment
         let variables = native_read::NativeRasterReader::ignored_server_settings(
             (self.worker.environment.iter().flatten()).chain(server.iter().map(|(k, v)| (k, v))),
