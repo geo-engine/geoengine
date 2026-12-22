@@ -50,4 +50,10 @@ pub enum CacheError {
     TimeQueryFailed {
         message: String,
     },
+    /// A query that joined the computation of a tile failed, with `SingleFlightErrors::Share`.
+    #[snafu(display("The computation of the tile that this query waited for failed: {reason}"))]
+    JoinedComputationFailed {
+        /// the error of the failed computation
+        reason: String,
+    },
 }
