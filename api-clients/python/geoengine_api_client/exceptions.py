@@ -170,7 +170,10 @@ class ApiException(OpenApiException):
         except ValueError:
             problem = None
         if isinstance(problem, dict) and isinstance(problem.get("detail"), str):
-            lines = [f'{problem.get("title") or self.reason}: {problem["detail"]}']
+            # the context comes first, as in a chain of errors, and the title only names the category
+            title = problem.get("title") or self.reason
+            detail = problem["detail"]
+            lines = [detail if title == detail else f"{detail} ({title})"]
             lines.extend(f"Caused by: {cause}" for cause in problem.get("causes") or [])
             if problem.get("requestId"):
                 lines.append(f'Request id: {problem["requestId"]}')

@@ -130,7 +130,8 @@ class GeoEngineException(Exception):
         return self.type.removeprefix(PROBLEM_TYPE_BASE_URI) or None
 
     def __str__(self) -> str:
-        lines = [f"{self.title}: {self.detail}"]
+        # the context comes first, as in a chain of errors, and the title only names the category
+        lines = [self.detail if self.title == self.detail else f"{self.detail} ({self.title})"]
         lines.extend(f"Caused by: {cause}" for cause in self.causes)
         if self.operator_path is not None:
             lines.append(f"Operator: {self.operator_path}")

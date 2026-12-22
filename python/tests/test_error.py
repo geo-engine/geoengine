@@ -38,7 +38,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.operator_path, "source")
         self.assertEqual(
             str(exception),
-            f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nOperator: source\nRequest id: {REQUEST_ID}",
+            f"Operator error (Unknown band)\nCaused by: Unknown band 'nir'\nOperator: source\nRequest id: {REQUEST_ID}",
         )
 
     def test_internal_error_shows_the_request_id(self):
@@ -53,7 +53,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.name, "internal")
         self.assertEqual(
             str(exception),
-            "Internal server error: An internal error occurred. Please report the request id to the administrator.\n"
+            "An internal error occurred. Please report the request id to the administrator. (Internal server error)\n"
             f"Request id: {REQUEST_ID}",
         )
 
@@ -70,11 +70,11 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.causes, [])
         self.assertEqual(exception.request_id, REQUEST_ID)
         self.assertEqual(
-            str(exception), f"Bad Gateway: The server answered with HTTP 502 Bad Gateway\nRequest id: {REQUEST_ID}"
+            str(exception), f"The server answered with HTTP 502 Bad Gateway (Bad Gateway)\nRequest id: {REQUEST_ID}"
         )
 
         empty = GeoEngineException.from_http_response(503, None)
-        self.assertEqual(str(empty), "Error: The server answered with HTTP 503")
+        self.assertEqual(str(empty), "The server answered with HTTP 503 (Error)")
 
     def test_reads_an_api_exception(self):
         api_exception = geoengine_api_client.ApiException(
@@ -95,7 +95,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.status, 404)
         self.assertEqual(
             str(exception),
-            "Unknown dataset name: Dataset with name 'foo' does not exist or is not accessible\n"
+            "Dataset with name 'foo' does not exist or is not accessible (Unknown dataset name)\n"
             f"Request id: {REQUEST_ID}",
         )
 
@@ -106,7 +106,8 @@ class GeoEngineExceptionTests(unittest.TestCase):
         api_exception = geoengine_api_client.ApiException(status=400, reason="Bad Request", body=ge_json(problem))
 
         self.assertEqual(
-            str(api_exception), f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}"
+            str(api_exception),
+            f"Operator error (Unknown band)\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}",
         )
 
         proxy_exception = geoengine_api_client.ApiException(status=502, reason="Bad Gateway", body=PROXY_HTML)
@@ -158,7 +159,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
             self.assertEqual(ctx.exception.name, "login-failed")
             self.assertEqual(ctx.exception.status, 401)
             self.assertEqual(
-                str(ctx.exception), f"Login failed: User does not exist or password is wrong\nRequest id: {REQUEST_ID}"
+                str(ctx.exception), f"User does not exist or password is wrong (Login failed)\nRequest id: {REQUEST_ID}"
             )
 
     def test_initialize_behind_a_failing_proxy(self):
@@ -169,7 +170,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
                 ge.initialize("http://mock-instance")
 
             self.assertEqual(ctx.exception.status, 502)
-            self.assertEqual(str(ctx.exception), "Bad Gateway: The server answered with HTTP 502 Bad Gateway")
+            self.assertEqual(str(ctx.exception), "The server answered with HTTP 502 Bad Gateway (Bad Gateway)")
 
     def test_dataset_info_of_an_unknown_dataset(self):
         with UrllibMocker() as m:
