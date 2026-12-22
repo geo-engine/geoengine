@@ -111,8 +111,13 @@ retry_timeout_seconds = 30
 # apart at first, twice as far after each rate limit (up to 16 times), a fifth less after each
 # answer. A Retry-After or x-ratelimit-reset of the host is followed instead. A request gives up
 # after rate_limit_retry_seconds, and a host without a rate limit for as long is not paced any
-# more. Keep it at most a reverse proxy's timeout, like the workers'
-# `[gdal_process_pool.worker.retry] max_duration_seconds`.
+# more. A native read takes longer than each limit alone: a failed read is read again as its
+# dataset says, with the pauses of `[gdal_process_pool.worker.retry]`, and its last attempt may
+# start just before `max_duration_seconds`. Each request of that attempt may then still take
+# rate_limit_retry_seconds of pacing, and its last send retry_timeout_seconds of retries. So one
+# read can take about max_duration_seconds + rate_limit_retry_seconds + retry_timeout_seconds
+# (390 s by default), more where an attempt sends requests one after another (a header, then its
+# blocks); set a reverse proxy's timeout from that, or lower these.
 rate_limit_retry_seconds = 180
 rate_limit_pause_ms = 1000
 # which requests a rate limit paces together: "credentials", those of each access key, for
