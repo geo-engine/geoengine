@@ -609,14 +609,15 @@ fn plan(
     if width == 0 || height == 0 {
         return Err(LevelReadError::failed(params, "an empty read"));
     }
-    let columns = x0 / level_info.block_width..(x0 + width - 1) / level_info.block_width + 1;
-    let rows = y0 / level_info.block_height..(y0 + height - 1) / level_info.block_height + 1;
+    let (block_width, block_height) = (level_info.block.width, level_info.block.height);
+    let columns = x0 / block_width..(x0 + width - 1) / block_width + 1;
+    let rows = y0 / block_height..(y0 + height - 1) / block_height + 1;
     Ok(ReadPlan {
         band,
         level,
         crop: Crop {
-            x: to_usize(x0 - columns.start * level_info.block_width),
-            y: to_usize(y0 - rows.start * level_info.block_height),
+            x: to_usize(x0 - columns.start * block_width.get()),
+            y: to_usize(y0 - rows.start * block_height.get()),
             width: to_usize(width),
             height: to_usize(height),
         },

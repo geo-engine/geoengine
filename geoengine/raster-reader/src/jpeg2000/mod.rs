@@ -15,7 +15,9 @@ mod reader;
 
 pub use reader::Jp2;
 
+use crate::raster::BlockPosition;
 use crate::{DataType, Pixels};
+use std::sync::Arc;
 
 /// The type of samples of `bits` bits, which the header and the decoders agree on.
 pub(crate) fn data_type(bits: u32, signed: bool) -> Option<DataType> {
@@ -49,4 +51,10 @@ impl DecodedTile {
             .map(|band| band.len() * band.data_type().size())
             .sum()
     }
+}
+
+/// A decoded block at its position, shared with the reads that need it too.
+pub(crate) struct SharedBlock {
+    pub at: BlockPosition,
+    pub tile: Arc<DecodedTile>,
 }

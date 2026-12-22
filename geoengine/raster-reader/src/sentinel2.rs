@@ -109,7 +109,7 @@ async fn read_file<F: RasterFile>(
         .header()
         .levels
         .iter()
-        .map(|l| (l.width, l.height, l.block_width, l.block_height))
+        .map(|l| (l.width, l.height, l.block.width.get(), l.block.height.get()))
         .collect();
     let mut reads = Vec::new();
     for &(level, x, y) in fixture.reads {

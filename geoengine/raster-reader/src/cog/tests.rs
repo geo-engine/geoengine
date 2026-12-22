@@ -6,7 +6,7 @@ use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{difference, gdal_window, location, pool, serve, values};
 use crate::test_server::RangeServer;
-use crate::{BlockRead, Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{BlockGrid, BlockRead, Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
 use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags, Metadata};
@@ -44,7 +44,7 @@ fn test_data(path: &str) -> PathBuf {
 
 /// All blocks of `band` (from 0) of `level`.
 async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> Block {
-    let (columns, rows) = cog.header().levels[level].blocks();
+    let BlockGrid { columns, rows } = cog.header().levels[level].blocks();
     cog.read_blocks(store, pool(), band, level, 0..columns, 0..rows)
         .await
         .unwrap()
@@ -1391,7 +1391,7 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
         "GDAL writes the coarsest level first"
     );
 
-    let (columns, rows) = cog.header().levels[coarsest].blocks();
+    let BlockGrid { columns, rows } = cog.header().levels[coarsest].blocks();
     let BlockRead { stats, .. } = cog
         .read_blocks(&store, pool(), 0, coarsest, 0..columns, 0..rows)
         .await
@@ -1465,7 +1465,13 @@ async fn it_refuses_a_cog_with_a_short_block_in_a_composed_read() {
 
     for name in ["data.tif", "mask.tif"] {
         let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
-        assert_eq!(cog.header().levels[0].blocks(), (2, 2));
+        assert_eq!(
+            cog.header().levels[0].blocks(),
+            BlockGrid {
+                columns: 2,
+                rows: 2
+            }
+        );
         let result = cog.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await;
         assert!(
             matches!(result, Err(Error::Invalid { .. } | Error::Tiff { .. })),

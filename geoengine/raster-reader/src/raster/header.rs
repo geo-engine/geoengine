@@ -3,6 +3,7 @@
 use super::pixels::{Area, DataType};
 use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
 use snafu::ensure;
+use std::num::NonZeroU64;
 use std::ops::Range;
 
 /// Limits on sizes read from a header, checked before anything is allocated.
@@ -42,19 +43,40 @@ pub struct Level {
     pub width: u64,
     /// rows
     pub height: u64,
-    /// pixels per row of a block
-    pub block_width: u64,
-    /// rows of a block
-    pub block_height: u64,
+    pub block: BlockShape,
+}
+
+/// The size of the blocks of a level, in pixels. The header parsers refuse blocks without
+/// pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockShape {
+    /// pixels per row
+    pub width: NonZeroU64,
+    /// rows
+    pub height: NonZeroU64,
+}
+
+/// The blocks of a level: per row and per column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockGrid {
+    pub columns: u64,
+    pub rows: u64,
+}
+
+/// Where a block is in its level, in blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockPosition {
+    pub column: u64,
+    pub row: u64,
 }
 
 impl Level {
-    /// Blocks per row and per column.
-    pub fn blocks(&self) -> (u64, u64) {
-        (
-            self.width.div_ceil(self.block_width),
-            self.height.div_ceil(self.block_height),
-        )
+    /// The level's blocks, the last ones cut at its edges.
+    pub fn blocks(&self) -> BlockGrid {
+        BlockGrid {
+            columns: self.width.div_ceil(self.block.width.get()),
+            rows: self.height.div_ceil(self.block.height.get()),
+        }
     }
 }
 
@@ -117,7 +139,9 @@ impl Header {
     pub(crate) fn area(
         &self,
         location: &str,
-        (band, level): (u16, usize),
+        band: u16,
+        level: usize,
+        // a pair, as a function of eight arguments is too many for clippy
         (x, y): (&Range<u64>, &Range<u64>),
         samples: u64,
         limits: HeaderLimits,
@@ -130,7 +154,7 @@ impl Header {
         let Some(info) = self.levels.get(level) else {
             return invalid(format!("no level {level}")).fail();
         };
-        let (columns, rows) = info.blocks();
+        let BlockGrid { columns, rows } = info.blocks();
         ensure!(
             x.start < x.end && y.start < y.end && x.end <= columns && y.end <= rows,
             invalid(format!("no blocks {x:?} by {y:?} in level {level}"))
@@ -142,10 +166,11 @@ impl Header {
                 what: format!("a read of {tiles} tiles of {location}"),
             }
         );
-        let x0 = x.start * info.block_width;
-        let y0 = y.start * info.block_height;
-        let width = (x.end * info.block_width).min(info.width) - x0;
-        let height = (y.end * info.block_height).min(info.height) - y0;
+        let (block_width, block_height) = (info.block.width.get(), info.block.height.get());
+        let x0 = x.start * block_width;
+        let y0 = y.start * block_height;
+        let width = (x.end * block_width).min(info.width) - x0;
+        let height = (y.end * block_height).min(info.height) - y0;
         let decoded = width
             .saturating_mul(height)
             .saturating_mul(self.data_type.size() as u64)
@@ -161,8 +186,8 @@ impl Header {
             y0,
             width,
             height,
-            block_width: info.block_width,
-            block_height: info.block_height,
+            block_width,
+            block_height,
         })
     }
 }

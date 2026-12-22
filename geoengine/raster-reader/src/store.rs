@@ -6,7 +6,7 @@ use crate::cog::Cog;
 use crate::decode::DecodeLimit;
 use crate::error::Result;
 use crate::jpeg2000::{DecodedTile, Jp2};
-use crate::raster::{Block, Header, HeaderLimits};
+use crate::raster::{Block, BlockPosition, Header, HeaderLimits};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
 use std::sync::Arc;
@@ -81,7 +81,7 @@ pub(crate) struct DecodedKey {
     pub version_tag: String,
     pub level: usize,
     pub mask: bool,
-    pub block: (u64, u64),
+    pub block: BlockPosition,
 }
 
 impl RasterStore {

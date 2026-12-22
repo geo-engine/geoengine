@@ -3,7 +3,7 @@
 
 use super::LevelIfds;
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
-use crate::raster::{DataType, Header, HeaderLimits, Level, MetadataItem};
+use crate::raster::{BlockGrid, BlockShape, DataType, Header, HeaderLimits, Level, MetadataItem};
 use async_tiff::ImageFileDirectory;
 use async_tiff::tags::{
     Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
@@ -13,6 +13,7 @@ use quick_xml::escape::unescape;
 use quick_xml::events::Event;
 use snafu::ensure;
 use std::borrow::Cow;
+use std::num::NonZeroU64;
 use std::ops::Range;
 
 /// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
@@ -324,28 +325,30 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
             &format!("{:?} images", ifd.photometric_interpretation()),
         ));
     }
-    let block_pixels = u64::from(block_width) * u64::from(block_height);
     // a block of bands interleaved by pixel decodes to all of them
     let interleaved = if ifd.planar_configuration() == PlanarConfiguration::Planar {
         1
     } else {
         u64::from(ifd.samples_per_pixel())
     };
-    ensure!(
-        block_pixels > 0 && block_pixels.saturating_mul(interleaved) <= limits.max_block_pixels,
+    let block_pixels = u64::from(block_width) * u64::from(block_height);
+    let shape = NonZeroU64::new(block_width.into())
+        .zip(NonZeroU64::new(block_height.into()))
+        .filter(|_| block_pixels.saturating_mul(interleaved) <= limits.max_block_pixels);
+    let Some((width, height)) = shape else {
         // a property of the file, which GDAL reads: not a limit of one read
-        UnsupportedSnafu {
+        return UnsupportedSnafu {
             what: format!("{location}: blocks of {block_width} by {block_height} pixels"),
         }
-    );
+        .fail();
+    };
     let level = Level {
         width: u64::from(ifd.image_width()),
         height: u64::from(ifd.image_height()),
-        block_width: u64::from(block_width),
-        block_height: u64::from(block_height),
+        block: BlockShape { width, height },
     };
     // async-tiff takes a block's place and the bits of a sample by index
-    let (columns, rows) = level.blocks();
+    let BlockGrid { columns, rows } = level.blocks();
     let blocks = (columns * rows).saturating_mul(
         u64::from(ifd.samples_per_pixel())
             .checked_div(interleaved)

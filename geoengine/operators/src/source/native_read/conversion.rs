@@ -29,8 +29,8 @@ pub(super) fn raster_info(header: &Header) -> RasterInfo {
             .map(|level| RasterLevelLayout {
                 size_x: to_usize(level.width),
                 size_y: to_usize(level.height),
-                block_size_x: to_usize(level.block_width),
-                block_size_y: to_usize(level.block_height),
+                block_size_x: to_usize(level.block.width.get()),
+                block_size_y: to_usize(level.block.height.get()),
             })
             .collect(),
     }

@@ -24,7 +24,7 @@ use crate::bytes::{Location, StoreOptions};
 use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{difference, gdal_levels, gdal_window, location, pool};
 use crate::test_server::RangeServer;
-use crate::{BlockRead, Cog, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig};
+use crate::{BlockGrid, BlockRead, Cog, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
@@ -174,7 +174,7 @@ async fn compare<F: RasterFile>(
     let our_levels: Vec<_> = header
         .levels
         .iter()
-        .map(|l| blocks((l.width, l.height, l.block_width, l.block_height)))
+        .map(|l| blocks((l.width, l.height, l.block.width.get(), l.block.height.get())))
         .collect();
     if our_levels != levels {
         return Outcome::Differs(format!("levels {our_levels:?}, GDAL {levels:?}"));
@@ -234,7 +234,7 @@ async fn compare_bands<F: RasterFile>(
             }
         }
         for (index, level) in header.levels.iter().enumerate() {
-            let (columns, rows) = level.blocks();
+            let BlockGrid { columns, rows } = level.blocks();
             let block = |column: u64, row: u64| (column..column + 1, row..row + 1);
             let last = block(columns - 1, rows - 1);
             let windows = if level.width * level.height <= WHOLE_LEVEL_PIXELS {
@@ -289,12 +289,12 @@ fn compare_window(
     rows: &Range<u64>,
 ) -> Result<(), Outcome> {
     let (left, top) = (
-        columns.start * level.block_width,
-        rows.start * level.block_height,
+        columns.start * level.block.width.get(),
+        rows.start * level.block.height.get(),
     );
     let size = (
-        ((columns.end * level.block_width).min(level.width) - left) as usize,
-        ((rows.end * level.block_height).min(level.height) - top) as usize,
+        ((columns.end * level.block.width.get()).min(level.width) - left) as usize,
+        ((rows.end * level.block.height.get()).min(level.height) - top) as usize,
     );
     let Some(gdal) = gdal_window(gdal, band, index, (left, top), size) else {
         return Err(Outcome::NotForGdal(format!(

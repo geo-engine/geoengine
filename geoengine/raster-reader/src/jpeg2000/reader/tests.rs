@@ -6,7 +6,9 @@ use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::test_data::{
     Log, difference, gdal_levels, gdal_window, location, pool, serve, write_jpeg2000,
 };
-use crate::{BlockRead, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result};
+use crate::{
+    BlockGrid, BlockRead, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result,
+};
 use gdal::Dataset;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -96,7 +98,7 @@ async fn it_lists_the_levels_gdal_does_with_the_tiles_as_blocks() {
         let (tile_width, tile_height) = (u64::from(jp2.main.tile.0), u64::from(jp2.main.tile.1));
         for (n, level) in levels.iter().enumerate() {
             let tile = (tile_width.div_ceil(1 << n), tile_height.div_ceil(1 << n));
-            let block = (level.block_width, level.block_height);
+            let block = (level.block.width.get(), level.block.height.get());
             assert_eq!(block, (tile.0.min(level.width), tile.1.min(level.height)));
         }
         assert_eq!(jp2.header().data_type, crate::DataType::U16, "{name}");
@@ -454,7 +456,7 @@ async fn assert_levels_equal_gdal(
     let gdal = Dataset::open(path).unwrap();
     for band in 0..jp2.header().bands {
         for (level, info) in jp2.header().levels.iter().enumerate() {
-            let (columns, rows) = info.blocks();
+            let BlockGrid { columns, rows } = info.blocks();
             let BlockRead { block, .. } = jp2
                 .read_blocks(store, pool(), band, level, 0..columns, 0..rows)
                 .await
@@ -756,7 +758,7 @@ async fn assert_tiles_equal_gdal(
     let name = path.file_name().and_then(|n| n.to_str()).unwrap();
     let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
     let level = &jp2.header().levels[0];
-    let (columns, rows) = level.blocks();
+    let BlockGrid { columns, rows } = level.blocks();
     for ty in (0..rows).rev() {
         for tx in (0..columns).rev().step_by(3) {
             let BlockRead { block, .. } = jp2
@@ -764,7 +766,7 @@ async fn assert_tiles_equal_gdal(
                 .await
                 .unwrap();
             let place = format!("{name} tile {tx}, {ty}");
-            let origin = (tx * level.block_width, ty * level.block_height);
+            let origin = (tx * level.block.width.get(), ty * level.block.height.get());
             assert_eq!(tile_difference(path, &block, origin), None, "{place}");
         }
     }
@@ -1103,7 +1105,7 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
     let store_of_level = store();
     let jp2 = Jp2::open(&store_of_level, &place).await.unwrap();
     let coarsest = jp2.header().levels.len() - 1;
-    let (columns, rows) = jp2.header().levels[coarsest].blocks();
+    let BlockGrid { columns, rows } = jp2.header().levels[coarsest].blocks();
     let result = jp2
         .read_blocks(&store_of_level, pool(), 0, coarsest, 0..columns, 0..rows)
         .await;
@@ -1195,7 +1197,13 @@ async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
         .await
         .unwrap();
     assert!(jp2.main.tile_parts.is_none(), "a tile index");
-    assert_eq!(jp2.header().levels[4].blocks(), (16, 16));
+    assert_eq!(
+        jp2.header().levels[4].blocks(),
+        BlockGrid {
+            columns: 16,
+            rows: 16
+        }
+    );
     jp2.read_blocks(&store, pool(), 0, 4, 0..16, 0..16)
         .await
         .unwrap();

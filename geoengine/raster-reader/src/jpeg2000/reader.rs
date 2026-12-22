@@ -34,15 +34,16 @@
 
 use super::gml::{self, Georeference};
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
-use super::{DecodedTile, j2k_native};
+use super::{DecodedTile, SharedBlock, j2k_native};
 use crate::bytes::{ByteSource, Location, OpenFile, RangeRead, RangesRead, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
-use crate::raster::{Area, Block, DataType, Pixels, copy_mask};
-use crate::raster::{Header, HeaderLimits, Level};
+use crate::raster::{Area, Block, BlockPosition, DataType, Pixels, copy_mask};
+use crate::raster::{BlockShape, Header, HeaderLimits, Level};
 use crate::store::DecodedKey;
 use crate::to_usize;
 use crate::{BlockRead, RasterFile, RasterStore};
 use bytes::Bytes;
+use std::num::NonZeroU64;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -295,11 +296,13 @@ impl RasterFile for Jp2 {
         let (source, limits) = (&*store.source, store.limits);
         // a decode holds the samples of all bands
         let bands = u64::from(self.header.bands);
-        let area = (self.header).area(&location, (band, level), (&x, &y), bands, limits)?;
-        let (columns, _) = self.header.levels[level].blocks();
+        let area = (self.header).area(&location, band, level, (&x, &y), bands, limits)?;
+        let columns = self.header.levels[level].blocks().columns;
         let mut stats = ReadStats::default();
         // the tiles of the read are its blocks
-        let blocks: Vec<(u64, u64)> = y.flat_map(|by| x.clone().map(move |bx| (bx, by))).collect();
+        let blocks: Vec<BlockPosition> = y
+            .flat_map(|row| x.clone().map(move |column| BlockPosition { column, row }))
+            .collect();
 
         // Without a tile index each tile is searched for. The searches of a group run together,
         // as their windows lie all over the file, and what one finds, the others take from
@@ -307,8 +310,8 @@ impl RasterFile for Jp2 {
         let mut positions = Vec::with_capacity(blocks.len());
         for group in blocks.chunks(SEARCH_GROUP) {
             let (location_ref, budget) = (&location, &source.budget());
-            let searches = group.iter().map(|&(bx, by)| async move {
-                let tile = usize::try_from(by * columns + bx).unwrap_or(usize::MAX);
+            let searches = group.iter().map(|&at| async move {
+                let tile = usize::try_from(at.row * columns + at.column).unwrap_or(usize::MAX);
                 let mut stats = ReadStats::default();
                 let at = self
                     .locate(source, location_ref, tile, budget, &mut stats)
@@ -333,9 +336,14 @@ impl RasterFile for Jp2 {
                 .supported(&location)?;
         }
 
-        let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
-            let decoded = self.decode_tile(store, pool, &location, parts, block, level);
-            async move { Ok::<_, Error>((block, decoded.await?)) }
+        let decodes = blocks.iter().zip(&parts).map(|(&at, parts)| {
+            let decoded = self.decode_tile(store, pool, &location, parts, at, level);
+            async move {
+                Ok::<_, Error>(SharedBlock {
+                    at,
+                    tile: decoded.await?,
+                })
+            }
         });
         let decoded = futures::future::try_join_all(decodes).await?;
 
@@ -353,11 +361,11 @@ impl Jp2 {
         pool: &Arc<rayon::ThreadPool>,
         location: &str,
         parts: &[ReadPart],
-        block: (u64, u64),
+        block: BlockPosition,
         level: usize,
     ) -> Result<Arc<DecodedTile>> {
         let (columns, _) = self.main.tiles();
-        let tile = u32::try_from(block.1 * u64::from(columns) + block.0).unwrap_or(u32::MAX);
+        let tile = u32::try_from(block.row * u64::from(columns) + block.column).unwrap_or(u32::MAX);
         let reduce = u8::try_from(level).unwrap_or(u8::MAX);
         let decoded = async move {
             let Some(rect) = self.main.tile_rect(tile, reduce) else {
@@ -398,7 +406,7 @@ impl Jp2 {
         location: &str,
         band: u16,
         area: &Area,
-        decoded: &[((u64, u64), Arc<DecodedTile>)],
+        decoded: &[SharedBlock],
     ) -> Result<Block> {
         let samples = to_usize(area.width * area.height);
         let mut pixels = Pixels::filled(self.header.data_type, samples, 0.0);
@@ -407,7 +415,8 @@ impl Jp2 {
             .alpha
             .filter(|&alpha| alpha != band && self.header.mask_is_alpha);
         let mut mask = alpha.map(|_| vec![false; samples]);
-        for &((bx, by), ref tile) in decoded {
+        for SharedBlock { at, tile } in decoded {
+            let (bx, by) = (at.column, at.row);
             // the tile is the block, cut at the level's edges
             let width =
                 (area.x0 + area.width).min((bx + 1) * area.block_width) - bx * area.block_width;
@@ -437,14 +446,14 @@ impl Jp2 {
                 .then(|| widen(samples, self.header.data_type, scale))
                 .flatten();
             let samples = widened.as_ref().unwrap_or(samples);
-            if !pixels.copy_block(samples, tile.width, (bx, by), area) {
+            if !pixels.copy_block(samples, tile.width, *at, area) {
                 return invalid(
                     location,
                     "a tile decoded to another sample type than the header's",
                 );
             }
             if let (Some(mask), Some(alpha)) = (&mut mask, alpha) {
-                copy_mask(mask, band_of(alpha)?, tile.width, (bx, by), area);
+                copy_mask(mask, band_of(alpha)?, tile.width, *at, area);
             }
         }
         Ok(Block {
@@ -893,14 +902,23 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
         || (width < tile_width && height < tile_height));
     let level = |d: u64| {
         let (width, height) = (width.div_ceil(d), height.div_ceil(d));
-        Level {
+        // `parse_siz` refuses an image or tile without pixels
+        let block = |tile: u64, size: u64| NonZeroU64::new(tile.div_ceil(d).min(size));
+        let (Some(block_width), Some(block_height)) =
+            (block(tile_width, width), block(tile_height, height))
+        else {
+            return invalid(location, "an image or tile without pixels");
+        };
+        Ok(Level {
             width,
             height,
-            block_width: tile_width.div_ceil(d).min(width),
-            block_height: tile_height.div_ceil(d).min(height),
-        }
+            block: BlockShape {
+                width: block_width,
+                height: block_height,
+            },
+        })
     };
-    let mut levels = vec![level(1)];
+    let mut levels = vec![level(1)?];
     for n in 1..=main.levels {
         let before = levels[levels.len() - 1];
         if before.width <= GDAL_OVERVIEW_THRESHOLD && before.height <= GDAL_OVERVIEW_THRESHOLD {
@@ -918,7 +936,7 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
                 return unsupported(location, "small tiles that do not halve evenly");
             }
         }
-        levels.push(level(d));
+        levels.push(level(d)?);
     }
     Ok(levels)
 }

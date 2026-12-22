@@ -9,8 +9,10 @@ mod tiff_reader;
 
 use crate::bytes::{ByteSource, Fetch, Location, OpenFile};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
-use crate::jpeg2000::DecodedTile;
-use crate::raster::{Area, Block, Header, HeaderLimits, Pixels, copy_mask};
+use crate::jpeg2000::SharedBlock;
+use crate::raster::{
+    Area, Block, BlockPosition, DecodedBlock, Header, HeaderLimits, Pixels, copy_mask,
+};
 use crate::to_usize;
 use crate::{BlockRead, RasterFile, RasterStore};
 use async_tiff::ImageFileDirectory;
@@ -18,7 +20,7 @@ use async_tiff::error::AsyncTiffResult;
 use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
 use async_tiff::reader::Endianness;
 use async_tiff::tags::PlanarConfiguration;
-use blocks::{Band, Kept, fetch_and_decode, fetch_and_decode_band, fetch_and_decode_shared};
+use blocks::{Band, BlockSource, Kept};
 use futures::FutureExt;
 pub(crate) use header::epsg_of_geo_keys;
 use header::{Image, Role};
@@ -240,35 +242,30 @@ impl Cog {
     async fn fetch_band(
         &self,
         store: &RasterStore,
-        pool: &Arc<rayon::ThreadPool>,
-        reader: &TiffReader,
+        source: &BlockSource<'_>,
         level: usize,
         band: u16,
-        blocks: &[(u64, u64)],
-    ) -> Result<Vec<((u64, u64), Pixels)>> {
-        let (ifds, decode) = (&self.ifds[level], &store.decode_limit);
-        let location = self.file().location().to_string();
+        blocks: &[BlockPosition],
+    ) -> Result<Vec<DecodedBlock>> {
+        let ifds = &self.ifds[level];
+        let shape = self.header.levels[level].block;
         let ifd = &ifds.data;
         let bands = self.header.bands;
         if bands == 1 {
-            return fetch_and_decode(reader, decode, pool, ifd, blocks, &location).await;
+            return source.fetch_and_decode(ifd, shape, blocks).await;
         }
         if ifd.planar_configuration() != PlanarConfiguration::Planar {
             // a block holds all bands: the reads of the bands share its decode
             let kept = self.kept(store, level, false);
-            let decoded = fetch_and_decode_shared(
-                reader,
-                decode,
-                pool,
-                ifd,
-                blocks,
-                &location,
-                kept.as_ref(),
-            )
-            .await?;
+            let decoded = source
+                .fetch_and_decode_shared(ifd, shape, blocks, kept.as_ref())
+                .await?;
             return Ok(decoded
                 .into_iter()
-                .map(|(block, all)| (block, all.bands[usize::from(band)].clone()))
+                .map(|SharedBlock { at, tile }| DecodedBlock {
+                    at,
+                    pixels: tile.bands[usize::from(band)].clone(),
+                })
                 .collect());
         }
         let band = Band {
@@ -276,7 +273,9 @@ impl Cog {
             endianness: self.files[ifds.data_file].endianness,
             data_type: self.header.data_type,
         };
-        fetch_and_decode_band(reader, decode, pool, ifd, &band, blocks, &location).await
+        source
+            .fetch_and_decode_band(ifd, shape, &band, blocks)
+            .await
     }
 
     /// Where the decoded blocks of the data or of the mask of `level` are kept, if the file has
@@ -331,8 +330,9 @@ impl RasterFile for Cog {
             Some(PlanarConfiguration::Planar) => 1,
             _ => u64::from(self.header.bands),
         };
-        let area = (self.header).area(&location, (band, level), (&x, &y), together, limits)?;
+        let area = (self.header).area(&location, band, level, (&x, &y), together, limits)?;
         let ifds = &self.ifds[level];
+        let shape = self.header.levels[level].block;
 
         // what the level's neighbouring blocks need is read ahead, nothing of other levels
         let file = &self.files[ifds.data_file].file;
@@ -346,29 +346,38 @@ impl RasterFile for Cog {
         // a mask in a file of its own
         let mask_reader = (ifds.mask_file != ifds.data_file)
             .then(|| TiffReader::new(source, self.files[ifds.mask_file].file.clone(), budget));
-        let blocks: Vec<(u64, u64)> = y
+        let blocks: Vec<BlockPosition> = y
             .clone()
-            .flat_map(|by| x.clone().map(move |bx| (bx, by)))
+            .flat_map(|row| x.clone().map(move |column| BlockPosition { column, row }))
             .collect();
-        let data = self.fetch_band(store, pool, &reader, level, band, &blocks);
+        let data_source = BlockSource {
+            reader: &reader,
+            decode_limit: decode,
+            pool,
+            location: &location,
+        };
+        let data = self.fetch_band(store, &data_source, level, band, &blocks);
         // the alpha band, the last one, is the mask of the others and has none itself
         let alpha = self.header.bands - 1;
         let mask = async {
             let for_band = ifds.mask_bands.as_ref().is_none_or(|b| b.contains(&band));
             match ifds.mask.as_ref().filter(|_| for_band) {
                 Some(ifd) => {
-                    let reader = mask_reader.as_ref().unwrap_or(&reader);
+                    let mask_source = BlockSource {
+                        reader: mask_reader.as_ref().unwrap_or(&reader),
+                        ..data_source
+                    };
                     let kept = self.kept(store, level, true);
-                    let kept = kept.as_ref();
-                    let shared = fetch_and_decode_shared(
-                        reader, decode, pool, ifd, &blocks, &location, kept,
-                    );
-                    let first =
-                        |(block, mask): (_, Arc<DecodedTile>)| (block, mask.bands[0].clone());
+                    let shared =
+                        mask_source.fetch_and_decode_shared(ifd, shape, &blocks, kept.as_ref());
+                    let first = |SharedBlock { at, tile }| DecodedBlock {
+                        at,
+                        pixels: tile.bands[0].clone(),
+                    };
                     Ok(Some(shared.await?.into_iter().map(first).collect()))
                 }
                 None if self.header.mask_is_alpha && band != alpha => {
-                    let alpha = self.fetch_band(store, pool, &reader, level, alpha, &blocks);
+                    let alpha = self.fetch_band(store, &data_source, level, alpha, &blocks);
                     alpha.await.map(Some)
                 }
                 None => Ok(None),
@@ -388,8 +397,8 @@ impl Cog {
     /// The pixels and the mask of `area` from the decoded blocks of the data and of the mask.
     fn compose(
         &self,
-        mut data: Vec<((u64, u64), Pixels)>,
-        mask: Option<Vec<((u64, u64), Pixels)>>,
+        mut data: Vec<DecodedBlock>,
+        mask: Option<Vec<DecodedBlock>>,
         area: &Area,
         location: &str,
     ) -> Result<Block> {
@@ -400,7 +409,7 @@ impl Cog {
         // a read of one whole block, the common case, is the decoded block itself
         let whole = (width, height) == (area.block_width, area.block_height) && data.len() == 1;
         let pixels = match whole.then(|| data.pop()).flatten() {
-            Some((_, pixels)) => {
+            Some(DecodedBlock { pixels, .. }) => {
                 ensure!(
                     pixels.data_type() == self.header.data_type,
                     InvalidSnafu {
@@ -421,9 +430,9 @@ impl Cog {
                 let fill = self.header.nodata.unwrap_or(0.0);
                 let mut pixels =
                     Pixels::filled(self.header.data_type, to_usize(width * height), fill);
-                for (block, decoded) in &data {
+                for decoded in &data {
                     ensure!(
-                        pixels.copy_block(decoded, stride, *block, area),
+                        pixels.copy_block(&decoded.pixels, stride, decoded.at, area),
                         InvalidSnafu {
                             location,
                             message: "a block decoded to another type than the header's",
@@ -436,8 +445,8 @@ impl Cog {
         let mask = mask.map(|tiles| {
             // missing mask blocks are invalid
             let mut valid = vec![false; to_usize(width * height)];
-            for (block, decoded) in &tiles {
-                copy_mask(&mut valid, decoded, stride, *block, area);
+            for decoded in &tiles {
+                copy_mask(&mut valid, &decoded.pixels, stride, decoded.at, area);
             }
             valid
         });

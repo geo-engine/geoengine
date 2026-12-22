@@ -100,7 +100,7 @@ mod tests {
     use crate::jpeg2000::index::{self, CutPart, Parse};
     use crate::raster::HeaderLimits;
     use crate::test_data::{Log, difference, gdal_window, pool, write_jpeg2000};
-    use crate::{BlockRead, Jp2, RasterFile, RasterStore, RasterStoreConfig};
+    use crate::{BlockGrid, BlockRead, Jp2, RasterFile, RasterStore, RasterStoreConfig};
     use gdal::Dataset;
     use std::path::{Path, PathBuf};
 
@@ -201,7 +201,7 @@ mod tests {
         let mut equal = 0;
         for band in 0..jp2.header().bands {
             for (level, info) in jp2.header().levels.iter().enumerate() {
-                let (columns, rows) = info.blocks();
+                let BlockGrid { columns, rows } = info.blocks();
                 let mut blocks = vec![(0, 0), (columns / 2, rows / 2), (columns - 1, rows - 1)];
                 blocks.dedup();
                 for (x, y) in blocks {
@@ -213,7 +213,7 @@ mod tests {
                         .read_blocks(&store, pool(), band, level, x..x + 1, y..y + 1)
                         .await
                         .unwrap_or_else(|e| panic!("{place}: {e}"));
-                    let origin = (x * info.block_width, y * info.block_height);
+                    let origin = (x * info.block.width.get(), y * info.block.height.get());
                     let size = (block.width, block.height);
                     let want = gdal_window(&gdal, band, level, origin, size).unwrap();
                     assert_eq!(difference(&block, &want), None, "{place}");

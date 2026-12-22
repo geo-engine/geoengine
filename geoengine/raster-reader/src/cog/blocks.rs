@@ -5,8 +5,8 @@ use super::tiff_reader::{TiffReader, from_tiff};
 use crate::bytes::OpenFile;
 use crate::decode::DecodeLimit;
 use crate::error::{Error, InvalidSnafu, Result};
-use crate::jpeg2000::DecodedTile;
-use crate::raster::Pixels;
+use crate::jpeg2000::{DecodedTile, SharedBlock};
+use crate::raster::{BlockPosition, BlockShape, DecodedBlock, Pixels};
 use crate::store::DecodedKey;
 use crate::to_usize;
 use async_tiff::decoder::{Decoder, DecoderRegistry};
@@ -18,6 +18,7 @@ use bytes::{Buf, Bytes};
 use futures::TryFutureExt;
 use rayon::ThreadPool;
 use std::io::Read;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 
 /// Unpacks a DEFLATE, LZW, ZSTD or LZMA block into a buffer of the block's size, and never more.
@@ -25,10 +26,10 @@ use std::sync::Arc;
 /// the memory, and start with an empty buffer, which grows and is copied several times per block.
 #[derive(Debug)]
 enum Bounded {
-    Deflate(usize),
-    Lzw(usize),
-    Zstd(usize),
-    Lzma(usize),
+    Deflate(NonZeroUsize),
+    Lzw(NonZeroUsize),
+    Zstd(NonZeroUsize),
+    Lzma(NonZeroUsize),
 }
 
 impl Decoder for Bounded {
@@ -42,6 +43,7 @@ impl Decoder for Bounded {
         _: Option<&[u32]>,
     ) -> AsyncTiffResult<Vec<u8>> {
         let (Self::Deflate(size) | Self::Lzw(size) | Self::Zstd(size) | Self::Lzma(size)) = *self;
+        let size = size.get();
         let mut out = Vec::with_capacity(size);
         let limit = size as u64;
         match self {
@@ -86,7 +88,7 @@ impl Decoder for Bounded {
 /// short block is filled with zeros, as libtiff does.
 #[derive(Debug)]
 struct PackBits {
-    size: usize,
+    size: NonZeroUsize,
     rows_end: usize,
 }
 
@@ -100,10 +102,11 @@ impl Decoder for PackBits {
         _: u16,
         _: Option<&[u32]>,
     ) -> AsyncTiffResult<Vec<u8>> {
-        let mut out = Vec::with_capacity(self.size);
+        let size = self.size.get();
+        let mut out = Vec::with_capacity(size);
         let mut rest = &buffer[..];
         while let [header, tail @ ..] = rest
-            && out.len() < self.size
+            && out.len() < size
         {
             // n + 1 literal bytes, the next byte 1 - n times, or nothing for -128
             let n = i8::from_ne_bytes([*header]);
@@ -124,110 +127,293 @@ impl Decoder for PackBits {
             };
         }
         if out.len() >= self.rows_end {
-            out.resize(self.size, 0);
+            out.resize(size, 0);
         }
         Ok(out)
     }
 }
 
-/// The decoders for the blocks of `ifd`, each of which holds `samples` samples per pixel, with
-/// the decoder of its compression.
-fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
-    let bytes_per_sample = ifd
-        .bits_per_sample()
-        .first()
-        .map_or(1, |bits| bits.div_ceil(8) as usize);
-    // the header check bounds a block's pixels; this only keeps the sizes from wrapping
-    let row = (ifd.tile_width().unwrap_or(0) as usize)
-        .saturating_mul(bytes_per_sample)
-        .saturating_mul(samples.max(1));
-    let rows = ifd.tile_height().unwrap_or(0) as usize;
-    let block = row.saturating_mul(rows);
-    // the image's rows in a block of the last row of blocks
-    let last_rows = match ifd.image_height() as usize % rows.max(1) {
-        0 => rows,
-        some => some,
-    };
-    let mut registry = DecoderRegistry::default();
-    let decoder: Box<dyn Decoder> = match ifd.compression() {
-        Compression::Deflate | Compression::OldDeflate => Box::new(Bounded::Deflate(block)),
-        Compression::PackBits => Box::new(PackBits {
-            size: block,
-            rows_end: row * last_rows,
-        }),
-        Compression::LZW => Box::new(Bounded::Lzw(block)),
-        Compression::ZSTD => Box::new(Bounded::Zstd(block)),
-        Compression::LZMA => Box::new(Bounded::Lzma(block)),
-        _ => return registry,
-    };
-    registry.as_mut().insert(ifd.compression(), decoder);
-    registry
+/// What the fetches and decodes of one file in a read share: the file's reader, the limit of
+/// decodes, the pool they run in, and the file's location for errors.
+pub(super) struct BlockSource<'a> {
+    pub reader: &'a TiffReader,
+    pub decode_limit: &'a DecodeLimit,
+    pub pool: &'a Arc<ThreadPool>,
+    pub location: &'a str,
 }
 
-/// Fetches `blocks` of `ifd`, a level of one band or its mask, with one read of the byte source
-/// and decodes each in `pool`. Blocks without bytes (a sparse file) are left out.
-pub(super) async fn fetch_and_decode(
-    reader: &TiffReader,
-    decode: &DecodeLimit,
-    pool: &Arc<ThreadPool>,
-    ifd: &ImageFileDirectory,
-    blocks: &[(u64, u64)],
-    location: &str,
-) -> Result<Vec<((u64, u64), Pixels)>> {
-    let tiles = fetch(reader, ifd, blocks, location).await?;
-    let decoders = Arc::new(decoders(ifd, 1));
-    let decodes = tiles.into_iter().map(|tile| {
-        let block = (tile.x() as u64, tile.y() as u64);
-        decode_block(decode, pool, decoders.clone(), tile, 1, location)
-            .map_ok(move |mut decoded| (block, decoded.swap_remove(0)))
-    });
-    futures::future::try_join_all(decodes).await
-}
-
-/// The stored ones of `blocks` of `ifd`, as they are in the file, with one read of the byte
-/// source.
-async fn fetch(
-    reader: &TiffReader,
-    ifd: &ImageFileDirectory,
-    blocks: &[(u64, u64)],
-    location: &str,
-) -> Result<Vec<Tile>> {
-    let present: Vec<(usize, usize)> = blocks
-        .iter()
-        .map(|&(x, y)| (to_usize(x), to_usize(y)))
-        .filter(|&(x, y)| {
-            !matches!(ifd.tile_byte_range(x, y), Some(TileByteRange::Chunky(r)) if r.is_empty())
-        })
-        .collect();
-    if present.is_empty() {
-        return Ok(Vec::new());
+impl BlockSource<'_> {
+    fn invalid(&self, message: &str) -> Error {
+        InvalidSnafu {
+            location: self.location.to_string(),
+            message: message.to_string(),
+        }
+        .build()
     }
-    ifd.fetch_tiles(&present, reader)
-        .await
-        .map_err(|e| from_tiff(location, e))
+
+    /// The decoders for the blocks of `ifd`, each of `shape` with `samples` samples per pixel,
+    /// with the decoder of its compression.
+    fn decoders(
+        &self,
+        ifd: &ImageFileDirectory,
+        shape: BlockShape,
+        samples: u16,
+    ) -> Result<DecoderRegistry> {
+        // `level_of` refuses IFDs without bits per sample, `check` IFDs without samples
+        let pixel_bytes = (ifd.bits_per_sample().first())
+            .map(|bits| usize::from(bits.div_ceil(8)) * usize::from(samples))
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| self.invalid("a block without samples"))?;
+        // the header check bounds a block's pixels; this only keeps the sizes from wrapping
+        let to_usize = |n: NonZeroU64| NonZeroUsize::try_from(n).unwrap_or(NonZeroUsize::MAX);
+        let row = to_usize(shape.width).saturating_mul(pixel_bytes);
+        let block = row.saturating_mul(to_usize(shape.height));
+        // the image's rows in a block of the last row of blocks
+        let last_rows = match u64::from(ifd.image_height()) % shape.height {
+            0 => shape.height.get(),
+            some => some,
+        };
+        let mut registry = DecoderRegistry::default();
+        let decoder: Box<dyn Decoder> = match ifd.compression() {
+            Compression::Deflate | Compression::OldDeflate => Box::new(Bounded::Deflate(block)),
+            Compression::PackBits => Box::new(PackBits {
+                size: block,
+                rows_end: row.get().saturating_mul(crate::to_usize(last_rows)),
+            }),
+            Compression::LZW => Box::new(Bounded::Lzw(block)),
+            Compression::ZSTD => Box::new(Bounded::Zstd(block)),
+            Compression::LZMA => Box::new(Bounded::Lzma(block)),
+            _ => return Ok(registry),
+        };
+        registry.as_mut().insert(ifd.compression(), decoder);
+        Ok(registry)
+    }
+
+    /// Fetches `blocks` of `ifd`, a level of one band, with one read of the byte source and
+    /// decodes each in the pool. Blocks without bytes (a sparse file) are left out.
+    pub async fn fetch_and_decode(
+        &self,
+        ifd: &ImageFileDirectory,
+        shape: BlockShape,
+        blocks: &[BlockPosition],
+    ) -> Result<Vec<DecodedBlock>> {
+        let tiles = self.fetch(ifd, blocks).await?;
+        let decoders = Arc::new(self.decoders(ifd, shape, 1)?);
+        let decodes = tiles.into_iter().map(|tile| {
+            let at = position(&tile);
+            self.decode_block(decoders.clone(), tile, 1)
+                .map_ok(move |mut decoded| DecodedBlock {
+                    at,
+                    pixels: decoded.swap_remove(0),
+                })
+        });
+        futures::future::try_join_all(decodes).await
+    }
+
+    /// The stored ones of `blocks` of `ifd`, as they are in the file, with one read of the byte
+    /// source.
+    async fn fetch(&self, ifd: &ImageFileDirectory, blocks: &[BlockPosition]) -> Result<Vec<Tile>> {
+        let present: Vec<(usize, usize)> = blocks
+            .iter()
+            .map(|at| (to_usize(at.column), to_usize(at.row)))
+            .filter(|&(x, y)| {
+                !matches!(ifd.tile_byte_range(x, y), Some(TileByteRange::Chunky(r)) if r.is_empty())
+            })
+            .collect();
+        if present.is_empty() {
+            return Ok(Vec::new());
+        }
+        ifd.fetch_tiles(&present, self.reader)
+            .await
+            .map_err(|e| from_tiff(self.location, e))
+    }
+
+    /// Decodes `tile`, whose pixels hold `bands` samples each, in the pool, into one `Pixels`
+    /// per band.
+    async fn decode_block(
+        &self,
+        decoders: Arc<DecoderRegistry>,
+        tile: Tile,
+        bands: u16,
+    ) -> Result<Vec<Pixels>> {
+        self.decode_limit
+            .run(
+                crate::decode::Decoder::Tiff,
+                self.pool,
+                self.location,
+                move || {
+                    tile.decode(&decoders)
+                        .map(|array| into_bands(array.into_inner().0, bands))
+                },
+            )
+            .await?
+            .map_err(|e| from_tiff(self.location, e))
+    }
+
+    /// As [`Self::fetch_and_decode`], for blocks that several reads need: the bands of blocks
+    /// interleaved by pixel, or a mask of several bands. With `kept`, a block is decoded once for
+    /// them, also for reads at the same time, and only the blocks not kept are fetched.
+    pub async fn fetch_and_decode_shared(
+        &self,
+        ifd: &ImageFileDirectory,
+        shape: BlockShape,
+        blocks: &[BlockPosition],
+        kept: Option<&Kept<'_>>,
+    ) -> Result<Vec<SharedBlock>> {
+        let (width, height) = (to_usize(shape.width.get()), to_usize(shape.height.get()));
+        let bands = ifd.samples_per_pixel();
+        let decoders = Arc::new(self.decoders(ifd, shape, bands)?);
+        let decode_tile = |tile| {
+            self.decode_block(decoders.clone(), tile, bands)
+                .map_ok(move |bands| {
+                    Arc::new(DecodedTile {
+                        width,
+                        height,
+                        bands,
+                    })
+                })
+        };
+        let Some(kept) = kept else {
+            let tiles = self.fetch(ifd, blocks).await?;
+            let decodes = tiles.into_iter().map(|tile| {
+                let at = position(&tile);
+                decode_tile(tile).map_ok(move |tile| SharedBlock { at, tile })
+            });
+            return futures::future::try_join_all(decodes).await;
+        };
+        let (mut decoded, mut missing) = (Vec::new(), Vec::new());
+        for &at in blocks {
+            match kept.blocks.get(&kept.key(at)).await {
+                Some(tile) => decoded.push(SharedBlock { at, tile }),
+                None => missing.push(at),
+            }
+        }
+        let tiles = self.fetch(ifd, &missing).await?;
+        let decodes = tiles.into_iter().map(|tile| {
+            let at = position(&tile);
+            let decoding = decode_tile(tile);
+            kept.blocks
+                .try_get_with(kept.key(at), decoding)
+                .map_ok(move |tile| SharedBlock { at, tile })
+                .map_err(|error: Arc<Error>| (*error).clone())
+        });
+        decoded.extend(futures::future::try_join_all(decodes).await?);
+        Ok(decoded)
+    }
+
+    /// As [`Self::fetch_and_decode`], for one band of a file that stores each band in blocks of
+    /// its own. `async-tiff` would fetch the blocks of all bands, and its predictor takes them as
+    /// one interleaved block, so the band's blocks are fetched and decoded here.
+    pub async fn fetch_and_decode_band(
+        &self,
+        ifd: &ImageFileDirectory,
+        shape: BlockShape,
+        band: &Band,
+        blocks: &[BlockPosition],
+    ) -> Result<Vec<DecodedBlock>> {
+        let (Some(offsets), Some(counts), Some((columns, rows))) =
+            (ifd.tile_offsets(), ifd.tile_byte_counts(), ifd.tile_count())
+        else {
+            return Err(self.invalid("no block offsets"));
+        };
+        // the blocks of band b follow those of band b - 1; sizes of a file may be anything, so a
+        // sum that overflows is a block the file does not have
+        let first = usize::from(band.index).checked_mul(columns.saturating_mul(rows));
+        let mut present = Vec::new();
+        let mut ranges = Vec::new();
+        for &at in blocks {
+            let range = to_usize(at.row)
+                .checked_mul(columns)
+                .and_then(|row| row.checked_add(to_usize(at.column))?.checked_add(first?))
+                .and_then(|index| Some((*offsets.get(index)?, *counts.get(index)?)))
+                .and_then(|(offset, count)| Some(offset..offset.checked_add(count)?));
+            let Some(range) = range else {
+                return Err(self.invalid("fewer block offsets than blocks"));
+            };
+            // a block without bytes was never stored (a sparse file)
+            if !range.is_empty() {
+                present.push(at);
+                ranges.push(range);
+            }
+        }
+        if ranges.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fetched = self
+            .reader
+            .get_byte_ranges(ranges)
+            .await
+            .map_err(|e| from_tiff(self.location, e))?;
+
+        let decoders = Arc::new(self.decoders(ifd, shape, 1)?);
+        let compression = ifd.compression();
+        let photometric = ifd.photometric_interpretation();
+        let predictor = ifd.predictor().unwrap_or(Predictor::None);
+        let (width, height) = (to_usize(shape.width.get()), to_usize(shape.height.get()));
+        let size = band.data_type.size();
+        // `level_of` refuses IFDs without bits per sample
+        let Some(&bits) = ifd.bits_per_sample().first() else {
+            return Err(self.invalid("no bits per sample"));
+        };
+        let data_type = tiff_type(band.data_type);
+        let big_endian = band.endianness == Endianness::BigEndian;
+        let decodes = present.into_iter().zip(fetched).map(|(at, bytes)| {
+            let decoders = decoders.clone();
+            async move {
+                let decoded = self
+                    .decode_limit
+                    .run(
+                        crate::decode::Decoder::Tiff,
+                        self.pool,
+                        self.location,
+                        move || {
+                            let unsupported = |what| {
+                                AsyncTiffError::General(format!("a block of a band with {what}"))
+                            };
+                            let decoder = (*decoders)
+                                .as_ref()
+                                .get(&compression)
+                                .ok_or_else(|| unsupported("a compression without a decoder"))?;
+                            let mut raw =
+                                decoder.decode_tile(bytes, photometric, None, 1, bits, None)?;
+                            // the predictors below work on whole rows of the block
+                            if raw.len() != width * height * size {
+                                return Err(unsupported("another size than its block's"));
+                            }
+                            match predictor {
+                                Predictor::FloatingPoint => {
+                                    undo_float_predictor(&mut raw, width, size);
+                                }
+                                Predictor::Horizontal => {
+                                    to_native(&mut raw, big_endian, size);
+                                    undo_horizontal_predictor(&mut raw, width, size);
+                                }
+                                Predictor::None => to_native(&mut raw, big_endian, size),
+                                // the header check lets no other predictor through
+                                _ => return Err(unsupported("a predictor it does not know")),
+                            }
+                            TypedArray::try_new(raw, Some(data_type))
+                        },
+                    )
+                    .await?
+                    .map_err(|e| from_tiff(self.location, e))?;
+                Ok::<_, Error>(DecodedBlock {
+                    at,
+                    pixels: into_bands(decoded, 1).swap_remove(0),
+                })
+            }
+        });
+        futures::future::try_join_all(decodes).await
+    }
 }
 
-/// Decodes `tile`, whose pixels hold `bands` samples each, in `pool`, into one
-/// `Pixels` per band.
-async fn decode_block(
-    decode: &DecodeLimit,
-    pool: &Arc<ThreadPool>,
-    decoders: Arc<DecoderRegistry>,
-    tile: Tile,
-    bands: u16,
-    location: &str,
-) -> Result<Vec<Pixels>> {
-    decode
-        .run(crate::decode::Decoder::Tiff, pool, location, move || {
-            tile.decode(&decoders)
-                .map(|array| into_bands(array.into_inner().0, bands))
-        })
-        .await?
-        .map_err(|e| from_tiff(location, e))
+/// The position of a fetched block in its level.
+fn position(tile: &Tile) -> BlockPosition {
+    BlockPosition {
+        column: tile.x() as u64,
+        row: tile.y() as u64,
+    }
 }
-
-/// Decoded blocks by their column and row, each shared with the reads that need it too.
-pub(super) type SharedBlocks = Vec<((u64, u64), Arc<DecodedTile>)>;
 
 /// Where the decoded blocks of an IFD are kept for the reads that share them.
 pub(super) struct Kept<'a> {
@@ -240,7 +426,7 @@ pub(super) struct Kept<'a> {
 }
 
 impl Kept<'_> {
-    fn key(&self, block: (u64, u64)) -> DecodedKey {
+    fn key(&self, block: BlockPosition) -> DecodedKey {
         DecodedKey {
             location: self.file.location().clone(),
             version_tag: self.file.version_tag().to_string(),
@@ -251,167 +437,12 @@ impl Kept<'_> {
     }
 }
 
-/// As [`fetch_and_decode`], for blocks that several reads need: the bands of blocks interleaved
-/// by pixel, or a mask of several bands. With `kept`, a block is decoded once for them, also
-/// for reads at the same time, and only the blocks not kept are fetched.
-pub(super) async fn fetch_and_decode_shared(
-    reader: &TiffReader,
-    decode: &DecodeLimit,
-    pool: &Arc<ThreadPool>,
-    ifd: &ImageFileDirectory,
-    blocks: &[(u64, u64)],
-    location: &str,
-    kept: Option<&Kept<'_>>,
-) -> Result<SharedBlocks> {
-    let (width, height) = (
-        ifd.tile_width().unwrap_or(0) as usize,
-        ifd.tile_height().unwrap_or(0) as usize,
-    );
-    let bands = ifd.samples_per_pixel();
-    let decoders = Arc::new(decoders(ifd, usize::from(bands)));
-    let decode_tile = |tile| {
-        decode_block(decode, pool, decoders.clone(), tile, bands, location).map_ok(move |bands| {
-            Arc::new(DecodedTile {
-                width,
-                height,
-                bands,
-            })
-        })
-    };
-    let Some(kept) = kept else {
-        let tiles = fetch(reader, ifd, blocks, location).await?;
-        let decodes = tiles.into_iter().map(|tile| {
-            let block = (tile.x() as u64, tile.y() as u64);
-            decode_tile(tile).map_ok(move |decoded| (block, decoded))
-        });
-        return futures::future::try_join_all(decodes).await;
-    };
-    let (mut decoded, mut missing) = (Vec::new(), Vec::new());
-    for &block in blocks {
-        match kept.blocks.get(&kept.key(block)).await {
-            Some(array) => decoded.push((block, array)),
-            None => missing.push(block),
-        }
-    }
-    let tiles = fetch(reader, ifd, &missing, location).await?;
-    let decodes = tiles.into_iter().map(|tile| {
-        let block = (tile.x() as u64, tile.y() as u64);
-        let decoding = decode_tile(tile);
-        kept.blocks
-            .try_get_with(kept.key(block), decoding)
-            .map_ok(move |array| (block, array))
-            .map_err(|error: Arc<Error>| (*error).clone())
-    });
-    decoded.extend(futures::future::try_join_all(decodes).await?);
-    Ok(decoded)
-}
-
 /// One band of a file that stores each band in blocks of its own (`PlanarConfiguration` 2).
 pub(super) struct Band {
     /// from 0
     pub index: u16,
     pub endianness: Endianness,
     pub data_type: crate::DataType,
-}
-
-/// As [`fetch_and_decode`], for one band of a file that stores each band in blocks of its own.
-/// `async-tiff` would fetch the blocks of all bands, and its predictor takes them as one
-/// interleaved block, so the band's blocks are fetched and decoded here.
-pub(super) async fn fetch_and_decode_band(
-    reader: &TiffReader,
-    decode: &DecodeLimit,
-    pool: &Arc<ThreadPool>,
-    ifd: &ImageFileDirectory,
-    band: &Band,
-    blocks: &[(u64, u64)],
-    location: &str,
-) -> Result<Vec<((u64, u64), Pixels)>> {
-    let invalid = |message: &str| {
-        InvalidSnafu {
-            location: location.to_string(),
-            message: message.to_string(),
-        }
-        .build()
-    };
-    let (Some(offsets), Some(counts), Some((columns, rows))) =
-        (ifd.tile_offsets(), ifd.tile_byte_counts(), ifd.tile_count())
-    else {
-        return Err(invalid("no block offsets"));
-    };
-    // the blocks of band b follow those of band b - 1; sizes of a file may be anything, so a
-    // sum that overflows is a block the file does not have
-    let first = usize::from(band.index).checked_mul(columns.saturating_mul(rows));
-    let mut present = Vec::new();
-    let mut ranges = Vec::new();
-    for &(x, y) in blocks {
-        let range = to_usize(y)
-            .checked_mul(columns)
-            .and_then(|row| row.checked_add(to_usize(x))?.checked_add(first?))
-            .and_then(|index| Some((*offsets.get(index)?, *counts.get(index)?)))
-            .and_then(|(offset, count)| Some(offset..offset.checked_add(count)?));
-        let Some(range) = range else {
-            return Err(invalid("fewer block offsets than blocks"));
-        };
-        // a block without bytes was never stored (a sparse file)
-        if !range.is_empty() {
-            present.push((x, y));
-            ranges.push(range);
-        }
-    }
-    if ranges.is_empty() {
-        return Ok(Vec::new());
-    }
-    let fetched = reader
-        .get_byte_ranges(ranges)
-        .await
-        .map_err(|e| from_tiff(location, e))?;
-
-    let decoders = Arc::new(decoders(ifd, 1));
-    let compression = ifd.compression();
-    let photometric = ifd.photometric_interpretation();
-    let predictor = ifd.predictor().unwrap_or(Predictor::None);
-    let (width, height) = (
-        ifd.tile_width().unwrap_or(0) as usize,
-        ifd.tile_height().unwrap_or(0) as usize,
-    );
-    let size = band.data_type.size();
-    let bits = ifd.bits_per_sample().first().copied().unwrap_or(8);
-    let data_type = tiff_type(band.data_type);
-    let big_endian = band.endianness == Endianness::BigEndian;
-    let decodes = present.into_iter().zip(fetched).map(|(block, bytes)| {
-        let decoders = decoders.clone();
-        async move {
-            let decoded = decode
-                .run(crate::decode::Decoder::Tiff, pool, location, move || {
-                    let unsupported =
-                        |what| AsyncTiffError::General(format!("a block of a band with {what}"));
-                    let decoder = (*decoders)
-                        .as_ref()
-                        .get(&compression)
-                        .ok_or_else(|| unsupported("a compression without a decoder"))?;
-                    let mut raw = decoder.decode_tile(bytes, photometric, None, 1, bits, None)?;
-                    // the predictors below work on whole rows of the block
-                    if raw.len() != width * height * size {
-                        return Err(unsupported("another size than its block's"));
-                    }
-                    match predictor {
-                        Predictor::FloatingPoint => undo_float_predictor(&mut raw, width, size),
-                        Predictor::Horizontal => {
-                            to_native(&mut raw, big_endian, size);
-                            undo_horizontal_predictor(&mut raw, width, size);
-                        }
-                        Predictor::None => to_native(&mut raw, big_endian, size),
-                        // the header check lets no other predictor through
-                        _ => return Err(unsupported("a predictor it does not know")),
-                    }
-                    TypedArray::try_new(raw, Some(data_type))
-                })
-                .await?
-                .map_err(|e| from_tiff(location, e))?;
-            Ok::<_, Error>((block, into_bands(decoded, 1).swap_remove(0)))
-        }
-    });
-    futures::future::try_join_all(decodes).await
 }
 
 /// The samples of a decoded block whose pixels hold `bands` samples each, as one `Pixels` per
@@ -521,7 +552,7 @@ mod tests {
     #[test]
     fn it_fills_a_packbits_block_that_ends_with_the_image() {
         let decoder = PackBits {
-            size: 8,
+            size: NonZeroUsize::new(8).unwrap(),
             rows_end: 4,
         };
         let unpack = |packed: &'static [u8]| {
@@ -541,7 +572,7 @@ mod tests {
     /// takes the memory of what it would unpack to.
     #[test]
     fn it_unpacks_no_more_than_a_block() {
-        const SIZE: usize = 4096;
+        const SIZE: NonZeroUsize = NonZeroUsize::new(4096).unwrap();
         let zeros = vec![0_u8; 8 * 1024 * 1024];
         let lzw = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
             .encode(&zeros)
@@ -563,7 +594,7 @@ mod tests {
             (
                 Box::new(PackBits {
                     size: SIZE,
-                    rows_end: SIZE,
+                    rows_end: SIZE.get(),
                 }),
                 packbits,
             ),
@@ -580,7 +611,7 @@ mod tests {
                 None,
             );
             assert!(
-                unpacked.is_err() || unpacked.is_ok_and(|out| out.len() <= SIZE),
+                unpacked.is_err() || unpacked.is_ok_and(|out| out.len() <= SIZE.get()),
                 "{decoder:?}"
             );
         }

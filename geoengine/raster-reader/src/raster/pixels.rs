@@ -1,5 +1,6 @@
 //! Decoded pixels in the crate's own types, so its API does not depend on a decoder crate's.
 
+use super::BlockPosition;
 use crate::to_usize;
 
 /// The type of a raster's samples.
@@ -84,7 +85,7 @@ macro_rules! for_sample_types {
                 &mut self,
                 block: &Self,
                 width: usize,
-                at: (u64, u64),
+                at: BlockPosition,
                 area: &Area,
             ) -> bool {
                 match (self, block) {
@@ -125,6 +126,12 @@ pub struct Block {
     pub stored: bool,
 }
 
+/// A decoded block of one band at its position.
+pub(crate) struct DecodedBlock {
+    pub at: BlockPosition,
+    pub pixels: Pixels,
+}
+
 /// The rectangle of a read in a level's pixels, and the level's block size.
 pub(crate) struct Area {
     pub x0: u64,
@@ -142,7 +149,7 @@ pub(crate) fn copy_mask(
     valid: &mut [bool],
     block: &Pixels,
     width: usize,
-    at: (u64, u64),
+    at: BlockPosition,
     area: &Area,
 ) {
     let opaque: Vec<bool> = match block {
@@ -154,8 +161,8 @@ pub(crate) fn copy_mask(
 }
 
 /// Copies the rows of `block` (`width` samples per row) that lie in the area.
-fn copy_rows<T: Copy>(out: &mut [T], block: &[T], width: usize, (bx, by): (u64, u64), area: &Area) {
-    let (left, top) = (bx * area.block_width, by * area.block_height);
+fn copy_rows<T: Copy>(out: &mut [T], block: &[T], width: usize, at: BlockPosition, area: &Area) {
+    let (left, top) = (at.column * area.block_width, at.row * area.block_height);
     let columns = to_usize(area.block_width.min(area.x0 + area.width - left));
     for row in 0..area.block_height.min(area.y0 + area.height - top) {
         let from = to_usize(row) * width;
