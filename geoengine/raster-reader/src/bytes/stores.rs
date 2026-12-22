@@ -34,7 +34,11 @@ pub(crate) struct StoreRegistry {
 }
 
 /// A store and the host its answers reach.
-type StoreOfHost = (Arc<dyn ObjectStore>, Arc<Host>);
+#[derive(Clone, Debug)]
+struct StoreOfHost {
+    store: Arc<dyn ObjectStore>,
+    host: Arc<Host>,
+}
 
 impl StoreRegistry {
     /// Keeps a store until it was not asked for during `idle`.
@@ -62,15 +66,18 @@ impl StoreRegistry {
         host: &Arc<Host>,
     ) -> Result<Arc<dyn ObjectStore>> {
         // a host forgotten and made anew gets a store that tells it, not the old one
-        if let Some((store, known)) = self.stores.get(&location.store)
-            && Arc::ptr_eq(&known, host)
+        if let Some(known) = self.stores.get(&location.store)
+            && Arc::ptr_eq(&known.host, host)
         {
-            return Ok(store);
+            return Ok(known.store);
         }
         let store = build_store(location, retries, host)?;
         // of stores built at the same time, the last stays; each works
-        self.stores
-            .insert(location.store.clone(), (store.clone(), host.clone()));
+        let entry = StoreOfHost {
+            store: store.clone(),
+            host: host.clone(),
+        };
+        self.stores.insert(location.store.clone(), entry);
         Ok(store)
     }
 }

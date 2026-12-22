@@ -152,6 +152,10 @@ impl DownloadedRun {
     }
 }
 
+/// The id of a download among the downloads of its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct DownloadId(pub u64);
+
 /// The downloads by file. A read decides which chunks it downloads while it holds its file's
 /// entry, so two reads never decide for the same chunk at once.
 pub(super) type Downloads = DashMap<Arc<FileId>, FileDownloads>;
@@ -162,10 +166,10 @@ pub(super) struct FileDownloads {
     /// the chunks being downloaded
     pub chunks: HashMap<u64, InFlight>,
     /// by id, the downloads that still wait for a connection
-    pub waiting: HashMap<u64, Waiting>,
+    pub waiting: HashMap<DownloadId, Waiting>,
     /// By id, the downloads whose request is sent. They are held here, so that they stay shared
     /// until they end: the request is paid for, and its bytes go into the cache.
-    pub sent: HashMap<u64, Shared<Download>>,
+    pub sent: HashMap<DownloadId, Shared<Download>>,
 }
 
 impl FileDownloads {
@@ -177,7 +181,7 @@ impl FileDownloads {
 /// A chunk being downloaded. While the download waits for a connection, only the reads that wait
 /// for it hold it, so it sends no request if the last of them is gone by then.
 pub(super) struct InFlight {
-    pub id: u64,
+    pub id: DownloadId,
     pub download: WeakShared<Download>,
 }
 
@@ -203,7 +207,7 @@ pub(super) struct DownloadJob {
     pub connections: Arc<Semaphore>,
     pub chunks: moka::future::Cache<ChunkKey, Bytes>,
     pub in_flight: Arc<Downloads>,
-    pub id: u64,
+    pub id: DownloadId,
     pub chunk_size: u64,
 }
 
@@ -303,7 +307,13 @@ impl DownloadJob {
             if !chunk.is_empty() {
                 // its own buffer, so a cached chunk does not keep the whole response alive
                 self.chunks
-                    .insert((self.file.clone(), index), Bytes::copy_from_slice(&chunk))
+                    .insert(
+                        ChunkKey {
+                            file: self.file.clone(),
+                            index,
+                        },
+                        Bytes::copy_from_slice(&chunk),
+                    )
                     .await;
             }
         }
@@ -315,7 +325,7 @@ impl DownloadJob {
 struct Registered {
     pub in_flight: Arc<Downloads>,
     pub file: Arc<FileId>,
-    pub id: u64,
+    pub id: DownloadId,
 }
 
 impl Drop for Registered {

@@ -157,14 +157,15 @@ impl Location {
         self.store.kind == StoreKind::Local
     }
 
-    /// Who requests to this file are made as: the access key id of its options, empty without one
-    /// or for unsigned requests. Never the secret; not to be logged either, it names an account.
-    pub(crate) fn credential_id(&self) -> &str {
+    /// Who requests to this file are made as: the access key id of its options, `None` without one
+    /// (an empty one included) or for unsigned requests. Never the secret; not to be logged either,
+    /// it names an account.
+    pub(crate) fn credential_id(&self) -> Option<&str> {
         let options = &self.store.options;
         if options.skip_signature {
-            return "";
+            return None;
         }
-        options.access_key_id.as_deref().unwrap_or_default()
+        options.access_key_id.as_deref().filter(|id| !id.is_empty())
     }
 
     /// The host requests to this file go to, as `scheme://host[:port]`; `s3://bucket` for S3

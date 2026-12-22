@@ -6,7 +6,8 @@
 //! run, so sharing never costs an extra round trip.
 
 use super::download::{
-    Answer, ByteBudget, Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting, get,
+    Answer, ByteBudget, Download, DownloadId, DownloadJob, Downloads, FileDownloads, InFlight,
+    Waiting, get,
 };
 use super::host::{Host, RateLimited};
 use super::location::Location;
@@ -165,7 +166,7 @@ impl ReadBudget {
     fn take_chunks(&self, file: &OpenFile, needed: &BTreeSet<u64>, chunk_size: u64) -> Result<()> {
         let bytes = needed
             .iter()
-            .filter(|&&i| self.counted.insert((file.id.clone(), i)))
+            .filter(|&&index| self.counted.insert(file.chunk(index)))
             .map(|&i| (i + 1).saturating_mul(chunk_size).min(file.size) - i * chunk_size)
             .fold(0_u64, u64::saturating_add);
         // one atomic step, so that concurrent calls never both pass a check of what is left
@@ -234,6 +235,14 @@ impl OpenFile {
         self.fetch
     }
 
+    /// The key of its chunk `index`.
+    fn chunk(&self, index: u64) -> ChunkKey {
+        ChunkKey {
+            file: self.id.clone(),
+            index,
+        }
+    }
+
     /// This file, with misses of its reads widened only inside `bytes`, e.g. the level a read
     /// reads. A miss outside `bytes` is still fetched, only not widened.
     #[must_use]
@@ -245,7 +254,19 @@ impl OpenFile {
     }
 }
 
-pub(super) type ChunkKey = (Arc<FileId>, u64);
+/// A chunk of a file in one version.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ChunkKey {
+    pub file: Arc<FileId>,
+    pub index: u64,
+}
+
+/// A host: its endpoint, and the access key paced on its own ([`PacePer::Credentials`]), if any.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct HostKey {
+    endpoint: String,
+    credential_id: Option<String>,
+}
 
 /// Reads byte ranges of files in object stores, local files included. One per server.
 pub struct ByteSource {
@@ -259,8 +280,7 @@ pub struct ByteSource {
     /// the next request gets a new one: for a moment after an idle time, an endpoint may then have
     /// two connection limits and two paces.
     connections: moka::sync::Cache<String, Arc<Semaphore>>,
-    /// by endpoint and the credentials paced on their own ([`PacePer`])
-    hosts: moka::sync::Cache<(String, String), Arc<Host>>,
+    hosts: moka::sync::Cache<HostKey, Arc<Host>>,
     bytes_in_flight: ByteBudget,
     next_download: AtomicU64,
     /// the chunks that reads needed, for tests that record them
@@ -315,8 +335,8 @@ impl ByteSource {
     pub(crate) fn needed_chunks(&self, location: &Location) -> std::collections::BTreeSet<u64> {
         self.needed
             .iter()
-            .filter(|key| key.0.location == *location)
-            .map(|key| key.1)
+            .filter(|key| key.file.location == *location)
+            .map(|key| key.index)
             .collect()
     }
 
@@ -435,13 +455,16 @@ impl ByteSource {
         budget.take_chunks(file, &needed, cs)?;
         #[cfg(test)]
         for &index in &needed {
-            self.needed.insert((file.id.clone(), index));
+            self.needed.insert(file.chunk(index));
         }
         if file.location().is_local() {
             return self.read_local(file, &ranges).await;
         }
         // declared before the downloads it waits for, so it runs after they are dropped
-        let _forget = ForgetUnstarted(&self.in_flight, &file.id);
+        let _forget = ForgetUnstarted {
+            downloads: &self.in_flight,
+            file: &file.id,
+        };
 
         let mut stats = ReadStats::default();
         let needed = needed.into_iter().collect();
@@ -497,7 +520,7 @@ impl ByteSource {
         while !open.is_empty() {
             let mut uncached = Vec::new();
             for index in std::mem::take(&mut open) {
-                if let Some(chunk) = self.chunks.get(&(file.id.clone(), index)).await {
+                if let Some(chunk) = self.chunks.get(&file.chunk(index)).await {
                     stats.cached_chunks += 1;
                     have.insert(index, chunk);
                 } else {
@@ -517,7 +540,7 @@ impl ByteSource {
                     if let Some(download) = running(&downloads, index) {
                         stats.shared_chunks += 1;
                         pending.push((download, vec![index]));
-                    } else if self.chunks.contains_key(&(file.id.clone(), index)) {
+                    } else if self.chunks.contains_key(&file.chunk(index)) {
                         open.push(index);
                     } else {
                         missing.push(index);
@@ -568,7 +591,7 @@ impl ByteSource {
 
     /// Whether nobody holds or downloads chunk `index` of `file`, whose downloads are `downloads`.
     fn free(&self, file: &OpenFile, downloads: &FileDownloads, index: u64) -> bool {
-        !self.chunks.contains_key(&(file.id.clone(), index)) && running(downloads, index).is_none()
+        !self.chunks.contains_key(&file.chunk(index)) && running(downloads, index).is_none()
     }
 
     /// The requests for `missing` chunks (ascending), as ranges of chunk indices: widened to the
@@ -673,7 +696,7 @@ impl ByteSource {
         let (id, download, new) = if let Some((id, download)) = joined {
             (id, download, false)
         } else {
-            let id = self.next_download.fetch_add(1, Ordering::Relaxed);
+            let id = DownloadId(self.next_download.fetch_add(1, Ordering::Relaxed));
             let host = self.host(file.location());
             let job = DownloadJob {
                 store: self
@@ -734,13 +757,16 @@ impl ByteSource {
 
     /// The host of `location`: its endpoint as its credentials reach it, or as all do.
     fn host(&self, location: &Location) -> Arc<Host> {
-        let credentials = match self.config.pace_per {
-            PacePer::Credentials => location.credential_id().to_owned(),
-            PacePer::Endpoint => String::new(),
+        let credential_id = match self.config.pace_per {
+            PacePer::Credentials => location.credential_id().map(str::to_owned),
+            PacePer::Endpoint => None,
         };
-        self.hosts.get_with((location.host(), credentials), || {
-            Arc::new(Host::new(self.config.retries))
-        })
+        let key = HostKey {
+            endpoint: location.host(),
+            credential_id,
+        };
+        self.hosts
+            .get_with(key, || Arc::new(Host::new(self.config.retries)))
     }
 
     /// The connections of the endpoint of `location`, which all its hosts share.
@@ -845,7 +871,13 @@ impl FirstRequest {
             // a short chunk is complete only at the end of the file
             if chunk.len() == to_usize(self.chunk_size) || complete {
                 self.chunks
-                    .insert((id.clone(), index as u64), Bytes::copy_from_slice(chunk))
+                    .insert(
+                        ChunkKey {
+                            file: id.clone(),
+                            index: index as u64,
+                        },
+                        Bytes::copy_from_slice(chunk),
+                    )
                     .await;
             }
         }
@@ -856,11 +888,14 @@ impl FirstRequest {
 /// When a read ends or is dropped, removes the downloads of its file that no read holds any more.
 /// A download removes itself when it ends, but one whose reads all went before it first ran never
 /// starts. Dropping such a download under the map's lock is safe: it holds nothing that locks.
-struct ForgetUnstarted<'a>(&'a Downloads, &'a Arc<FileId>);
+struct ForgetUnstarted<'a> {
+    downloads: &'a Downloads,
+    file: &'a Arc<FileId>,
+}
 
 impl Drop for ForgetUnstarted<'_> {
     fn drop(&mut self) {
-        self.0.remove_if_mut(self.1, |_, downloads| {
+        self.downloads.remove_if_mut(self.file, |_, downloads| {
             downloads
                 .chunks
                 .retain(|_, chunk| chunk.download.upgrade().is_some());
