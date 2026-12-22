@@ -303,6 +303,7 @@ macro_rules! generate_match_cases {
     };
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedExpression {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let output_type = self.result_descriptor().data_type;
@@ -345,7 +346,7 @@ impl InitializedRasterOperator for InitializedExpression {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -359,7 +360,7 @@ impl InitializedRasterOperator for InitializedExpression {
                 map_no_data: self.map_no_data,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(resolution)?,
+                raster: self.source.optimize(resolution).await?,
             },
         }
         .typed())

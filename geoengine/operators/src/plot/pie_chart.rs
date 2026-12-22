@@ -136,6 +136,7 @@ impl<Op> InitializedCountPieChart<Op> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedCountPieChart<Box<dyn InitializedVectorOperator>> {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let processor = CountPieChartVectorQueryProcessor {
@@ -157,7 +158,7 @@ impl InitializedPlotOperator for InitializedCountPieChart<Box<dyn InitializedVec
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
@@ -167,7 +168,7 @@ impl InitializedPlotOperator for InitializedCountPieChart<Box<dyn InitializedVec
                 donut: self.donut,
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

@@ -113,6 +113,7 @@ impl RasterOperator for Interpolation {
                     out_grid,
                     context,
                 )
+                .await
                 .map(InitializedRasterOperator::boxed)
             }
             InterpolationMethod::BiLinear => InitializedInterpolation::new_with_source_and_params(
@@ -227,6 +228,7 @@ impl<O: InitializedRasterOperator> InitializedInterpolation<O> {
     }
 }
 
+#[async_trait::async_trait]
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInterpolation<O> {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -267,7 +269,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -298,7 +300,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
             // special case where interpolation becomes redundant, unless it also regrids
 
             // TODO: source does not need to be optimized, but we need it as an `RasterOperator` and not `InitializedRasterOperator`
-            let optimzed_source = self.raster_source.optimize(target_resolution)?;
+            let optimzed_source = self.raster_source.optimize(target_resolution).await?;
 
             if new_origin.is_some() {
                 return Ok(Interpolation {
@@ -327,7 +329,10 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
             snapped_input_resolution = next_resolution;
         }
 
-        let optimzed_source = self.raster_source.optimize(snapped_input_resolution)?;
+        let optimzed_source = self
+            .raster_source
+            .optimize(snapped_input_resolution)
+            .await?;
 
         if snapped_input_resolution < target_resolution {
             // result must be coarser than the source, so we need to convert to Downsampling

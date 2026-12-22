@@ -161,6 +161,7 @@ pub struct InitializedBandNeighborhoodAggregate {
     aggregate: NeighborhoodAggregate,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedBandNeighborhoodAggregate {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -189,7 +190,7 @@ impl InitializedRasterOperator for InitializedBandNeighborhoodAggregate {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -198,7 +199,7 @@ impl InitializedRasterOperator for InitializedBandNeighborhoodAggregate {
                 aggregate: self.aggregate.clone(),
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
