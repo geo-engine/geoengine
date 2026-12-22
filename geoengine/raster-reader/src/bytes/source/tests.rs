@@ -246,7 +246,7 @@ async fn it_forgets_downloads_whose_reads_went_before_they_started() {
         .await
         .unwrap();
     let mut downloads = source.in_flight.entry(file.id.clone()).or_default();
-    let (download, _) = source.start_download(&file, &mut downloads, 4..8);
+    let (download, _) = source.start_download(&file, &mut downloads, 4..8).unwrap();
     drop(downloads);
     drop(download);
 

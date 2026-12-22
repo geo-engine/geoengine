@@ -534,7 +534,7 @@ impl ByteSource {
                         .filter(|i| request.contains(i))
                         .collect();
                     let bytes = bytes_of(&request);
-                    let (download, new) = self.start_download(file, &mut downloads, request);
+                    let (download, new) = self.start_download(file, &mut downloads, request)?;
                     stats.count_request(new, bytes);
                     pending.push((download, taken));
                 }
@@ -639,12 +639,15 @@ impl ByteSource {
     /// a connection and whose chunks touch the request takes it along, up to the request size; so
     /// neighbouring reads become one request when the connections are the limit, and separate
     /// requests at the same time when they are not. It starts when it is first awaited.
+    ///
+    /// # Errors
+    /// Fails if the store of a new download cannot be built; nothing of it is registered then.
     fn start_download(
         &self,
         file: &OpenFile,
         downloads: &mut FileDownloads,
         request: Range<u64>,
-    ) -> (Shared<Download>, bool) {
+    ) -> Result<(Shared<Download>, bool)> {
         let cs = self.config.chunk_size;
         let free: Vec<u64> = request
             .clone()
@@ -675,7 +678,7 @@ impl ByteSource {
             let job = DownloadJob {
                 store: self
                     .stores
-                    .store(file.location(), self.config.retries, &host),
+                    .store(file.location(), self.config.retries, &host)?,
                 file: file.id.clone(),
                 file_size: file.size,
                 unchanged: file.unchanged.clone(),
@@ -726,7 +729,7 @@ impl ByteSource {
                 );
             }
         }
-        (download, new)
+        Ok((download, new))
     }
 
     /// The host of `location`: its endpoint as its credentials reach it, or as all do.

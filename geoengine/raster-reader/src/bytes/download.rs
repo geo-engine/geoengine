@@ -192,7 +192,7 @@ pub(super) struct Waiting {
 /// One request and what to do with its bytes. What it requests is in the table of downloads until
 /// it has a connection.
 pub(super) struct DownloadJob {
-    pub store: Result<Arc<dyn ObjectStore>>,
+    pub store: Arc<dyn ObjectStore>,
     pub file: Arc<FileId>,
     pub file_size: u64,
     /// the conditions under which the request still reads the version of `file`
@@ -216,7 +216,6 @@ impl DownloadJob {
             file: self.file.clone(),
             id: self.id,
         };
-        let store = self.store?;
         let waiting = Instant::now();
         // a read may still join it while it waits; no turn once no read waits for it. Once sent,
         // it is held among the sent downloads: a retry after a rate limit is wanted while a read
@@ -276,7 +275,7 @@ impl DownloadJob {
             let options = (*self.unchanged).clone();
             let expected = |_: &ObjectMeta| range.end - range.start;
             get(
-                &*store,
+                &*self.store,
                 location,
                 range.clone(),
                 options,
