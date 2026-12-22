@@ -381,7 +381,11 @@ pub struct ApiSpecs {
 /// Builds the OpenAPI documents from the routes of the API. This needs a concrete context, but no
 /// database: the router is only built, never served.
 pub fn api_specs() -> ApiSpecs {
-    crate::server::api::<crate::contexts::PostgresContext<tokio_postgres::NoTls>>(true).specs
+    crate::server::api::<crate::contexts::PostgresContext<tokio_postgres::NoTls>>(
+        true,
+        &crate::util::route_filter::RouteFilter::all(),
+    )
+    .specs
 }
 
 struct SecurityAddon;

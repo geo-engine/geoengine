@@ -1,3 +1,4 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
@@ -18,13 +19,14 @@ use crate::{
     util::server::{AppState, error_response},
 };
 
-pub(crate) fn init_ml_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_ml_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         add_ml_model,
         list_ml_models,
         get_ml_model,
