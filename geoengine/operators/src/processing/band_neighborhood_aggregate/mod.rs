@@ -11,6 +11,7 @@ use crate::engine::{
 };
 
 use crate::optimization::OptimizationError;
+use crate::util::BlockingHandle;
 use crate::util::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -23,7 +24,6 @@ use geoengine_datatypes::raster::{
 use pin_project::pin_project;
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
-use tokio::task::JoinHandle;
 
 const MAX_WINDOW_SIZE: u32 = 8;
 
@@ -332,10 +332,10 @@ struct BandNeighborhoodAggregateStream<S, A, AF> {
 enum State<A> {
     Invalid,                // invalid state, used only during transition
     ComputeNextBandTile(A), // initial state, where we query the accu for the next output band
-    AwaitNextBandTile(JoinHandle<(Option<RasterTile2D<f64>>, A)>), // the accu is queried for the next output band and the result is awaited
-    ConsumeNextSourceBandTile(A),                                  // consume the next input band
-    AwaitAccumulate(JoinHandle<(Result<()>, A)>), // accumulate the next input band into the accu
-    Finished,                                     // the stream is finished
+    AwaitNextBandTile(BlockingHandle<(Option<RasterTile2D<f64>>, A)>), // the accu is queried for the next output band and the result is awaited
+    ConsumeNextSourceBandTile(A), // consume the next input band
+    AwaitAccumulate(BlockingHandle<(Result<()>, A)>), // accumulate the next input band into the accu
+    Finished,                                         // the stream is finished
 }
 
 impl<S, A, AF> BandNeighborhoodAggregateStream<S, A, AF>
@@ -448,12 +448,12 @@ where
 type PollResult = Poll<Option<Result<RasterTile2D<f64>>>>;
 
 fn await_next_band_tile<A>(
-    mut fut: JoinHandle<(Option<RasterTile2D<f64>>, A)>,
+    mut fut: BlockingHandle<(Option<RasterTile2D<f64>>, A)>,
     cx: &mut Context,
     current_output_band_idx: &mut u32,
 ) -> (State<A>, Option<PollResult>)
 where
-    A: Accu,
+    A: Accu + 'static,
 {
     let next = match fut.poll_unpin(cx) {
         Poll::Ready(next) => next,

@@ -21,7 +21,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub use self::async_util::{
-    QUERY_TASK_CHANNEL_CAPACITY, abortable_query_execution, spawn, spawn_blocking,
+    BlockingHandle, QUERY_TASK_CHANNEL_CAPACITY, abortable_query_execution, spawn, spawn_blocking,
     spawn_blocking_with_thread_pool, spawn_query, spawn_query_task, spawn_stream,
 };
 pub use self::gdal_config_options::{GdalConfigOptions, TemporaryGdalThreadLocalConfigOptions};

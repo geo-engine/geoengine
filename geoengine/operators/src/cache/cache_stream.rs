@@ -6,7 +6,7 @@ use futures::{Future, Stream};
 use pin_project::pin_project;
 use std::{pin::Pin, sync::Arc};
 
-type DecompressorFutureType<X> = tokio::task::JoinHandle<std::result::Result<X, CacheError>>;
+type DecompressorFutureType<X> = crate::util::BlockingHandle<std::result::Result<X, CacheError>>;
 
 /// Our own cache element stream that "owns" the data (more precisely a reference to the data)
 #[pin_project(project = CacheStreamProjection)]

@@ -2,7 +2,11 @@ use futures::stream::BoxStream;
 use futures::{Future, FutureExt, StreamExt, future::BoxFuture};
 use geoengine_datatypes::primitives::QueryRectangle;
 use rayon::ThreadPool;
+use std::any::Any;
+use std::marker::PhantomData;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use tokio::runtime::Handle;
 use tokio::task::{JoinError, JoinHandle};
 use tokio_util::task::AbortOnDropHandle;
@@ -100,19 +104,60 @@ fn join_error(error: JoinError) -> error::Error {
     error.into()
 }
 
-/// A wrapper around `tokio::task::spawn_blocking` that wraps the
-/// function into the parent `Span` from `tracing`.
-#[inline]
-pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
+/// The result of a blocking task's closure with its type erased, so that tokio's task code exists only once.
+type AnyResult = Box<dyn Any + Send>;
+
+type ErasedClosure = Box<dyn FnOnce() -> AnyResult + Send>;
+
+/// The handle of a blocking task. Awaiting it gives the closure's result, or a `JoinError` if the closure panicked,
+/// as tokio's `JoinHandle` does; dropping it detaches the task.
+pub struct BlockingHandle<R> {
+    handle: JoinHandle<AnyResult>,
+    _result: PhantomData<fn() -> R>,
+}
+
+impl<R: 'static> Future for BlockingHandle<R> {
+    type Output = std::result::Result<R, JoinError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.handle).poll(cx).map(|result| {
+            result.map(|value| {
+                *value
+                    .downcast::<R>()
+                    .expect("the closure of a `BlockingHandle<R>` returns `R`")
+            })
+        })
+    }
+}
+
+/// Boxes `f` and its result, so that only this small closure is compiled per call site.
+fn erase<F, R>(f: F) -> ErasedClosure
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    spawn_blocking_erased(Box::new(f))
+    Box::new(move || Box::new(f()) as AnyResult)
 }
 
-/// Instantiated per result type only, not per closure: tokio's task machinery is large.
-fn spawn_blocking_erased<R: Send + 'static>(f: Box<dyn FnOnce() -> R + Send>) -> JoinHandle<R> {
+fn handle<R>(handle: JoinHandle<AnyResult>) -> BlockingHandle<R> {
+    BlockingHandle {
+        handle,
+        _result: PhantomData,
+    }
+}
+
+/// A wrapper around `tokio::task::spawn_blocking` that wraps the
+/// function into the parent `Span` from `tracing`.
+#[inline]
+pub fn spawn_blocking<F, R>(f: F) -> BlockingHandle<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    handle(spawn_blocking_erased(erase(f)))
+}
+
+fn spawn_blocking_erased(f: ErasedClosure) -> JoinHandle<AnyResult> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking").or_current();
 
@@ -127,19 +172,24 @@ fn spawn_blocking_erased<R: Send + 'static>(f: Box<dyn FnOnce() -> R + Send>) ->
 /// function into the parent `Span` from `tracing`.
 /// Additionally, it installs a Rayon thread pool.
 #[inline]
-pub fn spawn_blocking_with_thread_pool<F, R>(thread_pool: Arc<ThreadPool>, f: F) -> JoinHandle<R>
+pub fn spawn_blocking_with_thread_pool<F, R>(
+    thread_pool: Arc<ThreadPool>,
+    f: F,
+) -> BlockingHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    spawn_blocking_with_thread_pool_erased(thread_pool, Box::new(f))
+    handle(spawn_blocking_with_thread_pool_erased(
+        thread_pool,
+        erase(f),
+    ))
 }
 
-/// Instantiated per result type only, not per closure: tokio's and rayon's task machinery is large.
-fn spawn_blocking_with_thread_pool_erased<R: Send + 'static>(
+fn spawn_blocking_with_thread_pool_erased(
     thread_pool: Arc<ThreadPool>,
-    f: Box<dyn FnOnce() -> R + Send>,
-) -> JoinHandle<R> {
+    f: ErasedClosure,
+) -> JoinHandle<AnyResult> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking_with_thread_pool").or_current();
 
