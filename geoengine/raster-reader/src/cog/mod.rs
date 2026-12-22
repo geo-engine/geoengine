@@ -176,11 +176,11 @@ impl Cog {
             images.extend(images_of_file);
             files.push(TiffFile { file, endianness });
         }
-        let (header, ifds) = header::check(&location.to_string(), images, limits)?;
+        let checked = header::check(&location.to_string(), images, limits)?;
         Ok(Self {
             files,
-            header,
-            ifds,
+            header: checked.header,
+            ifds: checked.levels,
             header_values,
         })
     }

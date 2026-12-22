@@ -45,22 +45,37 @@ pub(super) struct Image {
     pub ifd: ImageFileDirectory,
 }
 
+/// The header of a COG and the IFDs of each of its levels.
+pub(super) struct CheckedHeader {
+    pub header: Header,
+    /// full resolution first, then the overviews from fine to coarse, as in `header`
+    pub levels: Vec<LevelIfds>,
+}
+
 /// The header of a COG from the images of its files, the raster's own first, or why the native
-/// reader does not read it.
+/// reader does not read it. Its steps:
+///
+/// 1. the sample type and bands of the first image, which all levels must have;
+/// 2. the images sorted into levels and masks;
+/// 3. the overviews sorted from fine to coarse;
+/// 4. the `Header`, from the image of full resolution;
+/// 5. each level paired with its mask, if it has one.
 pub(super) fn check(
     location: &str,
     images: Vec<Image>,
     limits: HeaderLimits,
-) -> Result<(Header, Vec<LevelIfds>)> {
-    let Some(first) = images.first().map(|image| &image.ifd) else {
+) -> Result<CheckedHeader> {
+    // 1. the sample type and bands of the first image
+    let Some(first_ifd) = images.first().map(|image| &image.ifd) else {
         return InvalidSnafu {
             location: location.to_string(),
             message: "no image".to_string(),
         }
         .fail();
     };
-    let sample_type = data_type(first).ok_or_else(|| unsupported(location, "its sample type"))?;
-    let bands = first.samples_per_pixel();
+    let sample_type =
+        data_type(first_ifd).ok_or_else(|| unsupported(location, "its sample type"))?;
+    let bands = first_ifd.samples_per_pixel();
     ensure!(
         bands > 0,
         InvalidSnafu {
@@ -69,6 +84,7 @@ pub(super) fn check(
         }
     );
 
+    // 2. the images sorted into levels and masks
     let as_level = |ifd: &ImageFileDirectory| {
         if data_type(ifd) != Some(sample_type) {
             return Err(unsupported(location, "levels of different sample types"));
@@ -90,69 +106,91 @@ pub(super) fn check(
             message: "no image but masks".to_string(),
         }
     );
-    levels[1..].sort_by_key(|(level, _, _)| std::cmp::Reverse(level.width));
 
-    let first = &levels[0].2;
-    let nodata: Option<f64> = first.gdal_nodata().and_then(|v| v.trim().parse().ok());
-    let mask_is_alpha = masks.is_empty() && nodata.is_none() && ends_with_alpha(first, sample_type);
-    let (transform, epsg) = georeference(location, first);
+    // 3. the overviews from fine to coarse
+    levels[1..].sort_by_key(|image| std::cmp::Reverse(image.level.width));
+
+    // 4. the header, from the image of full resolution
+    let full_resolution = &levels[0].ifd;
+    let nodata: Option<f64> = full_resolution
+        .gdal_nodata()
+        .and_then(|v| v.trim().parse().ok());
+    let mask_is_alpha =
+        masks.is_empty() && nodata.is_none() && ends_with_alpha(full_resolution, sample_type);
+    let (transform, epsg) = georeference(location, full_resolution);
     let header = Header {
-        levels: levels.iter().map(|(level, _, _)| *level).collect(),
+        levels: levels.iter().map(|image| image.level).collect(),
         data_type: sample_type,
         nodata,
         geo_transform: transform,
-        geo_transform_of_negative_scale_y: geo_transform(first, true)
+        geo_transform_of_negative_scale_y: geo_transform(full_resolution, NegativeScaleY::Honoured)
             .filter(|&honoured| Some(honoured) != transform),
         epsg,
         bands,
         has_mask: !masks.is_empty() || mask_is_alpha,
         mask_is_alpha,
-        metadata: metadata(first),
+        metadata: metadata(full_resolution),
     };
-    let ifds = levels
+
+    // 5. each level with its mask
+    let levels = levels
         .into_iter()
-        .map(|(level, data_file, ifd)| {
-            let mask = masks
-                .iter()
-                .position(|(_, m)| {
-                    u64::from(m.image_width()) == level.width
-                        && u64::from(m.image_height()) == level.height
-                })
-                .map(|i| masks.swap_remove(i));
-            // mask blocks are read and placed by the data's block grid
-            if let Some((_, mask)) = &mask
-                && level_of(location, mask, limits)? != level
-            {
-                return Err(unsupported(
-                    location,
-                    "a mask with other blocks than its data",
-                ));
-            }
-            if mask.as_ref().is_some_and(|(_, mask)| !is_mask(mask)) {
-                return Err(unsupported(
-                    location,
-                    "a mask that is not one band of 1 or 8 bits",
-                ));
-            }
-            let (mask_file, mask) = mask.unzip();
-            let mask_file = mask_file.unwrap_or(data_file);
-            // of the data's file
-            let same_file = mask.as_ref().filter(|_| mask_file == data_file);
-            let mask_bands = mask_bands
-                .iter()
-                .find(|(file, _)| *file == mask_file)
-                .map(|(_, bands)| bands.clone());
-            Ok(LevelIfds {
-                span: span(std::iter::once(&ifd).chain(same_file)),
-                data: ifd,
-                mask,
-                data_file,
-                mask_file,
-                mask_bands,
-            })
-        })
+        .map(|level| level_ifds(location, limits, level, &mut masks, &mask_bands))
         .collect::<Result<_>>()?;
-    Ok((header, ifds))
+    Ok(CheckedHeader { header, levels })
+}
+
+/// The IFDs of `level` with its mask, which it takes out of `masks`: the mask of the level's size.
+fn level_ifds(
+    location: &str,
+    limits: HeaderLimits,
+    level: LevelImage,
+    masks: &mut Vec<MaskImage>,
+    mask_bands: &[MaskFileBands],
+) -> Result<LevelIfds> {
+    let LevelImage {
+        level,
+        file: data_file,
+        ifd,
+    } = level;
+    let mask = masks
+        .iter()
+        .position(|mask| {
+            u64::from(mask.ifd.image_width()) == level.width
+                && u64::from(mask.ifd.image_height()) == level.height
+        })
+        .map(|i| masks.swap_remove(i));
+    // mask blocks are read and placed by the data's block grid
+    if let Some(mask) = &mask
+        && level_of(location, &mask.ifd, limits)? != level
+    {
+        return Err(unsupported(
+            location,
+            "a mask with other blocks than its data",
+        ));
+    }
+    if mask.as_ref().is_some_and(|mask| !is_mask(&mask.ifd)) {
+        return Err(unsupported(
+            location,
+            "a mask that is not one band of 1 or 8 bits",
+        ));
+    }
+    let mask_file = mask.as_ref().map_or(data_file, |mask| mask.file);
+    let mask = mask.map(|mask| mask.ifd);
+    // of the data's file
+    let same_file = mask.as_ref().filter(|_| mask_file == data_file);
+    let mask_bands = mask_bands
+        .iter()
+        .find(|of_file| of_file.file == mask_file)
+        .map(|of_file| of_file.bands.clone());
+    Ok(LevelIfds {
+        span: span(std::iter::once(&ifd).chain(same_file)),
+        data: ifd,
+        mask,
+        data_file,
+        mask_file,
+        mask_bands,
+    })
 }
 
 /// Whether a mask is as GDAL writes them; others would be copied as if they were.
@@ -194,10 +232,28 @@ fn ends_with_alpha(ifd: &ImageFileDirectory, sample_type: DataType) -> bool {
 
 /// The images of a raster by what they are, each with the index of its file.
 struct Images {
-    levels: Vec<(Level, usize, ImageFileDirectory)>,
-    masks: Vec<(usize, ImageFileDirectory)>,
-    /// the bands that the masks of a mask file are for, by the file
-    mask_bands: Vec<(usize, Vec<u16>)>,
+    levels: Vec<LevelImage>,
+    masks: Vec<MaskImage>,
+    mask_bands: Vec<MaskFileBands>,
+}
+
+/// An image of the raster's data, its level, and the index of its file.
+struct LevelImage {
+    level: Level,
+    file: usize,
+    ifd: ImageFileDirectory,
+}
+
+/// An image of a mask and the index of its file.
+struct MaskImage {
+    file: usize,
+    ifd: ImageFileDirectory,
+}
+
+/// The bands that the masks of a mask file are for, and the index of the file.
+struct MaskFileBands {
+    file: usize,
+    bands: Vec<u16>,
 }
 
 /// The levels and masks among `images`, each with its file, and the bands that the masks of a
@@ -207,10 +263,11 @@ fn levels_and_masks(
     images: Vec<Image>,
     as_level: impl Fn(&ImageFileDirectory) -> Result<Level>,
 ) -> Result<Images> {
-    let mut levels: Vec<(Level, usize, ImageFileDirectory)> = Vec::new();
-    let mut masks: Vec<(usize, ImageFileDirectory)> = Vec::new();
+    let mut levels: Vec<LevelImage> = Vec::new();
+    let mut masks: Vec<MaskImage> = Vec::new();
     // of the files next to the raster
-    let (mut overviews, mut overview_masks, mut mask_file) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut overviews, mut overview_masks, mut mask_file_images) =
+        (Vec::new(), Vec::new(), Vec::new());
     for (index, Image { file, role, ifd }) in images.into_iter().enumerate() {
         if ifd
             .other_tags()
@@ -227,15 +284,19 @@ fn levels_and_masks(
         }
         let kind = ifd.new_subfile_type().unwrap_or(0);
         match role {
-            Role::Raster if kind & MASK != 0 => masks.push((file, ifd)),
+            Role::Raster if kind & MASK != 0 => masks.push(MaskImage { file, ifd }),
             Role::Raster if index == 0 || kind & REDUCED != 0 => {
-                levels.push((as_level(&ifd)?, file, ifd));
+                let level = as_level(&ifd)?;
+                levels.push(LevelImage { level, file, ifd });
             }
             // other images, e.g. thumbnails of another kind, are ignored as GDAL does
             Role::Raster => {}
-            Role::Overviews if kind & MASK != 0 => overview_masks.push((file, ifd)),
-            Role::Overviews => overviews.push((as_level(&ifd)?, file, ifd)),
-            Role::Masks => mask_file.push((file, ifd)),
+            Role::Overviews if kind & MASK != 0 => overview_masks.push(MaskImage { file, ifd }),
+            Role::Overviews => {
+                let level = as_level(&ifd)?;
+                overviews.push(LevelImage { level, file, ifd });
+            }
+            Role::Masks => mask_file_images.push(MaskImage { file, ifd }),
         }
     }
     // GDAL reads the overview file only of a raster without overviews of its own, and the mask
@@ -245,15 +306,18 @@ fn levels_and_masks(
         masks.append(&mut overview_masks);
     }
     // the bands a file of masks is for, by its index
-    let mut mask_bands: Vec<(usize, Vec<u16>)> = Vec::new();
+    let mut mask_bands: Vec<MaskFileBands> = Vec::new();
     if masks.is_empty() {
-        for (file, ifd) in &mask_file {
+        for image in &mask_file_images {
             // the first image of a file says it
-            if mask_bands.iter().all(|(known, _)| known != file) {
-                mask_bands.push((*file, bands_of_mask_file(location, ifd)?));
+            if mask_bands.iter().all(|known| known.file != image.file) {
+                mask_bands.push(MaskFileBands {
+                    file: image.file,
+                    bands: bands_of_mask_file(location, &image.ifd)?,
+                });
             }
         }
-        masks = mask_file;
+        masks = mask_file_images;
     }
     Ok(Images {
         levels,
@@ -394,7 +458,7 @@ fn data_type(ifd: &ImageFileDirectory) -> Option<DataType> {
 
 /// The geo transform and EPSG code of `ifd`; logs a georeference that is there but not read.
 fn georeference(location: &str, ifd: &ImageFileDirectory) -> (Option<[f64; 6]>, Option<u32>) {
-    let (transform, epsg) = (geo_transform(ifd, false), epsg(ifd));
+    let (transform, epsg) = (geo_transform(ifd, NegativeScaleY::Ignored), epsg(ifd));
     let unread_crs = epsg.is_none()
         && ifd.geo_key_directory().is_some_and(|keys| {
             keys.model_type.is_some()
@@ -438,10 +502,18 @@ pub(crate) fn epsg_of_geo_keys(
     code.filter(|&code| code != USER_DEFINED).map(u32::from)
 }
 
+/// How a geo transform takes a negative Y pixel scale.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NegativeScaleY {
+    /// as a mistake, the file as north-up: GDAL's default
+    Ignored,
+    /// as the file states it, a south-up raster: GDAL with `GTIFF_HONOUR_NEGATIVE_SCALEY`
+    Honoured,
+}
+
 /// The geo transform as GDAL reads it: from a pixel scale without zeros and a tiepoint, else from
-/// the transformation matrix. GDAL takes a negative Y scale for a mistake and the file as north-up,
-/// unless `honour_negative_scale_y` (its `GTIFF_HONOUR_NEGATIVE_SCALEY`).
-fn geo_transform(ifd: &ImageFileDirectory, honour_negative_scale_y: bool) -> Option<[f64; 6]> {
+/// the transformation matrix.
+fn geo_transform(ifd: &ImageFileDirectory, negative_scale_y: NegativeScaleY) -> Option<[f64; 6]> {
     let scale = ifd
         .model_pixel_scale()
         .filter(|scale| scale.len() >= 2 && !scale[..2].contains(&0.0));
@@ -449,7 +521,7 @@ fn geo_transform(ifd: &ImageFileDirectory, honour_negative_scale_y: bool) -> Opt
         let &[i, j, _, x, y, ..] = ifd.model_tiepoint()? else {
             return None;
         };
-        let height = if sy < 0.0 && !honour_negative_scale_y {
+        let height = if sy < 0.0 && negative_scale_y == NegativeScaleY::Ignored {
             sy
         } else {
             -sy
