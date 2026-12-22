@@ -85,8 +85,8 @@ impl Decoder for Bounded {
 }
 
 /// Unpacks a `PackBits` block (a TIFF run-length encoding), into the block's `size`. Some
-/// writers end a block of the last row of blocks with the image's last row: from `rows_end` on, a
-/// short block is filled with zeros, as libtiff does.
+/// writers end a block of the last row of blocks with the image's last row, which GDAL reads: from
+/// `rows_end` on, a short block is filled with zeros.
 #[derive(Debug)]
 struct PackBits {
     size: NonZeroUsize,

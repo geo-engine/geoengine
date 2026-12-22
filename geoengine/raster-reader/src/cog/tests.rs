@@ -1515,6 +1515,75 @@ fn shorten_block(path: &Path, mask: bool) {
     file.write_all(&short).unwrap();
 }
 
+/// GDAL reads a `PackBits` block of the last row of blocks that holds only the image's rows, as
+/// some writers store it, and fails one that holds fewer.
+#[tokio::test]
+async fn it_reads_a_packbits_block_cut_at_the_image_as_gdal_does() {
+    use std::io::{Seek, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "TILED=YES",
+        "BLOCKXSIZE=32",
+        "BLOCKYSIZE=32",
+        "COMPRESS=PACKBITS",
+    ];
+    let size = (64, 40);
+    // the image's last 8 rows, and fewer
+    for (name, rows, readable) in [("cut.tif", 8, true), ("shorter.tif", 4, false)] {
+        let path = write::<u8>(
+            dir.path(),
+            name,
+            "GTiff",
+            size,
+            noise_u8,
+            &options,
+            None,
+            false,
+        );
+        let dataset = Dataset::open(&path).unwrap();
+        let band = dataset.rasterband(1).unwrap();
+        let tag = |name: &str, column: usize| -> u64 {
+            band.metadata_item(&format!("{name}_{column}_1"), "TIFF")
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let blocks: Vec<(u64, u64)> = (0..2)
+            .map(|column| (tag("BLOCK_OFFSET", column), tag("BLOCK_SIZE", column)))
+            .collect();
+        drop(dataset);
+        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        for (column, (offset, stored)) in blocks.into_iter().enumerate() {
+            // literal runs of at most 128 bytes, then no-ops (-128) up to the stored size
+            let pixels: Vec<u8> = (32..32 + rows)
+                .flat_map(|y| (0..32).map(move |x| noise_u8(column * 32 + x, y)))
+                .collect();
+            let mut packed: Vec<u8> = pixels
+                .chunks(128)
+                .flat_map(|run| std::iter::once(run.len() as u8 - 1).chain(run.iter().copied()))
+                .collect();
+            assert!(packed.len() as u64 <= stored, "{name}");
+            packed.resize(crate::to_usize(stored), 0x80);
+            file.seek(std::io::SeekFrom::Start(offset)).unwrap();
+            file.write_all(&packed).unwrap();
+        }
+        drop(file);
+
+        let gdal = Dataset::open(&path).unwrap();
+        let read = gdal_window(&gdal, 0, 0, (0, 0), size);
+        assert_eq!(read.is_some(), readable, "{name}: GDAL");
+        if readable {
+            assert_equal_to_gdal(&path).await;
+        } else {
+            let (_served, server) = serve(&[&path]);
+            let store = store();
+            let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
+            let result = cog.read_blocks(&store, pool(), 0, 0, 0..1, 1..2).await;
+            assert!(result.is_err(), "{name}: {result:?}");
+        }
+    }
+}
+
 /// A block that decodes to fewer samples than its level states fails a read of several blocks,
 /// for the data and for the mask: the missing pixels never stay zeros.
 #[tokio::test]
