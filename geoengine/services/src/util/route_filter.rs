@@ -7,8 +7,8 @@
 
 use crate::api::apidoc::ApiSpecs;
 use axum::http::Method;
-use serde::Deserialize;
 use geoengine_error::classified_error;
+use serde::Deserialize;
 use std::fmt;
 use utoipa::openapi::PathItem;
 use utoipa::openapi::path::{Operation, Paths};
@@ -104,7 +104,10 @@ pub enum RouteFilterError {
     #[error(internal, "The essential routes {routes} cannot be switched off")]
     EssentialRoutes { routes: String },
     /// Routes were registered without the filter, e.g. past the `routes!` macro.
-    #[error(internal, "The routes {routes} are served although they are switched off")]
+    #[error(
+        internal,
+        "The routes {routes} are served although they are switched off"
+    )]
     UnfilteredRoutes { routes: String },
 }
 
