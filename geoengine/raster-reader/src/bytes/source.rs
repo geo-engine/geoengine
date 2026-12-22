@@ -125,15 +125,27 @@ pub struct ReadStats {
     pub shared_chunks: u64,
 }
 
+/// Whose request a download of a read is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Request {
+    /// the read sends it
+    Own,
+    /// another read's, which still waited for a connection and took this read's chunks along
+    Joined,
+}
+
 impl ReadStats {
-    /// Counts `bytes` of a request of this read (`new`) or of one it joined.
-    fn count_request(&mut self, new: bool, bytes: u64) {
-        if new {
-            self.requests += 1;
-            self.bytes += bytes;
-        } else {
-            self.joined_requests += 1;
-            self.joined_bytes += bytes;
+    /// Counts `bytes` of a request of this read, or of one it joined.
+    fn count_request(&mut self, request: Request, bytes: u64) {
+        match request {
+            Request::Own => {
+                self.requests += 1;
+                self.bytes += bytes;
+            }
+            Request::Joined => {
+                self.joined_requests += 1;
+                self.joined_bytes += bytes;
+            }
         }
     }
 }
@@ -470,12 +482,15 @@ impl ByteSource {
 
         let mut stats = ReadStats::default();
         let needed = needed.into_iter().collect();
-        let (mut have, pending) = self.cached_or_downloading(file, needed, &mut stats).await?;
+        let Lookup {
+            cached: mut have,
+            pending,
+        } = self.cached_or_downloading(file, needed, &mut stats).await?;
 
         // all at once: this read's downloads run while it awaits the others'
         let results =
-            futures::future::join_all(pending.iter().map(|(download, _)| download.clone())).await;
-        for ((_, taken), result) in pending.iter().zip(results) {
+            futures::future::join_all(pending.iter().map(|pending| pending.download.clone())).await;
+        for (pending, result) in pending.iter().zip(results) {
             let run = match result {
                 Some(Ok(run)) => run,
                 Some(Err(error)) => {
@@ -492,7 +507,7 @@ impl ByteSource {
                     .fail();
                 }
             };
-            for &index in taken {
+            for &index in &pending.chunks {
                 have.insert(index, run.chunk(index, chunk_size));
             }
         }
@@ -535,11 +550,10 @@ impl ByteSource {
         file: &OpenFile,
         needed: Vec<u64>,
         stats: &mut ReadStats,
-    ) -> Result<(BTreeMap<u64, Bytes>, Vec<(Shared<Download>, Vec<u64>)>)> {
+    ) -> Result<Lookup> {
         let chunk_size = self.config.chunk_size.get();
         let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
-        // the downloads this read waits for, and the chunks it takes from each
-        let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
+        let mut pending: Vec<PendingDownload> = Vec::new();
         let mut unresolved = needed;
         // Until every chunk is cached or has a download. A chunk whose download ends between the
         // look into the cache and the look at the downloads is in the cache in the next round.
@@ -565,7 +579,10 @@ impl ByteSource {
                 for index in uncached {
                     if let Some(download) = running(&downloads, index) {
                         stats.shared_chunks += 1;
-                        pending.push((download, vec![index]));
+                        pending.push(PendingDownload {
+                            download,
+                            chunks: vec![index],
+                        });
                     } else if self.chunks.contains_key(&file.chunk(index)) {
                         unresolved.push(index);
                     } else {
@@ -584,15 +601,21 @@ impl ByteSource {
                         .filter(|i| request.contains(i))
                         .collect();
                     let bytes = bytes_of(&request);
-                    let (download, new) = self.start_download(file, &mut downloads, request)?;
-                    stats.count_request(new, bytes);
-                    pending.push((download, taken));
+                    let (download, whose) = self.start_download(file, &mut downloads, request)?;
+                    stats.count_request(whose, bytes);
+                    pending.push(PendingDownload {
+                        download,
+                        chunks: taken,
+                    });
                 }
             }
             self.in_flight
                 .remove_if(&file.id, |_, downloads| downloads.is_empty());
         }
-        Ok((have, pending))
+        Ok(Lookup {
+            cached: have,
+            pending,
+        })
     }
 
     async fn read_local(
@@ -689,7 +712,7 @@ impl ByteSource {
     }
 
     /// The download for `request`, with the chunks of it that nobody downloads registered as its
-    /// own in the file's `downloads`, and whether it is a new one. A download that still waits for
+    /// own in the file's `downloads`, and whose request it is. A download that still waits for
     /// a connection and whose chunks touch the request takes it along, up to the request size; so
     /// neighbouring reads become one request when the connections are the limit, and separate
     /// requests at the same time when they are not. It starts when it is first awaited.
@@ -701,7 +724,7 @@ impl ByteSource {
         file: &OpenFile,
         downloads: &mut FileDownloads,
         request: Range<u64>,
-    ) -> Result<(Shared<Download>, bool)> {
+    ) -> Result<(Shared<Download>, Request)> {
         let chunk_size = self.config.chunk_size.get();
         let free: Vec<u64> = request
             .clone()
@@ -724,8 +747,8 @@ impl ByteSource {
             waiting.chunks = joint;
             Some((id, download))
         });
-        let (id, download, new) = if let Some((id, download)) = joined {
-            (id, download, false)
+        let (id, download, whose) = if let Some((id, download)) = joined {
+            (id, download, Request::Joined)
         } else {
             let id = DownloadId(self.next_download.fetch_add(1, Ordering::Relaxed));
             let host = self.host(file.location());
@@ -759,7 +782,7 @@ impl ByteSource {
                 async move { tokio::spawn(job.run().instrument(span)).await.ok() }
                     .boxed()
                     .shared();
-            (id, download, true)
+            (id, download, Request::Own)
         };
 
         if let Some(weak) = download.downgrade() {
@@ -773,7 +796,7 @@ impl ByteSource {
                     },
                 );
             }
-            if new {
+            if whose == Request::Own {
                 downloads.waiting.insert(
                     id,
                     Waiting {
@@ -783,7 +806,7 @@ impl ByteSource {
                 );
             }
         }
-        Ok((download, new))
+        Ok((download, whose))
     }
 
     /// The most chunks one request asks for, at least one: [`ByteSource::new`] keeps the request
@@ -919,6 +942,21 @@ impl FirstRequest {
         }
         Ok(version)
     }
+}
+
+/// What a read found of its chunks.
+struct Lookup {
+    /// the chunks in the cache
+    cached: BTreeMap<u64, Bytes>,
+    /// the downloads of the others: running ones, or new ones of the read
+    pending: Vec<PendingDownload>,
+}
+
+/// A download a read waits for, running or a new one of the read.
+struct PendingDownload {
+    download: Shared<Download>,
+    /// the chunks the read takes from it
+    chunks: Vec<u64>,
 }
 
 /// When a read ends or is dropped, removes the downloads of its file that no read holds any more.
