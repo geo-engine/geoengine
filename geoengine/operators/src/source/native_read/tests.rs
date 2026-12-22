@@ -713,6 +713,21 @@ async fn it_reads_each_band_of_a_multi_band_cog_as_the_gdal_workers_do() {
 /// A JPEG 2000 file of 600 by 600 pixels and `bands` in tiles of 256 with three resolutions
 /// and packet lengths, written by GDAL with `option`.
 fn write_jp2(dir: &std::path::Path, name: &str, option: &str, bands: usize) {
+    let options = [
+        "BLOCKXSIZE=256",
+        "BLOCKYSIZE=256",
+        "RESOLUTIONS=3",
+        "REVERSIBLE=YES",
+        "QUALITY=100",
+        "PLT=YES",
+        "TLM=YES",
+        option,
+    ];
+    write_jp2_with(dir, name, &options, bands);
+}
+
+/// [`write_jp2`] with the creation `options` only.
+fn write_jp2_with(dir: &std::path::Path, name: &str, options: &[&str], bands: usize) {
     use gdal::DriverManager;
     use gdal::raster::{Buffer, RasterCreationOptions};
     let memory = DriverManager::get_driver_by_name("MEM").unwrap();
@@ -736,21 +751,11 @@ fn write_jp2(dir: &std::path::Path, name: &str, option: &str, bands: usize) {
             .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
             .unwrap();
     }
-    let options = [
-        "BLOCKXSIZE=256",
-        "BLOCKYSIZE=256",
-        "RESOLUTIONS=3",
-        "REVERSIBLE=YES",
-        "QUALITY=100",
-        "PLT=YES",
-        "TLM=YES",
-        option,
-    ];
     dataset
         .create_copy(
             &DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap(),
             dir.join(name),
-            &RasterCreationOptions::from_iter(options.map(str::to_string)),
+            &RasterCreationOptions::from_iter(options.iter().map(|o| (*o).to_string())),
         )
         .unwrap();
 }
@@ -1684,66 +1689,43 @@ where
         .unwrap()
 }
 
-/// Holds a refused decode until the test says so.
-struct Gate {
-    tile: u32,
-    entered: std::sync::mpsc::SyncSender<()>,
-    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-}
-
-/// Decodes JPEG 2000 tiles with `j2k-native`, but refuses the tiles `refused` as a file the
-/// reader does not support: a refusal that depends on the file, found in a block read.
-struct RefusingDecoder {
-    refused: Vec<u32>,
-    gate: Option<Gate>,
-}
-
-impl geoengine_raster_reader::TileDecoder for RefusingDecoder {
-    fn decode(
-        &self,
-        location: &str,
-        codestream: &[u8],
-        tile: u32,
-        rect: (u32, u32, u32, u32),
-        reduce: u32,
-    ) -> geoengine_raster_reader::Result<geoengine_raster_reader::DecodedTile> {
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.tile == tile) {
-            gate.entered.send(()).unwrap();
-            gate.release.lock().unwrap().recv().unwrap();
-        }
-        if self.refused.contains(&tile) {
-            return Err(ReaderError::Unsupported {
-                what: format!("tile {tile} in a test"),
-            });
-        }
-        geoengine_raster_reader::TileDecoder::decode(
-            &J2kNative, location, codestream, tile, rect, reduce,
-        )
-    }
-}
-
-/// A JPEG 2000 file of 3 by 3 tiles of 256 px on a server, and a native reader that refuses
-/// the tiles `refused`. The tile [r, c] of 256 px reads the unit with the tile 3 r + c.
-fn file_with_refused_tiles(
-    refused: Vec<u32>,
-    gate: Option<Gate>,
-) -> (
-    tempfile::TempDir,
-    RangeServer,
-    GdalDatasetParameters,
-    Arc<NativeRasterReader>,
-) {
+/// A JPEG 2000 file of 3 by 3 tiles of 256 px on a server, written by GDAL without packet
+/// lengths and tile index, whose tile-parts do not state how many parts their tile has. The
+/// native reader opens it, but refuses every tile except the last, which ends with the codestream:
+/// nothing tells it that a tile has no further part. GDAL reads it. The tile [r, c] of 256 px
+/// reads the unit with the tile 3 r + c.
+fn file_with_refused_tiles() -> (tempfile::TempDir, RangeServer, GdalDatasetParameters) {
     let dir = tempfile::tempdir().unwrap();
-    write_jp2(dir.path(), "a.jp2", "TILEPARTS=DISABLED", 1);
+    let options = [
+        "BLOCKXSIZE=256",
+        "BLOCKYSIZE=256",
+        "RESOLUTIONS=3",
+        "REVERSIBLE=YES",
+        "QUALITY=100",
+        "TILEPARTS=DISABLED",
+    ];
+    write_jp2_with(dir.path(), "a.jp2", &options, 1);
+    let path = dir.path().join("a.jp2");
+    let mut file = std::fs::read(&path).unwrap();
+    let u16_at = |file: &[u8], at: usize| usize::from(u16::from_be_bytes([file[at], file[at + 1]]));
+    // the main header's segments after the SOC of the codestream box, up to the first SOT
+    let mut at = file.windows(4).position(|w| w == b"jp2c").unwrap() + 6;
+    while u16_at(&file, at) != 0xFF90 {
+        at += 2 + u16_at(&file, at + 2);
+    }
+    let mut parts = 0;
+    while u16_at(&file, at) == 0xFF90 {
+        // TNsot, the last byte of the SOT segment; Psot the part's length
+        file[at + 11] = 0;
+        at += u32::from_be_bytes(file[at + 6..at + 10].try_into().unwrap()) as usize;
+        parts += 1;
+    }
+    assert_eq!((parts, u16_at(&file, at)), (9, 0xFFD9), "one part per tile");
+    std::fs::write(&path, file).unwrap();
     let server = RangeServer::start(dir.path().into(), Duration::ZERO);
     let mut params = remote(&server, "a.jp2", (600, 600));
     params.properties_mapping = None;
-    let decoder = RefusingDecoder { refused, gate };
-    let native = Arc::new(NativeRasterReader::with_jp2_decoder(
-        &NativeReaderConfig::test_default(),
-        Arc::new(decoder),
-    ));
-    (dir, server, params, native)
+    (dir, server, params)
 }
 
 /// Two datasets on a file whose headers the native reader read, and a read of the first
@@ -1757,24 +1739,27 @@ struct RefusedFile {
     pool: Arc<GdalProcessPool>,
     native: Arc<NativeRasterReader>,
     blocks: BlockIo,
-    /// the tile [2, 2] of the refused read
+    /// the tile [0, 0] of the refused read
     refused: RasterTile2D<u8>,
 }
 
 async fn refuse_a_tile() -> RefusedFile {
-    let (dir, server, params, native) = file_with_refused_tiles(vec![8], None);
+    let (dir, server, params) = file_with_refused_tiles();
+    let native = native();
     let mut other = params.clone();
     other.no_data_value = Some(1.);
     let pool = pool();
     let gdal_worker = pool.get_gdal_worker();
     let blocks = block_io(&gdal_worker, Some(native.clone()));
     for dataset in [&params, &other] {
-        tile_at::<u8>(dataset, [0, 0], &gdal_worker, &blocks)
+        tile_at::<u8>(dataset, [2, 2], &gdal_worker, &blocks)
             .await
             .unwrap();
         assert!(native_header(&blocks, dataset), "the native header");
     }
-    let refused = tile_at::<u8>(&params, [2, 2], &gdal_worker, &blocks).await;
+    let stats = pool.request_stats();
+    assert_eq!((stats.headers, stats.reads), (0, 0), "native reads");
+    let refused = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
     RefusedFile {
         _dir: dir,
         _server: server,
@@ -1795,7 +1780,7 @@ async fn it_reads_a_file_with_gdal_after_a_late_refusal() {
     let (params, blocks) = (&file.params, &file.blocks);
     assert!(same_grid(
         &file.refused.grid_array,
-        &gdal_tile::<u8>(params, [2, 2]).await.grid_array
+        &gdal_tile::<u8>(params, [0, 0]).await.grid_array
     ));
     assert!(!native_header(blocks, params), "the workers' header");
     let stats = file.pool.request_stats();
@@ -1814,44 +1799,23 @@ async fn it_reads_a_file_with_gdal_after_a_late_refusal() {
 }
 
 /// A decode that panics is a bug of the reader, not a file to leave to GDAL: the read fails
-/// and no worker reads the file.
+/// and the file is not turned down.
 #[tokio::test]
 async fn it_fails_a_read_whose_decode_panics() {
-    struct Panicking;
-    impl geoengine_raster_reader::TileDecoder for Panicking {
-        fn decode(
-            &self,
-            _: &str,
-            _: &[u8],
-            _: u32,
-            _: (u32, u32, u32, u32),
-            _: u32,
-        ) -> geoengine_raster_reader::Result<geoengine_raster_reader::DecodedTile> {
-            panic!("a decode of a test panics")
-        }
-    }
-    let dir = tempfile::tempdir().unwrap();
-    write_jp2(dir.path(), "a.jp2", "TILEPARTS=DISABLED", 1);
-    let server = RangeServer::start(dir.path().into(), Duration::ZERO);
-    let mut params = remote(&server, "a.jp2", (600, 600));
+    let native = native();
+    let mut params = at("http://127.0.0.1:1/a.jp2", (600, 600));
     params.properties_mapping = None;
-    let native = Arc::new(NativeRasterReader::with_jp2_decoder(
-        &NativeReaderConfig::test_default(),
-        Arc::new(Panicking),
-    ));
-    let pool = pool();
-    let gdal_worker = pool.get_gdal_worker();
-    let blocks = block_io(&gdal_worker, Some(native.clone()));
+    let Target { location, .. } = native.target(&params).unwrap();
+    let panicked = ReaderError::Panicked {
+        location: location.to_string(),
+    };
 
-    let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
+    let read = native.missing_or_error(panicked, &params, &location).await;
 
     assert!(
         matches!(&read, Err(LevelReadError::Failed { source, .. }) if source.to_string().contains("panicked")),
-        "{:?}",
-        read.err()
+        "{read:?}"
     );
-    let stats = pool.request_stats();
-    assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
     assert!(native.target(&params).is_ok(), "not turned down");
 }
 
@@ -1948,54 +1912,39 @@ async fn it_turns_down_a_file_for_every_dataset_after_a_file_refusal() {
     assert!(after.reads > before.reads, "the workers read it");
 }
 
-/// Two reads of a file at the same time with its native header, both refused: the second
-/// meets its refusal after the first cached the workers' header, and reads with that one.
+/// Two reads of a file at the same time with its native header, both refused: both give the
+/// workers' pixels, the workers' header ends in the cache, and each read asks for it at most
+/// once; one that meets its refusal after the other cached it asks not at all. The order is not
+/// forced; what holds in every order is checked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn it_keeps_the_gdal_header_of_a_read_that_met_a_refusal_first() {
-    use std::sync::mpsc::sync_channel;
-    let (entered, entered_rx) = sync_channel(1);
-    let (release, release_rx) = sync_channel(1);
-    let gate = Gate {
-        tile: 2,
-        entered,
-        release: std::sync::Mutex::new(release_rx),
-    };
-    let (_dir, _server, params, native) = file_with_refused_tiles(vec![2, 8], Some(gate));
+    let (_dir, _server, params) = file_with_refused_tiles();
     let pool = pool();
     let gdal_worker = pool.get_gdal_worker();
-    let blocks = block_io(&gdal_worker, Some(native));
-    tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks)
+    let blocks = block_io(&gdal_worker, Some(native()));
+    tile_at::<u8>(&params, [2, 2], &gdal_worker, &blocks)
         .await
         .unwrap();
+    assert!(native_header(&blocks, &params), "the native header");
 
-    // the first waits in the decode of its refused tile
-    let first = tokio::spawn({
-        let (params, gdal_worker, blocks) = (params.clone(), gdal_worker.clone(), blocks.clone());
-        async move { tile_at::<u8>(&params, [0, 2], &gdal_worker, &blocks).await }
-    });
-    tokio::task::spawn_blocking(move || entered_rx.recv().unwrap())
-        .await
-        .unwrap();
-    // the second meets its refusal and caches the workers' header
-    let second = tile_at::<u8>(&params, [2, 2], &gdal_worker, &blocks).await;
-    assert!(!native_header(&blocks, &params), "the workers' header");
-    release.send(()).unwrap();
-    let first = first.await.unwrap();
+    let (first, second) = tokio::join!(
+        tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks),
+        tile_at::<u8>(&params, [0, 2], &gdal_worker, &blocks),
+    );
 
     assert!(same_grid(
         &first.unwrap().grid_array,
-        &gdal_tile::<u8>(&params, [0, 2]).await.grid_array
+        &gdal_tile::<u8>(&params, [0, 0]).await.grid_array
     ));
     assert!(same_grid(
         &second.unwrap().grid_array,
-        &gdal_tile::<u8>(&params, [2, 2]).await.grid_array
+        &gdal_tile::<u8>(&params, [0, 2]).await.grid_array
     ));
     assert!(!native_header(&blocks, &params), "the workers' header");
     let stats = pool.request_stats();
-    assert_eq!(
-        stats.headers + stats.headers_joined,
-        1,
-        "the workers' header once"
+    assert!(
+        stats.headers >= 1 && stats.headers + stats.headers_joined <= 2,
+        "the workers' header at most once per read: {stats:?}"
     );
 }
 

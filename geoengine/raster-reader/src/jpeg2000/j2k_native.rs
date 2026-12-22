@@ -1,4 +1,4 @@
-//! A [`TileDecoder`] on `j2k-native`, a JPEG 2000 decoder in Rust without unsafe code, so that a
+//! The tile decoder: `j2k-native`, a JPEG 2000 decoder in Rust without unsafe code, so that a
 //! crafted file cannot corrupt the server's memory as it could with a C decoder.
 //!
 //! Its pixels equal GDAL's for the reversible 5/3 wavelet, but are up to one off for the
@@ -8,76 +8,76 @@
 
 use crate::Pixels;
 use crate::error::{Error, Result};
-use crate::jpeg2000::{DecodedTile, TileDecoder, data_type};
+use crate::jpeg2000::{DecodedTile, data_type};
 use j2k_native::{CpuDecodeParallelism, DecodeSettings, DecoderContext, Image};
 
-/// Decodes tiles with `j2k-native` on the threads of the rayon pool it is called in. Each call
-/// has its own image and context, so calls share no state.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct J2kNative;
-
-impl TileDecoder for J2kNative {
-    fn decode(
-        &self,
-        location: &str,
-        codestream: &[u8],
-        tile: u32,
-        rect: (u32, u32, u32, u32),
-        reduce: u32,
-    ) -> Result<DecodedTile> {
-        let invalid = |message: String| Error::Invalid {
-            location: location.to_string(),
-            message: format!("j2k-native could not decode tile {tile}: {message}"),
-        };
-        // the reader checked the tile's size against its limits and its coding
-        let reduce = u8::try_from(reduce).map_err(|_| invalid(format!("reduce {reduce}")))?;
-        // A cut-out ends after the packets of the kept resolutions. Its completeness report is no
-        // check: with the cut length stated, it reports every tile complete; the decode fails
-        // on packets it lacks.
-        let settings = DecodeSettings::strict().with_partial_codestream(true);
-        let mut image = Image::new_with_reduction(codestream, &settings, reduce)
-            .map_err(|e| invalid(e.to_string()))?;
-        // a raw codestream has no channel definitions; keep every component, as GDAL does
-        image.keep_ignored_components();
-        let mut context = DecoderContext::default();
-        // the threads of the rayon pool the decode runs in
-        context.set_cpu_decode_parallelism(CpuDecodeParallelism::Auto);
-        let decoded = image
-            .decode_native_region_components_with_context(rect, &mut context)
-            .map_err(|e| invalid(e.to_string()))?;
-        let (width, height) = decoded.dimensions();
-        let (width, height) = (width as usize, height as usize);
-        let bands = decoded
-            .planes()
-            .iter()
-            .map(|plane| {
-                let n = usize::from(plane.bytes_per_sample());
-                // the header check refuses subsampled components, so all have the tile's size
-                if plane.dimensions() != decoded.dimensions()
-                    || !(1..=4).contains(&n)
-                    || plane.data().len() != width * height * n
-                {
-                    return Err(invalid("a component of another size".to_string()));
+/// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
+/// resolutions, i.e. at 1 / 2^`reduce` of its size, where it covers `rect` (`x`, `y`, width and
+/// height in the image). `location` names the file in errors. All components at once, as a
+/// multiple component transform needs them all. It runs on the threads of the rayon pool it is
+/// called in; each call has its own image and context, so calls share no state.
+///
+/// Fails with `Unsupported` for samples the reader does not handle, and `Invalid` if the decoder
+/// rejects the bytes.
+pub(crate) fn decode(
+    location: &str,
+    codestream: &[u8],
+    tile: u32,
+    rect: (u32, u32, u32, u32),
+    reduce: u32,
+) -> Result<DecodedTile> {
+    let invalid = |message: String| Error::Invalid {
+        location: location.to_string(),
+        message: format!("j2k-native could not decode tile {tile}: {message}"),
+    };
+    // the reader checked the tile's size against its limits and its coding
+    let reduce = u8::try_from(reduce).map_err(|_| invalid(format!("reduce {reduce}")))?;
+    // A cut-out ends after the packets of the kept resolutions. Its completeness report is no
+    // check: with the cut length stated, it reports every tile complete; the decode fails
+    // on packets it lacks.
+    let settings = DecodeSettings::strict().with_partial_codestream(true);
+    let mut image = Image::new_with_reduction(codestream, &settings, reduce)
+        .map_err(|e| invalid(e.to_string()))?;
+    // a raw codestream has no channel definitions; keep every component, as GDAL does
+    image.keep_ignored_components();
+    let mut context = DecoderContext::default();
+    // the threads of the rayon pool the decode runs in
+    context.set_cpu_decode_parallelism(CpuDecodeParallelism::Auto);
+    let decoded = image
+        .decode_native_region_components_with_context(rect, &mut context)
+        .map_err(|e| invalid(e.to_string()))?;
+    let (width, height) = decoded.dimensions();
+    let (width, height) = (width as usize, height as usize);
+    let bands = decoded
+        .planes()
+        .iter()
+        .map(|plane| {
+            let n = usize::from(plane.bytes_per_sample());
+            // the header check refuses subsampled components, so all have the tile's size
+            if plane.dimensions() != decoded.dimensions()
+                || !(1..=4).contains(&n)
+                || plane.data().len() != width * height * n
+            {
+                return Err(invalid("a component of another size".to_string()));
+            }
+            pixels(plane.data(), n, plane.bit_depth(), plane.signed()).ok_or_else(|| {
+                Error::Unsupported {
+                    what: format!(
+                        "JPEG 2000 samples of {} bits ({location})",
+                        plane.bit_depth()
+                    ),
                 }
-                pixels(plane.data(), n, plane.bit_depth(), plane.signed()).ok_or_else(|| {
-                    Error::Unsupported {
-                        what: format!(
-                            "JPEG 2000 samples of {} bits ({location})",
-                            plane.bit_depth()
-                        ),
-                    }
-                })
             })
-            .collect::<Result<Vec<_>>>()?;
-        if bands.is_empty() {
-            return Err(invalid("no components".to_string()));
-        }
-        Ok(DecodedTile {
-            width,
-            height,
-            bands,
         })
+        .collect::<Result<Vec<_>>>()?;
+    if bands.is_empty() {
+        return Err(invalid("no components".to_string()));
     }
+    Ok(DecodedTile {
+        width,
+        height,
+        bands,
+    })
 }
 
 /// Samples of `n` little-endian bytes each as the bands GDAL gives for their precision.
@@ -97,45 +97,22 @@ fn pixels(data: &[u8], n: usize, bits: u8, signed: bool) -> Option<Pixels> {
 mod tests {
     use super::*;
     use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
+    use crate::jpeg2000::index::{self, CutPart, Parse};
     use crate::raster::HeaderLimits;
-    use crate::test_data::{difference, gdal_window, pool, write_jpeg2000};
+    use crate::test_data::{Log, difference, gdal_window, pool, write_jpeg2000};
     use crate::{Jp2, RasterFile, RasterStore, RasterStoreConfig};
     use gdal::Dataset;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
 
-    /// A cut-out as the reader handed it to its decoder.
-    #[derive(Clone)]
+    /// A cut-out of one tile, as the reader hands it to the decoder.
     struct Cut {
         codestream: Vec<u8>,
         tile: u32,
         reduce: u32,
     }
 
-    /// Decodes with `j2k-native` and keeps each cut-out it was given.
-    #[derive(Default)]
-    struct Recording(Mutex<Vec<Cut>>);
-
-    impl TileDecoder for Recording {
-        fn decode(
-            &self,
-            location: &str,
-            codestream: &[u8],
-            tile: u32,
-            rect: (u32, u32, u32, u32),
-            reduce: u32,
-        ) -> Result<DecodedTile> {
-            self.0.lock().unwrap().push(Cut {
-                codestream: codestream.to_vec(),
-                tile,
-                reduce,
-            });
-            J2kNative.decode(location, codestream, tile, rect, reduce)
-        }
-    }
-
     /// As the GDAL corpus test: small chunks, at most 16 MiB a read.
-    fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
+    fn store() -> RasterStore {
         RasterStore::new(RasterStoreConfig {
             bytes: ByteSourceConfig {
                 chunk_size: 16 * 1024,
@@ -152,7 +129,6 @@ mod tests {
             decoded_bytes: 0,
             ..RasterStoreConfig::default()
         })
-        .with_jp2_decoder(decoder)
     }
 
     fn local(path: &Path) -> Location {
@@ -215,7 +191,7 @@ mod tests {
     /// `path`: each gives GDAL's pixels and mask, or the file is refused as `Unsupported`.
     /// Returns the blocks read equal, `None` if refused.
     async fn compare(path: &Path) -> Option<usize> {
-        let store = store(Arc::new(J2kNative));
+        let store = store();
         let jp2 = match Jp2::open(&store, &local(path)).await {
             Ok(jp2) => jp2,
             Err(Error::Unsupported { .. }) => return None,
@@ -266,7 +242,7 @@ mod tests {
     async fn it_leaves_files_of_the_9_7_wavelet_to_gdal() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("test_data/gdal_autotest/files/gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2");
-        let native = store(Arc::new(J2kNative));
+        let native = store();
         let error = Jp2::open(&native, &local(&path)).await.unwrap_err();
         assert!(
             matches!(&error, Error::Unsupported { what } if what.contains("9/7")),
@@ -280,47 +256,21 @@ mod tests {
         );
     }
 
-    /// What a subscriber of a test writes.
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Log {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     /// A trace of a read shows which decoder decoded its tiles.
     #[tokio::test]
     async fn it_names_the_decoder_in_the_decode_span() {
         let log = Log::default();
-        let writer = log.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        // With one dispatcher alive, tracing asks only the current thread's when a callsite is
-        // first hit, and threads of other tests would disable the decode span for all; a second
-        // one makes it ask all.
-        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _recording = log.record();
 
         let dir = tempfile::tempdir().unwrap();
         let path = &written(dir.path())[0];
-        let store = store(Arc::new(J2kNative));
+        let store = store();
         let jp2 = Jp2::open(&store, &local(path)).await.unwrap();
         jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
             .await
             .unwrap();
 
-        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let log = log.text();
         assert!(
             log.contains(r#"raster_reader_decode{decoder="j2k-native""#),
             "{log}"
@@ -340,18 +290,58 @@ mod tests {
         }
     }
 
-    /// The cut-out of tile 4 (the middle one), at reduce 1, of the file at `path`.
-    async fn middle_tile(path: &Path) -> Cut {
-        let recording = Arc::new(Recording::default());
-        let store = store(recording.clone());
-        let jp2 = Jp2::open(&store, &local(path)).await.unwrap();
-        jp2.read_blocks(&store, pool(), 0, 1, 1..2, 1..2)
-            .await
-            .unwrap();
-        let cuts = std::mem::take(&mut *recording.0.lock().unwrap());
-        cuts.into_iter()
-            .find(|cut| cut.tile == 4 && cut.reduce == 1)
-            .unwrap()
+    /// The cut-out of tile 4 (the middle one), at reduce 1, of the file at `path`, as the reader
+    /// makes it: the main header and the tile's one tile-part up to the packets of the kept
+    /// resolutions. It decodes.
+    fn middle_tile(path: &Path) -> Cut {
+        fn done<T>(parsed: Result<Parse<T>>) -> T {
+            match parsed.unwrap() {
+                Parse::Done(value) => value,
+                Parse::Need(n) => panic!("the whole file should be enough, not {n} bytes"),
+            }
+        }
+        let (tile, reduce): (u32, u8) = (4, 1);
+        let file = std::fs::read(path).unwrap();
+        let size = file.len() as u64;
+        let start = done(index::codestream("file", &file, size)).start;
+        let main = done(index::main_header(
+            "file",
+            &file,
+            0,
+            start,
+            HeaderLimits::default(),
+        ));
+        let mut at = main.first_tile_part;
+        let part = loop {
+            let part = done(index::tile_part("file", &file, 0, at, size - 2));
+            if u32::from(part.tile) == tile {
+                break part;
+            }
+            at += u64::from(part.length);
+        };
+        let needed = part.needed(main.packets_up_to(tile, main.levels - reduce));
+        assert!(
+            needed < u64::from(part.length),
+            "the finest resolution is cut off"
+        );
+        let bytes = &file[usize::try_from(part.start).unwrap()..];
+        let parts = [CutPart {
+            part,
+            needed,
+            bytes,
+        }];
+        let codestream = index::cut_out("file", &main, &file, 0, &parts).unwrap();
+        let rect = main.tile_rect(tile, reduce).unwrap();
+        let decoded = decode("file", &codestream, tile, rect, reduce.into()).unwrap();
+        assert_eq!(
+            (decoded.width, decoded.height),
+            (rect.2 as usize, rect.3 as usize)
+        );
+        Cut {
+            codestream,
+            tile,
+            reduce: reduce.into(),
+        }
     }
 
     /// Reads the tile of `cut` from `bytes`, a changed copy of the cut-out, as the reader reads
@@ -360,7 +350,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("changed.j2k");
         std::fs::write(&path, bytes).unwrap();
-        let store = store(Arc::new(J2kNative));
+        let store = store();
         let jp2 = Jp2::open(&store, &local(&path)).await?;
         let (x, y) = (u64::from(cut.tile % 3), u64::from(cut.tile / 3));
         let level = cut.reduce as usize;
@@ -373,7 +363,7 @@ mod tests {
     #[tokio::test]
     async fn it_refuses_a_tile_of_the_9_7_wavelet() {
         let dir = tempfile::tempdir().unwrap();
-        let cut = middle_tile(&written(dir.path())[0]).await;
+        let cut = middle_tile(&written(dir.path())[0]);
         let mut bytes = cut.codestream.clone();
         let cod = segment(&bytes, 0xFF52);
         let length = 2 + usize::from(u16::from_be_bytes([bytes[cod + 2], bytes[cod + 3]]));
@@ -409,7 +399,7 @@ mod tests {
     #[tokio::test]
     async fn it_refuses_quantization_steps_with_the_5_3_wavelet() {
         let dir = tempfile::tempdir().unwrap();
-        let cut = middle_tile(&written(dir.path())[0]).await;
+        let cut = middle_tile(&written(dir.path())[0]);
         let mut bytes = cut.codestream.clone();
         let qcd = segment(&bytes, 0xFF5C);
         let old = segment_bytes(&bytes, qcd).to_vec();
@@ -437,7 +427,7 @@ mod tests {
     #[tokio::test]
     async fn it_refuses_a_components_own_coding_style() {
         let dir = tempfile::tempdir().unwrap();
-        let cut = middle_tile(&written(dir.path())[2]).await;
+        let cut = middle_tile(&written(dir.path())[2]);
         let cod = segment(&cut.codestream, 0xFF52);
         let body = &segment_bytes(&cut.codestream, cod)[4..];
         // Ccoc 0, Scoc the precinct bit of Scod, SPcoc as SPcod, with the 9/7 wavelet
@@ -466,7 +456,7 @@ mod tests {
     #[tokio::test]
     async fn it_refuses_regions_of_interest() {
         let dir = tempfile::tempdir().unwrap();
-        let cut = middle_tile(&written(dir.path())[0]).await;
+        let cut = middle_tile(&written(dir.path())[0]);
         // Crgn 0, Srgn 0 (maxshift), SPrgn 4
         let rgn = vec![0xFF, 0x5E, 0, 5, 0, 0, 4];
         let mut main = cut.codestream.clone();
@@ -489,7 +479,7 @@ mod tests {
     #[tokio::test]
     async fn it_refuses_header_values_decoders_read_differently() {
         let dir = tempfile::tempdir().unwrap();
-        let rgb = middle_tile(&written(dir.path())[2]).await;
+        let rgb = middle_tile(&written(dir.path())[2]);
         let cod = segment(&rgb.codestream, 0xFF52);
         let siz = segment(&rgb.codestream, 0xFF51);
         let broken: [(&str, usize, u8); 4] = [

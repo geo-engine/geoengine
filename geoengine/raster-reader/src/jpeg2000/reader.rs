@@ -32,9 +32,9 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
-use super::DecodedTile;
 use super::gml::{self, Georeference};
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
+use super::{DecodedTile, j2k_native};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadBudget, ReadStats};
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Area, Block, DataType, Pixels, copy_mask};
@@ -369,11 +369,11 @@ impl Jp2 {
                 self.main_base,
                 parts,
             )?;
-            let (decoder, location_owned) = (store.jp2_decoder.clone(), location.to_string());
+            let location_owned = location.to_string();
             let decoded = store
                 .decode
                 .run("j2k-native", pool, location, move || {
-                    decoder.decode(&location_owned, &cut, tile, rect, reduce.into())
+                    j2k_native::decode(&location_owned, &cut, tile, rect, reduce.into())
                 })
                 .await??;
             Ok(Arc::new(decoded))

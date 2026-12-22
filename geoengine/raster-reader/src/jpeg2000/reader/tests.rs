@@ -4,37 +4,17 @@ use super::Jp2;
 use super::index::{self, MainHeader, Parse};
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::test_data::{
-    difference, gdal_levels, gdal_window, location, pool, serve, write_jpeg2000,
+    Log, difference, gdal_levels, gdal_window, location, pool, serve, write_jpeg2000,
 };
-use crate::{
-    DecodedTile, Error, HeaderLimits, J2kNative, RasterFile, RasterStore, RasterStoreConfig,
-    Result, TileDecoder,
-};
+use crate::{Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result};
 use gdal::Dataset;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 const KIB: u64 = 1024;
 
-/// A decoder for tests that only open files.
-struct NoDecoder;
-
-impl TileDecoder for NoDecoder {
-    fn decode(
-        &self,
-        _: &str,
-        _: &[u8],
-        _: u32,
-        _: (u32, u32, u32, u32),
-        _: u32,
-    ) -> Result<DecodedTile> {
-        panic!("this test decodes nothing")
-    }
-}
-
 /// Chunks of 16 KiB; opening fetches 16 KiB, misses read ahead 16 KiB.
-fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
+fn store() -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
             chunk_size: 16 * KIB,
@@ -46,7 +26,6 @@ fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
         },
         ..RasterStoreConfig::default()
     })
-    .with_jp2_decoder(decoder)
 }
 
 /// A JPEG 2000 file of `width` by `height` written by GDAL, losslessly, with packet lengths.
@@ -105,7 +84,7 @@ async fn it_lists_the_levels_gdal_does_with_the_tiles_as_blocks() {
         .map(|(name, size, options)| write(dir.path(), name, *size, 1, options))
         .collect();
     let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
-    let store = store(Arc::new(NoDecoder));
+    let store = store();
     for path in &paths {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
         let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
@@ -135,7 +114,7 @@ async fn it_opens_a_small_file_with_one_request() {
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "TLM=YES"],
     );
     let (_served, server) = serve(&[&path]);
-    Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, "a.jp2"))
+    Jp2::open(&store(), &location(&server, "a.jp2"))
         .await
         .unwrap();
     assert_eq!(server.totals().0, 1);
@@ -149,9 +128,7 @@ async fn it_refuses_what_it_does_not_read() {
     let readable = write(dir.path(), "readable.jp2", (600, 600), 1, &[]);
     let (_served_readable, readable_server) = serve(&[&readable]);
     let readable = location(&readable_server, "readable.jp2");
-    Jp2::open(&store(Arc::new(NoDecoder)), &readable)
-        .await
-        .unwrap();
+    Jp2::open(&store(), &readable).await.unwrap();
     // tiles of more pixels than the limit: GDAL reads the file, it is no limit of one read
     let small_tiles = RasterStore::new(RasterStoreConfig {
         limits: HeaderLimits {
@@ -159,8 +136,7 @@ async fn it_refuses_what_it_does_not_read() {
             ..HeaderLimits::default()
         },
         ..RasterStoreConfig::default()
-    })
-    .with_jp2_decoder(Arc::new(NoDecoder));
+    });
     let error = Jp2::open(&small_tiles, &readable).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 }
@@ -276,7 +252,7 @@ async fn it_refuses_tiles_whose_parts_it_cannot_find() {
     );
 
     let (_served, server) = serve(&[&open_ended, &interleaved]);
-    let store = store(Arc::new(NoDecoder));
+    let store = store();
     for name in ["open.jp2", "interleaved.jp2"] {
         let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
         let error = jp2
@@ -314,7 +290,7 @@ async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
     std::fs::write(&path, file).unwrap();
 
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(NoDecoder));
+    let store = store();
     let jp2 = Jp2::open(&store, &location(&server, "parts.jp2"))
         .await
         .unwrap();
@@ -446,7 +422,7 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     move_tile_to_end(&path, 35);
     let size = std::fs::metadata(&path).unwrap().len();
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(NoDecoder));
+    let store = store();
     let jp2 = Jp2::open(&store, &location(&server, "moved.jp2"))
         .await
         .unwrap();
@@ -514,7 +490,7 @@ async fn it_reads_alpha_bands_as_gdal_does() {
     let wide = |x: usize, y: usize| ((x * 7 + y * 13) % 23) as u16 * 1000;
     let sixteen = write_jpeg2000(dir.path(), "sixteen.jp2", (300, 260), 2, wide, &tiles);
     let (_served, server) = serve(&[&alpha, &one_bit, &sixteen]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     for path in [&alpha, &one_bit, &sixteen] {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
         let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
@@ -543,7 +519,7 @@ async fn it_reads_a_last_tile_part_without_length() {
     file[part.start + 6..part.start + 10].fill(0);
     std::fs::write(&path, &file).unwrap();
     let (_served, server) = serve(&[&path]);
-    assert_levels_equal_gdal(&store(Arc::new(J2kNative)), &server, &path).await;
+    assert_levels_equal_gdal(&store(), &server, &path).await;
 }
 
 #[tokio::test]
@@ -648,7 +624,7 @@ async fn it_reads_every_level_as_gdal_does() {
         &big_tile,
     ];
     let (_served, server) = serve(&files);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     for path in files {
         assert_levels_equal_gdal(&store, &server, path).await;
     }
@@ -668,7 +644,7 @@ async fn it_reads_every_level_of_a_file_with_several_precincts_as_gdal_does() {
     ];
     let path = write(dir.path(), "precincts.jp2", (700, 520), 1, &options);
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     assert_levels_equal_gdal(&store, &server, &path).await;
 }
 
@@ -705,34 +681,19 @@ async fn it_reads_every_band_of_rgb_files_as_gdal_does() {
         paths.push(path);
     }
     let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     for path in &paths {
         assert_levels_equal_gdal(&store, &server, path).await;
     }
 }
 
-/// Counts its decodes, which `j2k-native` does.
-#[derive(Default)]
-struct Counting(std::sync::atomic::AtomicUsize);
-
-impl TileDecoder for Counting {
-    fn decode(
-        &self,
-        location: &str,
-        codestream: &[u8],
-        tile: u32,
-        rect: (u32, u32, u32, u32),
-        reduce: u32,
-    ) -> Result<DecodedTile> {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        J2kNative.decode(location, codestream, tile, rect, reduce)
-    }
-}
-
 /// The reads of the three bands of a tile at once decode it once; without the cache of decoded
-/// tiles, once each. So do the reads of the windows of a file of one band and one tile.
+/// tiles, once each. So do the reads of the windows of a file of one band and one tile. The log
+/// counts the decodes by their spans.
 #[tokio::test]
 async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
+    let log = Log::default();
+    let _recording = log.record();
     let dir = tempfile::tempdir().unwrap();
     let value = |x: usize, y: usize| ((x * 7 + y * 13) % 251) as u8;
     let options = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PLT=YES", "YCC=YES"];
@@ -741,13 +702,12 @@ async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
     let gray = write_jpeg2000(dir.path(), "gray.jp2", (300, 260), 1, value, &one_tile);
     let (_served, server) = serve(&[rgb.as_path(), gray.as_path()]);
     for (cache_bytes, per_tile) in [(64 << 20, 1), (0, 3)] {
-        let decoder = Arc::new(Counting::default());
-        let decodes = || decoder.0.load(std::sync::atomic::Ordering::Relaxed);
+        let before = log.decodes();
+        let decodes = || log.decodes() - before;
         let store = RasterStore::new(RasterStoreConfig {
             decoded_bytes: cache_bytes,
             ..RasterStoreConfig::default()
-        })
-        .with_jp2_decoder(decoder.clone());
+        });
         let jp2 = Jp2::open(&store, &location(&server, "rgb.jp2"))
             .await
             .unwrap();
@@ -765,8 +725,8 @@ async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
         assert_eq!(decodes(), per_tile + 1, "cache of {cache_bytes} bytes");
     }
 
-    let decoder = Arc::new(Counting::default());
-    let store = RasterStore::new(RasterStoreConfig::default()).with_jp2_decoder(decoder.clone());
+    let before = log.decodes();
+    let store = RasterStore::new(RasterStoreConfig::default());
     let jp2 = Jp2::open(&store, &location(&server, "gray.jp2"))
         .await
         .unwrap();
@@ -776,7 +736,10 @@ async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
     jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
         .await
         .unwrap();
-    assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(log.decodes() - before, 1);
+    let kept = store.decoded.as_ref().unwrap();
+    kept.run_pending_tasks().await;
+    assert_eq!(kept.entry_count(), 1);
 }
 
 /// Reads single tiles of the full resolution of `name`, from the far end first,
@@ -816,7 +779,7 @@ async fn it_finds_tiles_without_an_index() {
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
     );
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     assert_tiles_equal_gdal(&store, &server, &path).await;
 }
 
@@ -840,7 +803,7 @@ async fn it_finds_tiles_longer_than_a_search_window() {
     let (_served, server) = serve(&[&path]);
     let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
     assert!(parts.iter().all(|part| part.2.len() > 300_000));
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     assert_tiles_equal_gdal(&store, &server, &path).await;
 }
 
@@ -859,7 +822,7 @@ async fn it_finds_tiles_next_to_a_tile_out_of_order() {
     // tiles of 8 by 8; tile 20 lies where tile 40 was
     swap_tiles(&path, 20, 40);
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     let jp2 = Jp2::open(&store, &location(&server, "swapped.jp2"))
         .await
         .unwrap();
@@ -892,7 +855,7 @@ async fn it_finds_no_tile_parts_in_a_tile_part_header() {
     );
     add_false_tile_part_to_tile(&path, 10, 50);
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     let jp2 = Jp2::open(&store, &location(&server, "comment.jp2"))
         .await
         .unwrap();
@@ -929,7 +892,7 @@ async fn it_finds_no_tile_parts_in_the_main_header() {
     );
     add_false_tile_part(&path, 0);
     let (_served, server) = serve(&[&path]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     assert_tiles_equal_gdal(&store, &server, &path).await;
 }
 
@@ -970,9 +933,9 @@ async fn it_reads_tiles_of_several_parts_as_gdal_does() {
     let (_served, server) = serve(&[&indexed, &interleaved, &plain]);
     for path in [&indexed, &interleaved, &plain] {
         // a store of its own, so that single tiles are searched for in a file not yet read
-        let tiles = store(Arc::new(J2kNative));
+        let tiles = store();
         assert_tiles_equal_gdal(&tiles, &server, path).await;
-        let levels = store(Arc::new(J2kNative));
+        let levels = store();
         assert_levels_equal_gdal(&levels, &server, path).await;
     }
 }
@@ -994,7 +957,7 @@ async fn it_reads_tiles_that_do_not_state_their_number_of_parts() {
     drop_part_counts(&several);
 
     let (_served, server) = serve(&[&single, &several]);
-    let store = store(Arc::new(J2kNative));
+    let store = store();
     assert_levels_equal_gdal(&store, &server, &single).await;
     assert_levels_equal_gdal(&store, &server, &several).await;
 }
@@ -1024,7 +987,7 @@ async fn it_reads_only_the_parts_a_level_needs() {
     let cost = |name: &'static str, level: usize, tile: u64| {
         let location = location(&server, name);
         async move {
-            let store = store(Arc::new(J2kNative));
+            let store = store();
             let jp2 = Jp2::open(&store, &location).await.unwrap();
             let (_, stats) = jp2
                 .read_blocks(&store, pool(), 0, level, tile..tile + 1, tile..tile + 1)
@@ -1081,7 +1044,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
         (5, 28),
         (0, 16),
     ] {
-        let store = store(Arc::new(J2kNative));
+        let store = store();
         let jp2 = Jp2::open(&store, &location(&server, "uneven.jp2"))
             .await
             .unwrap();
@@ -1130,7 +1093,6 @@ async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
             },
             ..RasterStoreConfig::default()
         })
-        .with_jp2_decoder(Arc::new(J2kNative))
     };
     let place = location(&server, "noise.jp2");
 
@@ -1174,8 +1136,7 @@ async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
             ..HeaderLimits::default()
         },
         ..RasterStoreConfig::default()
-    })
-    .with_jp2_decoder(Arc::new(NoDecoder));
+    });
     let jp2 = Jp2::open(&store, &location(&server, "tiles.jp2"))
         .await
         .unwrap();
@@ -1225,8 +1186,7 @@ async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
             miss_bytes: 16 * KIB,
         },
         ..RasterStoreConfig::default()
-    })
-    .with_jp2_decoder(Arc::new(J2kNative));
+    });
     let jp2 = Jp2::open(&store, &location(&server, "groups.jp2"))
         .await
         .unwrap();

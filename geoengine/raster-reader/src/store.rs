@@ -5,7 +5,7 @@ use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
 use crate::cog::Cog;
 use crate::decode::DecodePool;
 use crate::error::Result;
-use crate::jpeg2000::{DecodedTile, J2kNative, Jp2, TileDecoder};
+use crate::jpeg2000::{DecodedTile, Jp2};
 use crate::raster::{Block, Header, HeaderLimits};
 use std::ops::Range;
 use std::sync::Arc;
@@ -60,18 +60,13 @@ impl Default for RasterStoreConfig {
 ///
 /// What all formats share is here once: the byte source (one cache, one connection limit per
 /// host, one download budget), the limit of decodes and the decoded blocks that reads share. Each
-/// format adds its open files and, for JPEG 2000, the tile decoder.
+/// format adds its open files.
 pub struct RasterStore {
     pub(crate) source: Arc<ByteSource>,
     pub(crate) decode: DecodePool,
     pub(crate) limits: HeaderLimits,
     pub(crate) cogs: OpenFiles<Cog>,
     pub(crate) jp2s: OpenFiles<Jp2>,
-    /// Decodes JPEG 2000 tiles: always [`J2kNative`] in the server. A trait object only so that
-    /// tests can put a fake in its place, which refuses or blocks chosen tiles, panics, or
-    /// counts and records its calls. A COG needs no such seam: a few bytes changed in a file
-    /// break a block, while no file has a tile that this reader refuses and GDAL still reads.
-    pub(crate) jp2_decoder: Arc<dyn TileDecoder>,
     /// Decoded blocks that several reads need, so that they decode them once. It bridges the
     /// reads of one view; the raster cache keeps finished tiles.
     pub(crate) decoded: Option<moka::future::Cache<DecodedKey, Arc<DecodedTile>>>,
@@ -88,7 +83,7 @@ pub(crate) struct DecodedKey {
 }
 
 impl RasterStore {
-    /// A store without anything cached, decoding JPEG 2000 tiles with [`J2kNative`].
+    /// A store without anything cached.
     pub fn new(config: RasterStoreConfig) -> Self {
         Self {
             source: Arc::new(ByteSource::new(config.bytes)),
@@ -96,7 +91,6 @@ impl RasterStore {
             limits: config.limits,
             cogs: OpenFiles::new(config.header_cache_bytes, config.cog, Cog::header_bytes),
             jp2s: OpenFiles::new(config.header_cache_bytes, config.jp2, Jp2::header_bytes),
-            jp2_decoder: Arc::new(J2kNative),
             decoded: (config.decoded_bytes > 0).then(|| {
                 moka::future::Cache::builder()
                     // weighed in KiB, as weights are `u32`
@@ -144,13 +138,6 @@ impl RasterStore {
                 .map_err(|error| (*error).clone()),
             None => decode.await,
         }
-    }
-
-    /// The store, decoding JPEG 2000 tiles with `decoder`, e.g. a fake of a test.
-    #[must_use]
-    pub fn with_jp2_decoder(mut self, decoder: Arc<dyn TileDecoder>) -> Self {
-        self.jp2_decoder = decoder;
-        self
     }
 }
 

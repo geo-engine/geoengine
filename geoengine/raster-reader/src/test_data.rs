@@ -7,6 +7,7 @@ use crate::test_server::RangeServer;
 use gdal::raster::{Buffer, GdalType, RasterCreationOptions};
 use gdal::{Dataset, DriverManager};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub(crate) fn location(server: &RangeServer, file: &str) -> Location {
@@ -173,4 +174,47 @@ pub(crate) fn pool() -> &'static std::sync::Arc<rayon::ThreadPool> {
             )
         });
     &POOL
+}
+
+/// What a subscriber of a test writes: the debug spans opened on the thread that records.
+#[derive(Clone, Default)]
+pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    /// Records the spans opened on the current thread while the guards live.
+    pub(crate) fn record(&self) -> (tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+        let writer = self.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        // With one dispatcher alive, tracing asks only the current thread's when a callsite is
+        // first hit, and threads of other tests would disable the decode span for all; a second
+        // one makes it ask all.
+        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        (guard, second)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// The decodes so far, by their spans.
+    pub(crate) fn decodes(&self) -> usize {
+        self.text().matches("raster_reader_decode{").count()
+    }
 }

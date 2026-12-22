@@ -48,8 +48,8 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_raster_reader::{
-    Block, Cog, Error as ReaderError, Header, J2kNative, Jp2, Location, RasterFile, RasterStore,
-    RateLimited, ReadStats, to_usize,
+    Block, Cog, Error as ReaderError, Header, Jp2, Location, RasterFile, RasterStore, RateLimited,
+    ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
@@ -166,17 +166,8 @@ impl NativeRasterReader {
     /// [`Self::with_worker_options`] the workers'; it reads no environment (except the HTTP
     /// client's proxy variables). JPEG 2000 tiles decode with `j2k-native`.
     pub fn new(config: &NativeReaderConfig) -> Self {
-        Self::with_jp2_decoder(config, Arc::new(J2kNative))
-    }
-
-    /// [`Self::new`] with `decoder` for JPEG 2000 tiles; tests pass one that makes tiles fail.
-    pub(crate) fn with_jp2_decoder(
-        config: &NativeReaderConfig,
-        decoder: Arc<dyn geoengine_raster_reader::TileDecoder>,
-    ) -> Self {
-        let store = RasterStore::new(config.store).with_jp2_decoder(decoder);
         Self {
-            store,
+            store: RasterStore::new(config.store),
             formats: config.formats.clone(),
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
