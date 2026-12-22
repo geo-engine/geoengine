@@ -451,8 +451,8 @@ impl ByteSource {
         let results =
             futures::future::join_all(pending.iter().map(|(download, _)| download.clone())).await;
         for ((_, taken), result) in pending.iter().zip(results) {
-            let (start, bytes) = match result {
-                Some(Ok(download)) => download,
+            let run = match result {
+                Some(Ok(run)) => run,
                 Some(Err(error)) => {
                     if matches!(error, Error::Changed { .. }) {
                         self.versions.invalidate(file.location()).await;
@@ -468,9 +468,7 @@ impl ByteSource {
                 }
             };
             for &index in taken {
-                let from = to_usize(index * cs - start).min(bytes.len());
-                let to = (from + to_usize(cs)).min(bytes.len());
-                have.insert(index, bytes.slice(from..to));
+                have.insert(index, run.chunk(index, cs));
             }
         }
 

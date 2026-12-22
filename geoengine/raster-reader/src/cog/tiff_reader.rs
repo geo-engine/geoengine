@@ -86,8 +86,17 @@ pub(super) struct Window {
     reader: TiffReader,
     /// the least a step reads
     length: u64,
-    /// where the stretch starts in the file, and its bytes; one task reads a header, step by step
-    stretch: Mutex<(u64, Bytes)>,
+    /// Locked only to look into it or replace it, never across an await: `MetadataFetch` reads
+    /// through `&self`. One task reads a header, step by step.
+    stretch: Mutex<Stretch>,
+}
+
+/// A stretch of a file in memory.
+#[derive(Debug, Default)]
+struct Stretch {
+    /// where it starts in the file
+    start: u64,
+    bytes: Bytes,
 }
 
 impl Window {
@@ -103,9 +112,9 @@ impl Window {
     fn kept(&self, range: &Range<u64>) -> Option<Bytes> {
         // the stretch is plain data that each change leaves whole
         let stretch = self.stretch.lock().unwrap_or_else(PoisonError::into_inner);
-        let from = usize::try_from(range.start.checked_sub(stretch.0)?).ok()?;
-        let to = usize::try_from(range.end.checked_sub(stretch.0)?).ok()?;
-        (from <= to && to <= stretch.1.len()).then(|| stretch.1.slice(from..to))
+        let from = usize::try_from(range.start.checked_sub(stretch.start)?).ok()?;
+        let to = usize::try_from(range.end.checked_sub(stretch.start)?).ok()?;
+        (from <= to && to <= stretch.bytes.len()).then(|| stretch.bytes.slice(from..to))
     }
 }
 
@@ -119,7 +128,10 @@ impl MetadataFetch for Window {
         let end = end.min(self.reader.file.size()).max(range.end);
         let bytes = self.reader.get_bytes(range.start..end).await?;
         let asked = bytes.slice(..to_usize(range.end - range.start).min(bytes.len()));
-        *self.stretch.lock().unwrap_or_else(PoisonError::into_inner) = (range.start, bytes);
+        *self.stretch.lock().unwrap_or_else(PoisonError::into_inner) = Stretch {
+            start: range.start,
+            bytes,
+        };
         Ok(asked)
     }
 }

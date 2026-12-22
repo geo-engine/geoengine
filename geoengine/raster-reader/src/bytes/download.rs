@@ -132,9 +132,25 @@ pub(super) async fn body(answer: GetResult, expected: u64, location: &Location) 
     })
 }
 
-/// A running download of a run of chunks: the offset of its first byte and its bytes, or `None`
-/// if its task panicked.
-pub(super) type Download = BoxFuture<'static, Option<Result<(u64, Bytes)>>>;
+/// A running download of a run of chunks, or `None` if its task panicked.
+pub(super) type Download = BoxFuture<'static, Option<Result<DownloadedRun>>>;
+
+/// The bytes of a run of chunks.
+#[derive(Clone)]
+pub(super) struct DownloadedRun {
+    /// the offset of its first byte in the file
+    pub start: u64,
+    pub bytes: Bytes,
+}
+
+impl DownloadedRun {
+    /// The bytes of chunk `index` of chunks of `chunk_size`; empty if the run does not hold it.
+    pub fn chunk(&self, index: u64, chunk_size: u64) -> Bytes {
+        let from = to_usize(index * chunk_size - self.start).min(self.bytes.len());
+        let to = (from + to_usize(chunk_size)).min(self.bytes.len());
+        self.bytes.slice(from..to)
+    }
+}
 
 /// The downloads by file. A read decides which chunks it downloads while it holds its file's
 /// entry, so two reads never decide for the same chunk at once.
@@ -192,7 +208,7 @@ pub(super) struct DownloadJob {
 }
 
 impl DownloadJob {
-    pub async fn run(self) -> Result<(u64, Bytes)> {
+    pub async fn run(self) -> Result<DownloadedRun> {
         // dropped last: the chunks are in the cache before they leave the table of downloads,
         // so a read that misses both finds them
         let _registered = Registered {
@@ -279,20 +295,20 @@ impl DownloadJob {
             .send(&self.connections, connection, &wanted, request)
             .await?;
 
+        let run = DownloadedRun {
+            start: range.start,
+            bytes,
+        };
         for index in keys {
-            let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());
-            let to = (from + to_usize(self.chunk_size)).min(bytes.len());
-            if from < to {
+            let chunk = run.chunk(index, self.chunk_size);
+            if !chunk.is_empty() {
                 // its own buffer, so a cached chunk does not keep the whole response alive
                 self.chunks
-                    .insert(
-                        (self.file.clone(), index),
-                        Bytes::copy_from_slice(&bytes[from..to]),
-                    )
+                    .insert((self.file.clone(), index), Bytes::copy_from_slice(&chunk))
                     .await;
             }
         }
-        Ok((range.start, bytes))
+        Ok(run)
     }
 }
 
