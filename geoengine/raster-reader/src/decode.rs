@@ -31,7 +31,7 @@ impl Decoder {
 #[derive(Clone, Debug)]
 pub(crate) struct DecodeLimit {
     decodes: Arc<Semaphore>,
-    /// the time a decode may take once it has its permit
+    /// the time a decode may take once a thread of its pool runs it
     max_time: Duration,
 }
 
@@ -50,7 +50,8 @@ impl DecodeLimit {
     /// Runs `decode` of the file at `location` with `decoder` on a blocking
     /// thread inside `pool`, once fewer than the limit run. [`crate::Error::Panicked`] if it
     /// panicked, [`crate::Error::LimitExceeded`] if it did not end within the time limit
-    /// (`max_decode_seconds`) after it got its permit, both logged as errors. A decode that was
+    /// (`max_decode_seconds`) from when a thread of `pool` started it, both logged as errors; the
+    /// waits for a permit and for that thread do not count. A decode that was
     /// started runs to its end and keeps its permit until then, also if the caller is dropped or
     /// its time is up.
     pub async fn run<T: Send + 'static>(
@@ -68,11 +69,19 @@ impl DecodeLimit {
             .expect("the semaphore of the decodes is never closed");
         span.record("wait_ms", waiting.elapsed().as_secs_f64() * 1000.);
         let pool = pool.clone();
+        let (started, has_started) = tokio::sync::oneshot::channel();
         let decoded = tokio::task::spawn_blocking(move || {
             let (_permit, _entered) = (permit, span.entered());
             // j2k-native asks rayon for its pool's threads, and the server has no global pool
-            pool.install(decode)
+            pool.install(move || {
+                // the caller may have gone; the decode runs anyway
+                let _ = started.send(());
+                decode()
+            })
         });
+        // the time limit counts from when a thread of the pool runs the decode, not the wait for
+        // one; a sender dropped unsent goes on to the limit
+        let _ = has_started.await;
         // shortcut: a decode over the time limit is not stopped, it keeps its permit and a core
         // until it ends (j2k-native's cancellation flag makes every decode serial, TIFF decoders
         // have none); upgrade when j2k-native can cancel without that
@@ -167,5 +176,33 @@ mod tests {
             .expect("the next decode after the slow one ended")
             .unwrap();
         assert_eq!(next.ok(), Some(7));
+    }
+
+    /// The time limit counts from when the pool runs the decode: a decode that waits longer than
+    /// the limit for a busy pool still decodes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_does_not_count_the_wait_for_a_thread_of_the_pool() {
+        let pool = Arc::new(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build()
+                .unwrap(),
+        );
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        // the pool's one thread is busy until the test releases it
+        pool.spawn(move || released.recv().unwrap());
+        let decodes = DecodeLimit::new(NonZeroUsize::new(1), Duration::from_millis(50));
+
+        let waiting = {
+            let pool = pool.clone();
+            tokio::spawn(async move { decodes.run(Decoder::Tiff, &pool, "f", || 7).await })
+        };
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        release.send(()).unwrap();
+        let decoded = tokio::time::timeout(Duration::from_secs(10), waiting)
+            .await
+            .expect("the decode after the pool was free")
+            .unwrap();
+        assert_eq!(decoded.ok(), Some(7));
     }
 }
