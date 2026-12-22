@@ -214,7 +214,8 @@ fn stated_wait(headers: &object_store::HeaderMap) -> Option<Duration> {
 }
 
 /// The endpoint as the store wants it: with virtual hosting it must name the bucket's host,
-/// `scheme://bucket.host`, as GDAL builds it from `AWS_S3_ENDPOINT`.
+/// `scheme://bucket.host`. That is how S3 addresses a bucket by host, and so GDAL builds it from
+/// `AWS_S3_ENDPOINT`.
 fn s3_endpoint(endpoint: &str, bucket: &str, virtual_hosted: bool) -> Result<String, String> {
     if !virtual_hosted {
         return Ok(endpoint.to_string());
