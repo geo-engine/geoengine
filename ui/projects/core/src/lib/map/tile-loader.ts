@@ -52,6 +52,9 @@ interface ObsolescenceWatch {
 /** A tile is done, waiting for its retry, or given up on. */
 type LoadOutcome = 'ok' | 'retry' | 'failed';
 
+/** The status of a tile without content, which OGC API Tiles allows for a tile without data */
+const NO_CONTENT = 204;
+
 /**
  * The two things that go wrong with a tile without any loader noticing.
  *
@@ -341,9 +344,15 @@ export class TileLoader {
      * Fetches a JSON document and returns it as an object URL that can be read without
      * authentication headers, for sources that read their metadata themselves.
      * The URL is freed by {@link abortAll}.
+     *
+     * A document that does not exist (404) is `undefined` without an error message, so that the caller can fall back to
+     * another one or report it. Any other failure is reported and thrown.
      */
-    readonly jsonUrl = async (url: string, signal: AbortSignal, transform?: (metadata: unknown) => Promise<void>): Promise<string> => {
+    async jsonUrl(url: string, signal: AbortSignal, transform?: (metadata: unknown) => Promise<void>): Promise<string | undefined> {
         const response = await this.fetch(url, signal);
+        if (response.status === 404) {
+            return undefined;
+        }
         if (!response.ok) {
             // There is no retry for metadata, so the failure is final from the start.
             this.reportError(await this.readException(await response.blob()));
@@ -359,7 +368,7 @@ export class TileLoader {
         const objectUrl = URL.createObjectURL(new Blob([JSON.stringify(metadata)], {type: 'application/json'}));
         this.objectUrls.add(objectUrl);
         return objectUrl;
-    };
+    }
 
     /**
      * Aborts all pending requests and retries, and frees all object URLs of this loader.
@@ -458,6 +467,15 @@ export class TileLoader {
                     transient: TRANSIENT_STATUSES.has(response.status),
                     exception,
                 });
+            }
+
+            if (response.status === NO_CONTENT) {
+                // The tile has no content, e.g., because the layer lies outside of the area of use of
+                // the map's projection. OpenLayers draws nothing for an `EMPTY` tile and does not
+                // request it again.
+                tile.setState(TileState.EMPTY);
+                this.attempts.delete(tile);
+                return 'ok';
             }
 
             const blob = await response.blob();
