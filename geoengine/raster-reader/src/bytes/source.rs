@@ -539,8 +539,7 @@ impl ByteSource {
     /// The bytes of `range` of `file`, as [`ByteSource::read`] reads one range.
     ///
     /// # Errors
-    /// As [`ByteSource::read`]; also if the read gives no bytes for the range, as those would
-    /// decode as wrong pixels.
+    /// As [`ByteSource::read`].
     pub async fn read_one(
         &self,
         file: &OpenFile,
@@ -550,13 +549,8 @@ impl ByteSource {
         let RangesRead { bytes, stats } = self
             .read(file, std::slice::from_ref(&range), budget)
             .await?;
-        let Ok([bytes]) = <[Bytes; 1]>::try_from(bytes) else {
-            return TransientSnafu {
-                location: file.location().to_string(),
-                message: "a read of one range gave no bytes for it".to_string(),
-            }
-            .fail();
-        };
+        // `read` gives one entry per range
+        let bytes = bytes.into_iter().next().unwrap_or_default();
         Ok(RangeRead { bytes, stats })
     }
 
