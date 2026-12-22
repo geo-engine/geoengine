@@ -114,7 +114,7 @@ impl Window {
     }
 
     /// The bytes of `range` if the stretch holds them all.
-    fn kept(&self, range: &Range<u64>) -> Option<Bytes> {
+    fn cached_slice(&self, range: &Range<u64>) -> Option<Bytes> {
         // the stretch is plain data that each change leaves whole
         let stretch = self.stretch.lock().unwrap_or_else(PoisonError::into_inner);
         let from = usize::try_from(range.start.checked_sub(stretch.start)?).ok()?;
@@ -126,7 +126,7 @@ impl Window {
 #[async_trait::async_trait]
 impl MetadataFetch for Window {
     async fn fetch(&self, range: Range<u64>) -> AsyncTiffResult<Bytes> {
-        if let Some(bytes) = self.kept(&range) {
+        if let Some(bytes) = self.cached_slice(&range) {
             return Ok(bytes);
         }
         let end = range.start.saturating_add(self.length);

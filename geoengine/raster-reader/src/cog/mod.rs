@@ -13,6 +13,7 @@ use crate::jpeg2000::SharedBlock;
 use crate::raster::{
     Area, Block, BlockPosition, DecodedBlock, Header, HeaderLimits, Pixels, copy_mask,
 };
+use crate::store::Plane;
 use crate::to_usize;
 use crate::{BlockRead, RasterFile, RasterStore};
 use async_tiff::ImageFileDirectory;
@@ -20,7 +21,7 @@ use async_tiff::error::AsyncTiffResult;
 use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
 use async_tiff::reader::Endianness;
 use async_tiff::tags::PlanarConfiguration;
-use blocks::{Band, BlockSource, Kept};
+use blocks::{Band, BlockSource, SharedDecodes};
 use futures::FutureExt;
 pub(crate) use header::epsg_of_geo_keys;
 use header::{Image, Role};
@@ -45,6 +46,19 @@ struct LevelIfds {
     mask_file: usize,
     /// the bands a mask in a file of its own is for; `None` is all
     mask_bands: Option<Vec<u16>>,
+}
+
+/// A file of a raster opened, and what it is to the raster.
+struct RoleFile {
+    role: Role,
+    file: OpenFile,
+}
+
+/// The images (IFDs) of a file, its byte order, and the tags and their values in its header.
+struct FileIfds {
+    endianness: Endianness,
+    ifds: Vec<ImageFileDirectory>,
+    header_values: u64,
 }
 
 /// A file of a raster: the raster's own, or one next to it with its overviews or masks.
@@ -96,22 +110,22 @@ async fn tag_values(
     let Some(table) = offset.checked_add(number_size) else {
         return Ok(None);
     };
-    let tags = fetch.fetch(offset..table).await?;
-    if tags.len() as u64 != number_size || number(&tags) > max {
+    let tag_count_bytes = fetch.fetch(offset..table).await?;
+    if tag_count_bytes.len() as u64 != number_size || number(&tag_count_bytes) > max {
         return Ok(None);
     }
-    let tags = number(&tags);
-    let Some(end) = table.checked_add(tags.saturating_mul(tag_size)) else {
+    let tag_count = number(&tag_count_bytes);
+    let Some(end) = table.checked_add(tag_count.saturating_mul(tag_size)) else {
         return Ok(None);
     };
     let table = fetch.fetch(table..end).await?;
-    if table.len() as u64 != tags * tag_size {
+    if table.len() as u64 != tag_count * tag_size {
         return Ok(None);
     }
     let values = table
         .chunks_exact(to_usize(tag_size))
         .map(|tag| number(&tag[4..4 + count_size]))
-        .fold(tags, u64::saturating_add);
+        .fold(tag_count, u64::saturating_add);
     Ok((values <= max).then_some(values))
 }
 
@@ -139,14 +153,18 @@ impl Cog {
         source: &ByteSource,
         location: &Location,
         fetch: Fetch,
-    ) -> Result<Vec<(Role, OpenFile)>> {
-        let mut opened = vec![(Role::Raster, source.open(location, fetch).await?)];
+    ) -> Result<Vec<RoleFile>> {
+        let raster = RoleFile {
+            role: Role::Raster,
+            file: source.open(location, fetch).await?,
+        };
+        let mut opened = vec![raster];
         for (suffix, role) in SIDECARS.iter().filter(|_| location.reads_sidecar_files()) {
             let Some(sidecar) = location.sidecar_file(suffix) else {
                 continue;
             };
             match source.open(&sidecar, fetch).await {
-                Ok(file) => opened.push((*role, file)),
+                Ok(file) => opened.push(RoleFile { role: *role, file }),
                 Err(Error::NotFound { .. }) => {}
                 Err(error) => return Err(error),
             }
@@ -159,22 +177,24 @@ impl Cog {
     /// own.
     async fn parse(
         source: Arc<ByteSource>,
-        opened: Vec<(Role, OpenFile)>,
+        opened: Vec<RoleFile>,
         limits: HeaderLimits,
     ) -> Result<Self> {
-        let location = opened[0].1.location().clone();
+        let location = opened[0].file.location().clone();
         let (mut files, mut images, mut header_values) = (Vec::new(), Vec::new(), 0);
-        for (role, file) in opened {
-            let (endianness, ifds, values) =
-                Self::read_ifds(source.clone(), file.clone(), limits).await?;
-            header_values += values;
-            let images_of_file = ifds.into_iter().map(|ifd| Image {
+        for RoleFile { role, file } in opened {
+            let of_file = Self::read_ifds(&source, &file, limits).await?;
+            header_values += of_file.header_values;
+            let images_of_file = of_file.ifds.into_iter().map(|ifd| Image {
                 file: files.len(),
                 role,
                 ifd,
             });
             images.extend(images_of_file);
-            files.push(TiffFile { file, endianness });
+            files.push(TiffFile {
+                file,
+                endianness: of_file.endianness,
+            });
         }
         let checked = header::check(&location.to_string(), images, limits)?;
         Ok(Self {
@@ -188,16 +208,16 @@ impl Cog {
     /// The images (IFDs) of `file`. The values of each one's tags are counted before `async-tiff`
     /// reads it, as it reserves memory by the counts the file states.
     async fn read_ifds(
-        source: Arc<ByteSource>,
-        file: OpenFile,
+        source: &Arc<ByteSource>,
+        file: &OpenFile,
         limits: HeaderLimits,
-    ) -> Result<(Endianness, Vec<ImageFileDirectory>, u64)> {
+    ) -> Result<FileIfds> {
         // The header is read in stretches as long as what the open fetched: one at the file's
         // start costs no request. An image further on, e.g. overviews added behind the blocks,
         // is read from where it is, so the blocks in between are not downloaded.
         // the header read is a read of its own
         let budget = Arc::new(source.budget());
-        let reader = TiffReader::new(source, file.clone(), budget);
+        let reader = TiffReader::new(source.clone(), file.clone(), budget);
         let cache = Window::new(reader, file.fetch().open_bytes.get());
         let location = file.location().to_string();
         // shortcut: async-tiff 0.4 panics on some broken headers (missing required tags, unknown
@@ -231,7 +251,11 @@ impl Cog {
                 values += of_image;
                 ifds.extend(meta.read_next_ifd(&cache).await.map_err(tiff)?);
             }
-            Ok((meta.endianness(), ifds, values))
+            Ok(FileIfds {
+                endianness: meta.endianness(),
+                ifds,
+                header_values: values,
+            })
         })
         .catch_unwind()
         .await;
@@ -256,9 +280,9 @@ impl Cog {
         }
         if ifd.planar_configuration() != PlanarConfiguration::Planar {
             // a block holds all bands: the reads of the bands share its decode
-            let kept = self.kept(store, level, false);
+            let shared = self.shared_decodes(store, level, Plane::Data);
             let decoded = source
-                .fetch_and_decode_shared(ifd, shape, blocks, kept.as_ref())
+                .fetch_and_decode_shared(ifd, shape, blocks, shared.as_ref())
                 .await?;
             return Ok(decoded
                 .into_iter()
@@ -278,17 +302,100 @@ impl Cog {
             .await
     }
 
-    /// Where the decoded blocks of the data or of the mask of `level` are kept, if the file has
-    /// several bands, whose reads share them.
-    fn kept<'a>(&'a self, store: &'a RasterStore, level: usize, mask: bool) -> Option<Kept<'a>> {
+    /// The decoded blocks of the mask of `band` of `level`: of the file's mask, or of the alpha
+    /// band; `None` if the band has no mask.
+    async fn fetch_mask(
+        &self,
+        store: &RasterStore,
+        source: &BlockSource<'_>,
+        level: usize,
+        band: u16,
+        blocks: &[BlockPosition],
+    ) -> Result<Option<MaskBlocks>> {
         let ifds = &self.ifds[level];
-        let file = if mask { ifds.mask_file } else { ifds.data_file };
-        Some(Kept {
+        // the alpha band, the last one, is the mask of the others and has none itself
+        let alpha = self.header.bands - 1;
+        let for_band = ifds.mask_bands.as_ref().is_none_or(|b| b.contains(&band));
+        match ifds.mask.as_ref().filter(|_| for_band) {
+            Some(ifd) => {
+                let shape = self.header.levels[level].block;
+                let shared = self.shared_decodes(store, level, Plane::Mask);
+                let mask = source
+                    .fetch_and_decode_shared(ifd, shape, blocks, shared.as_ref())
+                    .await?;
+                Ok(Some(MaskBlocks::Mask(mask)))
+            }
+            None if self.header.mask_is_alpha && band != alpha => {
+                let alpha = self.fetch_band(store, source, level, alpha, blocks).await?;
+                Ok(Some(MaskBlocks::Alpha(alpha)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Where the decoded blocks of the data or of the mask of `level` are shared between reads, if
+    /// the file has several bands, whose reads share them.
+    fn shared_decodes<'a>(
+        &'a self,
+        store: &'a RasterStore,
+        level: usize,
+        plane: Plane,
+    ) -> Option<SharedDecodes<'a>> {
+        let ifds = &self.ifds[level];
+        let file = match plane {
+            Plane::Data => ifds.data_file,
+            Plane::Mask => ifds.mask_file,
+        };
+        Some(SharedDecodes {
             blocks: store.decoded.as_ref().filter(|_| self.header.bands > 1)?,
             file: &self.files[file].file,
             level,
-            mask,
+            plane,
         })
+    }
+
+    /// The readers of the files of a read of `level`, under one budget.
+    fn readers(&self, source: &Arc<ByteSource>, level: usize) -> Readers {
+        let ifds = &self.ifds[level];
+        // what the level's neighbouring blocks need is read ahead, nothing of other levels
+        let file = &self.files[ifds.data_file].file;
+        let file = match &ifds.span {
+            Some(span) => file.reading_ahead_within(span.clone()),
+            None => file.clone(),
+        };
+        // one budget for the files of the read
+        let budget = Arc::new(source.budget());
+        let data = TiffReader::new(source.clone(), file, budget.clone());
+        // a mask in a file of its own
+        let mask_file = (ifds.mask_file != ifds.data_file).then(|| {
+            TiffReader::new(
+                source.clone(),
+                self.files[ifds.mask_file].file.clone(),
+                budget,
+            )
+        });
+        Readers { data, mask_file }
+    }
+}
+
+/// The readers of a read: of the data's file, and of the mask's if it has a file of its own.
+struct Readers {
+    data: TiffReader,
+    mask_file: Option<TiffReader>,
+}
+
+/// The decoded blocks of a mask: of the file's mask, or of the alpha band.
+enum MaskBlocks {
+    Mask(Vec<SharedBlock>),
+    Alpha(Vec<DecodedBlock>),
+}
+
+impl MaskBlocks {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Mask(blocks) => blocks.is_empty(),
+            Self::Alpha(blocks) => blocks.is_empty(),
+        }
     }
 }
 
@@ -297,12 +404,12 @@ impl RasterFile for Cog {
         let source = &store.source;
         let opened = Self::open_files(source, location, store.cogs.fetch).await?;
         // of all its files: one next to the raster may change alone
-        let version_tags: Vec<&str> = opened.iter().map(|(_, file)| file.version_tag()).collect();
-        let parse = Self::parse(source.clone(), opened.clone(), store.limits);
-        store
-            .cogs
-            .header(location, version_tags.join("|"), parse)
-            .await
+        let version_tag = (opened.iter())
+            .map(|opened| opened.file.version_tag())
+            .collect::<Vec<_>>()
+            .join("|");
+        let parse = Self::parse(source.clone(), opened, store.limits);
+        store.cogs.header(location, version_tag, parse).await
     }
 
     fn header(&self) -> &Header {
@@ -319,74 +426,50 @@ impl RasterFile for Cog {
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<BlockRead> {
-        let (source, decode, limits) = (store.source.clone(), &store.decode_limit, store.limits);
         let location = self.file().location().to_string();
-        // bands that share their blocks are decoded together
+
+        // the area of the read; bands that share their blocks are decoded together
         let planar = self
             .ifds
             .get(level)
             .map(|ifds| ifds.data.planar_configuration());
-        let together = match planar {
+        let samples_per_decode = match planar {
             Some(PlanarConfiguration::Planar) => 1,
             _ => u64::from(self.header.bands),
         };
-        let area = (self.header).area(&location, band, level, (&x, &y), together, limits)?;
-        let ifds = &self.ifds[level];
-        let shape = self.header.levels[level].block;
+        let area = (self.header).area(
+            &location,
+            band,
+            level,
+            (&x, &y),
+            samples_per_decode,
+            store.limits,
+        )?;
 
-        // what the level's neighbouring blocks need is read ahead, nothing of other levels
-        let file = &self.files[ifds.data_file].file;
-        let file = match &ifds.span {
-            Some(span) => file.reading_ahead_within(span.clone()),
-            None => file.clone(),
-        };
-        // one budget for the files of the read
-        let budget = Arc::new(source.budget());
-        let reader = TiffReader::new(source.clone(), file, budget.clone());
-        // a mask in a file of its own
-        let mask_reader = (ifds.mask_file != ifds.data_file)
-            .then(|| TiffReader::new(source, self.files[ifds.mask_file].file.clone(), budget));
+        // the data and the mask of its blocks, fetched and decoded together
+        let readers = self.readers(&store.source, level);
         let blocks: Vec<BlockPosition> = y
             .clone()
             .flat_map(|row| x.clone().map(move |column| BlockPosition { column, row }))
             .collect();
         let data_source = BlockSource {
-            reader: &reader,
-            decode_limit: decode,
+            reader: &readers.data,
+            decode_limit: &store.decode_limit,
             pool,
             location: &location,
         };
-        let data = self.fetch_band(store, &data_source, level, band, &blocks);
-        // the alpha band, the last one, is the mask of the others and has none itself
-        let alpha = self.header.bands - 1;
-        let mask = async {
-            let for_band = ifds.mask_bands.as_ref().is_none_or(|b| b.contains(&band));
-            match ifds.mask.as_ref().filter(|_| for_band) {
-                Some(ifd) => {
-                    let mask_source = BlockSource {
-                        reader: mask_reader.as_ref().unwrap_or(&reader),
-                        ..data_source
-                    };
-                    let kept = self.kept(store, level, true);
-                    let shared =
-                        mask_source.fetch_and_decode_shared(ifd, shape, &blocks, kept.as_ref());
-                    let first = |SharedBlock { at, tile }| DecodedBlock {
-                        at,
-                        pixels: tile.bands[0].clone(),
-                    };
-                    Ok(Some(shared.await?.into_iter().map(first).collect()))
-                }
-                None if self.header.mask_is_alpha && band != alpha => {
-                    let alpha = self.fetch_band(store, &data_source, level, alpha, &blocks);
-                    alpha.await.map(Some)
-                }
-                None => Ok(None),
-            }
+        let mask_source = BlockSource {
+            reader: readers.mask_file.as_ref().unwrap_or(&readers.data),
+            ..data_source
         };
+        let data = self.fetch_band(store, &data_source, level, band, &blocks);
+        let mask = self.fetch_mask(store, &mask_source, level, band, &blocks);
         let (data, mask) = futures::future::try_join(data, mask).await?;
+
+        // the read's pixels and what reading them cost
         let block = self.compose(data, mask, &area, &location)?;
-        let mut stats = reader.stats();
-        if let Some(mask) = mask_reader {
+        let mut stats = readers.data.stats();
+        if let Some(mask) = readers.mask_file {
             stats += mask.stats();
         }
         Ok(BlockRead { block, stats })
@@ -398,14 +481,14 @@ impl Cog {
     fn compose(
         &self,
         mut data: Vec<DecodedBlock>,
-        mask: Option<Vec<DecodedBlock>>,
+        mask: Option<MaskBlocks>,
         area: &Area,
         location: &str,
     ) -> Result<Block> {
         let (width, height) = (area.width, area.height);
         // decoded blocks are whole, also at the level's edges
         let stride = to_usize(area.block_width);
-        let stored = !data.is_empty() || mask.as_ref().is_some_and(|tiles| !tiles.is_empty());
+        let stored = !data.is_empty() || mask.as_ref().is_some_and(|mask| !mask.is_empty());
         // a read of one whole block, the common case, is the decoded block itself
         let whole = (width, height) == (area.block_width, area.block_height) && data.len() == 1;
         let pixels = match whole.then(|| data.pop()).flatten() {
@@ -442,11 +525,22 @@ impl Cog {
                 pixels
             }
         };
-        let mask = mask.map(|tiles| {
+        let mask = mask.map(|mask| {
             // missing mask blocks are invalid
             let mut valid = vec![false; to_usize(width * height)];
-            for decoded in &tiles {
-                copy_mask(&mut valid, &decoded.pixels, stride, decoded.at, area);
+            let mut copy = |at, pixels| copy_mask(&mut valid, pixels, stride, at, area);
+            match &mask {
+                // a mask is one band
+                MaskBlocks::Mask(blocks) => {
+                    for block in blocks {
+                        copy(block.at, &block.tile.bands[0]);
+                    }
+                }
+                MaskBlocks::Alpha(blocks) => {
+                    for block in blocks {
+                        copy(block.at, &block.pixels);
+                    }
+                }
             }
             valid
         });

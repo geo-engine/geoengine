@@ -39,7 +39,7 @@ use crate::bytes::{ByteSource, Location, OpenFile, RangeRead, RangesRead, ReadBu
 use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Area, Block, BlockPosition, DataType, Pixels, copy_mask};
 use crate::raster::{BlockShape, Header, HeaderLimits, Level};
-use crate::store::DecodedKey;
+use crate::store::{DecodedKey, Plane};
 use crate::to_usize;
 use crate::{BlockRead, RasterFile, RasterStore};
 use bytes::Bytes;
@@ -394,7 +394,7 @@ impl Jp2 {
             location: self.file.location().clone(),
             version_tag: self.file.version_tag().to_string(),
             level,
-            mask: false,
+            plane: Plane::Data,
             block,
         };
         store.decode_shared(key, decoded).await

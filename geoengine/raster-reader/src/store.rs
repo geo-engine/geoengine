@@ -80,8 +80,15 @@ pub(crate) struct DecodedKey {
     /// the tag of the file's content: its `ETag`, or its size and modification time
     pub version_tag: String,
     pub level: usize,
-    pub mask: bool,
+    pub plane: Plane,
     pub block: BlockPosition,
+}
+
+/// What of a level a decoded block is of: its data, or its mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Plane {
+    Data,
+    Mask,
 }
 
 impl RasterStore {
