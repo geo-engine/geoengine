@@ -19,17 +19,17 @@ use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::ops::Range;
 
-/// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
+/// TIFF 6.0 `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
 const REDUCED: u32 = 1;
 const MASK: u32 = 4;
 
 /// The `SubIFDs` tag, which async-tiff does not name.
 const SUB_IFDS: u16 = 330;
 
-/// The `GeoKey` value of a user-defined code.
+/// The `GeoTIFF` `GeoKey` value of a user-defined code.
 const USER_DEFINED: u16 = 32767;
 
-/// The `GTRasterTypeGeoKey` value of rasters whose pixels are points, not areas.
+/// The `GeoTIFF` `GTRasterTypeGeoKey` value of rasters whose pixels are points, not areas.
 const PIXEL_IS_POINT: u16 = 2;
 
 /// What a file is to a raster: the raster itself, or a file next to it with its overviews (`.ovr`)
@@ -461,7 +461,8 @@ fn data_type(ifd: &ImageFileDirectory) -> Option<DataType> {
     })
 }
 
-/// The geo transform and EPSG code of `ifd`; logs a georeference that is there but not read.
+/// The geo transform and EPSG code of `ifd`; logs a georeference that is there but not read,
+/// which the GDAL workers then give.
 fn georeference(location: &str, ifd: &ImageFileDirectory) -> (Option<[f64; 6]>, Option<u32>) {
     let (transform, epsg) = (geo_transform(ifd, NegativeScaleY::Ignored), epsg(ifd));
     let unread_crs = epsg.is_none()
@@ -497,6 +498,7 @@ pub(crate) fn epsg_of_geo_keys(
     projected_type: Option<u16>,
     geographic_type: Option<u16>,
 ) -> Option<u32> {
+    // the `GeoTIFF` `GTModelTypeGeoKey` value of a projected CRS
     const MODEL_TYPE_PROJECTED: u16 = 1;
     // a projection of the file's own has no code; its geographic base CRS is not the raster's
     let code = if projected_type.is_some() || model_type == Some(MODEL_TYPE_PROJECTED) {

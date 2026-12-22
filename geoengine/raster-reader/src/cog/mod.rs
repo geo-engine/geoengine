@@ -88,7 +88,8 @@ async fn tag_values(
     max: u64,
 ) -> AsyncTiffResult<Option<u64>> {
     // a tag is its number, its type, the count of its values and their place: 2 + 2 + 4 + 4
-    // bytes, in a BigTIFF 2 + 2 + 8 + 8; before the tags comes their number in 2 or 8 bytes
+    // bytes in TIFF 6.0, 2 + 2 + 8 + 8 in BigTIFF; before the tags comes their number in 2 or 8
+    // bytes
     let (number_size, tag_size, count_size) = if meta.bigtiff() {
         (8, 20, 8)
     } else {

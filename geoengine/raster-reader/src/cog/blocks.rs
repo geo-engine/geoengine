@@ -84,7 +84,7 @@ impl Decoder for Bounded {
     }
 }
 
-/// Unpacks a `PackBits` block (a TIFF run-length encoding), into the block's `size`. Some
+/// Unpacks a `PackBits` block (the run-length encoding of TIFF 6.0), into the block's `size`. Some
 /// writers end a block of the last row of blocks with the image's last row, which GDAL reads: from
 /// `rows_end` on, a short block is filled with zeros.
 #[derive(Debug)]
