@@ -150,16 +150,30 @@ enum GridText {
     OffsetVector,
 }
 
+/// The `srsName` of an element, if it has one.
+fn srs_name(element: &quick_xml::events::BytesStart) -> Option<String> {
+    let attribute = element.try_get_attribute("srsName").ok()??;
+    String::from_utf8(attribute.value.to_vec()).ok()
+}
+
 /// The georeference of the first `RectifiedGrid` of a GMLJP2 document. Its steps:
 ///
-/// 1. the XML scanned for the CRS, the origin, the offset vectors and the axis names;
+/// 1. the grid's origin, its first two offset vectors and its axis names, and the CRS in GDAL's
+///    order (`ParseGMLCoverageDesc`): of the origin's `Point`, else of the root
+///    `FeatureCollection/boundedBy/Envelope`, else of the grid;
 /// 2. the two offset vectors and the EPSG code;
 /// 3. the numbers swapped where GDAL swaps them;
 /// 4. the geo transform, from the centre of the first pixel.
 fn parse(xml: &str) -> Option<Georeference> {
     // 1. the grid's values
     let mut reader = quick_xml::Reader::from_str(xml);
-    let mut srs: Option<String> = None;
+    // an empty element as a start and an end, so that it is on the path, too
+    reader.config_mut().expand_empty_elements = true;
+    // the local names of the open elements, and how many of them are the grid and its parents
+    let mut path: Vec<Vec<u8>> = Vec::new();
+    let mut grid_depth: Option<usize> = None;
+    let mut grid_read = false;
+    let (mut point_srs, mut envelope_srs, mut grid_srs) = (None, None, None);
     let mut origin: Option<[f64; 2]> = None;
     let mut vectors: Vec<[f64; 2]> = Vec::new();
     let mut axes: Vec<String> = Vec::new();
@@ -167,15 +181,28 @@ fn parse(xml: &str) -> Option<Georeference> {
     loop {
         match reader.read_event().ok()? {
             Event::Start(element) => {
-                let name = element.local_name();
-                if let Ok(Some(attribute)) = element.try_get_attribute("srsName") {
-                    srs = srs.or_else(|| String::from_utf8(attribute.value.to_vec()).ok());
-                }
-                text_of = match name.as_ref() {
-                    b"axisName" => Some(GridText::AxisName),
-                    b"pos" => Some(GridText::Pos),
-                    b"offsetVector" => Some(GridText::OffsetVector),
-                    _ => None,
+                path.push(element.local_name().as_ref().to_vec());
+                // the path below the grid
+                let in_grid: Option<Vec<&[u8]>> =
+                    grid_depth.map(|depth| path[depth..].iter().map(Vec::as_slice).collect());
+                text_of = match in_grid.as_deref() {
+                    Some([b"axisName"]) => Some(GridText::AxisName),
+                    Some([b"offsetVector"]) if vectors.len() < 2 => Some(GridText::OffsetVector),
+                    Some([b"origin", b"Point"]) => {
+                        point_srs = point_srs.or(Some(srs_name(&element)));
+                        None
+                    }
+                    Some([b"origin", b"Point", b"pos"]) => Some(GridText::Pos),
+                    Some(_) => None,
+                    None => {
+                        if !grid_read && path.last().is_some_and(|name| name == b"RectifiedGrid") {
+                            grid_depth = Some(path.len());
+                            grid_srs = srs_name(&element);
+                        } else if path == [&b"FeatureCollection"[..], b"boundedBy", b"Envelope"] {
+                            envelope_srs = envelope_srs.or(Some(srs_name(&element)));
+                        }
+                        None
+                    }
                 };
             }
             Event::Text(text) => {
@@ -187,7 +214,14 @@ fn parse(xml: &str) -> Option<Georeference> {
                     GridText::OffsetVector => vectors.push(pair(&text)?),
                 }
             }
-            Event::End(element) if element.local_name().as_ref() == b"RectifiedGrid" => break,
+            Event::End(_) => {
+                text_of = None;
+                if grid_depth == Some(path.len()) {
+                    (grid_depth, grid_read) = (None, true);
+                }
+                path.pop();
+            }
+            // GDAL parses the whole document
             Event::Eof => break,
             _ => text_of = None,
         }
@@ -195,7 +229,11 @@ fn parse(xml: &str) -> Option<Georeference> {
 
     // 2. the vectors and the CRS
     let (mut origin, [mut x, mut y]) = (origin?, <[[f64; 2]; 2]>::try_from(vectors).ok()?);
-    let srs = srs?;
+    // GDAL takes the first `Point` and the first `Envelope`, with a name or without
+    let srs = point_srs
+        .flatten()
+        .or(envelope_srs.flatten())
+        .or(grid_srs)?;
     let epsg = epsg(&srs)?;
 
     // 3. GDAL does not swap where the first axis is named east or longitude and the second north
@@ -483,25 +521,82 @@ mod tests {
                 <gml:offsetVector>{x}</gml:offsetVector><gml:offsetVector>{y}</gml:offsetVector>
                 </gml:RectifiedGrid>"#
             );
-            let file = write(
-                dir.path(),
-                4326,
-                [0.0, 1.0, 0.0, 0.0, 0.0, -1.0],
-                &["GMLJP2=NO", "GeoJP2=NO"],
+            let (file, gml, gdal) = after_the_codestream(dir.path(), &xml);
+            assert_eq!(georeference("test", &file, &gml), Ok(Some(gdal)), "{axes}");
+            assert_eq!(gdal.epsg, Some(4326), "{axes}");
+        }
+    }
+
+    /// A file without a georeference of its own and `xml` in a GML box after its codestream, as
+    /// file and box, and the georeference GDAL reads from them.
+    fn after_the_codestream(dir: &std::path::Path, xml: &str) -> (Vec<u8>, Vec<u8>, Georeference) {
+        let file = write(
+            dir,
+            4326,
+            [0.0, 1.0, 0.0, 0.0, 0.0, -1.0],
+            &["GMLJP2=NO", "GeoJP2=NO"],
+        );
+        let path = dir.join("4326.jp2");
+        // a georeference that GDAL could not write into the file
+        let _ = std::fs::remove_file(dir.join("4326.jp2.aux.xml"));
+        let gml = gml_data_box(xml);
+        std::fs::write(&path, [&file[..], &gml].concat()).unwrap();
+        let gdal = Dataset::open(&path).unwrap();
+        let epsg = gdal.spatial_ref().unwrap().auth_code().unwrap();
+        let georeference = Georeference {
+            geo_transform: gdal.geo_transform().unwrap(),
+            epsg: Some(u32::try_from(epsg).unwrap()),
+        };
+        (file, gml, georeference)
+    }
+
+    /// GDAL takes the origin and the offset vectors of the grid only, and the CRS of the origin's
+    /// point, else of the root's envelope, else of the grid: not the CRS or a `pos` of an envelope
+    /// before the grid.
+    #[test]
+    fn it_takes_the_crs_and_the_origin_in_gdals_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let utm = "urn:ogc:def:crs:EPSG::32632";
+        let wgs84 = "urn:ogc:def:crs:EPSG::4326";
+        let corners =
+            "<gml:lowerCorner>50 8</gml:lowerCorner><gml:upperCorner>51 9</gml:upperCorner>";
+        // GML 3.0
+        let positions = "<gml:pos>50 8</gml:pos><gml:pos>51 9</gml:pos>";
+        let srs = |name: &str| format!(r#" srsName="{name}""#);
+        for (envelope, point, grid) in [
+            (
+                format!("<gml:Envelope{}>{corners}</gml:Envelope>", srs(wgs84)),
+                srs(utm),
+                String::new(),
+            ),
+            (
+                format!("<gml:Envelope{}>{positions}</gml:Envelope>", srs(utm)),
+                String::new(),
+                srs(wgs84),
+            ),
+            (
+                format!("<gml:Envelope>{positions}</gml:Envelope>"),
+                String::new(),
+                srs(utm),
+            ),
+        ] {
+            let xml = format!(
+                r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml">
+                <gml:boundedBy>{envelope}</gml:boundedBy><gml:featureMember>
+                <gml:RectifiedGrid dimension="2"{grid}><gml:origin><gml:Point{point}>
+                <gml:pos>399965 5900035</gml:pos></gml:Point></gml:origin>
+                <gml:offsetVector>10 0</gml:offsetVector><gml:offsetVector>0 -10</gml:offsetVector>
+                </gml:RectifiedGrid></gml:featureMember></gml:FeatureCollection>"#
             );
-            let path = dir.path().join("4326.jp2");
-            // a georeference that GDAL could not write into the file
-            let _ = std::fs::remove_file(dir.path().join("4326.jp2.aux.xml"));
-            let gml = gml_data_box(&xml);
-            std::fs::write(&path, [&file[..], &gml].concat()).unwrap();
-            let gdal = Dataset::open(&path).unwrap();
+            let (file, gml, gdal) = after_the_codestream(dir.path(), &xml);
+            assert_eq!(georeference("test", &file, &gml), Ok(Some(gdal)), "{xml}");
             assert_eq!(
-                georeference("test", &file, &gml),
-                Ok(Some(Georeference {
-                    geo_transform: gdal.geo_transform().unwrap(),
-                    epsg: Some(4326),
-                })),
-                "{axes}"
+                gdal,
+                Georeference {
+                    geo_transform: [399_960.0, 10.0, 0.0, 5_900_040.0, 0.0, -10.0],
+                    epsg: Some(32632),
+                },
+                "{xml}"
             );
         }
     }
