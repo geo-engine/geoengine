@@ -47,7 +47,7 @@ export interface CollectionCoverageTilesetRequest {
      */
     collectionId: string;
     /**
-     * Tile matrix set identifier
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
 }
@@ -79,7 +79,7 @@ export interface CollectionTilesetRequest {
      */
     collectionId: string;
     /**
-     * Tile matrix set identifier
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
 }
@@ -147,7 +147,7 @@ export interface CoverageTileRequest {
      */
     collectionId: string;
     /**
-     * Tile matrix set identifier
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
     /**
@@ -199,7 +199,7 @@ export interface TileRequest {
      */
     collectionId: string;
     /**
-     * Tile matrix set identifier
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
     /**
@@ -229,7 +229,7 @@ export interface TileMatrixSetRequest {
      */
     layerId: string;
     /**
-     * Tile matrix set identifier
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
 }
@@ -358,7 +358,7 @@ export declare class OGCAPIApi extends runtime.BaseAPI {
      * Returns the raw values of the tile as `GeoTIFF`, with one band per selected field. The tile covers the exact spatial extent of the tile and has the tile size in pixels as its number of cells.  Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html) (field selection and tiled coverage data).
      * OGC API Coverage Tile
      */
-    coverageTile(requestParameters: CoverageTileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile>;
+    coverageTile(requestParameters: CoverageTileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile | null | undefined>;
     /**
      * Creates request options for landingPage without sending the request
      */
@@ -386,7 +386,7 @@ export declare class OGCAPIApi extends runtime.BaseAPI {
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).  ## Sketch  ```text pointOfOrigin (cornerOfOrigin=topLeft)  tileMatrixMinX, tileMatrixMaxY                                               tileMatrixMaxX        |                                                                            |        v                                                                            v        +---------------------------+---------------------------+-----+---------------------------+ ---> tileCol axis        | 0,0                       | 1,0                       | ... | matrixWidth-1,0           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,1                       | 1,1                       | ... | matrixWidth-1,1           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | ...                       | ...                       | ... | ...                       |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,                        | 1,                        | ... | matrixWidth-1,            |  v     |   matrixHeight-1          |   matrixHeight-1          |     |   matrixHeight-1          | --+ tileHeight tileMatrixMinY                     |                           |     |                           |   | (in pixels)        +---------------------------+---------------------------+-----+---------------------------+ --+  |                                                                   |<-       tileWidth       ->|  v                                                                   |        (in pixels)        | tileRow axis ```
      * OGC API Tile
      */
-    tile(requestParameters: TileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile>;
+    tile(requestParameters: TileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile | null | undefined>;
     /**
      * Creates request options for tileMatrixSet without sending the request
      */

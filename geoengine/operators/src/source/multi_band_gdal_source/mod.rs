@@ -574,6 +574,7 @@ impl InitializedGdalSourceOperator {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
@@ -628,7 +629,7 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         Some(self.data_name.to_string())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -2964,6 +2965,7 @@ mod tests {
         // the full resolution is 0.2, so 0.8 is level 4
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.8, 0.8))
+            .await
             .unwrap();
 
         let TypedRasterOperator::MultiBandGdalSource(optimized) = optimized else {

@@ -147,6 +147,7 @@ impl RasterOperator for Reflectance {
     span_fn!(Reflectance);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedReflectance {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -179,14 +180,14 @@ impl InitializedRasterOperator for InitializedReflectance {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(Reflectance {
             params: self.params,
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

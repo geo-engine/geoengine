@@ -1,3 +1,4 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::model::{
@@ -91,7 +92,7 @@ pub enum UploadInspectionError {
     },
 }
 
-pub(crate) fn init_dataset_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_dataset_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
@@ -102,6 +103,7 @@ where
 
     let dataset_routes = routes!(
         OpenApiRouter::new(),
+        filter,
         suggest_meta_data_handler,
         auto_create_dataset_handler,
         list_volume_file_layers_handler,
@@ -118,7 +120,7 @@ where
     )
     .layer(Extension(JsonLimit(config_dataset_json_limit)));
 
-    routes!(dataset_routes, list_datasets_handler,)
+    routes!(dataset_routes, filter, list_datasets_handler,)
 }
 
 /// Lists available volumes.

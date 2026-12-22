@@ -214,6 +214,7 @@ macro_rules! impl_mock_feature_collection_source {
             span_fn!($newtype);
         }
 
+        #[async_trait::async_trait]
         impl InitializedVectorOperator
             for InitializedMockFeatureCollectionSource<VectorResultDescriptor, $geometry>
         {
@@ -239,7 +240,7 @@ macro_rules! impl_mock_feature_collection_source {
                 self.path.clone()
             }
 
-            fn optimize(
+            async fn optimize(
                 &self,
                 _target_resolution: SpatialResolution,
             ) -> Result<TypedVectorOperator, OptimizationError> {

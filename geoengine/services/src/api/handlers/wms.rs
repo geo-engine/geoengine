@@ -1,5 +1,6 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -62,12 +63,12 @@ pub enum WmsError {
     InvalidCustomStyle { source: InputRejection },
 }
 
-pub(crate) fn init_wms_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_wms_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(OpenApiRouter::new(), wms_handler,)
+    routes!(OpenApiRouter::new(), filter, wms_handler,)
 }
 
 #[derive(Debug, Deserialize)]

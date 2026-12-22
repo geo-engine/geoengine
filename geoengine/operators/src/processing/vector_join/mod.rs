@@ -222,6 +222,7 @@ pub struct InitializedVectorJoin {
     state: InitializedVectorJoinParams,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedVectorJoin {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         match &self.state.join_type {
@@ -300,7 +301,7 @@ impl InitializedVectorOperator for InitializedVectorJoin {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
@@ -309,8 +310,8 @@ impl InitializedVectorOperator for InitializedVectorJoin {
                 join_type: self.state.join_type.clone(),
             },
             sources: VectorJoinSources {
-                left: self.left.optimize(target_resolution)?,
-                right: self.right.optimize(target_resolution)?,
+                left: self.left.optimize(target_resolution).await?,
+                right: self.right.optimize(target_resolution).await?,
             },
         }
         .typed())

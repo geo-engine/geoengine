@@ -443,6 +443,7 @@ impl OgrSource {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedOgrSource {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         Ok(match self.result_descriptor.data_type {
@@ -505,7 +506,7 @@ impl InitializedVectorOperator for InitializedOgrSource {
         Some(self.data.clone())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         _resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<TypedVectorOperator, crate::optimization::OptimizationError> {

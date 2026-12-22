@@ -212,6 +212,7 @@ pub struct InitializedVisualPointClustering {
     resolution: PositiveFiniteF64,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedVisualPointClustering {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         match self.vector_source.query_processor()? {
@@ -260,14 +261,14 @@ impl InitializedVectorOperator for InitializedVisualPointClustering {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(VisualPointClustering {
             params: self.params.clone(),
             sources: SingleVectorSource {
-                vector: self.vector_source.optimize(target_resolution)?,
+                vector: self.vector_source.optimize(target_resolution).await?,
             },
         }
         .typed())

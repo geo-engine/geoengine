@@ -142,11 +142,53 @@ impl RasterOperator for Warp {
             .initialize_sources(path.clone(), context)
             .await?;
         let warp =
-            InitializedWarp::new(name, path, initialized_source.raster, self.params, context)?;
+            InitializedWarp::new(name, path, initialized_source.raster, self.params, context)
+                .await?;
         Ok(warp.boxed())
     }
 
     span_fn!(Warp);
+}
+
+/// What a `Warp` from `source_srs` to `target_srs` needs from PROJ besides its output grid: the
+/// poles of the target spatial reference in the source's, and the resolution that the kernel
+/// compares with the output's. That is the input's resolution in the target spatial reference, as
+/// the one of the reprojected input grid, if `params` chooses a kernel other than nearest neighbour.
+/// See [`unprojected_source`] for a `Warp` within one spatial reference.
+fn projected_source(
+    in_descriptor: &RasterResultDescriptor,
+    params: &WarpParams,
+    source_srs: SpatialReference,
+    target_srs: SpatialReference,
+    crs_metadata: &dyn CrsMetadataLookup,
+) -> Result<(PoleBounds, SpatialResolution)> {
+    let poles = PoleBounds::new::<DefaultCoordinateProjector>(target_srs, source_srs);
+    let uses_methods = params.downsampling != WarpDownsampling::Nearest
+        || params.upsampling != WarpUpsampling::Nearest;
+    let in_resolution = if uses_methods {
+        warped_spatial_grid(
+            in_descriptor,
+            &WarpParams {
+                output_resolution: None,
+                output_origin_reference: None,
+                ..*params
+            },
+            crs_metadata,
+        )?
+        .spatial_resolution()
+    } else {
+        in_descriptor.spatial_grid.spatial_resolution()
+    };
+    Ok((poles, in_resolution))
+}
+
+/// What [`projected_source`] gives for a `Warp` within one spatial reference, without PROJ: no
+/// poles, and the input's own resolution.
+fn unprojected_source(in_descriptor: &RasterResultDescriptor) -> (PoleBounds, SpatialResolution) {
+    (
+        PoleBounds::none(),
+        in_descriptor.spatial_grid.spatial_resolution(),
+    )
 }
 
 /// The grid that `Warp` with `params` puts a raster with `in_descriptor` on.
@@ -216,16 +258,24 @@ pub fn warped_spatial_grid(
 ///
 /// # Errors
 /// If the output grid cannot be computed or the source cannot be rewritten.
-pub fn source_at_overview_level(
+pub async fn source_at_overview_level(
     source: &dyn InitializedRasterOperator,
     params: &WarpParams,
-    crs_metadata: &dyn CrsMetadataLookup,
+    crs_metadata: Arc<dyn CrsMetadataLookup>,
 ) -> Result<Option<TypedRasterOperator>> {
-    let Some(overview_resolution) = overview_level_resolution(source, params, crs_metadata)? else {
+    let in_descriptor = source.result_descriptor().clone();
+    let params = *params;
+    // PROJ work, which does not run on the async runtime
+    let overview_resolution = crate::util::spawn_blocking(move || {
+        overview_level_resolution(&in_descriptor, &params, crs_metadata.as_ref())
+    })
+    .await??;
+    let Some(overview_resolution) = overview_resolution else {
         return Ok(None);
     };
     source
         .optimize(overview_resolution)
+        .await
         .map(Some)
         .map_err(|source| Error::Optimization { source })
 }
@@ -237,14 +287,13 @@ pub fn source_at_overview_level(
 /// # Errors
 /// If the output grid cannot be computed.
 fn overview_level_resolution(
-    source: &dyn InitializedRasterOperator,
+    in_descriptor: &RasterResultDescriptor,
     params: &WarpParams,
     crs_metadata: &dyn CrsMetadataLookup,
 ) -> Result<Option<SpatialResolution>> {
     let Some(output_resolution) = params.output_resolution else {
         return Ok(None);
     };
-    let in_descriptor = source.result_descriptor();
     let native_resolution = warped_spatial_grid(
         in_descriptor,
         &WarpParams {
@@ -318,18 +367,20 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
     /// # Errors
     /// If the source has no spatial reference, or does not intersect the area of use of the
     /// target spatial reference, or as [`Self::with_output_grid`].
-    pub fn new(
+    pub async fn new(
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
         source: O,
         params: WarpParams,
         context: &dyn ExecutionContext,
     ) -> Result<Self> {
-        let out_grid = warped_spatial_grid(
-            source.result_descriptor(),
-            &params,
-            context.crs_metadata().as_ref(),
-        )?;
+        let in_descriptor = source.result_descriptor().clone();
+        let crs_metadata = context.crs_metadata().clone();
+        // PROJ work, which does not run on the async runtime
+        let out_grid = crate::util::spawn_blocking(move || {
+            warped_spatial_grid(&in_descriptor, &params, crs_metadata.as_ref())
+        })
+        .await??;
         Self::with_output_grid(
             WarpOrigin {
                 name,
@@ -342,6 +393,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             out_grid,
             context,
         )
+        .await
     }
 
     /// A `Warp` of `source` onto `out_grid`, which the caller computed from `params`, e.g. with the
@@ -352,7 +404,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
     /// # Errors
     /// If the source has no spatial reference, or `mode` is used with a float input or exceeds its
     /// memory limit.
-    pub fn with_output_grid(
+    pub async fn with_output_grid(
         origin: WarpOrigin,
         source: O,
         params: WarpParams,
@@ -373,6 +425,24 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
         let source_srs = source_srs(in_descriptor)?;
         let target_srs = params.target_spatial_reference.unwrap_or(source_srs);
 
+        let (poles, in_resolution) = if source_srs == target_srs {
+            unprojected_source(in_descriptor)
+        } else {
+            // PROJ work, which does not run on the async runtime
+            let in_descriptor = in_descriptor.clone();
+            let crs_metadata = context.crs_metadata().clone();
+            crate::util::spawn_blocking(move || {
+                projected_source(
+                    &in_descriptor,
+                    &params,
+                    source_srs,
+                    target_srs,
+                    crs_metadata.as_ref(),
+                )
+            })
+            .await??
+        };
+
         let state = TileReprojectionSubqueryGridInfo {
             in_spatial_grid: in_descriptor
                 .spatial_grid_descriptor()
@@ -381,32 +451,10 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             out_spatial_grid: out_grid
                 .tiling_grid_definition(tiling_specification)
                 .tiling_spatial_grid_definition(),
-            poles: if source_srs == target_srs {
-                PoleBounds::none()
-            } else {
-                PoleBounds::new::<DefaultCoordinateProjector>(target_srs, source_srs)
-            },
+            poles,
         };
 
         let reproject = always_reproject || source_srs != target_srs;
-        let uses_methods = params.downsampling != WarpDownsampling::Nearest
-            || params.upsampling != WarpUpsampling::Nearest;
-        // whether the output is coarser or finer: compared with the input's resolution in the
-        // target spatial reference, as the one of the reprojected input grid
-        let in_resolution = if uses_methods && source_srs != target_srs {
-            warped_spatial_grid(
-                in_descriptor,
-                &WarpParams {
-                    output_resolution: None,
-                    output_origin_reference: None,
-                    ..params
-                },
-                context.crs_metadata().as_ref(),
-            )?
-            .spatial_resolution()
-        } else {
-            in_descriptor.spatial_grid.spatial_resolution()
-        };
         let kernel = warp_kernel(&params, in_resolution, out_grid.spatial_resolution());
         // `mode` counts each distinct value, which floats rarely repeat
         if kernel == Some(WarpKernel::Mode)
@@ -617,6 +665,7 @@ pub struct WarpOrigin {
     pub always_reproject: bool,
 }
 
+#[async_trait::async_trait]
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp<O> {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source = self.source.query_processor()?;
@@ -700,7 +749,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -718,22 +767,32 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
             ..self.params
         };
 
-        let in_resolution =
-            match overview_level_resolution(&self.source, &params, self.crs_metadata.as_ref()) {
-                Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
-                    self.source
-                        .result_descriptor()
-                        .spatial_grid
-                        .spatial_resolution()
-                }),
-                // the output grid cannot be computed for the optimized source
-                Err(error) => {
-                    return Err(OptimizationError::ProjectionOptimizationFailed {
-                        source: Box::new(error),
-                    });
-                }
-            };
-        let source = self.source.optimize(in_resolution)?;
+        // PROJ work, which does not run on the async runtime
+        let overview_resolution = {
+            let in_descriptor = self.source.result_descriptor().clone();
+            let crs_metadata = self.crs_metadata.clone();
+            crate::util::spawn_blocking(move || {
+                overview_level_resolution(&in_descriptor, &params, crs_metadata.as_ref())
+            })
+            .await
+            .map_err(Error::from)
+            .flatten()
+        };
+        let in_resolution = match overview_resolution {
+            Ok(overview_resolution) => overview_resolution.unwrap_or_else(|| {
+                self.source
+                    .result_descriptor()
+                    .spatial_grid
+                    .spatial_resolution()
+            }),
+            // the output grid cannot be computed for the optimized source
+            Err(error) => {
+                return Err(OptimizationError::ProjectionOptimizationFailed {
+                    source: Box::new(error),
+                });
+            }
+        };
+        let source = self.source.optimize(in_resolution).await?;
 
         // the optimized source is already on the output grid: nothing to warp
         if self.is_output_grid(in_resolution, target_resolution) {
@@ -1605,8 +1664,9 @@ mod tests {
         let optimized = source_at_overview_level(
             initialized.as_ref(),
             &resample_params(SpatialResolution::new_unchecked(0.5, 0.3)),
-            exe_ctx.crs_metadata.as_ref(),
+            exe_ctx.crs_metadata.clone(),
         )
+        .await
         .unwrap();
         let Some(TypedRasterOperator::GdalSource(gdal_source)) = optimized else {
             panic!("the source should be optimized, was {optimized:?}");
@@ -1621,8 +1681,9 @@ mod tests {
             source_at_overview_level(
                 initialized.as_ref(),
                 &resample_params(SpatialResolution::new_unchecked(0.5, 0.05)),
-                exe_ctx.crs_metadata.as_ref(),
+                exe_ctx.crs_metadata.clone(),
             )
+            .await
             .unwrap()
             .is_none()
         );
@@ -1645,6 +1706,7 @@ mod tests {
 
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.4, 0.2))
+            .await
             .unwrap();
 
         let TypedRasterOperator::Warp(optimized) = optimized else {
@@ -1680,6 +1742,7 @@ mod tests {
             .await
             .unwrap()
             .optimize(target)
+            .await
             .unwrap();
         let TypedRasterOperator::GdalSource(gdal_source) = &optimized else {
             panic!(
@@ -1699,6 +1762,7 @@ mod tests {
         .await
         .unwrap()
         .optimize(target)
+        .await
         .unwrap();
         let TypedRasterOperator::Warp(converting) = &converting else {
             panic!("the warp should stay to convert the data type, was {converting:?}");
