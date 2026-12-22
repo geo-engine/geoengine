@@ -140,7 +140,7 @@ impl Tags {
         self.geo_keys.get(3).is_some_and(|&keys| keys > 0)
     }
 
-    /// The EPSG code, as of a COG.
+    /// The EPSG code, as of a TIFF.
     fn epsg(&self) -> Option<u32> {
         crate::tiff::epsg_of_geo_keys(
             self.key(MODEL_TYPE),

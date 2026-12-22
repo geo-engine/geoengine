@@ -809,7 +809,7 @@ impl QuotaCheck for NoQuota {
 /// The native raster reader as the server's settings make it, with both formats on.
 /// `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS` and
 /// `GEOENGINE_BENCH_MAX_DECODES` change its byte cache, connections per host and decodes in
-/// flight (0: one per core); `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG
+/// flight (0: one per core); `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a TIFF
 /// or JPEG 2000 read fetches; `GEOENGINE_BENCH_DECODED_MB` its cache of decoded blocks;
 /// `GEOENGINE_BENCH_PACE_PER` how it paces rate limits.
 #[allow(clippy::too_many_lines, reason = "a line per setting")]

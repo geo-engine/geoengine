@@ -1,4 +1,4 @@
-//! The header of a COG from its IFDs: which files the reader reads, their levels, geo transform
+//! The header of a TIFF from its IFDs: which files the reader reads, their levels, geo transform
 //! and GDAL metadata.
 
 use super::LevelIfds;
@@ -48,14 +48,14 @@ pub(super) struct Image {
     pub ifd: ImageFileDirectory,
 }
 
-/// The header of a COG and the IFDs of each of its levels.
+/// The header of a TIFF and the IFDs of each of its levels.
 pub(super) struct CheckedHeader {
     pub header: Header,
     /// full resolution first, then the overviews from fine to coarse, as in `header`
     pub levels: Vec<LevelIfds>,
 }
 
-/// The header of a COG from the images of its files, the raster's own first, or why the native
+/// The header of a TIFF from the images of its files, the raster's own first, or why the native
 /// reader does not read it. Its steps:
 ///
 /// 1. the sample type and bands of the first image, which all levels must have;

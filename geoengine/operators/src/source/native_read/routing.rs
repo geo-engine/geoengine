@@ -15,7 +15,7 @@ pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 /// An open option the format does not accept may change what GDAL reads.
 const OPEN_OPTIONS: &str = "open options";
 
-/// A COG accepts no open option. Its header gives the items of `GDAL_METADATA` and
+/// The TIFF reader accepts no open option. Its header gives the items of `GDAL_METADATA` and
 /// `AREA_OR_POINT`, not the TIFF tags and other domains GDAL reports.
 pub(super) fn tiff_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
     if params.gdal_open_options.iter().flatten().next().is_some() {
@@ -282,7 +282,7 @@ pub(super) fn harmless(key: &str, value: &str) -> bool {
 }
 
 /// GDAL reads the files next to a local file that it finds as part of it (gdalopeninfo.cpp). This
-/// reader reads the overviews and masks of a COG (`.ovr`, `.msk`, `.msk.ovr`) and no others: a
+/// reader reads the overviews and masks of a TIFF (`.ovr`, `.msk`, `.msk.ovr`) and no others: a
 /// local file with another one next to it is the workers'.
 pub(super) async fn without_sidecars(
     params: &GdalDatasetParameters,
@@ -298,7 +298,7 @@ pub(super) async fn without_sidecars(
     if !target.location.reads_sidecar_files() {
         return Ok(());
     }
-    // this reader reads them only with a COG
+    // this reader reads them only with a TIFF
     let unread = if target.format == NativeFormat::Tif {
         &[][..]
     } else {

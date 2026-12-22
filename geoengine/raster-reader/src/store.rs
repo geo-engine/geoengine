@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub struct RasterStoreConfig {
     /// how bytes are fetched and cached
     pub bytes: ByteSourceConfig,
-    /// What COG reads fetch. The header of a COG is at its start; a miss reads ahead, because
+    /// What TIFF reads fetch. The header of a COG is at its start; a miss reads ahead, because
     /// requests cost more than bytes.
     pub tiff: Fetch,
     /// What JPEG 2000 reads fetch. The main header is at the start; misses read ahead, as a
@@ -30,7 +30,7 @@ pub struct RasterStoreConfig {
     /// one per core. Each decode runs in the rayon pool its read passes, and uses its threads.
     pub max_decodes: Option<NonZeroUsize>,
     /// Bytes of decoded blocks kept for the reads that share them: the bands of a block of all
-    /// bands, a COG's mask, and the reads of a JPEG 2000 tile; `None` keeps none.
+    /// bands, a TIFF's mask, and the reads of a JPEG 2000 tile; `None` keeps none.
     pub decoded_bytes: Option<NonZeroU64>,
     /// whether JPEG 2000 files of the 9/7 wavelet are read, whose pixels may differ from GDAL's by
     /// 1; else they are `Unsupported`

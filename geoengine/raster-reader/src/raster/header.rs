@@ -119,7 +119,7 @@ pub struct Header {
     pub geo_transform_of_negative_scale_y: Option<[f64; 6]>,
     /// the EPSG code of the CRS, if the file names one
     pub epsg: Option<u32>,
-    /// the bands of the raster; a COG of several stores each in blocks of its own
+    /// the bands of the raster; a TIFF of several may store each in blocks of its own
     pub bands: u16,
     /// whether a mask says which pixels are valid, the same for all bands
     pub has_mask: bool,

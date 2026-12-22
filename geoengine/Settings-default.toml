@@ -63,8 +63,9 @@ tile_shape_pixels_y = 512
 # endpoint or region, remote files without GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR, and files with
 # other GDAL config options (e.g. GDAL_HTTP_HEADERS) in their dataset.
 [raster.native_reader]
-# the formats read this way: "tif" (COG, .tif or .tiff) and "jp2" (JPEG 2000, .jp2, .j2k or
-# .j2c). Empty: GDAL reads every file. GDAL reads a file of these formats that the reader cannot.
+# the formats read this way: "tif" (tiled TIFF, a COG or not, .tif or .tiff) and "jp2" (JPEG 2000,
+# .jp2, .j2k or .j2c). Empty: GDAL reads every file. GDAL reads a file of these formats that the
+# reader cannot.
 formats = []
 # decodes in flight at once, over all reads, which bounds the memory they hold; unset = one per
 # core. Each decode uses threads of the query's rayon pool ([query_context] rayon_threads).
@@ -77,7 +78,7 @@ fallback_ttl_seconds = 3600
 remembered_files = 4096
 # whether it also reads local files (plain paths, not /vsizip/ and the like), only with
 # `[cache] block_reads = "on"`. Unless GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR, GDAL reads a file
-# with files next to it other than the .ovr, .msk and .msk.ovr of a COG (e.g. .aux.xml).
+# with files next to it other than the .ovr, .msk and .msk.ovr of a TIFF (e.g. .aux.xml).
 local_files = false
 
 # the cache of downloaded bytes, shared by all reads
@@ -294,7 +295,7 @@ layer_collection_defs_path = "./test_data/layer_collection_defs"
 [gdal_process_pool]
 # GDAL worker processes. Each keeps its last dataset open, so idle workers act as a cache: with
 # many files (e.g. one per scene and band), more processes reuse more open datasets, at the cost
-# of memory per process. 0 is for a server whose rasters are all remote COG or JPEG 2000 files
+# of memory per process. 0 is for a server whose rasters are all remote TIFF or JPEG 2000 files
 # that the native reader reads: it saves the workers' memory. Then only the native reader reads
 # rasters, through block reads ([cache] enabled, enable_new_raster_cache, block_reads not "off",
 # and a format in [raster.native_reader] formats; the server does not start without them). Every

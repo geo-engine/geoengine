@@ -1,4 +1,5 @@
-//! Cloud-optimized `GeoTIFF` files: the header and its levels, and whole blocks of one level.
+//! Tiled `GeoTIFF` files, cloud-optimized or not: the header and its levels, and whole blocks of
+//! one level.
 //!
 //! `async-tiff` parses the IFDs and decodes the blocks; it gets its bytes through the byte source,
 //! so the byte source's planning, cache and limits apply.
@@ -32,7 +33,7 @@ use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-/// What a COG has per level: the image file directories (IFDs) of its data and of its mask, and
+/// What a TIFF has per level: the image file directories (IFDs) of its data and of its mask, and
 /// the bytes of their blocks.
 #[derive(Debug)]
 struct LevelIfds {
@@ -68,7 +69,7 @@ struct TiffFile {
     endianness: Endianness,
 }
 
-/// An opened COG: its header and the IFDs of its levels and masks.
+/// An opened TIFF: its header and the IFDs of its levels and masks.
 #[derive(Debug)]
 pub struct Tiff {
     /// the raster's own file first

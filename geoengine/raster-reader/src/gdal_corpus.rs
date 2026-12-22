@@ -211,7 +211,7 @@ async fn compare<F: RasterFile>(
     }
 }
 
-/// Every band and level of `ours` against GDAL, with the nodata of COGs.
+/// Every band and level of `ours` against GDAL, with the nodata of TIFF files.
 #[allow(clippy::float_cmp, reason = "the stored values, exactly")]
 async fn compare_bands<F: RasterFile>(
     store: &RasterStore,

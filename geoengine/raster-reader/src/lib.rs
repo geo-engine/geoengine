@@ -8,7 +8,7 @@
 //! The modules follow these layers:
 //! - `bytes`: where a file is, the stores, and the byte source that caches, shares and limits
 //!   the downloads;
-//! - `cog` and `jpeg2000`: one format each, from its header and index to its decoded blocks;
+//! - `tiff` and `jpeg2000`: one format each, from its header and index to its decoded blocks;
 //! - `raster`: the header and pixels a read returns, whatever the format;
 //! - `store`: the entry point, [`RasterStore`], and [`RasterFile`], through which a file of any
 //!   format is opened and read.

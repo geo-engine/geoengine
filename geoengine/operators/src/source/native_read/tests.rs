@@ -537,7 +537,7 @@ async fn it_reads_a_negative_y_scale_as_the_gdal_workers_do() {
     assert_eq!(heights, [-0.1, -0.1, 0.1]);
 }
 
-/// With `local_files`, local COGs are read natively as the workers read them, and a missing
+/// With `local_files`, local TIFF files are read natively as the workers read them, and a missing
 /// one as no data; without, they are left to GDAL.
 #[tokio::test]
 async fn it_reads_local_files_only_if_the_settings_say_so() {
@@ -1385,7 +1385,7 @@ async fn it_reads_every_unit_with_the_reader_of_the_header() {
     );
 }
 
-/// An uncompressed noise COG of 600 by 600 pixels in 256 pixel blocks on its own range server,
+/// An uncompressed noise TIFF of 600 by 600 pixels in 256 pixel blocks on its own range server,
 /// whose units are read with requests of their own, and its dataset with `max_retries`.
 fn noise_file(max_retries: usize) -> (tempfile::TempDir, RangeServer, GdalDatasetParameters) {
     let dir = tempfile::tempdir().unwrap();

@@ -1,4 +1,4 @@
-//! The COG reader against GDAL: every level of every test file must give GDAL's pixels and masks.
+//! The TIFF reader against GDAL: every level of every test file must give GDAL's pixels and masks.
 //! Variants are written with GDAL at test time, so no binary fixtures are needed.
 
 use crate::bytes::{ByteSourceConfig, Fetch, Location, ReadStats, StoreOptions};

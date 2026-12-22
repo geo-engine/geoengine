@@ -1074,7 +1074,7 @@ fn fetch(header_kb: NonZeroU64, fetch_kb: NonZeroU64) -> Fetch {
 /// How JPEG 2000 files are read (`[raster.native_reader.jp2]`).
 #[derive(Debug, Deserialize, Clone)]
 pub struct NativeReaderJp2 {
-    // not a flattened struct shared with the COGs: serde's flatten does not take numbers from environment
+    // not a flattened struct shared with the TIFF files: serde's flatten does not take numbers from environment
     // variables, which are strings
     /// what an open fetches of a file's start, where its main header and tile index are
     pub header_kb: NonZeroU64,
