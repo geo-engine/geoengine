@@ -133,15 +133,28 @@ fn gml_root_instance(gml_data: &[u8]) -> Option<&[u8]> {
         })
 }
 
-/// The georeference of the first `RectifiedGrid` of a GMLJP2 document.
+/// The element of a `RectifiedGrid` whose text [`parse`] reads next.
+#[derive(Clone, Copy)]
+enum GridText {
+    AxisName,
+    Pos,
+    OffsetVector,
+}
+
+/// The georeference of the first `RectifiedGrid` of a GMLJP2 document. Its steps:
+///
+/// 1. the XML scanned for the CRS, the origin, the offset vectors and the axis names;
+/// 2. the two offset vectors and the EPSG code;
+/// 3. the numbers swapped where GDAL swaps them;
+/// 4. the geo transform, from the centre of the first pixel.
 fn parse(xml: &str) -> Option<Georeference> {
+    // 1. the grid's values
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut srs: Option<String> = None;
     let mut origin: Option<[f64; 2]> = None;
     let mut vectors: Vec<[f64; 2]> = Vec::new();
     let mut axes: Vec<String> = Vec::new();
-    // the element whose text is read next
-    let mut text_of: Option<&'static str> = None;
+    let mut text_of: Option<GridText> = None;
     loop {
         match reader.read_event().ok()? {
             Event::Start(element) => {
@@ -150,24 +163,19 @@ fn parse(xml: &str) -> Option<Georeference> {
                     srs = srs.or_else(|| String::from_utf8(attribute.value.to_vec()).ok());
                 }
                 text_of = match name.as_ref() {
-                    b"axisName" => Some("axisName"),
-                    b"pos" => Some("pos"),
-                    b"offsetVector" => Some("offsetVector"),
+                    b"axisName" => Some(GridText::AxisName),
+                    b"pos" => Some(GridText::Pos),
+                    b"offsetVector" => Some(GridText::OffsetVector),
                     _ => None,
                 };
             }
             Event::Text(text) => {
                 let Some(of) = text_of.take() else { continue };
                 let text = text.decode().ok()?;
-                if of == "axisName" {
-                    axes.push(text.trim().to_ascii_lowercase());
-                    continue;
-                }
-                let numbers = pair(&text)?;
-                if of == "pos" {
-                    origin = origin.or(Some(numbers));
-                } else {
-                    vectors.push(numbers);
+                match of {
+                    GridText::AxisName => axes.push(text.trim().to_ascii_lowercase()),
+                    GridText::Pos => origin = origin.or(Some(pair(&text)?)),
+                    GridText::OffsetVector => vectors.push(pair(&text)?),
                 }
             }
             Event::End(element) if element.local_name().as_ref() == b"RectifiedGrid" => break,
@@ -175,10 +183,13 @@ fn parse(xml: &str) -> Option<Georeference> {
             _ => text_of = None,
         }
     }
+
+    // 2. the vectors and the CRS
     let (mut origin, [mut x, mut y]) = (origin?, <[[f64; 2]; 2]>::try_from(vectors).ok()?);
     let srs = srs?;
     let epsg = epsg(&srs)?;
-    // axes named by their direction say the order themselves, and GDAL follows them
+
+    // 3. axes named by their direction say the order themselves, and GDAL follows them
     let named = |prefixes: [&str; 2]| {
         let named = |axis: &String| prefixes.iter().any(|prefix| axis.starts_with(prefix));
         axes.iter().any(named)
@@ -193,6 +204,8 @@ fn parse(xml: &str) -> Option<Georeference> {
         }
         AxisOrder::NorthEast => return None,
     }
+
+    // 4. the geo transform
     Some(Georeference {
         geo_transform: [
             origin[0] - f64::midpoint(x[0], y[0]),
