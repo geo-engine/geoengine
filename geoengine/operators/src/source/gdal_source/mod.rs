@@ -339,6 +339,19 @@ where
             })
             .boxed())
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, it could tell the bounds of the files of each step, as the multi
+        // band GDAL source does
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 pub type GdalSource = SourceOperator<GdalSourceParameters>;
@@ -552,6 +565,7 @@ impl InitializedGdalSourceOperator {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
@@ -606,7 +620,7 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         Some(self.data_name.to_string())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -666,9 +680,9 @@ mod tests {
     use geoengine_datatypes::primitives::DateTimeParseFormat;
     use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D, TimeInstance};
     use geoengine_datatypes::raster::{
-        BoundedGrid, EmptyGrid2D, GeoTransform, GridBounds, GridIdx2D, GridShape2D, GridSize,
-        RasterPropertiesEntryType, RasterPropertiesKey, SpatialGridDefinition, TileInformation,
-        TilesEqualIgnoringCacheHint, TilingStrategy,
+        BoundedGrid, EmptyGrid2D, GeoTransform, GridBounds, GridShape2D, GridSize,
+        RasterPropertiesEntryType, RasterPropertiesKey, SpatialGridDefinition, TileIdx,
+        TileInformation, TileSize, TilesEqualIgnoringCacheHint, TilingStrategy,
     };
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use geoengine_datatypes::util::{gdal::hide_gdal_errors, test::TestDefault};
@@ -726,7 +740,7 @@ mod tests {
 
     #[test]
     fn tiling_strategy_origin() {
-        let tile_size_in_pixels = [600, 600];
+        let tile_size = TileSize::new_unchecked(600, 600);
         let dataset_upper_right_coord = (-180.0, 90.0).into();
         let dataset_x_pixel_size = 0.1;
         let dataset_y_pixel_size = -0.1;
@@ -739,32 +753,34 @@ mod tests {
         let partition = SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap();
 
         let origin_split_tileing_strategy = TilingStrategy {
-            tile_size_in_pixels: tile_size_in_pixels.into(),
+            tile_size,
             geo_transform: dataset_geo_transform,
         };
 
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .upper_left_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .min_index(),
             [0, 0].into()
         );
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .lower_right_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .max_index(),
             [1800 - 1, 3600 - 1].into()
         );
 
         let tile_grid = origin_split_tileing_strategy.tile_grid_box(partition);
-        assert_eq!(tile_grid.axis_size(), [3, 6]);
+        assert_eq!(tile_grid.grid_bounds().axis_size(), [3, 6]);
         assert_eq!(tile_grid.min_index(), [0, 0].into());
         assert_eq!(tile_grid.max_index(), [2, 5].into());
     }
 
     #[test]
     fn tiling_strategy_zero() {
-        let tile_size_in_pixels = [600, 600];
+        let tile_size = TileSize::new_unchecked(600, 600);
         let dataset_x_pixel_size = 0.1;
         let dataset_y_pixel_size = -0.1;
         let central_geo_transform = GeoTransform::new_with_coordinate_x_y_unchecked(
@@ -777,32 +793,34 @@ mod tests {
         let partition = SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap();
 
         let origin_split_tileing_strategy = TilingStrategy {
-            tile_size_in_pixels: tile_size_in_pixels.into(),
+            tile_size,
             geo_transform: central_geo_transform,
         };
 
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .upper_left_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .min_index(),
             [-900, -1800].into()
         );
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .lower_right_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .max_index(),
             [1800 / 2 - 1, 3600 / 2 - 1].into()
         );
 
         let tile_grid = origin_split_tileing_strategy.tile_grid_box(partition);
-        assert_eq!(tile_grid.axis_size(), [4, 6]);
+        assert_eq!(tile_grid.grid_bounds().axis_size(), [4, 6]);
         assert_eq!(tile_grid.min_index(), [-2, -3].into());
         assert_eq!(tile_grid.max_index(), [1, 2].into());
     }
 
     #[test]
     fn tile_idx_iterator() {
-        let tile_size_in_pixels = [600, 600];
+        let tile_size = TileSize::new_unchecked(600, 600);
         let dataset_x_pixel_size = 0.1;
         let dataset_y_pixel_size = -0.1;
         let central_geo_transform = GeoTransform::new_with_coordinate_x_y_unchecked(
@@ -815,11 +833,11 @@ mod tests {
         let grid_bounds = GridBoundingBox2D::new([-900, -1800], [899, 1799]).unwrap();
 
         let origin_split_tileing_strategy = TilingStrategy {
-            tile_size_in_pixels: tile_size_in_pixels.into(),
+            tile_size,
             geo_transform: central_geo_transform,
         };
 
-        let vres: Vec<GridIdx2D> = origin_split_tileing_strategy
+        let vres: Vec<TileIdx> = origin_split_tileing_strategy
             .tile_idx_iterator_from_grid_bounds(grid_bounds)
             .collect();
         assert_eq!(vres.len(), 4 * 6);
@@ -831,7 +849,7 @@ mod tests {
 
     #[test]
     fn tile_information_iterator() {
-        let tile_size_in_pixels = [600, 600];
+        let tile_size = TileSize::new_unchecked(600, 600);
         let dataset_x_pixel_size = 0.1;
         let dataset_y_pixel_size = -0.1;
 
@@ -845,7 +863,7 @@ mod tests {
         let grid_bounds = GridBoundingBox2D::new([-900, -1800], [899, 1799]).unwrap();
 
         let origin_split_tileing_strategy = TilingStrategy {
-            tile_size_in_pixels: tile_size_in_pixels.into(),
+            tile_size,
             geo_transform: central_geo_transform,
         };
 
@@ -855,35 +873,19 @@ mod tests {
         assert_eq!(vres.len(), 4 * 6);
         assert_eq!(
             vres[0],
-            TileInformation::new(
-                [-2, -3].into(),
-                tile_size_in_pixels.into(),
-                central_geo_transform,
-            )
+            TileInformation::new(TileIdx::new_y_x(-2, -3), tile_size, central_geo_transform,)
         );
         assert_eq!(
             vres[1],
-            TileInformation::new(
-                [-2, -2].into(),
-                tile_size_in_pixels.into(),
-                central_geo_transform,
-            )
+            TileInformation::new(TileIdx::new_y_x(-2, -2), tile_size, central_geo_transform,)
         );
         assert_eq!(
             vres[12],
-            TileInformation::new(
-                [0, -3].into(),
-                tile_size_in_pixels.into(),
-                central_geo_transform,
-            )
+            TileInformation::new(TileIdx::new_y_x(0, -3), tile_size, central_geo_transform,)
         );
         assert_eq!(
             vres[23],
-            TileInformation::new(
-                [1, 2].into(),
-                tile_size_in_pixels.into(),
-                central_geo_transform,
-            )
+            TileInformation::new(TileIdx::new_y_x(1, 2), tile_size, central_geo_transform,)
         );
     }
 
@@ -947,25 +949,13 @@ mod tests {
             TimeInterval::new_unchecked(1_388_534_400_000, 1_391_212_800_000)
         );
 
-        assert_eq!(
-            c[0].tile_information().global_tile_position(),
-            [-1, -1].into()
-        );
+        assert_eq!(c[0].tile_information().tile_position(), [-1, -1].into());
 
-        assert_eq!(
-            c[1].tile_information().global_tile_position(),
-            [-1, 0].into()
-        );
+        assert_eq!(c[1].tile_information().tile_position(), [-1, 0].into());
 
-        assert_eq!(
-            c[2].tile_information().global_tile_position(),
-            [0, -1].into()
-        );
+        assert_eq!(c[2].tile_information().tile_position(), [0, -1].into());
 
-        assert_eq!(
-            c[3].tile_information().global_tile_position(),
-            [0, 0].into()
-        );
+        assert_eq!(c[3].tile_information().tile_position(), [0, 0].into());
     }
 
     #[tokio::test]
@@ -1071,8 +1061,8 @@ mod tests {
         );
 
         TileInformation {
-            tile_size_in_pixels: shape,
-            global_tile_position: [0, 0].into(),
+            tile_size: TileSize::new_unchecked(shape.y(), shape.x()),
+            tile_position: TileIdx::new_y_x(0, 0),
             global_geo_transform: real_geotransform,
         }
     }
@@ -1355,6 +1345,7 @@ mod tests {
         // the full resolution is 0.1, so 0.4 is level 4
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .await
             .unwrap();
 
         let TypedRasterOperator::GdalSource(optimized) = optimized else {
@@ -1380,6 +1371,7 @@ mod tests {
         // level 16 is not declared, so level 4 is read and downsampled
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(1.6, 1.6))
+            .await
             .unwrap();
 
         let TypedRasterOperator::Downsampling(downsampling) = optimized else {
@@ -1399,7 +1391,9 @@ mod tests {
         let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
 
         // 0.3 is a multiple of the full resolution 0.1, but not of level 2
-        let result = initialized.optimize(SpatialResolution::new_unchecked(0.3, 0.3));
+        let result = initialized
+            .optimize(SpatialResolution::new_unchecked(0.3, 0.3))
+            .await;
 
         assert!(
             matches!(
@@ -1418,7 +1412,9 @@ mod tests {
         let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 3).await;
 
         // no coarser power-of-two level is a multiple of level 3
-        let result = initialized.optimize(SpatialResolution::new_unchecked(0.6, 0.6));
+        let result = initialized
+            .optimize(SpatialResolution::new_unchecked(0.6, 0.6))
+            .await;
 
         assert!(
             matches!(

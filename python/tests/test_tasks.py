@@ -5,7 +5,7 @@ import unittest
 from uuid import UUID
 
 import geoengine as ge
-from geoengine import DEFAULT_ISO_TIME_FORMAT, BadRequestException, ValidationError
+from geoengine import DEFAULT_ISO_TIME_FORMAT, NotFoundException, ValidationError
 from geoengine.tasks import (
     AbortedTaskStatusInfo,
     CompletedTaskStatusInfo,
@@ -16,6 +16,7 @@ from geoengine.tasks import (
     TaskStatus,
 )
 from tests.ge_test import GeoEngineTestInstance
+from tests.util import problem_details
 
 from . import UrllibMocker
 
@@ -46,7 +47,7 @@ class TaskTests(unittest.TestCase):
             )
 
             m.get(
-                "http://mock-instance/tasks/list",
+                "http://mock-instance/tasks/list?offset=0&limit=10",
                 json=[
                     {
                         "taskId": "e07aec1e-387a-4d24-8041-fbfba37eae2b",
@@ -133,7 +134,7 @@ class TaskTests(unittest.TestCase):
             )
 
             m.get(
-                "http://mock-instance/tasks/list",
+                "http://mock-instance/tasks/list?offset=0&limit=10",
                 json=[
                     {
                         "taskId": "e07aec1e-387a-4d24-8041-fbfba37eae2b",
@@ -167,7 +168,7 @@ class TaskTests(unittest.TestCase):
             )
 
             m.get(
-                "http://mock-instance/tasks/list",
+                "http://mock-instance/tasks/list?offset=0&limit=10",
                 json=[
                     {
                         "taskId": "e07aec1e-387a-4d24-8041-fbfba37eae2b",
@@ -321,11 +322,13 @@ class TaskTests(unittest.TestCase):
             )
             m.delete(
                 "http://mock-instance/tasks/9f008e47-645b-48de-a513-748a1d0c2a3f",
-                status_code=400,
-                json={
-                    "error": "TaskError",
-                    "message": "TaskError: Task not found with id: 9f008e47-645b-48de-a513-748a1d0c2a3f",
-                },
+                status_code=404,
+                json=problem_details(
+                    404,
+                    "task-not-found",
+                    "Task not found",
+                    "Task 9f008e47-645b-48de-a513-748a1d0c2a3f does not exist or is not accessible",
+                ),
             )
 
             ge.initialize("http://mock-instance")
@@ -334,8 +337,10 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(None, abort_success_task.abort())
 
             abort_failed_task = Task(TaskId(UUID("9f008e47-645b-48de-a513-748a1d0c2a3f")))
-            with self.assertRaises(BadRequestException):
+            with self.assertRaises(NotFoundException) as ctx:
                 abort_failed_task.abort()
+
+            self.assertEqual(ge.GeoEngineException(ctx.exception).name, "task-not-found")
 
 
 if __name__ == "__main__":

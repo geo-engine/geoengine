@@ -1,0 +1,11 @@
+{
+    "loading": {"block": ["**/main*.js"]},
+    "start": [],
+    "layer-added": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Natural Earth II – RGB",
+        {"wait": 15000}
+    ]
+}

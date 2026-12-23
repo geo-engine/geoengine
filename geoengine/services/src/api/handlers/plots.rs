@@ -1,17 +1,24 @@
+use crate::util::extractors::{Path, Query};
+use crate::util::route_filter::RouteFilter;
+use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::{
         model::datatypes::TimeInterval,
         ogc::util::{parse_bbox, parse_time},
     },
     config,
-    contexts::ApplicationContext,
+    contexts::{ApplicationContext, SessionContext},
     error::Result,
-    processing_graphs::processing_graph::ProcessingGraphId,
+    layers::dispatch::load_layer,
+    processing_graphs::{processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry},
     queries::{plot::plot, run_query},
-    util::{parsing::parse_spatial_resolution_option, server::connection_closed},
+    util::{parsing::parse_spatial_resolution_option, server::request_timeout},
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, web};
+use axum::extract::{FromRequestParts, State};
+use axum::response::IntoResponse;
 use geoengine_datatypes::{
+    dataset::{DataProviderId, LayerId},
     plots::PlotOutputFormat,
     primitives::{BoundingBox2D, SpatialResolution},
     spatial_reference::SpatialReference,
@@ -19,14 +26,20 @@ use geoengine_datatypes::{
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
-pub(crate) fn init_plot_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_plot_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/plot/{id}").route(web::get().to(get_plot_handler::<C>)));
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        get_plot_handler,
+        get_layer_plot_handler,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, IntoParams)]
@@ -103,31 +116,71 @@ pub(crate) struct GetPlot {
     )
 )]
 async fn get_plot_handler<C: ApplicationContext>(
-    req: HttpRequest,
-    id: web::Path<Uuid>,
-    params: web::Query<GetPlot>,
+    State(state): State<AppState<C>>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<GetPlot>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
-    let conn_closed = connection_closed(
-        &req,
+) -> Result<impl IntoResponse> {
+    let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
     );
 
-    let ctx = app_ctx.session_context(session);
-    let processing_graph_id = ProcessingGraphId(id.into_inner());
+    let ctx = state.app_ctx.session_context(session);
+    let processing_graph_id = ProcessingGraphId(id);
     let (output, computation_id) = run_query(
         &ctx,
-        conn_closed,
-        plot(ctx.clone(), processing_graph_id, params.into_inner()),
+        timeout,
+        plot(ctx.clone(), processing_graph_id, params),
     )
     .await?;
 
-    Ok(HttpResponse::Ok()
-        .append_header(computation_id)
-        .json(output))
+    Ok((computation_id, axum::Json(output)))
+}
+
+/// Generates the plot of a layer, e.g. of a plot in a project.
+#[utoipa::path(
+    tag = "Plots",
+    get,
+    path = "/plot/{provider}/{layer}",
+    responses(
+        (status = 200, description = "OK", body = WrappedPlotOutput)
+    ),
+    params(
+        GetPlot,
+        ("provider" = crate::api::model::datatypes::DataProviderId, description = "Data provider id"),
+        ("layer" = crate::api::model::datatypes::LayerId, description = "Layer id")
+    ),
+    security(
+        ("session_token" = [])
+    )
+)]
+async fn get_layer_plot_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
+    Path((provider, layer)): Path<(DataProviderId, LayerId)>,
+    Query(params): Query<GetPlot>,
+    session: C::Session,
+) -> Result<impl IntoResponse> {
+    let timeout = request_timeout(
+        config::get_config_element::<config::Plots>()?
+            .request_timeout_seconds
+            .map(Duration::from_secs),
+    );
+
+    let ctx = state.app_ctx.session_context(session);
+    let db = ctx.db();
+    let layer = load_layer(&db, provider, &layer).await?;
+    let processing_graph_id = db.register_processing_graph(layer.processing_graph).await?;
+
+    let (output, computation_id) = run_query(
+        &ctx,
+        timeout,
+        plot(ctx.clone(), processing_graph_id, params),
+    )
+    .await?;
+
+    Ok((computation_id, axum::Json(output)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -145,6 +198,8 @@ mod tests {
     use super::*;
     use crate::contexts::SessionContext;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
+    use crate::util::tests::TestResponse;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         api::model::datatypes::NamedData,
         api::model::processing_graphs::{
@@ -162,20 +217,15 @@ mod tests {
             send_test_request,
         },
     };
-    use actix_web::{
-        self,
-        dev::ServiceResponse,
-        http::{Method, header},
-    };
-    use actix_web_httpauth::headers::authorization::Bearer;
-    use geoengine_datatypes::{
-        primitives::DateTime, raster::TilingSpecification, spatial_reference::SpatialReference,
-    };
+    use axum::http::{Method, header};
+    use geoengine_datatypes::primitives::DateTime;
+    use geoengine_datatypes::raster::TileSize;
+    use geoengine_datatypes::raster::TilingSpecification;
     use serde_json::{Value, json};
     use tokio_postgres::NoTls;
 
     fn json_tiling_spec() -> TilingSpecification {
-        TilingSpecification::new([3, 2].into())
+        TilingSpecification::new(TileSize::new_unchecked(3, 2))
     }
 
     #[ge_context::test(tiling_spec = "json_tiling_spec")]
@@ -221,7 +271,7 @@ mod tests {
             ("time", "2014-05-01T00:00:00.0Z"),
             ("spatialResolution", "0.1,0.1"),
         ];
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/plot/{}?{}",
                 id,
@@ -299,7 +349,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/plot/{}?{}",
                 id,
@@ -388,7 +438,7 @@ mod tests {
     }
 
     fn json_vega_tiling_spec() -> TilingSpecification {
-        TilingSpecification::new([3, 2].into())
+        TilingSpecification::new(TileSize::new_unchecked(3, 2))
     }
 
     #[ge_context::test(tiling_spec = "json_vega_tiling_spec")]
@@ -446,7 +496,7 @@ mod tests {
             ("time", "2014-05-01T00:00:00.0Z"),
             ("spatialResolution", "0.1,0.1"),
         ];
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/plot/{}?{}",
                 id,
@@ -549,7 +599,7 @@ mod tests {
         async fn get_processing_graph_json(
             app_ctx: PostgresContext<NoTls>,
             method: Method,
-        ) -> ServiceResponse {
+        ) -> TestResponse {
             let session = app_ctx.create_anonymous_session().await.unwrap();
             let ctx = app_ctx.session_context(session.clone());
 
@@ -588,7 +638,7 @@ mod tests {
                 ("time", "2020-01-01T00:00:00.0Z"),
                 ("spatial_resolution", "0.1,0.1"),
             ];
-            let req = actix_web::test::TestRequest::default()
+            let req = TestRequest::default()
                 .method(method)
                 .uri(&format!(
                     "/plot/{}?{}",

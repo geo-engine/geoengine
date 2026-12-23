@@ -1,17 +1,16 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, inject, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {Component, inject, signal, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
 import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-toggle';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
-import {MatDialog, MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
+import {MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject, filter, firstValueFrom, merge} from 'rxjs';
 import {DataPath, MetaDataDefinition, Volume as VolumeDict} from '@geoengine/api-client';
-import {ConfirmationComponent, DatasetsService, errorToText, OgrDatasetComponent} from '@geoengine/common';
+import {ConfirmationService, DatasetsService, OgrDatasetComponent, onDialogDismiss} from '@geoengine/common';
+import {ErrorSnackBarService} from '../../util/error-snack-bar.service';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 enum DataPaths {
@@ -57,14 +56,14 @@ export interface AddDatasetForm {
         GdalMetadataListComponent,
         OgrDatasetComponent,
         MatButton,
-        AsyncPipe,
     ],
 })
 export class AddDatasetComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly dialogRef = inject<MatDialogRef<AddDatasetComponent, string>>(MatDialogRef);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
 
     DataPaths = DataPaths;
     DataTypes = DataTypes;
@@ -72,7 +71,7 @@ export class AddDatasetComponent {
     readonly gdalMetaDataList = viewChild(GdalMetadataListComponent);
     readonly ogrDatasetComponent = viewChild(OgrDatasetComponent);
 
-    volumes$ = new BehaviorSubject<VolumeDict[]>([]);
+    readonly volumes = signal<VolumeDict[]>([]);
 
     form: FormGroup<AddDatasetForm> = new FormGroup<AddDatasetForm>({
         name: new FormControl('', {
@@ -105,7 +104,8 @@ export class AddDatasetComponent {
     });
 
     constructor() {
-        merge(this.dialogRef.backdropClick(), this.dialogRef.keydownEvents().pipe(filter((event) => event.key === 'Escape'))).subscribe(
+        onDialogDismiss(
+            this.dialogRef,
             // eslint-disable-next-line @typescript-eslint/no-misused-promises
             async (event) => {
                 event.stopPropagation();
@@ -115,11 +115,7 @@ export class AddDatasetComponent {
                     return;
                 }
 
-                const confirmDialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-                    data: {message: 'Do you really want to stop creating the dataset? All changes will be lost.'},
-                });
-
-                const confirm = await firstValueFrom(confirmDialogRef.afterClosed());
+                const confirm = await this.confirmationService.confirm({action: 'discard', subject: 'new dataset'});
 
                 if (confirm) {
                     this.dialogRef.close();
@@ -128,7 +124,7 @@ export class AddDatasetComponent {
         );
 
         void this.datasetsService.getVolumes().then((volumes) => {
-            this.volumes$.next(volumes);
+            this.volumes.set(volumes);
         });
     }
 
@@ -226,8 +222,7 @@ export class AddDatasetComponent {
             const datasetName = await this.datasetsService.createDataset(this.dataPath(), definition);
             this.dialogRef.close(datasetName);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Creating dataset failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Creating dataset failed.');
         }
     }
 }

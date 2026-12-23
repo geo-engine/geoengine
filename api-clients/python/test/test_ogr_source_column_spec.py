@@ -36,7 +36,7 @@ class TestOgrSourceColumnSpec(unittest.TestCase):
         if include_optional:
             return OgrSourceColumnSpec(
                 format_specifics = geoengine_api_client.models.format_specifics.FormatSpecifics(
-                    csv = geoengine_api_client.models.format_specifics_csv.FormatSpecifics_csv(
+                    csv = geoengine_api_client.models.format_specifics_csv.FormatSpecificsCsv(
                         header = 'yes', ), ),
                 x = '',
                 y = '',

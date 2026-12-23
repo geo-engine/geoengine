@@ -1,0 +1,4 @@
+/* Global styles of the libraries that `core` uses. They style DOM that the libraries create themselves, so they cannot be component styles. Reference this file in the `styles` of an app in `angular.json`. */
+
+@import 'ol/ol.css';
+@import 'vis-timeline/styles/vis-timeline-graph2d.min.css';

@@ -7,9 +7,5 @@ mat-form-field {
 }
 
 .error {
-    color: var(--geoengine-warn-color, red);
-}
-
-pre.error {
-    overflow: auto;
+    color: var(--mat-sys-error, red);
 }

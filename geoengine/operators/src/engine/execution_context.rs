@@ -8,7 +8,7 @@ use crate::engine::{
 };
 use crate::error::Error;
 use crate::machine_learning::MlModelLoadingInfo;
-use crate::machine_learning::onnx_util::OrtEnvironment;
+use crate::machine_learning::inference::InferenceEnvironment;
 use crate::meta::quota::{QuotaChecker, QuotaTracking};
 use crate::meta::wrapper::InitializedOperatorWrapper;
 use crate::mock::MockDatasetDataSourceLoadingInfo;
@@ -17,10 +17,9 @@ use crate::source::gdal_worker_process::{
     DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, GdalProcessPoolAccess, WorkerConfig,
 };
 use crate::source::{
-    GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-    OgrSourceDataset,
+    GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
-use crate::util::test::{test_expression_environment, test_ort_environment};
+use crate::util::test::{test_expression_environment, test_inference_environment};
 use crate::util::{Result, create_rayon_thread_pool};
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataId, NamedData};
@@ -29,6 +28,7 @@ use geoengine_datatypes::primitives::{
     CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::TilingSpecification;
+use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
 use geoengine_datatypes::util::test::TestDefault;
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -45,11 +45,8 @@ pub trait ExecutionContext: Send
     + MetaDataProvider<MockDatasetDataSourceLoadingInfo, VectorResultDescriptor, VectorQueryRectangle>
     + MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
     + MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-    + MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > + GdalProcessPoolAccess
+    + MultiBandGdalMetaDataProvider
+    + GdalProcessPoolAccess
 {
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn tiling_specification(&self) -> TilingSpecification;
@@ -82,7 +79,7 @@ pub trait ExecutionContext: Send
     }
 
     /// The ONNX Runtime environment for creating ML model sessions.
-    fn ort_environment(&self) -> &OrtEnvironment;
+    fn inference_environment(&self) -> &InferenceEnvironment;
 
     /// The environment for compiling expressions and sharing their libraries.
     fn expression_environment(&self) -> &ExpressionEnvironment;
@@ -97,6 +94,10 @@ pub trait ExecutionContext: Send
     /// reprojection, for a `Warp` without `approximationErrorThreshold`, as `gdalwarp -et`; 0
     /// projects every pixel exactly (`[query_context] reprojection_approximation_error_px`).
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64;
+
+    /// The metadata of coordinate reference systems, e.g., their areas of use, which the server
+    /// shares between all operators and requests, so that PROJ resolves each CRS only once.
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup>;
 }
 
 /// The default of [`ExecutionContext::warp_mode_max_memory_per_tile`], 64 MB
@@ -144,12 +145,14 @@ pub struct MockExecutionContext {
     pub tiling_specification: TilingSpecification,
     pub default_cache_ttl: CacheTtlSeconds,
     pub gdal_process_pool: Arc<GdalProcessPool>,
-    pub ort_environment: OrtEnvironment,
+    pub inference_environment: InferenceEnvironment,
     pub expression_environment: ExpressionEnvironment,
     /// see [`ExecutionContext::warp_mode_max_memory_per_tile`]
     pub warp_mode_max_memory_per_tile: usize,
     /// see [`ExecutionContext::reprojection_approximation_error`]
     pub reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// see [`ExecutionContext::crs_metadata`]
+    pub crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl TestDefault for MockExecutionContext {
@@ -168,8 +171,9 @@ impl TestDefault for MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -196,8 +200,9 @@ impl MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -218,8 +223,9 @@ impl MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -243,8 +249,9 @@ impl MockExecutionContext {
                 DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             ),
-            ort_environment: test_ort_environment(),
+            inference_environment: test_inference_environment(),
             expression_environment: test_expression_environment(),
+            crs_metadata: Arc::new(MixedCrsMetadataProvider::default()),
             warp_mode_max_memory_per_tile: DEFAULT_WARP_MODE_MAX_MEMORY_PER_TILE,
             reprojection_approximation_error: TEST_DEFAULT_REPROJECTION_APPROXIMATION_ERROR,
         }
@@ -256,7 +263,8 @@ impl MockExecutionContext {
         named_data: NamedData,
         meta_data: Box<dyn MetaData<L, R, Q>>,
     ) where
-        L: Send + Sync + 'static,
+        // a loading info can be a stream, which is not `Sync`; the boxed metadata is anyway
+        L: 'static,
         R: Send + Sync + 'static + ResultDescriptor,
         Q: Send + Sync + 'static,
     {
@@ -264,6 +272,19 @@ impl MockExecutionContext {
             data.clone(),
             Box::new(meta_data) as Box<dyn Any + Send + Sync>,
         );
+
+        self.named_data.insert(named_data, data);
+    }
+
+    /// Adds the meta data of a multi band GDAL dataset. The multi band GDAL source reads only meta
+    /// data added with this, not with [`Self::add_meta_data`].
+    pub fn add_multi_band_gdal_meta_data(
+        &mut self,
+        data: DataId,
+        named_data: NamedData,
+        meta_data: Box<dyn MultiBandGdalMetaData>,
+    ) {
+        self.meta_data.insert(data.clone(), Box::new(meta_data));
 
         self.named_data.insert(named_data, data);
     }
@@ -332,6 +353,12 @@ impl GdalProcessPoolAccess for MockExecutionContext {
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         &self.gdal_process_pool
     }
+
+    fn read_status_listener(
+        &self,
+    ) -> Arc<dyn crate::source::gdal_worker_process::ReadStatusListener> {
+        crate::source::gdal_worker_process::noop_read_status_listener()
+    }
 }
 
 #[async_trait::async_trait]
@@ -386,8 +413,8 @@ impl ExecutionContext for MockExecutionContext {
             .ok_or_else(|| Error::UnknownMlModelName { name: name.clone() })
     }
 
-    fn ort_environment(&self) -> &OrtEnvironment {
-        &self.ort_environment
+    fn inference_environment(&self) -> &InferenceEnvironment {
+        &self.inference_environment
     }
 
     fn expression_environment(&self) -> &ExpressionEnvironment {
@@ -400,6 +427,10 @@ impl ExecutionContext for MockExecutionContext {
 
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64 {
         self.reprojection_approximation_error
+    }
+
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup> {
+        &self.crs_metadata
     }
 }
 
@@ -416,6 +447,23 @@ where
             .get(id)
             .ok_or(Error::UnknownDataId)?
             .downcast_ref::<Box<dyn MetaData<L, R, Q>>>()
+            .ok_or(Error::InvalidMetaDataType)?;
+
+        Ok(meta_data.clone())
+    }
+}
+
+#[async_trait]
+impl MultiBandGdalMetaDataProvider for MockExecutionContext {
+    async fn multi_band_gdal_meta_data(
+        &self,
+        id: &DataId,
+    ) -> Result<Box<dyn MultiBandGdalMetaData>> {
+        let meta_data = self
+            .meta_data
+            .get(id)
+            .ok_or(Error::UnknownDataId)?
+            .downcast_ref::<Box<dyn MultiBandGdalMetaData>>()
             .ok_or(Error::InvalidMetaDataType)?;
 
         Ok(meta_data.clone())
@@ -619,8 +667,8 @@ impl ExecutionContext for StatisticsWrappingMockExecutionContext {
         self.inner.ml_model_loading_info(name).await
     }
 
-    fn ort_environment(&self) -> &OrtEnvironment {
-        self.inner.ort_environment()
+    fn inference_environment(&self) -> &InferenceEnvironment {
+        self.inner.inference_environment()
     }
 
     fn expression_environment(&self) -> &ExpressionEnvironment {
@@ -634,11 +682,21 @@ impl ExecutionContext for StatisticsWrappingMockExecutionContext {
     fn reprojection_approximation_error(&self) -> geoengine_datatypes::util::NonNegativeFiniteF64 {
         self.inner.reprojection_approximation_error()
     }
+
+    fn crs_metadata(&self) -> &Arc<dyn CrsMetadataLookup> {
+        self.inner.crs_metadata()
+    }
 }
 
 impl GdalProcessPoolAccess for StatisticsWrappingMockExecutionContext {
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         self.inner.get_gdal_pool()
+    }
+
+    fn read_status_listener(
+        &self,
+    ) -> Arc<dyn crate::source::gdal_worker_process::ReadStatusListener> {
+        self.inner.read_status_listener()
     }
 }
 
@@ -651,6 +709,16 @@ where
 {
     async fn meta_data(&self, id: &DataId) -> Result<Box<dyn MetaData<L, R, Q>>> {
         self.inner.meta_data(id).await
+    }
+}
+
+#[async_trait]
+impl MultiBandGdalMetaDataProvider for StatisticsWrappingMockExecutionContext {
+    async fn multi_band_gdal_meta_data(
+        &self,
+        id: &DataId,
+    ) -> Result<Box<dyn MultiBandGdalMetaData>> {
+        self.inner.multi_band_gdal_meta_data(id).await
     }
 }
 

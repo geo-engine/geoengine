@@ -12,15 +12,18 @@ pub use feature_collection_merger::FeatureCollectionChunkMerger;
 pub use raster_stacker::{
     PartialQueryRect, QueryWrapper, RasterStackerAdapter, RasterStackerSource,
 };
+pub(crate) use raster_subquery::with_projector;
 pub use raster_subquery::{
     ApproxProjection, FoldTileAccu, FoldTileAccuMut, RasterSubQueryAdapter, SubQueryTileAggregator,
     TileReprojectionSubQuery, TileReprojectionSubqueryGridInfo, fold_by_coordinate_lookup_future,
+    reproject_tile_bounds, source_box_mapping, subquery_footprints,
 };
 pub use simple_raster_stacker::{
     SimpleRasterStackerAdapter, SimpleRasterStackerError, SimpleRasterStackerSource,
 };
 pub use stream_statistics_adapter::StreamStatisticsAdapter;
 pub use time_stream_merge::TimeIntervalStreamMerge;
+pub(crate) use time_stream_merge::next_merged_interval;
 
 use self::raster_time_substream::RasterTimeMultiFold;
 use crate::util::Result;

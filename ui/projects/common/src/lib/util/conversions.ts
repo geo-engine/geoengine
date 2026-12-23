@@ -3,8 +3,7 @@ import {Feature as OlFeature} from 'ol';
 import {Extent as OlExtent} from 'ol/extent';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import OlGeometry from 'ol/geom/Geometry';
-import {Observable, ReplaySubject} from 'rxjs';
-import {BoundingBox2D as BBoxDict, ResponseError} from '@geoengine/api-client';
+import {BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {Time} from '../time/time.model';
 
 /**
@@ -63,37 +62,10 @@ export function featureToHash(feature: OlFeature<OlGeometry>): number {
 }
 
 /**
- * Subscribes to the observable and consumes it completely.
- * Returns a new observable to listen to the values.
- */
-export function subscribeAndProvide<T>(observable: Observable<T>): Observable<T> {
-    const subject = new ReplaySubject<T>();
-
-    observable.subscribe({
-        next: (value) => subject.next(value),
-        error: (error) => subject.error(error),
-        complete: () => subject.complete(),
-    });
-
-    return subject.asObservable();
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function errorToText(error: any, defaultMessage: string): Promise<string> {
-    if (!(error instanceof ResponseError)) {
-        return defaultMessage;
-    }
-    const e = error;
-    const errorJson = (await e.response.json().catch(() => ({}))) as {message?: string};
-
-    return errorJson.message ?? defaultMessage;
-}
-
-/**
  * Extracts a human-readable message from an error of unknown type.
  *
- * It uses, in this order, the error itself if it is a string, the message of an error response body (`error.error.message`),
- * the `message` of the error, and finally the `defaultMessage`.
+ * It uses, in this order, the error itself if it is a string, the `message` of the error, and finally the `defaultMessage`.
+ * For errors of requests to the backend, use `GeoEngineError.toText`, which reads the problem details of the response.
  */
 export function errorMessage(error: unknown, defaultMessage = 'Unknown error'): string {
     if (typeof error === 'string') {
@@ -101,12 +73,7 @@ export function errorMessage(error: unknown, defaultMessage = 'Unknown error'): 
     }
 
     if (typeof error === 'object' && error !== null) {
-        const {error: body, message} = error as {error?: {message?: unknown}; message?: unknown};
-        const bodyMessage = typeof body === 'object' && body !== null ? body.message : undefined;
-
-        if (typeof bodyMessage === 'string') {
-            return bodyMessage;
-        }
+        const {message} = error as {message?: unknown};
         if (typeof message === 'string') {
             return message;
         }

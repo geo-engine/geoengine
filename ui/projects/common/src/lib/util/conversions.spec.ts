@@ -1,7 +1,7 @@
 import moment from 'moment';
 import {describe, expect, it} from 'vitest';
-import {errorMessage, estimateTimeFormat, NON_BREAKING_HYPHEN} from './conversions';
 import {Time} from '../time/time.model';
+import {errorMessage, estimateTimeFormat, NON_BREAKING_HYPHEN} from './conversions';
 
 describe('Conversions', () => {
     it('estimates time formats correctly', () => {
@@ -35,13 +35,9 @@ describe('errorMessage', () => {
         expect(errorMessage('something failed')).toBe('something failed');
     });
 
-    it('prefers the message of an error response body', () => {
-        expect(errorMessage({error: {message: 'body message'}, message: 'outer message'})).toBe('body message');
-    });
-
     it('uses the message of an error', () => {
         expect(errorMessage(new Error('error message'))).toBe('error message');
-        expect(errorMessage({error: 'not an object', message: 'outer message'})).toBe('outer message');
+        expect(errorMessage({error: {message: 'body message'}, message: 'outer message'})).toBe('outer message');
     });
 
     it('falls back to the default message', () => {

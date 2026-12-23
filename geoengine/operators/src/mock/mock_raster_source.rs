@@ -1,8 +1,8 @@
 use crate::engine::{
-    BoxRasterQueryProcessor, CanonicOperatorName, CreateSpan, InitializedRasterOperator,
-    OperatorData, OperatorName, ProcessingGraphOperatorPath, QueryProcessor, RasterOperator,
-    RasterQueryProcessor, RasterResultDescriptor, SingleRasterSource, SourceOperator,
-    TypedRasterOperator, TypedRasterQueryProcessor,
+    BoxRasterQueryProcessor, CanonicOperatorName, CreateSpan, Footprint, FootprintBounds,
+    InitializedRasterOperator, OperatorData, OperatorName, ProcessingGraphOperatorPath,
+    QueryProcessor, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
+    SingleRasterSource, SourceOperator, TypedRasterOperator, TypedRasterQueryProcessor,
 };
 use crate::optimization::{OptimizableOperator, OptimizationError};
 use crate::processing::{
@@ -19,32 +19,34 @@ use geoengine_datatypes::primitives::{
     TryRegularTimeFillIterExt,
 };
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize, Pixel, RasterTile2D,
-    TileIdxBandCrossProductIter, TilingSpecification,
+    GridBoundingBox2D, GridIntersection, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize,
+    Pixel, RasterTile2D, TileIdxBandCrossProductIter, TilingSpecification,
 };
+use geoengine_error::classified_error;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 
-#[derive(Debug, Snafu)]
+#[classified_error(strict)]
 pub enum MockRasterSourceError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "A tile has a shape [y: {}, x: {}] which does not match the tiling speciications tile shape (y,x) [y: {}, x: {}].",
         tiling_specification_yx.axis_size()[0],
         tiling_specification_yx.axis_size()[1],
         tile_size_yx.axis_size()[0],
-        tile_size_yx.axis_size()[1],
-    ))]
+        tile_size_yx.axis_size()[1]
+    )]
     TileSizeDiffersFromTilingSpecification {
         tiling_specification_yx: GridShape2D,
         tile_size_yx: GridShape2D,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "A tile has a time interval of {} with len {} which is not valid in the specified regular dimension {:?}",
         tile_time,
         tile_time.duration_ms(),
         time_dim
-    ))]
+    )]
     InvalidTimeIntervalInRegularDim {
         tile_time: TimeInterval,
         time_dim: RegularTimeDimension,
@@ -71,11 +73,11 @@ where
         tiling_specification: TilingSpecification,
     ) -> Self {
         // use expect here since the mock source should not be used in production and this provides valuable debug information
-        Self::_new(result_descriptor, data, tiling_specification)
+        Self::try_new(result_descriptor, data, tiling_specification)
             .expect("can initialize from inputs")
     }
 
-    fn _new(
+    fn try_new(
         result_descriptor: RasterResultDescriptor,
         data: Vec<RasterTile2D<T>>,
         tiling_specification: TilingSpecification,
@@ -146,8 +148,9 @@ where
             .tiling_grid_definition(ctx.tiling_specification())
             .generate_data_tiling_strategy();
 
-        let tiling_bounds =
-            tiling_strat.global_pixel_grid_bounds_to_tile_grid_bounds(query.spatial_bounds());
+        let tiling_bounds = tiling_strat
+            .global_pixel_grid_bounds_to_tile_grid_bounds(query.spatial_bounds())
+            .grid_bounds();
 
         let times = self.time_query(query.time_interval(), ctx).await?;
 
@@ -176,7 +179,7 @@ where
                         tile,
                         band,
                         tiling_strat.geo_transform,
-                        GridOrEmpty::new_empty_shape(tiling_strat.tile_size_in_pixels),
+                        GridOrEmpty::new_empty_shape(tiling_strat.tile_size.grid_shape()),
                         CacheHint::no_cache(),
                     )
                 })
@@ -270,6 +273,48 @@ where
 
         Ok(times)
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<stream::BoxStream<'a, Result<Footprint>>> {
+        let time_steps: Vec<TimeInterval> = self
+            .time_query(query.time_interval(), ctx)
+            .await?
+            .try_collect()
+            .await?;
+
+        let footprints = time_steps
+            .into_iter()
+            .map(|time| {
+                let boxes = self
+                    .data
+                    .iter()
+                    .filter(|tile| {
+                        tile.time == time
+                            && !tile.is_empty()
+                            && query.attributes().as_slice().contains(&tile.band)
+                    })
+                    .filter_map(|tile| {
+                        tile.tile_information()
+                            .global_pixel_bounds()
+                            .intersection(&query.spatial_bounds())
+                    });
+
+                Ok(Footprint {
+                    time,
+                    bounds: FootprintBounds::from_boxes(
+                        boxes,
+                        ctx.footprint_boxes_per_step_limit(),
+                    ),
+                })
+            })
+            .collect::<Vec<_>>();
+
+        Ok(stream::iter(footprints).boxed())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
@@ -349,6 +394,7 @@ pub struct InitializedMockRasterSource<T: Pixel> {
     tiling_specification: TilingSpecification,
 }
 
+#[async_trait::async_trait]
 impl<T: Pixel> InitializedRasterOperator for InitializedMockRasterSource<T>
 where
     TypedRasterQueryProcessor: From<BoxRasterQueryProcessor<T>>,
@@ -383,7 +429,7 @@ where
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -425,7 +471,7 @@ mod tests {
     };
     use geoengine_datatypes::raster::{
         BoundedGrid, GeoTransform, Grid, Grid2D, GridBoundingBox2D, MaskedGrid, RasterDataType,
-        RasterProperties, TileInformation,
+        RasterProperties, TileIdx, TileInformation, TileSize,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
@@ -441,8 +487,8 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                global_tile_position: [0, 0].into(),
-                tile_size_in_pixels: [3, 2].into(),
+                tile_position: TileIdx::new_y_x(0, 0),
+                tile_size: TileSize::new_unchecked(3, 2),
             },
             0,
             raster.into(),
@@ -545,10 +591,8 @@ mod tests {
 
         let deserialized: TypedRasterOperator = serde_json::from_value(serialized).unwrap();
 
-        let tile_size_in_pixels = [3, 2].into();
-        let tiling_specification = TilingSpecification {
-            tile_size_in_pixels,
-        };
+        let tile_size = TileSize::new_unchecked(3, 2);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -574,7 +618,7 @@ mod tests {
                 data: vec![
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(1, 2),
-                        tile_position: [-1, 0].into(),
+                        tile_position: TileIdx::new_y_x(-1, 0),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![1, 2, 3, 4, 5, 6])
@@ -585,7 +629,7 @@ mod tests {
                     },
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(1, 2),
-                        tile_position: [-1, 1].into(),
+                        tile_position: TileIdx::new_y_x(-1, 1),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![7, 8, 9, 10, 11, 12])
@@ -596,7 +640,7 @@ mod tests {
                     },
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(2, 3),
-                        tile_position: [-1, 0].into(),
+                        tile_position: TileIdx::new_y_x(-1, 0),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![13, 14, 15, 16, 17, 18])
@@ -607,7 +651,7 @@ mod tests {
                     },
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(2, 3),
-                        tile_position: [-1, 1].into(),
+                        tile_position: TileIdx::new_y_x(-1, 1),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![19, 20, 21, 22, 23, 24])
@@ -635,8 +679,9 @@ mod tests {
         }
         .typed();
 
-        let execution_context =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([3, 2].into()));
+        let execution_context = MockExecutionContext::new_with_tiling_spec(
+            TilingSpecification::new(TileSize::new_unchecked(3, 2)),
+        );
 
         let query_processor = raster_source
             .initialize(
@@ -709,7 +754,7 @@ mod tests {
                 data: vec![
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(1, 2),
-                        tile_position: [-1, 0].into(),
+                        tile_position: TileIdx::new_y_x(-1, 0),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![1, 2, 3, 4, 5, 6])
@@ -720,7 +765,7 @@ mod tests {
                     },
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(1, 2),
-                        tile_position: [-1, 1].into(),
+                        tile_position: TileIdx::new_y_x(-1, 1),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![7, 8, 9, 10, 11, 12])
@@ -731,7 +776,7 @@ mod tests {
                     },
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(2, 3),
-                        tile_position: [-1, 0].into(),
+                        tile_position: TileIdx::new_y_x(-1, 0),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![13, 14, 15, 16, 17, 18])
@@ -742,7 +787,7 @@ mod tests {
                     },
                     RasterTile2D {
                         time: TimeInterval::new_unchecked(2, 3),
-                        tile_position: [-1, 1].into(),
+                        tile_position: TileIdx::new_y_x(-1, 1),
                         band: 0,
                         global_geo_transform: TestDefault::test_default(),
                         grid_array: Grid::new([3, 2].into(), vec![19, 20, 21, 22, 23, 24])
@@ -766,8 +811,9 @@ mod tests {
         }
         .typed();
 
-        let execution_context =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([3, 2].into()));
+        let execution_context = MockExecutionContext::new_with_tiling_spec(
+            TilingSpecification::new(TileSize::new_unchecked(3, 2)),
+        );
 
         let query_processor = raster_source
             .initialize(
@@ -828,6 +874,30 @@ mod tests {
                 TimeInterval::new_unchecked(2, 3),
                 TimeInterval::new_unchecked(3, TimeInstance::MAX),
                 TimeInterval::new_unchecked(3, TimeInstance::MAX),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use crate::engine::footprint_test_util::*;
+
+    #[tokio::test]
+    async fn it_has_boxes_only_for_the_tiles_with_data_of_the_selected_bands() {
+        // band 0 has data in tile 0 at the first step, band 1 in tile 1 at both steps
+        let first = checked_footprints(two_band_source(), &[0]).await;
+        assert_eq!(
+            step_boxes(&first),
+            [[tile_box(0)].as_slice(), [].as_slice()]
+        );
+
+        let both = checked_footprints(two_band_source(), &[0, 1]).await;
+        assert_eq!(
+            step_boxes(&both),
+            [
+                [tile_box(0), tile_box(1)].as_slice(),
+                [tile_box(1)].as_slice()
             ]
         );
     }

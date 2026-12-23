@@ -1,9 +1,8 @@
 #![allow(clippy::print_stderr, clippy::print_stdout)] // okay in CLI
 
-use crate::api::apidoc::ApiDoc;
+use crate::api::apidoc::api_specs;
 use clap::Parser;
 use geoengine_operators::util::spawn_blocking;
-use utoipa::OpenApi;
 
 /// Checks if the Geo Engine server is alive
 #[derive(Debug, Parser)]
@@ -11,11 +10,11 @@ pub struct OpenAPIGenerate;
 
 /// Outputs OpenAPI JSON to `STDOUT`
 pub async fn output_openapi_json(_params: OpenAPIGenerate) -> Result<(), anyhow::Error> {
-    spawn_blocking(_output_openapi_json).await?
+    spawn_blocking(write_openapi_json).await?
 }
 
-fn _output_openapi_json() -> Result<(), anyhow::Error> {
-    let mut spec = ApiDoc::openapi();
+fn write_openapi_json() -> Result<(), anyhow::Error> {
+    let mut spec = api_specs().openapi;
 
     // make server a wildcard
     spec.servers = Some(vec![
@@ -38,37 +37,8 @@ fn _output_openapi_json() -> Result<(), anyhow::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        path::{Path, PathBuf},
-        process::{Command, Stdio},
-    };
-
-    /// Adapted from `https://docs.rs/assert_cmd/latest/src/assert_cmd/cargo.rs.html#222-233`
-    // TODO: find out proper function from `assert_cmd` crate
-    fn cargo_bin_str(name: &str) -> PathBuf {
-        use std::env;
-
-        // Adapted from
-        // https://github.com/rust-lang/cargo/blob/485670b3983b52289a2f353d589c57fae2f60f82/tests/testsuite/support/mod.rs#L507
-        fn target_dir() -> PathBuf {
-            env::current_exe()
-                .ok()
-                .map(|mut path| {
-                    path.pop();
-                    if path.ends_with("deps") {
-                        path.pop();
-                    }
-                    path
-                })
-                .expect("this should only be used where a `current_exe` can be set")
-        }
-
-        let env_var = format!("CARGO_BIN_EXE_{name}");
-        env::var_os(env_var).map_or_else(
-            || target_dir().join(format!("{}{}", name, env::consts::EXE_SUFFIX)),
-            std::convert::Into::into,
-        )
-    }
+    use crate::cli::test_util::{cargo_bin_str, workspace_dir};
+    use std::process::{Command, Stdio};
 
     #[test]
     fn it_generates_json() {
@@ -85,18 +55,6 @@ mod tests {
         );
 
         let _openapi_spec: serde_json::Value = serde_json::from_slice(&cli_result.stdout).unwrap();
-    }
-
-    fn workspace_dir() -> PathBuf {
-        let output = Command::new(env!("CARGO"))
-            .arg("locate-project")
-            .arg("--workspace")
-            .arg("--message-format=plain")
-            .output()
-            .unwrap()
-            .stdout;
-        let cargo_path = Path::new(std::str::from_utf8(&output).unwrap().trim());
-        cargo_path.parent().unwrap().to_path_buf()
     }
 
     #[tokio::test]

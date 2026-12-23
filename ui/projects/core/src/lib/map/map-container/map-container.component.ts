@@ -1,25 +1,25 @@
 import {
-    AfterContentInit,
-    AfterViewInit,
+    afterNextRender,
     ChangeDetectionStrategy,
     ChangeDetectorRef,
     Component,
     contentChildren,
     effect,
     ElementRef,
+    DestroyRef,
     inject,
-    OnChanges,
-    OnDestroy,
-    SimpleChange,
+    Injector,
     input,
     viewChild,
     viewChildren,
     signal,
+    computed,
+    untracked,
 } from '@angular/core';
-import {toObservable} from '@angular/core/rxjs-interop';
 import {MatGridList, MatGridListModule, MatGridTile} from '@angular/material/grid-list';
 import {ol as flatgeobuf} from 'flatgeobuf';
 import OlAttribution from 'ol/control/Attribution';
+import OlControl from 'ol/control/Control';
 import {containsCoordinate, getCenter} from 'ol/extent';
 import {FeatureLike as OlFeatureLike} from 'ol/Feature';
 import OlFeature from 'ol/Feature';
@@ -35,7 +35,6 @@ import OlLayerTile from 'ol/layer/Tile';
 import OlLayerVector from 'ol/layer/Vector';
 import OlLayerVectorTile from 'ol/layer/VectorTile';
 import OlMap from 'ol/Map';
-import {unByKey} from 'ol/Observable';
 import OlSource from 'ol/source/Source';
 import OlTileWmsSource from 'ol/source/TileWMS';
 import OlSourceVector from 'ol/source/Vector';
@@ -46,17 +45,23 @@ import OlStyleStroke from 'ol/style/Stroke';
 import OlStyleStyle, {StyleLike as OlStyleLike} from 'ol/style/Style';
 import OlView from 'ol/View';
 import {applyBackground, stylefunction} from 'ol-mapbox-style';
-import {combineLatest, Observable, Subscription} from 'rxjs';
-import {filter, first, map as rxMap, mergeMap, startWith} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
-import {Basemap, CoreConfig, DrawSettingsStyle, VectorTiles, Wms} from '../../config.service';
-import {FeatureSelection, ProjectService} from '../../project/project.service';
-import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
-import {MapLayerComponent} from '../map-layer.component';
-import {Extent, MapService} from '../map.service';
-import {setMapsDoubleClickZoom} from './map-utils';
+import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
+import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {AsyncSequencer} from '../../util/sequencer';
+import {MapLayerComponent} from '../map-layer.component';
+import {FeatureSelection, MapState} from '../map-state';
+import {Extent, MapService} from '../map.service';
+import {
+    fullMapExtent,
+    gridColumns,
+    NO_VIEW_PADDING,
+    resolutionsUpToZoom,
+    setMapsDoubleClickZoom,
+    ViewPadding,
+    viewPaddingEquals,
+} from './map-utils';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type MapLayer = MapLayerComponent<OlLayer<OlSource, any>, OlSource, Symbology>;
@@ -69,6 +74,12 @@ const MAX_ZOOM_LEVEL = 28;
  * The `geoengine-map-container` component encapsulates openLayers maps.
  * It displays `geoengine-map-layer` components as child components, i.e., either layers on a single map or a grid of maps.
  */
+/** A zoom of the map to an extent, see `MapContainerComponent.zoomTo` */
+interface MapZoom {
+    readonly boundingBox: Extent;
+    readonly duration?: number;
+}
+
 @Component({
     selector: 'geoengine-map-container',
     templateUrl: 'map-container.component.html',
@@ -76,17 +87,35 @@ const MAX_ZOOM_LEVEL = 28;
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatGridListModule],
 })
-export class MapContainerComponent implements AfterContentInit, AfterViewInit, OnChanges, OnDestroy {
+export class MapContainerComponent {
     private config = inject(CoreConfig);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private mapService = inject(MapService);
-    private projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
+    private readonly injector = inject(Injector);
     private spatialReferenceService = inject(SpatialReferenceService);
 
     /**
      * display a grid of maps or all layers on a single map
      */
     readonly grid = input(true); // TODO: false;
+
+    /**
+     * The padding of the view in pixels: top, right, bottom and left.
+     * Panels over the map cover this area, so that `zoomTo` and the center of the view refer to the rest of the map.
+     * The grid view ignores it, since all maps share the view.
+     */
+    readonly viewPadding = input<ViewPadding>(NO_VIEW_PADDING);
+
+    /**
+     * Whether the map shows the attribution of the basemap in its bottom right corner.
+     * Turn it off if the app shows the attribution elsewhere, e.g., the GIS in the basemap row of the layer list.
+     */
+    readonly showAttribution = input(true);
+
+    private readonly effectiveViewPadding = computed<ViewPadding>(() => (this.grid() ? NO_VIEW_PADDING : this.viewPadding()), {
+        equal: viewPaddingEquals,
+    });
 
     readonly gridListElement = viewChild.required<MatGridList, ElementRef<HTMLElement>>(MatGridList, {read: ElementRef});
     readonly mapContainers = viewChildren<MatGridTile, ElementRef<HTMLElement>>(MatGridTile, {read: ElementRef});
@@ -97,24 +126,25 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     readonly mapLayersRaw = contentChildren<MapLayer>(MapLayerComponent);
     mapLayers: Array<MapLayer> = []; // filtered
 
-    private readonly mapLayersRaw$ = toObservable(this.mapLayersRaw);
-
     /** Whether the content (the map layers) is initialized, i.e., whether the layers can be drawn. */
     private contentInitialized = false;
 
-    numberOfRows = 1;
     numberOfColumns = 1;
     rowHeight = 'fit';
 
-    private projection$: Observable<SpatialReference> = this.projectService.getSpatialReferenceStream();
-
     private maps: Array<OlMap>;
     private view: OlView;
+    /** Whether the map got its projection and its views, see `initMap` */
+    private isMapInitialized = false;
+    /** The extent that the map zooms to once it is initialized, if `zoomTo` came before */
+    private pendingZoom?: MapZoom;
     private backgroundLayerSource?: OlSource;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     private backgroundLayers: Array<OlLayer<OlSource, any>> = [];
 
     readonly overlayLayer = signal<OlLayerVector<OlSourceVector<OlFeature<OlGeometry>>> | undefined>(undefined);
+    /** A layer that describes the data on the map, kept below the `overlayLayer`. */
+    readonly dataOverlayLayer = signal<OlLayerVector<OlSourceVector<OlFeature<OlGeometry>>> | undefined>(undefined);
 
     private userSelect?: OlInteractionSelect;
 
@@ -129,13 +159,15 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     private drawInteractionLayers: Array<OlLayerVector<OlSourceVector<OlFeature>>> = [];
     private endDrawCallback?: (feature: OlFeature<OlGeometry>) => void;
 
-    private subscriptions: Array<Subscription> = [];
-
-    private readonly attributions = new OlAttribution({
+    private attributions = new OlAttribution({
         collapsible: true,
     });
 
+    /** Controls that other components add to the map, e.g., a scale line */
+    private readonly additionalControls = new Set<OlControl>();
+
     private readonly basemapService = inject(BasemapService);
+    private readonly destroyRef = inject(DestroyRef);
 
     /** Ensures that asynchronous operations that modify the map execute sequentially */
     private mapSequencer = new AsyncSequencer();
@@ -154,75 +186,75 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             }),
         ];
 
+        // a redraw reads the layers and their visibility: untracked, so each effect only reruns for what it names
         effect(() => {
             this.basemapService.basemap();
-            this.projection$.pipe(first()).subscribe((projection) => {
+            untracked(() => {
                 this.backgroundLayerSource = undefined; // reset source to force recreation
-                this.redrawLayers(projection);
+                this.redraw();
             });
+        });
+
+        effect(() => {
+            // keeps the rendered map in place, see the setter of `OlView.padding`
+            this.view.padding = [...this.effectiveViewPadding()];
         });
 
         effect(() => {
             this.overlayLayer();
-            this.projection$.pipe(first()).subscribe((projection) => {
-                this.redrawLayers(projection);
-            });
+            this.dataOverlayLayer();
+            untracked(() => this.redraw());
         });
-    }
 
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((s) => s.unsubscribe());
-    }
+        // A redraw adds only the visible layers, see `redrawLayers`, so one shown later needs a redraw. A hidden layer
+        // stays on the map and hides itself, so hiding needs none.
+        effect(() => {
+            this.grid();
+            untracked(() => this.redraw());
+        });
 
-    ngAfterContentInit(): void {
-        this.contentInitialized = true;
-    }
-
-    ngAfterViewInit(): void {
-        // the layers at this point and an observable of their changes afterwards, like `QueryList.changes`
-        const initialLayers = this.mapLayersRaw();
-        const layerChanges$ = this.mapLayersRaw$.pipe(filter((layers) => layers !== initialLayers));
-
-        this.projection$.pipe(first()).subscribe((projection) => {
-            this.maps.forEach((map) => map.setTarget(undefined)); // initially reset all DOM bindings
-
-            this.initOpenlayersMap(projection);
-
-            // since all viewports are linked and there will always be the first map, we link the event only to map 0
-            this.maps[0].on('moveend', (_event) => this.emitViewportSize());
-
-            this.initUserSelect();
-
-            this.subscriptions.push(
-                combineLatest([layerChanges$.pipe(startWith(initialLayers)), this.projection$])
-                    .pipe(rxMap(([_changes, newProjection]) => newProjection))
-                    .subscribe((newProjection: SpatialReference) => {
-                        this.redrawLayers(newProjection);
-                    }),
+        // the layers clear their features when they load new data, so the selected feature needs its style again
+        effect((onCleanup) => {
+            const subscriptions = this.mapLayersRaw().map((layer) =>
+                layer.dataLoaded.subscribe(() => {
+                    this.resetSelection();
+                    this.performSelection(this.mapState.selectedFeature());
+                }),
             );
+            onCleanup(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
         });
 
-        this.subscriptions.push(
-            layerChanges$.pipe(mergeMap((layers) => combineLatest(layers.map((l) => l.loadedData$)))).subscribe(() => {
-                this.resetSelection();
-                this.performSelection(this.projectService.getSelectedFeature());
-            }),
+        effect(() => {
+            const shown = this.mapLayersRaw().filter((layer) => layer.isVisible());
+            if (shown.every((layer) => this.mapLayers.includes(layer))) return;
+            untracked(() => this.redraw());
+        });
+
+        // the map needs its elements, which exist after the first render
+        afterNextRender(() => {
+            this.contentInitialized = true;
+            this.followProjection();
+        });
+    }
+
+    /** The map starts with the first projection of the project, and redraws its layers for each change of them */
+    private followProjection(): void {
+        effect(
+            () => {
+                this.mapLayersRaw();
+                const projection = this.mapState.spatialReference();
+                if (!projection) {
+                    return;
+                }
+                untracked(() => {
+                    if (!this.isMapInitialized) {
+                        this.initMap(projection);
+                    }
+                    this.redrawLayers(projection);
+                });
+            },
+            {injector: this.injector},
         );
-    }
-
-    ngOnChanges(changes: Record<string, SimpleChange>): void {
-        for (const propName in changes) {
-            if (propName === 'grid') {
-                this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
-            }
-        }
-    }
-
-    /**
-     * Notify the map that the container has resized.
-     */
-    resize(): void {
-        setTimeout(() => this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection)));
     }
 
     /**
@@ -248,12 +280,32 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     /**
      * Zoom to and focus a bounding box
      */
-    zoomTo(boundingBox: Extent): void {
+    zoomTo(boundingBox: Extent, duration?: number): void {
+        if (!this.isMapInitialized) {
+            // e.g., the parent component zooms in its effects, which run before the effect that initializes the map
+            this.pendingZoom = {boundingBox, duration};
+            return;
+        }
+
         this.maps[0].updateSize();
         this.view.fit(boundingBox, {
             nearest: true,
             maxZoom: MAX_ZOOM_LEVEL,
+            duration,
         });
+    }
+
+    /**
+     * Adds a control to the map, e.g., a scale line, until `removeControl` removes it.
+     */
+    addControl(control: OlControl): void {
+        this.additionalControls.add(control);
+        this.maps[0].addControl(control);
+    }
+
+    removeControl(control: OlControl): void {
+        this.additionalControls.delete(control);
+        this.maps[0].removeControl(control);
     }
 
     /**
@@ -307,7 +359,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
      * Force a redraw for each map layer
      */
     public layerForcesRedraw(): void {
-        this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
+        this.redraw();
     }
 
     public getMap(index = 0): OlMap {
@@ -377,37 +429,60 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     }
 
     private calculateGrid(): void {
-        const numberOfLayers = this.desiredNumberOfMaps();
+        const gridList = this.gridListElement().nativeElement;
+        this.numberOfColumns = gridColumns(this.desiredNumberOfMaps(), gridList.clientWidth, gridList.clientHeight);
+    }
 
-        const containerWidth = this.gridListElement().nativeElement.clientWidth;
-        const containerHeight = this.gridListElement().nativeElement.clientHeight;
-        const ratio = containerWidth / containerHeight;
+    /**
+     * Redraws the maps when the grid needs another number of columns for the size of the container, e.g., after
+     * the window turned from landscape to portrait. OpenLayers keeps each map at the size of its tile by itself.
+     */
+    private redrawOnGridResize(): void {
+        if (typeof ResizeObserver === 'undefined') {
+            return;
+        }
 
-        let rows = 1;
-        let columns = 1;
-
-        // this is a heuristic of calculating the division of rows and columns for displaying the layers
-        while (rows * columns < numberOfLayers) {
-            if (columns <= rows * ratio) {
-                columns += 1;
-            } else {
-                rows += 1;
+        const gridList = this.gridListElement().nativeElement;
+        const resizeObserver = new ResizeObserver(() => {
+            if (gridColumns(this.desiredNumberOfMaps(), gridList.clientWidth, gridList.clientHeight) !== this.numberOfColumns) {
+                this.redraw();
             }
+        });
+        resizeObserver.observe(gridList);
+
+        this.destroyRef.onDestroy(() => resizeObserver.disconnect());
+    }
+
+    private initMap(projection: SpatialReference): void {
+        this.maps.forEach((map) => map.setTarget(undefined)); // initially reset all DOM bindings
+
+        this.initOpenlayersMap(projection);
+        this.isMapInitialized = true;
+
+        if (this.pendingZoom) {
+            this.zoomToOnceSized(this.pendingZoom.boundingBox, this.pendingZoom.duration);
+            this.pendingZoom = undefined;
         }
 
-        while ((columns - 1) * rows >= numberOfLayers) {
-            // reduce unnecessary columns
-            columns -= 1;
-        }
+        // since all viewports are linked and there will always be the first map, we link the event only to map 0
+        this.maps[0].on('moveend', (_event) => this.emitViewportSize());
 
-        this.numberOfRows = columns;
-        this.numberOfColumns = columns;
+        this.initUserSelect();
+        this.redrawOnGridResize();
+    }
+
+    /** Redraws the layers in the projection of the project, once it is loaded */
+    private redraw(): void {
+        const projection = this.mapState.spatialReference();
+        if (projection) {
+            this.redrawLayers(projection);
+        }
     }
 
     private initOpenlayersMap(projection: SpatialReference): void {
         this.maps = [
             new OlMap({
-                controls: [this.attributions],
+                controls: [...(this.showAttribution() ? [this.attributions] : []), ...this.additionalControls],
             }),
         ];
         this.createAndSetView(projection);
@@ -423,24 +498,36 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             }
 
             if (selectEvent.selected.length > 0) {
-                this.projectService.setSelectedFeature(selectEvent.selected[0]);
+                const feature = selectEvent.selected[0];
+                const olLayer = this.userSelect?.getLayer(feature);
+                const layerId = this.mapLayersRaw()
+                    .find((layer) => layer.mapLayer === olLayer)
+                    ?.layerId();
+                this.mapState.setSelectedFeature(feature, layerId);
             } else {
-                this.projectService.setSelectedFeature(undefined);
+                this.mapState.setSelectedFeature(undefined);
             }
         });
 
-        this.projectService.getSelectedFeatureStream().subscribe((selection) => {
-            this.resetSelection();
-            this.performSelection(selection);
-        });
+        effect(
+            () => {
+                const selection = this.mapState.selectedFeature();
+                untracked(() => {
+                    this.resetSelection();
+                    this.performSelection(selection);
+                });
+            },
+            {injector: this.injector},
+        );
     }
 
     private performSelection(selection: FeatureSelection): void {
         if (!selection.feature) {
             return;
         }
-        // TODO: avoid going through all layers
-        for (const layer of this.mapLayersRaw()) {
+        // the ids of features are only unique within a layer
+        const layers = this.mapLayersRaw().filter((layer) => selection.layerId === undefined || layer.layerId() === selection.layerId);
+        for (const layer of layers) {
             const source = layer.mapLayer.getSource();
             if (source instanceof OlSourceVector) {
                 for (const feature of source.getFeatures() as Array<OlFeature<OlGeometry>>) {
@@ -457,25 +544,15 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         }
     }
 
+    /**
+     * Gives the selected feature its style back. It uses the feature itself instead of its id, since the ids of features
+     * are only unique within a layer.
+     */
     private resetSelection(): void {
         this.userSelect?.getFeatures().clear();
-        if (!this.selectedFeature) {
-            return;
-        }
-
-        // TODO: avoid going through all layers
-        for (const layer of this.mapLayersRaw()) {
-            const source = layer.mapLayer.getSource();
-            if (source instanceof OlSourceVector) {
-                for (const feature of source.getFeatures() as Array<OlFeature<OlGeometry>>) {
-                    if (feature.getId() === this.selectedFeature.getId()) {
-                        this.selectedFeature = undefined;
-                        feature.setStyle(this.selectedFeatureOriginalStyle);
-                        return;
-                    }
-                }
-            }
-        }
+        this.selectedFeature?.setStyle(this.selectedFeatureOriginalStyle);
+        this.selectedFeature = undefined;
+        this.selectedFeatureOriginalStyle = undefined;
     }
 
     private attachUserSelectToMap(): void {
@@ -558,6 +635,11 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                 this.mapLayers.forEach((layerComponent) => map.addLayer(layerComponent.mapLayer));
             }
 
+            const dataOverlayLayer = this.dataOverlayLayer();
+            if (dataOverlayLayer) {
+                map.getLayers().push(dataOverlayLayer);
+            }
+
             const overlayLayer = this.overlayLayer();
             if (overlayLayer) {
                 map.getLayers().push(overlayLayer);
@@ -571,6 +653,17 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
 
     private desiredNumberOfMaps(): number {
         return this.grid() ? Math.max(this.mapLayers.length, 1) : 1;
+    }
+
+    /** Zooms to `boundingBox` once the map has a size, e.g., after it got its element */
+    private zoomToOnceSized(boundingBox: Extent, duration?: number): void {
+        const firstMap = this.maps[0];
+        if (firstMap.getSize()) {
+            this.zoomTo(boundingBox, duration);
+            return;
+        }
+
+        firstMap.once('change:size', () => this.zoomTo(boundingBox, duration));
     }
 
     private createAndSetView(projection: SpatialReference): void {
@@ -609,25 +702,13 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             enableRotation: false,
             constrainResolution: true, // no intermediate zoom levels
             multiWorld: true,
+            padding: [...untracked(this.effectiveViewPadding)],
         });
         this.mapService.setView(this.view);
         this.maps.forEach((map) => map.setView(this.view));
 
         if (focusExtent) {
-            const firstMap = this.maps[0];
-
-            const listener = firstMap.once('change:size', () => {
-                if (!focusExtent) {
-                    return;
-                }
-                this.zoomTo(focusExtent);
-            });
-
-            // In theory, there could be a race-condition if the size is set before adding the `once` trigger.
-            if (this.maps[0].getSize()) {
-                unByKey(listener);
-                this.zoomTo(focusExtent);
-            }
+            this.zoomToOnceSized(focusExtent);
         }
 
         this.emitViewportSize();
@@ -643,13 +724,16 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         // });
     }
 
-    private emitViewportSize(): void {
+    /** Publishes the current view before viewport-dependent requests resume. */
+    emitViewportSize(): void {
         const resolution = this.view.getResolution();
         if (!resolution) {
             return;
         }
 
-        const extent = this.view.calculateExtent(this.maps[0].getSize());
+        // the whole map, since layers load and show their data under the panels as well
+        const size = this.maps[0].getSize();
+        const extent = size ? fullMapExtent(this.view, size) : this.view.calculateExtent();
         const maxExtent = this.view.getProjection().getExtent();
 
         if (!extent || !maxExtent) {
@@ -663,51 +747,47 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private createBackgroundLayer(projection: SpatialReference, basemap: Basemap): OlLayer<OlSource, any> {
-        if (!allowedBasemapProjections(basemap).includes(projection.srsString)) {
-            console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-
-            // use fallback if background layer is not available for projection
-            return new OlLayerVector({
-                source: this.backgroundLayerSource as OlSourceVector,
-                background: 'rgba(158, 189, 255, 1)',
-                style: (feature: OlFeatureLike, _resolution: number): OlStyleStyle => {
-                    if (feature.getId() === 'BACKGROUND') {
-                        return new OlStyleStyle({
-                            fill: new OlStyleFill({
-                                color: 'rgba(158, 189, 255, 1)',
-                            }),
-                        });
-                    } else {
-                        return new OlStyleStyle({
-                            stroke: new OlStyleStroke({
-                                color: 'rgba(225, 230, 240, .5)',
-                                width: 1,
-                            }),
-                            fill: new OlStyleFill({
-                                color: 'rgba(225, 230, 240, 1)',
-                            }),
-                        });
-                    }
-                },
-            });
+    /** `basemap`, or the fallback if `basemap` is not available for `projection`. */
+    private basemapForProjection(projection: SpatialReference, basemap: Basemap): Basemap {
+        if (allowedBasemapProjections(basemap, this.config.MAP.VALID_CRS).includes(projection.srsString)) {
+            return basemap;
         }
+
+        console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
+        return FALLBACK_BASEMAP;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private createBackgroundLayer(projection: SpatialReference, selectedBasemap: Basemap): OlLayer<OlSource, any> {
+        const basemap = this.basemapForProjection(projection, selectedBasemap);
 
         switch (basemap.TYPE) {
             case 'MVT': {
                 const vectorTilesBasemap = basemap as VectorTiles;
 
-                const layer = new OlLayerVectorTile({source: this.backgroundLayerSource as OlSourceVectorTile});
+                const source = this.backgroundLayerSource as OlSourceVectorTile;
+                // declutter avoids overlapping labels
+                const layer = new OlLayerVectorTile({source, declutter: true});
 
-                void fetch(vectorTilesBasemap.STYLE_URL)
-                    .then((response) => response.json())
-                    // eslint-disable-next-line @typescript-eslint/naming-convention
-                    .then(async (glStyle: {layers: Array<{id: string; paint: {'background-color'?: string}}>}) => {
+                // the error messages leave out the URL, because it can contain the API key
+                void fetch(vectorTileStyleUrl(vectorTilesBasemap))
+                    .then(async (response) => {
+                        if (!response.ok) {
+                            console.error(`Could not load the style of the vector tile basemap (HTTP ${response.status})`);
+                            return;
+                        }
+                        // eslint-disable-next-line @typescript-eslint/naming-convention
+                        const glStyle = (await response.json()) as {layers: Array<{id: string; paint: {'background-color'?: string}}>};
+
                         await applyBackground(layer, glStyle);
 
-                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE);
-                    });
+                        // the zoom levels of the style are those of the tile grid, so that they also fit for EPSG:4326,
+                        // continued up to the maximum zoom of the view, so that the style also applies beyond the last tile zoom level
+                        const tileGridResolutions = source.getTileGrid()?.getResolutions();
+                        const resolutions = tileGridResolutions ? resolutionsUpToZoom(tileGridResolutions, MAX_ZOOM_LEVEL) : undefined;
+                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE, resolutions);
+                    })
+                    .catch(() => console.error('Could not load the style of the vector tile basemap'));
 
                 return layer;
             }
@@ -716,43 +796,36 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     source: this.backgroundLayerSource as OlTileWmsSource,
                 });
             }
+            case 'FGB': {
+                return new OlLayerVector({
+                    source: this.backgroundLayerSource as OlSourceVector,
+                    background: 'rgba(158, 189, 255, 1)',
+                    style: (feature: OlFeatureLike, _resolution: number): OlStyleStyle => {
+                        if (feature.getId() === 'BACKGROUND') {
+                            return new OlStyleStyle({
+                                fill: new OlStyleFill({
+                                    color: 'rgba(158, 189, 255, 1)',
+                                }),
+                            });
+                        } else {
+                            return new OlStyleStyle({
+                                stroke: new OlStyleStroke({
+                                    color: 'rgba(225, 230, 240, .5)',
+                                    width: 1,
+                                }),
+                                fill: new OlStyleFill({
+                                    color: 'rgba(225, 230, 240, 1)',
+                                }),
+                            });
+                        }
+                    },
+                });
+            }
         }
     }
 
-    private createBackgroundLayerSource(projection: SpatialReference, basemap: Basemap): OlSource {
-        if (!allowedBasemapProjections(basemap).includes(projection.srsString)) {
-            console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-
-            // use fallback if background layer is not available for projection
-            const source = new OlSourceVector({
-                wrapX: false,
-            });
-
-            source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
-                const dataProjection = 'EPSG:4326';
-                const response = await fetch('assets/fallback-base-layer/ne_50m_land.fgb');
-
-                if (response.body === null) {
-                    return [];
-                }
-
-                const features = [];
-                for await (const _feature of flatgeobuf.deserialize(response.body)) {
-                    const geometry = _feature.getGeometry()!;
-                    geometry.transform(dataProjection, sourceProjection);
-
-                    const feature = new OlFeature(geometry);
-                    feature.setProperties(_feature.getProperties());
-                    feature.setId(_feature.getId());
-
-                    features.push(feature);
-                }
-
-                return features;
-            });
-
-            return source;
-        }
+    private createBackgroundLayerSource(projection: SpatialReference, selectedBasemap: Basemap): OlSource {
+        const basemap = this.basemapForProjection(projection, selectedBasemap);
 
         const attributions = `<em>Basemap:</em> ${basemap.ATTRIBUTION}`;
 
@@ -765,6 +838,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                 if (url.includes('{epsg}')) {
                     url = url.replace('{epsg}', projection.srsString.split(':')[1]);
                 }
+                url = withApiKey(url, vectorTilesBasemap.API_KEY);
                 return new OlSourceVectorTile({
                     format: new OlFormatMVT({layerName: 'mvt:layer'}),
                     url,
@@ -805,6 +879,37 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     crossOrigin: 'anonymous',
                     attributions,
                 });
+            }
+            case 'FGB': {
+                const source = new OlSourceVector({
+                    wrapX: false,
+                    attributions,
+                });
+
+                source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
+                    const dataProjection = 'EPSG:4326';
+                    const response = await fetch(basemap.URL);
+
+                    if (response.body === null) {
+                        return [];
+                    }
+
+                    const features = [];
+                    for await (const _feature of flatgeobuf.deserialize(response.body)) {
+                        const geometry = _feature.getGeometry()!;
+                        geometry.transform(dataProjection, sourceProjection);
+
+                        const feature = new OlFeature(geometry);
+                        feature.setProperties(_feature.getProperties());
+                        feature.setId(_feature.getId());
+
+                        features.push(feature);
+                    }
+
+                    return features;
+                });
+
+                return source;
             }
         }
     }
@@ -888,4 +993,16 @@ export function drawContrastStrokeStyle(style: DrawSettingsStyle): OlStyleStyle 
             lineDash: DASH_PATTERN,
         }),
     });
+}
+
+/** The style URL of `basemap`, with its API key if the style comes from the tile server. */
+function vectorTileStyleUrl(basemap: VectorTiles): string {
+    const styleUrl = new URL(basemap.STYLE_URL, window.location.href);
+    const tileUrl = new URL(basemap.URL, window.location.href);
+
+    if (styleUrl.origin !== tileUrl.origin) {
+        return basemap.STYLE_URL;
+    }
+
+    return withApiKey(basemap.STYLE_URL, basemap.API_KEY);
 }

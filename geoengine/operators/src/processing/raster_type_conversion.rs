@@ -74,6 +74,7 @@ impl RasterOperator for RasterTypeConversion {
     span_fn!(RasterTypeConversion);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRasterTypeConversionOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -104,7 +105,7 @@ impl InitializedRasterOperator for InitializedRasterTypeConversionOperator {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -113,7 +114,7 @@ impl InitializedRasterOperator for InitializedRasterTypeConversionOperator {
                 output_data_type: self.result_descriptor.data_type,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -202,15 +203,27 @@ where
     {
         self.query_processor.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        self.query_processor
+            .footprint_query(query, detail, ctx)
+            .await
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use geoengine_datatypes::raster::TileIdx;
     use geoengine_datatypes::{
         primitives::{CacheHint, Coordinate2D, Measurement, TimeInterval},
         raster::{
-            BoundedGrid, GeoTransform, Grid2D, GridBoundingBox2D, GridOrEmpty2D, GridShape2D,
-            MaskedGrid2D, RasterDataType, TileInformation, TilingSpecification,
+            BoundedGrid, GeoTransform, Grid2D, GridBoundingBox2D, GridOrEmpty2D, MaskedGrid2D,
+            RasterDataType, TileInformation, TilingSpecification,
         },
         spatial_reference::SpatialReference,
         util::test::TestDefault,
@@ -225,24 +238,25 @@ mod tests {
     };
 
     use super::*;
+    use geoengine_datatypes::raster::TileSize;
 
     #[tokio::test]
     #[allow(clippy::float_cmp)]
     async fn test_type_conversion() {
-        let tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        let tile_size = TileSize::new_unchecked(2, 2);
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                tile_size_in_pixels.bounding_box(),
+                tile_size.grid_shape().bounding_box(),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
-        let tiling_specification = TilingSpecification::new(tile_size_in_pixels);
+        let tiling_specification = TilingSpecification::new(tile_size);
 
-        let raster: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![7_u8, 7, 7, 6])
+        let raster: MaskedGrid2D<u8> = Grid2D::new(tile_size.grid_shape(), vec![7_u8, 7, 7, 6])
             .unwrap()
             .into();
 
@@ -253,8 +267,8 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                global_tile_position: [0, 0].into(),
-                tile_size_in_pixels,
+                tile_position: TileIdx::new_y_x(0, 0),
+                tile_size,
             },
             0,
             raster.into(),
@@ -324,5 +338,28 @@ mod tests {
             }
             GridOrEmpty2D::Empty(_) => panic!("expected GridOrEmpty2D::Grid"),
         }
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+    use crate::engine::{RasterOperator, footprint_test_util::*};
+
+    #[tokio::test]
+    async fn it_passes_the_footprints_of_its_source_through() {
+        let converted = RasterOperator::typed(RasterTypeConversion {
+            params: RasterTypeConversionParams {
+                output_data_type: RasterDataType::U8,
+            },
+            sources: SingleRasterSource {
+                raster: two_band_source(),
+            },
+        });
+
+        assert_eq!(
+            checked_footprints(converted, &[1]).await,
+            checked_footprints(two_band_source(), &[1]).await
+        );
     }
 }

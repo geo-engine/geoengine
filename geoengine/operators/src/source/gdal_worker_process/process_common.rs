@@ -4,16 +4,18 @@ use geoengine_datatypes::raster::{
     NoDataValueGrid, Pixel, RasterDataType, RasterProperties, RasterPropertiesEntry,
     RasterPropertiesKey,
 };
+use geoengine_error::{Classification, ErrorLevel, classified_error};
 use ipc_channel::IpcError;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
 };
 
+use super::throttle::{ThrottleEvent, throttling_status_of_error_message};
 use super::{GdalDatasetGeoTransform, GdalDatasetParameters, GridAndProperties};
+use crate::util::retry::RetryProgress;
 
 /// This struct is used to advise the GDAL reader how to read the data from the dataset.
 /// The Processing graph is as follows:
@@ -262,7 +264,12 @@ pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 /// Commands executed sequentially by each GDAL worker.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
-    Read(Box<IpcChannelMessage>),
+    /// Reads the message. With a `retry`, its retries continue from it, and rate limited attempts
+    /// are not retried by the worker but answered with [`WorkerResponse::HandedBack`].
+    Read {
+        message: Box<IpcChannelMessage>,
+        retry: Option<RetryProgress>,
+    },
     ClearCaches,
 }
 
@@ -271,6 +278,34 @@ pub enum WorkerRequest {
 pub enum WorkerResponse {
     ReadResult(IpcProcessRasterResult),
     CachesCleared,
+    /// A request of the running read was rate limited and is retried, the read goes on. A
+    /// worker sends any number of these before the `ReadResult` or `HandedBack` of the read, so
+    /// that users hear of the rate limit while they wait, see [`super::throttle`].
+    Throttled(ThrottleEvent),
+    /// The data source rate limited the read for longer than the worker waits itself, and the
+    /// pool is to retry it later. Ends the read instead of a `ReadResult`.
+    HandedBack(HandedBackRead),
+}
+
+impl WorkerResponse {
+    /// The name of the variant, for errors about unexpected responses.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            Self::ReadResult(_) => "ReadResult",
+            Self::CachesCleared => "CachesCleared",
+            Self::Throttled(_) => "Throttled",
+            Self::HandedBack(_) => "HandedBack",
+        }
+    }
+}
+
+/// A read that its data source rate limited, which a worker hands back to the pool to retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedBackRead {
+    /// The rate limit; the read is to be retried after its `retry_in`.
+    pub event: ThrottleEvent,
+    /// Where the retries of the read continue.
+    pub progress: RetryProgress,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -583,10 +618,29 @@ pub enum IpcProcessGdalErrorKind {
     AccessDenied,
     InvalidDataset,
     ConnectionTimeout,
+    /// The data source rate limits requests (HTTP 429, or 503 like S3's `SlowDown`). Retrying
+    /// later can help.
+    RateLimited,
     /// The netCDF driver needs `userfaultfd` to read files on remote `/vsi` file systems, and the
     /// kernel or a seccomp profile does not allow the syscall.
     UserfaultfdUnavailable,
     Unknown,
+}
+
+impl IpcProcessGdalErrorKind {
+    /// The [`Classification`] of a GDAL error of this kind.
+    /// Timeouts and rate limits come from remote data sources and are transient.
+    /// The other kinds cannot tell a local from a remote file and stay internal.
+    pub fn classification(self) -> Classification {
+        match self {
+            Self::ConnectionTimeout | Self::RateLimited => Classification::external().transient(),
+            Self::FileNotFound
+            | Self::AccessDenied
+            | Self::InvalidDataset
+            | Self::UserfaultfdUnavailable
+            | Self::Unknown => Classification::internal(),
+        }
+    }
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -599,53 +653,62 @@ pub enum IpcProcessIoErrorKind {
     Other,
 }
 
-#[derive(Debug, Snafu, Serialize, Deserialize, Clone, PartialEq)]
-#[snafu(visibility(pub))]
+#[classified_error(visibility = pub, strict)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub enum IpcProcessError {
-    #[snafu(display("Serialization error: {msg}"))]
+    #[error(internal, "Serialization error: {msg}")]
     SerializationError {
         // Cow allows zero-allocation compilation-string sharing on creation.
         // On the receiving side of ipc-channel, serde automatically hydrates this into Cow::Owned.
         msg: String,
     },
 
-    #[snafu(display("IO error ({kind:?}): {context}"))]
+    #[error(internal, "IO error ({kind:?}): {context}")]
     Io {
         kind: IpcProcessIoErrorKind,
         context: String,
     },
 
-    #[snafu(display("IPC channel disconnected"))]
+    #[error(internal, "IPC channel disconnected")]
     Disconnected,
 
-    #[snafu(display("Unsupported or invalid data type: {datatype}"))]
+    #[error(internal, "Unsupported or invalid data type: {datatype}")]
     DataType { datatype: Cow<'static, str> },
 
-    #[snafu(display("GDAL operational error ({kind}): {details}"))]
+    #[error(with = gdal_error_classification(kind), "GDAL operational error ({kind}): {details}")]
     GdalError {
         kind: IpcProcessGdalErrorKind,
         details: String,
     },
 
-    #[snafu(display("Raster Arrow conversion failure: {msg}"))]
+    #[error(internal, "Raster Arrow conversion failure: {msg}")]
     RasterArrowConversion { msg: String },
 
-    #[snafu(display("Unhandled worker exception: {msg}"))]
+    #[error(internal, "Unhandled worker exception: {msg}")]
     IpcOther { msg: String },
 
-    #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
+    #[error(
+        internal,
+        "File {file} has no overview level {factor}, but its dataset declares it"
+    )]
     MissingOverviewLevel { file: String, factor: NonZeroUsize },
 
-    #[snafu(display("Gdal buffer len {buffer_len} does not match grid shape {shape:?}"))]
+    #[error(
+        internal,
+        "Gdal buffer len {buffer_len} does not match grid shape {shape:?}"
+    )]
     ShapeBufferMissmatch {
         shape: GridShape2D,
         buffer_len: usize,
     },
 
-    #[snafu(display("Error casting data to bytes for IPC transmission: {error}"))]
+    #[error(internal, "Error casting data to bytes for IPC transmission: {error}")]
     PocCastError { error: String },
 
-    #[snafu(display("The dataset uses alpha mask but its not allowed in dataset params"))]
+    #[error(
+        internal,
+        "The dataset uses alpha mask but its not allowed in dataset params"
+    )]
     AlphaBandAsMaskNotAllowed,
 }
 
@@ -656,6 +719,7 @@ impl std::fmt::Display for IpcProcessGdalErrorKind {
             Self::AccessDenied => "access denied",
             Self::InvalidDataset => "invalid dataset",
             Self::ConnectionTimeout => "connection timeout",
+            Self::RateLimited => "the data source is rate limiting requests",
             Self::UserfaultfdUnavailable => "remote NetCDF files cannot be read on this server",
             Self::Unknown => "unknown",
         })
@@ -669,6 +733,10 @@ impl std::fmt::Debug for IpcProcessGdalErrorKind {
             Self::AccessDenied => "AccessDenied",
             Self::InvalidDataset => "InvalidDataset",
             Self::ConnectionTimeout => "ConnectionTimeout",
+            Self::RateLimited => {
+                "RateLimited: the data source answered with HTTP 429 or 503. Lower \
+                 `max_active_processes` or `GDAL_NUM_THREADS`, or raise the limit of the data source"
+            }
             Self::UserfaultfdUnavailable => {
                 "UserfaultfdUnavailable: GDAL reads remote NetCDF files through the Linux \
                  `userfaultfd` syscall. In a container, allow it with a seccomp profile that \
@@ -677,6 +745,16 @@ impl std::fmt::Debug for IpcProcessGdalErrorKind {
             Self::Unknown => "Unknown",
         })
     }
+}
+
+/// A GDAL error is classified by its kind; its details are internal, since they contain paths
+/// and URLs.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "`with = ...` in `#[error(...)]` passes the fields of a variant by reference"
+)]
+fn gdal_error_classification(kind: &IpcProcessGdalErrorKind) -> ErrorLevel<'static> {
+    kind.classification().internal_message().into()
 }
 
 impl IpcProcessError {
@@ -696,6 +774,44 @@ impl IpcProcessError {
 
     /// Whether retrying cannot help: the file does not exist, access to it is denied, or it
     /// cannot be read in this environment.
+    /// Whether the data source rate limited the request, e.g. with HTTP 429.
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(
+            self,
+            Self::GdalError {
+                kind: IpcProcessGdalErrorKind::RateLimited,
+                ..
+            }
+        )
+    }
+
+    /// This error as a rate limit with `http_status`, for an attempt during which GDAL reported
+    /// a rate limit but failed with another error, see
+    /// [`super::throttle::note_gdal_error_message`].
+    #[must_use]
+    pub fn into_rate_limited(self, http_status: u16) -> Self {
+        Self::GdalError {
+            kind: IpcProcessGdalErrorKind::RateLimited,
+            details: format!("HTTP response code: {http_status} of a request of the read: {self}"),
+        }
+    }
+
+    /// The [`ThrottleEvent`] of a rate limited request that is retried after `retry_in`, `None`
+    /// for other errors.
+    pub fn throttle_event(&self, retry_in: std::time::Duration) -> Option<ThrottleEvent> {
+        let Self::GdalError {
+            kind: IpcProcessGdalErrorKind::RateLimited,
+            details,
+        } = self
+        else {
+            return None;
+        };
+        Some(ThrottleEvent {
+            http_status: throttling_status_of_error_message(details).unwrap_or(429),
+            retry_in,
+        })
+    }
+
     pub fn is_permanent(&self) -> bool {
         self.is_file_not_found()
             || matches!(
@@ -770,6 +886,9 @@ impl From<gdal::errors::GdalError> for IpcProcessError {
         let kind = match &err {
             _ if err_string.contains("userfaultfd") => {
                 IpcProcessGdalErrorKind::UserfaultfdUnavailable
+            }
+            _ if throttling_status_of_error_message(&err_string).is_some() => {
+                IpcProcessGdalErrorKind::RateLimited
             }
             gdal::errors::GdalError::NullPointer { method_name, msg }
                 if *method_name == "GDALOpenEx" && is_open_file_not_found_message(msg) =>

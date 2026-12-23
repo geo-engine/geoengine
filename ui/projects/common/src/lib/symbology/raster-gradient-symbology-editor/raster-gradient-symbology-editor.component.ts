@@ -1,4 +1,3 @@
-import {AsyncPipe} from '@angular/common';
 import {
     Component,
     ChangeDetectionStrategy,
@@ -9,6 +8,7 @@ import {
     viewChild,
     effect,
     linkedSignal,
+    signal,
     untracked,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -18,7 +18,6 @@ import {MatIcon} from '@angular/material/icon';
 import {MatDivider} from '@angular/material/list';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatTabGroup, MatTab} from '@angular/material/tabs';
-import {BehaviorSubject, ReplaySubject} from 'rxjs';
 import {Histogram, RasterOperator} from '@geoengine/api-client';
 import {Color} from '../../colors/color';
 import {ColorAttributeInput, ColorAttributeInputComponent} from '../../colors/color-attribute-input/color-attribute-input.component';
@@ -28,6 +27,7 @@ import {ColorTableEditorComponent} from '../../colors/color-table-editor/color-t
 import {LinearGradient, LogarithmicGradient} from '../../colors/colorizer.model';
 import {PercentileBreakpointSelectorComponent} from '../../colors/percentile-breakpoint-selector/percentile-breakpoint-selector.component';
 import {UUID} from '../../datasets/dataset.model';
+import {NotificationService} from '../../notification.service';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {VegaViewerComponent} from '../../plots/vega-viewer/vega-viewer.component';
@@ -62,13 +62,13 @@ import {SymbologyQueryParams} from '../symbology.model';
         ColorMapSelectorComponent,
         PercentileBreakpointSelectorComponent,
         ColorTableEditorComponent,
-        AsyncPipe,
         ColorizerCssGradientPipe,
     ],
 })
 export class RasterGradientSymbologyEditorComponent {
     private readonly processingGraphsService = inject(ProcessingGraphsService);
     private readonly plotsService = inject(PlotsService);
+    private readonly notificationService = inject(NotificationService);
     private changeDetectorRef = inject(ChangeDetectorRef);
 
     readonly colorMapSelector = viewChild.required(ColorMapSelectorComponent);
@@ -97,8 +97,8 @@ export class RasterGradientSymbologyEditorComponent {
 
     scale: 'linear' | 'logarithmic' = 'linear';
 
-    histogramData = new ReplaySubject<VegaChartData>(1);
-    histogramLoading = new BehaviorSubject(false);
+    readonly histogramData = signal<VegaChartData | undefined>(undefined);
+    readonly isHistogramLoading = signal(false);
     histogramCreated = false;
 
     protected underColor?: ColorAttributeInput;
@@ -152,12 +152,12 @@ export class RasterGradientSymbologyEditorComponent {
         }
     }
 
-    updateBounds(histogramSignal: {binStart: [number, number]}): void {
-        if (histogramSignal?.binStart?.length !== 2) {
-            return;
-        }
+    /** Takes the bounds from a selection in the histogram, which its `binStart` signal gives as `[min, max]` */
+    updateBounds(histogramSignal: Record<string, unknown>): void {
+        const binStart = histogramSignal.binStart;
+        if (!isNumberPair(binStart)) return;
 
-        const [min, max] = histogramSignal.binStart;
+        const [min, max] = binStart;
 
         this.updateLayerMinValue(min);
         this.updateLayerMaxValue(max);
@@ -231,21 +231,20 @@ export class RasterGradientSymbologyEditorComponent {
         this.updateLayerMaxValue(breakpoints[breakpoints.length - 1].value);
     }
 
-    updateHistogram(): void {
+    async updateHistogram(): Promise<void> {
         const histogramParams = this.queryParams();
-        if (!histogramParams) {
-            return;
-        }
+        if (!histogramParams) return;
 
         this.histogramCreated = true;
-        this.histogramLoading.next(true);
-        this.createHistogramWorkflowId()
-            .then((histogramWorkflowId) => this.createHistogram(histogramWorkflowId, histogramParams))
-            .then((histogramData) => {
-                this.histogramData.next(histogramData);
-            })
-            .catch((error) => console.error('Error:', error))
-            .finally(() => this.histogramLoading.next(false));
+        this.isHistogramLoading.set(true);
+        try {
+            const histogramWorkflowId = await this.createHistogramWorkflowId();
+            this.histogramData.set(await this.createHistogram(histogramWorkflowId, histogramParams));
+        } catch (error) {
+            await this.notificationService.errorOf(error, 'Could not create the histogram');
+        } finally {
+            this.isHistogramLoading.set(false);
+        }
     }
 
     createColorTable(): void {
@@ -315,3 +314,6 @@ export class RasterGradientSymbologyEditorComponent {
         });
     }
 }
+
+const isNumberPair = (value: unknown): value is [number, number] =>
+    Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === 'number');

@@ -1,11 +1,9 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, AfterViewInit, inject} from '@angular/core';
-import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
-import {BehaviorSubject} from 'rxjs';
 import {geoengineValidators, NotificationService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project.service';
 
 @Component({
@@ -13,56 +11,37 @@ import {ProjectService} from '../project.service';
     templateUrl: './save-project-as.component.html',
     styleUrls: ['./save-project-as.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [
-        SidenavHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
-        FxLayoutDirective,
-        MatFormField,
-        FxFlexDirective,
-        MatInput,
-        MatHint,
-        MatButton,
-        AsyncPipe,
-    ],
+    imports: [PanelHeaderComponent, FormRoot, FormField, FxLayoutDirective, MatFormField, FxFlexDirective, MatInput, MatHint, MatButton],
 })
-export class SaveProjectAsComponent implements AfterViewInit {
-    private formBuilder = inject(NonNullableFormBuilder);
-    private projectService = inject(ProjectService);
-    private notificationService = inject(NotificationService);
+export class SaveProjectAsComponent {
+    private readonly projectService = inject(ProjectService);
+    private readonly notificationService = inject(NotificationService);
 
-    form: FormGroup<{name: FormControl<string>}>;
+    readonly model = signal({name: this.projectService.name() ?? ''});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.save()}},
+    );
 
-    created$ = new BehaviorSubject(false);
-
-    constructor() {
-        this.form = this.formBuilder.group({
-            name: this.formBuilder.control(
-                '',
-                Validators.compose([Validators.required, geoengineValidators.notOnlyWhitespace]),
-                // geoengineValidators.uniqueProjectName(this.storageService), // TODO: check for uniqueness
-            ),
-        });
-        this.projectService.getProjectOnce().subscribe((project) => {
-            this.form.controls.name.setValue(project.name);
-        });
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => this.form.updateValueAndValidity());
-    }
+    readonly created = signal(false);
 
     /**
      * Save project under new name.
-     *
      */
-    save(): void {
-        const projectName = this.form.controls.name.value;
+    async save(): Promise<void> {
+        const projectName = this.model().name;
 
-        this.projectService.cloneProject(projectName).subscribe((project) => {
+        try {
+            const project = await this.projectService.cloneProject(projectName);
             this.projectService.setProject(project);
-            this.created$.next(true);
+            this.created.set(true);
             this.notificationService.info(`Saved project to »${project.name}« and switched to it`);
-        });
+        } catch (error) {
+            await this.notificationService.errorOf(error, 'Could not save the project');
+        }
     }
 }

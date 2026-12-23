@@ -11,7 +11,10 @@ use crate::{
     api::model::datatypes::{DataProviderId, LayerId},
     contexts::{ApplicationContext, SessionContext},
     layers::layer::Layer,
-    processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
+    processing_graphs::{
+        processing_graph::{ProcessingGraph, ProcessingGraphId},
+        registry::ProcessingGraphRegistry,
+    },
     projects::Symbology,
     queries::raster_grid::{RasterEncoding, encode},
     quota::ComputationId,
@@ -33,9 +36,12 @@ use geoengine_operators::{
         raster_stream_to_png::{default_raster_colorizer, raster_stream_to_png_bytes},
     },
 };
-use ogcapi_types::tiles::TileMatrixSetId;
+use serde::Serialize;
 use std::collections::HashSet;
 use tracing::{Instrument, debug_span};
+
+/// The tile matrix set of a [`TileQuery`], which it parses its id into
+pub use crate::api::handlers::ogc::tms_spec::KnownTileMatrixSet;
 
 /// A tile of an OGC API tile matrix set
 pub struct TileQuery {
@@ -44,7 +50,7 @@ pub struct TileQuery {
 
     pub time_interval: TimeInterval,
 
-    pub tile_matrix_set_id: TileMatrixSetId,
+    pub tile_matrix_set: KnownTileMatrixSet,
     pub tile_matrix: u8,
     pub tile_row: u32,
     pub tile_col: u32,
@@ -164,16 +170,70 @@ impl FieldSelection {
     }
 }
 
-/// Renders the map tile of `query` as PNG
+/// Loads the layer of `query`.
+///
+/// This is cheap and checks the permissions, so it can be done before rendering, e.g. to compute
+/// an `ETag` with [`tile_etag`].
+pub async fn load_tile_layer<C: ApplicationContext>(
+    ctx: &C::SessionContext,
+    query: &TileQuery,
+) -> OgcApiResult<Layer> {
+    load_layer::<C>(ctx, query.data_connector_id, query.layer_id.clone())
+        .instrument(debug_span!("load_processing_graph"))
+        .await
+}
+
+/// The entity tag of the tile of `query` for `layer`.
+///
+/// It is a weak entity tag, because it is derived from the inputs of the rendering and not from
+/// the bytes of the PNG: the same inputs give an equivalent tile, but not necessarily the same bytes.
+///
+/// It identifies everything that determines the rendered tile except for the data itself:
+/// the processing graph, the symbology, the tile and the time.
+/// Changes of the data are covered by the cache duration of the tile.
+///
+/// # Panics
+///
+/// Never, because the fingerprint of a tile consists of serializable values.
+pub fn tile_etag(layer: &Layer, query: &TileQuery) -> String {
+    /// Everything that determines a rendered tile except for the data.
+    /// Its serialization is deterministic, because it contains no hash maps.
+    #[derive(Serialize)]
+    struct TileFingerprint<'a> {
+        processing_graph: ProcessingGraphId,
+        symbology: &'a Option<Symbology>,
+        tile_matrix_set: String,
+        tile_matrix: u8,
+        tile_row: u32,
+        tile_col: u32,
+        time: TimeInterval,
+    }
+
+    let fingerprint = TileFingerprint {
+        processing_graph: ProcessingGraphId::from_hash(&layer.processing_graph),
+        symbology: &layer.symbology,
+        tile_matrix_set: format!("{:?}", query.tile_matrix_set.id()),
+        tile_matrix: query.tile_matrix,
+        tile_row: query.tile_row,
+        tile_col: query.tile_col,
+        time: query.time_interval,
+    };
+
+    let fingerprint = serde_json::to_vec(&fingerprint)
+        .expect("the tile fingerprint consists of serializable values");
+    let hash = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &fingerprint);
+
+    format!("W/\"{}\"", hash.simple())
+}
+
+/// Renders the map tile of `query` as PNG for `layer`, which is the layer of [`load_tile_layer`].
+/// It is `None` if the tile has no content, see [`tile_on_grid`].
 pub async fn render_tile<C: ApplicationContext>(
     ctx: C::SessionContext,
     query: TileQuery,
-) -> OgcApiResult<(Vec<u8>, CacheHint, ComputationId)> {
+    layer: Layer,
+) -> OgcApiResult<Option<(Vec<u8>, CacheHint, ComputationId)>> {
     let execution_context = ctx.execution_context()?;
-
-    let layer: Layer = load_layer::<C>(&ctx, query.data_connector_id, query.layer_id.clone())
-        .instrument(debug_span!("load_processing_graph"))
-        .await?;
 
     // the colorizer of the layer's symbology, or else one for the layer's data; it also chooses the
     // resampling methods (see `WarpMethods::for_symbology`), unless `[ogc] map_resampling` is
@@ -182,6 +242,10 @@ pub async fn render_tile<C: ApplicationContext>(
         .symbology
         .and_then(Symbology::into_raster_symbology)
         .map(|symbology| symbology.raster_colorizer);
+    // the user knows the layer's processing graph, not the one around it that the tile is read
+    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it, so that no tile writes to the database for it
+    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     let tile = tile_on_grid(
         layer.processing_graph,
         &execution_context,
@@ -197,6 +261,9 @@ pub async fn render_tile<C: ApplicationContext>(
     )
     .instrument(debug_span!("initialize"))
     .await?;
+    let Some(tile) = tile else {
+        return Ok(None);
+    };
     let colorizer = tile.chosen;
 
     let query_rect = RasterQueryRectangle::new(
@@ -207,6 +274,7 @@ pub async fn render_tile<C: ApplicationContext>(
 
     let (processor, query_ctx, computation_id) = create_query_processor_and_query_context(
         tile.processing_graph,
+        layer_processing_graph,
         &tile.initialized_operator,
         &ctx,
     )
@@ -230,7 +298,7 @@ pub async fn render_tile<C: ApplicationContext>(
     )
     .map_err(crate::error::Error::from)?;
 
-    Ok((image_bytes, cache_hint, computation_id))
+    Ok(Some((image_bytes, cache_hint, computation_id)))
 }
 
 /// A layer's processing graph on the grid of a tile matrix, and the pixels of one tile in that grid
@@ -252,47 +320,61 @@ pub struct TileOnGrid<T> {
 /// `choose_methods` gets the result descriptor of the initialized graph and returns the resampling
 /// methods of the `Warp`, together with anything else derived from it.
 ///
+/// It is `None` if the tile has no content, because the layer lies outside of the area of use of
+/// the spatial reference of the tile matrix set.
+///
 /// # Errors
-/// If the graph is no raster or cannot be initialized, the tile is outside the tile matrix, or
-/// `choose_methods` fails.
+/// If the graph is no raster or cannot be initialized, the tile matrix does not exist, the tile is
+/// outside the tile matrix, or `choose_methods` fails.
 pub async fn tile_on_grid<T>(
     processing_graph: ProcessingGraph,
     execution_context: &dyn ExecutionContext,
     query: &TileQuery,
     choose_methods: impl FnOnce(&RasterResultDescriptor) -> OgcApiResult<(WarpMethods, T)>,
-) -> OgcApiResult<TileOnGrid<T>> {
+) -> OgcApiResult<Option<TileOnGrid<T>>> {
     let initialized_operator = initialize_raster_graph(&processing_graph, execution_context)
         .instrument(debug_span!("initialize_layer"))
         .await?;
     let tiling_specification = execution_context.tiling_specification();
     let (methods, chosen) = choose_methods(initialized_operator.result_descriptor())?;
 
-    let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
-        &query.tile_matrix_set_id,
+    let layer_in_tile_matrix_set = TypedTileMatrixSetProvider::layer_descriptor(
+        &query.tile_matrix_set,
         initialized_operator.result_descriptor(),
-    )?;
+        tiling_specification,
+        execution_context.crs_metadata().clone(),
+    )
+    .await?;
+    let layer_descriptor = layer_in_tile_matrix_set.descriptor();
     let tms_spec = TypedTileMatrixSetProvider::resolve(
-        &query.tile_matrix_set_id,
-        &layer_descriptor,
+        &query.tile_matrix_set,
+        layer_descriptor,
         tiling_specification,
     )?;
 
+    if u32::from(query.tile_matrix) > tms_spec.max_matrix_id() {
+        return Err(OgcApiError::TileMatrixNotFound {
+            tile_matrix: query.tile_matrix.to_string(),
+        });
+    }
     let (expected_number_of_tiles_at_zoom_level, origin) =
         tms_spec.grid_shape_and_origin(query.tile_matrix);
     query.check_inside_bounds(expected_number_of_tiles_at_zoom_level)?;
+    if !layer_in_tile_matrix_set.has_data() {
+        return Ok(None);
+    }
 
     let operator = processing_graph
         .operator
         .get_raster()
         .map_err(crate::error::Error::from)?;
-    let spatial_reference =
-        match TypedTileMatrixSetProvider::required_srs(&query.tile_matrix_set_id) {
-            Some(spatial_reference) => spatial_reference,
-            None => layer_descriptor
-                .spatial_reference
-                .as_option()
-                .ok_or(OgcApiError::MissingSpatialReference)?,
-        };
+    let spatial_reference = match query.tile_matrix_set.spatial_reference() {
+        Some(spatial_reference) => spatial_reference,
+        None => layer_descriptor
+            .spatial_reference
+            .as_option()
+            .ok_or(OgcApiError::MissingSpatialReference)?,
+    };
     let wrapped = AdaptToGrid::new_create_result_descriptor(operator, initialized_operator)
         .adapt_to_grid(
             TargetGrid {
@@ -317,7 +399,7 @@ pub async fn tile_on_grid<T>(
     )?;
     let tile_size_in_pixels = tms_spec.tile_size_in_pixels(query.tile_matrix);
 
-    Ok(TileOnGrid {
+    Ok(Some(TileOnGrid {
         processing_graph: ProcessingGraph {
             operator: TypedOperator::Raster(wrapped.operator),
         },
@@ -326,7 +408,7 @@ pub async fn tile_on_grid<T>(
         width: u32::try_from(tile_size_in_pixels.x()).unwrap_or(u32::MAX),
         height: u32::try_from(tile_size_in_pixels.y()).unwrap_or(u32::MAX),
         chosen,
-    })
+    }))
 }
 
 /// Renders the coverage tile of `query` as `GeoTIFF` with the fields of `field_selection` as bands.
@@ -335,27 +417,33 @@ pub async fn tile_on_grid<T>(
 /// and has exactly the tile size in pixels as its number of cells, cf.
 /// [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html), Requirement 62 F and G.
 /// Both are given by the tile's pixels on the grid of its tile matrix, the same as for a map tile.
+/// It is `None` if the tile has no content, see [`tile_on_grid`].
 pub async fn render_coverage_tile<C: ApplicationContext>(
     ctx: C::SessionContext,
     query: TileQuery,
     field_selection: FieldSelection,
-) -> OgcApiResult<(Vec<u8>, CacheHint, ComputationId)> {
+) -> OgcApiResult<Option<(Vec<u8>, CacheHint, ComputationId)>> {
     let execution_context = ctx.execution_context()?;
 
-    let layer: Layer = load_layer::<C>(&ctx, query.data_connector_id, query.layer_id.clone())
-        .instrument(debug_span!("load_processing_graph"))
-        .await?;
+    let layer = load_tile_layer::<C>(&ctx, &query).await?;
 
+    // the user knows the layer's processing graph, not the one around it that the tile is read
+    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it, so that no tile writes to the database for it
+    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     // nearest neighbour, so that the values are values of the data
     let tile = tile_on_grid(layer.processing_graph, &execution_context, &query, |_| {
         Ok((WarpMethods::NEAREST, ()))
     })
     .instrument(debug_span!("initialize"))
     .await?;
+    let Some(tile) = tile else {
+        return Ok(None);
+    };
 
     let result_descriptor = tile.initialized_operator.result_descriptor();
     let band_order = field_selection.band_order(&result_descriptor.bands)?;
-    let bands = BandSelection::new(band_order.clone()).map_err(|source| OgcApiError::Internal {
+    let bands = BandSelection::new(band_order.clone()).map_err(|source| OgcApiError::Service {
         source: source.into(),
     })?;
     let spatial_reference = result_descriptor
@@ -367,6 +455,7 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
 
     let (processor, query_ctx, computation_id) = create_query_processor_and_query_context(
         tile.processing_graph,
+        layer_processing_graph,
         &tile.initialized_operator,
         &ctx,
     )
@@ -385,11 +474,14 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
     )
     .await?;
 
-    Ok((image_bytes, cache_hint, computation_id))
+    Ok(Some((image_bytes, cache_hint, computation_id)))
 }
 
+/// `reported_processing_graph` is the processing graph that rate limited reads are reported as,
+/// see [`SessionContext::query_context_reported_as`].
 async fn create_query_processor_and_query_context<C: SessionContext>(
     processing_graph: ProcessingGraph,
+    reported_processing_graph: ProcessingGraphId,
     initialized_operator: &dyn InitializedRasterOperator,
     ctx: &C,
 ) -> OgcApiResult<(TypedRasterQueryProcessor, C::QueryContext, ComputationId)> {
@@ -399,7 +491,11 @@ async fn create_query_processor_and_query_context<C: SessionContext>(
         .instrument(debug_span!("register_processing_graph"))
         .await?; // TODO: can we get this without re-registering it?
     let computation_id = ComputationId::new();
-    let query_ctx = ctx.query_context(processing_graph_id, computation_id)?;
+    let query_ctx = ctx.query_context_reported_as(
+        processing_graph_id,
+        computation_id,
+        reported_processing_graph,
+    )?;
 
     let query_processor = initialized_operator
         .query_processor()
@@ -417,6 +513,7 @@ mod tests {
         source::{GdalSource, GdalSourceParameters},
         util::gdal::add_ndvi_dataset,
     };
+    use ogcapi_types::tiles::TileMatrixSetId;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -492,12 +589,13 @@ mod tests {
         ] {
             count.store(0, Ordering::Relaxed);
             let name = format!("{tile_matrix_set_id}/{tile_matrix}/{tile_row}/{tile_col}");
+            let tile_matrix_set = KnownTileMatrixSet::parse(&tile_matrix_set_id).unwrap();
             let query = TileQuery {
                 data_connector_id: DataProviderId::from_u128(0),
                 layer_id: LayerId("ndvi".to_owned()),
                 time_interval: TimeInterval::new_instant(DateTime::new_utc(2014, 4, 1, 0, 0, 0))
                     .unwrap(),
-                tile_matrix_set_id,
+                tile_matrix_set,
                 tile_matrix,
                 tile_row,
                 tile_col,

@@ -2,24 +2,30 @@ use crate::{
     api::handlers::users::UsageSummaryGranularity,
     contexts::{ApplicationContext, PostgresContext, PostgresDb, SessionId},
     error::{self, Error, Result},
-    permissions::{Role, RoleDescription, RoleId, TxPermissionDb},
+    permissions::{Permission, Role, RoleDescription, RoleId, TxPermissionDb},
     projects::{ProjectId, STRectangle},
     quota::{ComputationId, ComputationQuota, DataUsage, DataUsageSummary, OperatorQuota},
     users::{
         SessionTokenStore, StoredOidcTokens, User, UserCredentials, UserDb, UserId, UserInfo,
         UserRegistration, UserSession,
-        oidc::{FlatMaybeEncryptedOidcTokens, OidcTokens, UserClaims},
+        oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
-            Bb8RoleDbError, CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
-            PostgresRoleDbError, RoleDb, RoleDbError, RoleIdDoesNotExistRoleDbError, UserAuth,
+            Bb8, CannotRevokeRoleThatIsNotAssigned, PermissionDb, Postgres, RoleDb, RoleDbError,
+            RoleIdDoesNotExist, UserAuth,
         },
     },
-    util::{Identifier, encryption::MaybeEncryptedBytes, postgres::PostgresErrorExt},
+    util::{
+        Identifier,
+        encryption::MaybeEncryptedBytes,
+        postgres::{PostgresErrorExt, postgres_error_is_foreign_key_violation},
+    },
 };
 use async_trait::async_trait;
 use bb8_postgres::{
-    tokio_postgres::Socket, tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
+    PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
+    tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
 };
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use pwhash::bcrypt;
@@ -500,129 +506,174 @@ where
         session: SessionId,
         tx: &Transaction<'_>,
     ) -> Result<StoredOidcTokens> {
-        let stmt = tx
-            .prepare(
-                "
-            SELECT
-                refresh_token,
-                refresh_token_encryption_nonce
-            FROM
-                oidc_session_tokens
-            WHERE session_id = $1 AND refresh_token IS NOT NULL;",
-            )
-            .await?;
-
-        let rows = tx.query_opt(&stmt, &[&session]).await?;
-
-        if let Some(refresh_string) = rows {
-            let string_field_and_nonce = MaybeEncryptedBytes {
-                value: refresh_string.get(0),
-                nonce: refresh_string.get(1),
-            };
-
-            let refresh_token = self
-                .oidc_manager()
-                .maybe_decrypt_refresh_token(string_field_and_nonce)?;
-
-            let oidc_manager = self.oidc_manager();
-
-            let oidc_tokens = oidc_manager
-                .get_client()
-                .await?
-                .refresh_access_token(refresh_token)
-                .await?;
-
-            let flat_tokens: FlatMaybeEncryptedOidcTokens = self
-                .oidc_manager()
-                .maybe_encrypt_tokens(&oidc_tokens)?
-                .into();
-
-            let update_session_tokens = tx.prepare("
-                UPDATE
-                    oidc_session_tokens
-                SET
-                    access_token = $2, access_token_encryption_nonce = $3, access_token_valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$4), refresh_token = $5, refresh_token_encryption_nonce = $6
-                WHERE
-                    session_id = $1;",
-
-            ).await?;
-
-            tx.execute(
-                &update_session_tokens,
-                &[
-                    &session,
-                    &flat_tokens.access_token_value,
-                    &flat_tokens.access_token_nonce,
-                    &(oidc_tokens.expires_in.num_seconds() as f64),
-                    &flat_tokens.refresh_token_value,
-                    &flat_tokens.refresh_token_nonce,
-                ],
-            )
-            .await?;
-
-            let expiration = tx
-                .query_one(
-                    "
-                    UPDATE
-                        sessions
-                    SET
-                        valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$2)
-                    WHERE
-                        id = $1
-                    RETURNING
-                        valid_until;
-                    ",
-                    &[&session, &(oidc_tokens.expires_in.num_seconds() as f64)],
-                )
-                .await?
-                .get(0);
-
-            return Ok(StoredOidcTokens {
-                oidc_tokens,
-                db_valid_until: expiration,
-            });
-        }
-
-        Err(Error::InvalidSession)
+        refresh_oidc_session_tokens(self.oidc_manager(), session, tx).await
     }
 
     async fn get_access_token(&self, session: SessionId) -> Result<AccessToken> {
-        let mut conn = self.pool.get().await?;
+        oidc_access_token_of_session(&self.pool, self.oidc_manager(), session)
+            .await?
+            .ok_or(Error::InvalidSession)
+    }
+}
 
-        let tx = conn.build_transaction().start().await?;
+/// Refreshes the identity provider tokens of the session and extends the session accordingly.
+pub(crate) async fn refresh_oidc_session_tokens(
+    oidc_manager: &OidcManager,
+    session: SessionId,
+    tx: &Transaction<'_>,
+) -> Result<StoredOidcTokens> {
+    let stmt = tx
+        .prepare(
+            "
+        SELECT
+            refresh_token,
+            refresh_token_encryption_nonce
+        FROM
+            oidc_session_tokens
+        WHERE session_id = $1 AND refresh_token IS NOT NULL;",
+        )
+        .await?;
 
-        let stmt = tx
-            .prepare(
-                "
-            SELECT
-                access_token,
-                access_token_encryption_nonce
-            FROM
-                oidc_session_tokens
-            WHERE session_id = $1 AND (CURRENT_TIMESTAMP < access_token_valid_until);",
-            )
-            .await?;
+    let rows = tx.query_opt(&stmt, &[&session]).await?;
 
-        let rows = tx.query_opt(&stmt, &[&session]).await?;
-
-        let access_token = if let Some(token_row) = rows {
-            let string_field_and_nonce = MaybeEncryptedBytes {
-                value: token_row.get(0),
-                nonce: token_row.get(1),
-            };
-            self.oidc_manager()
-                .maybe_decrypt_access_token(string_field_and_nonce)?
-        } else {
-            self.refresh_oidc_session_tokens(session, &tx)
-                .await?
-                .oidc_tokens
-                .access
+    if let Some(refresh_string) = rows {
+        let string_field_and_nonce = MaybeEncryptedBytes {
+            value: refresh_string.get(0),
+            nonce: refresh_string.get(1),
         };
 
-        tx.commit().await?;
+        let refresh_token = oidc_manager.maybe_decrypt_refresh_token(string_field_and_nonce)?;
 
-        Ok(access_token)
+        let oidc_tokens = oidc_manager
+            .get_client()
+            .await?
+            .refresh_access_token(refresh_token)
+            .await?;
+
+        let flat_tokens: FlatMaybeEncryptedOidcTokens =
+            oidc_manager.maybe_encrypt_tokens(&oidc_tokens)?.into();
+
+        let update_session_tokens = tx.prepare("
+            UPDATE
+                oidc_session_tokens
+            SET
+                access_token = $2, access_token_encryption_nonce = $3, access_token_valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$4), refresh_token = $5, refresh_token_encryption_nonce = $6
+            WHERE
+                session_id = $1;",
+
+        ).await?;
+
+        tx.execute(
+            &update_session_tokens,
+            &[
+                &session,
+                &flat_tokens.access_token_value,
+                &flat_tokens.access_token_nonce,
+                &(oidc_tokens.expires_in.num_seconds() as f64),
+                &flat_tokens.refresh_token_value,
+                &flat_tokens.refresh_token_nonce,
+            ],
+        )
+        .await?;
+
+        let expiration = tx
+            .query_one(
+                "
+                UPDATE
+                    sessions
+                SET
+                    valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$2)
+                WHERE
+                    id = $1
+                RETURNING
+                    valid_until;
+                ",
+                &[&session, &(oidc_tokens.expires_in.num_seconds() as f64)],
+            )
+            .await?
+            .get(0);
+
+        return Ok(StoredOidcTokens {
+            oidc_tokens,
+            db_valid_until: expiration,
+        });
     }
+
+    Err(Error::InvalidSession)
+}
+
+/// Returns the identity provider's access token of the session, refreshing it if it expired.
+///
+/// Returns `None` if the session was not created by an OIDC login, e.g. anonymous sessions.
+pub(crate) async fn oidc_access_token_of_session<Tls>(
+    pool: &Pool<PostgresConnectionManager<Tls>>,
+    oidc_manager: &OidcManager,
+    session: SessionId,
+) -> Result<Option<AccessToken>>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    let mut conn = pool.get().await?;
+
+    let tx = conn.build_transaction().start().await?;
+
+    let row = tx
+        .query_opt(
+            "
+            SELECT
+                access_token,
+                access_token_encryption_nonce,
+                clock_timestamp() < access_token_valid_until
+            FROM
+                oidc_session_tokens
+            WHERE session_id = $1;",
+            &[&session],
+        )
+        .await?;
+
+    let Some(mut row) = row else {
+        return Ok(None);
+    };
+
+    if !row.get::<_, bool>(2) {
+        // Locks the tokens, so that concurrent requests of the session wait for one of them to
+        // refresh them instead of all refreshing the same refresh token, and then use the
+        // refreshed access token.
+        row = tx
+            .query_opt(
+                "
+                SELECT
+                    access_token,
+                    access_token_encryption_nonce,
+                    clock_timestamp() < access_token_valid_until
+                FROM
+                    oidc_session_tokens
+                WHERE session_id = $1
+                FOR UPDATE;",
+                &[&session],
+            )
+            .await?
+            .ok_or(Error::InvalidSession)?;
+    }
+
+    let access_token = if row.get::<_, bool>(2) {
+        oidc_manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
+            value: row.get(0),
+            nonce: row.get(1),
+        })?
+    } else {
+        refresh_oidc_session_tokens(oidc_manager, session, &tx)
+            .await?
+            .oidc_tokens
+            .access
+    };
+
+    tx.commit().await?;
+
+    Ok(Some(access_token))
 }
 
 #[async_trait]
@@ -648,14 +699,20 @@ where
     }
 
     async fn set_session_project(&self, project: ProjectId) -> Result<()> {
-        // TODO: check permission
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
-        let conn = self.conn_pool.get().await?;
-        let stmt = conn
-            .prepare("UPDATE sessions SET project_id = $1 WHERE id = $2;")
-            .await?;
+        self.ensure_permission_in_tx(project.into(), Permission::Read, &tx)
+            .await
+            .boxed_context(error::PermissionDb)?;
 
-        conn.execute(&stmt, &[&project, &self.session.id]).await?;
+        tx.execute(
+            "UPDATE sessions SET project_id = $1 WHERE id = $2;",
+            &[&project, &self.session.id],
+        )
+        .await?;
+
+        tx.commit().await?;
 
         Ok(())
     }
@@ -744,9 +801,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0) as u64)
     }
@@ -777,9 +834,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0))
     }
@@ -1069,17 +1126,11 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     async fn add_role(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         let id = RoleId::new();
 
@@ -1098,18 +1149,18 @@ where
             });
         }
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(id)
     }
 
     async fn load_role_by_name(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let row = conn
             .query_opt("SELECT id FROM roles WHERE name = $1;", &[&role_name])
             .await
-            .context(PostgresRoleDbError)?
+            .context(Postgres)?
             .ok_or(RoleDbError::RoleNameDoesNotExist {
                 role_name: role_name.to_string(),
             })?;
@@ -1118,70 +1169,57 @@ where
     }
 
     async fn remove_role(&self, role_id: &RoleId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         let deleted = tx
             .execute("DELETE FROM roles WHERE id = $1;", &[&role_id])
             .await
-            .context(PostgresRoleDbError)?;
+            .context(Postgres)?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
-        ensure!(
-            deleted > 0,
-            RoleIdDoesNotExistRoleDbError { role_id: *role_id }
-        );
+        ensure!(deleted > 0, RoleIdDoesNotExist { role_id: *role_id });
 
         Ok(())
     }
 
     async fn assign_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         tx.execute(
             "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;",
             &[&user_id, &role_id],
         )
         .await
-        .context(PostgresRoleDbError)?;
+        .map_err(|source| {
+            if postgres_error_is_foreign_key_violation(&source, "user_roles", "role_id") {
+                RoleDbError::RoleIdDoesNotExist { role_id: *role_id }
+            } else if postgres_error_is_foreign_key_violation(&source, "user_roles", "user_id") {
+                RoleDbError::UserIdDoesNotExist { user_id: *user_id }
+            } else {
+                RoleDbError::Postgres { source }
+            }
+        })?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
 
     async fn revoke_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         let deleted = tx
             .execute(
@@ -1189,13 +1227,13 @@ where
                 &[&user_id, &role_id],
             )
             .await
-            .context(PostgresRoleDbError)?;
+            .context(Postgres)?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         ensure!(
             deleted > 0,
-            CannotRevokeRoleThatIsNotAssignedRoleDbError { role_id: *role_id }
+            CannotRevokeRoleThatIsNotAssigned { role_id: *role_id }
         );
 
         Ok(())
@@ -1205,7 +1243,7 @@ where
         &self,
         user_id: &UserId,
     ) -> Result<Vec<RoleDescription>, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let stmt = conn
             .prepare(
@@ -1215,12 +1253,9 @@ where
                 ORDER BY roles.name;",
             )
             .await
-            .context(PostgresRoleDbError)?;
+            .context(Postgres)?;
 
-        let results = conn
-            .query(&stmt, &[&user_id])
-            .await
-            .context(PostgresRoleDbError)?;
+        let results = conn.query(&stmt, &[&user_id]).await.context(Postgres)?;
 
         let mut result_vec = Vec::new();
 

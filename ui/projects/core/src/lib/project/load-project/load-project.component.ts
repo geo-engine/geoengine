@@ -1,40 +1,12 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, AfterViewInit, inject} from '@angular/core';
-import {
-    FormControl,
-    FormGroup,
-    NonNullableFormBuilder,
-    Validators,
-    AbstractControl,
-    ValidatorFn,
-    ValidationErrors,
-    FormsModule,
-    ReactiveFormsModule,
-} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, computed, inject, resource, signal} from '@angular/core';
+import {form, FormField, FormRoot, required, validate} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
-import {BehaviorSubject, ReplaySubject} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
-import {NotificationService, UserService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
-import {UUID} from '../../backend/backend.model';
-import {BackendService} from '../../backend/backend.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {ProjectsApi} from '@geoengine/api-client';
+import {NotificationService, UserService, FxLayoutDirective, FxFlexDirective, UUID} from '@geoengine/common';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project.service';
-
-const notCurrentProject =
-    (currentProjectId: () => string): ValidatorFn =>
-    (control: AbstractControl): ValidationErrors | null => {
-        const errors: {
-            currentProject?: boolean;
-        } = {};
-
-        if (currentProjectId() === control.value) {
-            errors.currentProject = true;
-        }
-
-        return Object.keys(errors).length > 0 ? errors : null;
-    };
 
 interface ProjectListing {
     id: UUID;
@@ -48,84 +20,58 @@ interface ProjectListing {
     styleUrls: ['./load-project.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
-        FormsModule,
+        PanelHeaderComponent,
+        FormRoot,
+        FormField,
         FxLayoutDirective,
-        ReactiveFormsModule,
         MatRadioGroup,
         FxFlexDirective,
         MatRadioButton,
         MatButton,
         MatProgressSpinner,
-        AsyncPipe,
     ],
 })
-export class LoadProjectComponent implements AfterViewInit {
-    protected projectService = inject(ProjectService);
-    protected backend = inject(BackendService);
-    protected userService = inject(UserService);
-    protected notificationService = inject(NotificationService);
-    protected formBuilder = inject(NonNullableFormBuilder);
+export class LoadProjectComponent {
+    protected readonly projectService = inject(ProjectService);
+    protected readonly userService = inject(UserService);
+    protected readonly notificationService = inject(NotificationService);
 
-    form: FormGroup<{projectId: FormControl<UUID>}>;
+    readonly currentProjectId = computed<UUID>(() => this.projectService.project()?.id ?? '');
 
-    projects$ = new ReplaySubject<Array<ProjectListing>>(1);
-    loading$ = new BehaviorSubject<boolean>(true);
+    readonly model = signal({projectId: this.currentProjectId()});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.projectId);
+            validate(path.projectId, (ctx) => (ctx.value() === this.currentProjectId() ? {kind: 'currentProject'} : null));
+        },
+        {submission: {action: async (): Promise<void> => this.load()}},
+    );
 
-    currentProjectId: UUID = '';
+    readonly projects = resource({
+        loader: async (): Promise<Array<ProjectListing>> => {
+            try {
+                const projectsApi = await this.userService.api(ProjectsApi);
+                const projectListings = await projectsApi.listProjectsHandler({
+                    order: 'DateAsc', // TODO: provide options
+                    offset: 0,
+                    limit: 20, // TODO: paginate
+                });
+                return projectListings.map(({id, name, description}) => ({id, name, description}));
+            } catch (error) {
+                await this.notificationService.errorOf(error, 'Could not load the projects');
+                return [];
+            }
+        },
+        defaultValue: [],
+    });
 
-    constructor() {
-        this.projectService.getProjectOnce().subscribe((project) => {
-            this.currentProjectId = project.id;
-        });
-
-        this.form = this.formBuilder.group({
-            projectId: this.formBuilder.control(
-                this.currentProjectId,
-                Validators.compose([Validators.required, notCurrentProject(() => this.currentProjectId)]),
-            ),
-        });
-
-        this.userService
-            .getSessionTokenForRequest()
-            .pipe(
-                mergeMap((sessionToken) =>
-                    this.backend.listProjects(
-                        {
-                            permissions: ['Owner'], // TODO: allow others to be selected
-                            filter: 'None', // TODO: add filter search
-                            order: 'DateAsc', // TODO: provide options
-                            offset: 0,
-                            limit: 20, // TODO: paginate
-                        },
-                        sessionToken,
-                    ),
-                ),
-                map((projectListingDicts) =>
-                    projectListingDicts.map((projectListingDict) => ({
-                        id: projectListingDict.id,
-                        name: projectListingDict.name,
-                        description: projectListingDict.description,
-                    })),
-                ),
-            )
-            .subscribe((projectListings) => {
-                this.projects$.next(projectListings);
-                this.loading$.next(false);
-            });
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => this.form.updateValueAndValidity());
-    }
-
-    load(): void {
-        const newProjectId = this.form.controls.projectId.value;
-        this.projectService.loadAndSetProject(newProjectId).subscribe((project) => {
-            this.currentProjectId = newProjectId;
-            setTimeout(() => this.form.controls.projectId.updateValueAndValidity({emitEvent: true}));
-
+    async load(): Promise<void> {
+        try {
+            const project = await this.projectService.loadAndSetProject(this.model().projectId);
             this.notificationService.info(`Switched to project »${project.name}«`);
-        });
+        } catch (error) {
+            await this.notificationService.errorOf(error, 'Could not load the project');
+        }
     }
 }

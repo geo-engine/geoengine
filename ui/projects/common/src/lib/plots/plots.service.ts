@@ -1,10 +1,9 @@
 import {Injectable, inject} from '@angular/core';
-import {ReplaySubject, firstValueFrom} from 'rxjs';
 import {BoundingBox2D, PlotsApi, WrappedPlotOutput} from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
-import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
+import {UserService} from '../user/user.service';
 import {bboxDictToExtent} from '../util/conversions';
 
 @Injectable({
@@ -12,14 +11,6 @@ import {bboxDictToExtent} from '../util/conversions';
 })
 export class PlotsService {
     private sessionService = inject(UserService);
-
-    plotApi = new ReplaySubject<PlotsApi>(1);
-
-    constructor() {
-        this.sessionService.getSessionStream().subscribe({
-            next: (session) => this.plotApi.next(new PlotsApi(apiConfigurationWithAccessKey(session.sessionToken))),
-        });
-    }
 
     /**
      * Computes a plot.
@@ -38,7 +29,7 @@ export class PlotsService {
         crs?: SpatialReference,
         signal?: AbortSignal,
     ): Promise<WrappedPlotOutput> {
-        const plotApi = await firstValueFrom(this.plotApi);
+        const plotApi = await this.sessionService.api(PlotsApi);
 
         return plotApi.getPlotHandler(
             {
@@ -46,6 +37,31 @@ export class PlotsService {
                 time: time.asRequestString(),
                 spatialResolution: spatialResolution ? `${spatialResolution.x},${spatialResolution.y}` : undefined,
                 id,
+                crs: crs?.srsString,
+            },
+            {signal},
+        );
+    }
+
+    /**
+     * Get the plot of a layer of a data connector, e.g. a plot of a project.
+     */
+    async getLayerPlot(
+        provider: UUID,
+        layer: string,
+        bbox: BoundingBox2D,
+        time: Time,
+        crs?: SpatialReference,
+        signal?: AbortSignal,
+    ): Promise<WrappedPlotOutput> {
+        const plotApi = await this.sessionService.api(PlotsApi);
+
+        return plotApi.getLayerPlotHandler(
+            {
+                bbox: bboxDictToExtent(bbox).join(','),
+                time: time.asRequestString(),
+                provider,
+                layer,
                 crs: crs?.srsString,
             },
             {signal},

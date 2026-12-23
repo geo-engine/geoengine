@@ -23,7 +23,7 @@ use geoengine_datatypes::operations::image::{Colorizer, RgbaColor};
 use geoengine_datatypes::primitives::{
     ClassificationMeasurement, DateTime, FeatureData, MultiPoint, MultiPolygon, TimeGranularity,
 };
-use geoengine_datatypes::raster::{RenameBands, TilingSpecification};
+use geoengine_datatypes::raster::{RenameBands, TileSize, TilingSpecification};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::test_data;
 use geoengine_datatypes::util::test::{
@@ -71,7 +71,9 @@ fn params(value: BurnValue, time: RasterizationTime) -> PolygonRasterizationPara
 }
 
 fn exe_ctx_4x4() -> MockExecutionContext {
-    MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([4, 4].into()))
+    MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(TileSize::new_unchecked(
+        4, 4,
+    )))
 }
 
 async fn initialize(
@@ -1253,6 +1255,7 @@ async fn it_optimizes_to_a_coarser_resolution() {
 
     let optimized = rasterization
         .optimize(SpatialResolution::new(4., 4.).unwrap())
+        .await
         .unwrap();
 
     let TypedRasterOperator::PolygonRasterization(optimized) = optimized else {
@@ -1268,6 +1271,7 @@ async fn it_optimizes_to_a_coarser_resolution() {
 
     let unchanged = rasterization
         .optimize(SpatialResolution::new(1., 1.).unwrap())
+        .await
         .unwrap();
     let TypedRasterOperator::PolygonRasterization(unchanged) = unchanged else {
         panic!("optimized operator should be a polygon rasterization");
@@ -1280,6 +1284,7 @@ async fn it_optimizes_to_a_coarser_resolution() {
     assert!(
         rasterization
             .optimize(SpatialResolution::new(0.5, 0.5).unwrap())
+            .await
             .is_err(),
         "a finer resolution is rejected"
     );

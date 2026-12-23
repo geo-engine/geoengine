@@ -36,14 +36,14 @@ class TestRadiance(unittest.TestCase):
         if include_optional:
             return Radiance(
                 type = 'Radiance',
-                params = None,
+                params = { },
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, )
             )
         else:
             return Radiance(
                 type = 'Radiance',
-                params = None,
+                params = { },
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, ),
         )

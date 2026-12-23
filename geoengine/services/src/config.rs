@@ -4,11 +4,13 @@ use crate::util::parsing::{deserialize_api_prefix, deserialize_base_url_option};
 use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKind};
 use geoengine_datatypes::operations::image::RasterColorizer;
 use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, TimeInterval};
+use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
+use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -24,23 +26,30 @@ use url::Url;
 
 static SETTINGS: LazyLock<RwLock<Config>> = LazyLock::new(init_settings);
 
+/// Names the settings file that the server reads instead of `Settings.toml`, absolute or relative
+/// to the settings directory, e.g. `GEOENGINE_SETTINGS_FILE=Settings-test.toml`.
+///
+/// It has a single underscore after the prefix, so it is not read as a setting itself, unlike
+/// the `GEOENGINE__SECTION__KEY` overrides.
+pub const SETTINGS_FILE_ENV_VAR: &str = "GEOENGINE_SETTINGS_FILE";
+
 fn init_settings() -> RwLock<Config> {
     let mut settings = Config::builder();
 
     let dir: PathBuf = retrieve_settings_dir().expect("settings directory should exist");
 
     #[cfg(test)]
-    let files = ["Settings-default.toml", "Settings-test.toml"];
+    let local_settings = dir.join("Settings-test.toml");
 
     #[cfg(not(test))]
-    let files = ["Settings-default.toml", "Settings.toml"];
+    let local_settings = local_settings_file(&dir);
 
-    let files: Vec<WorkerOptionNamesInLowerCase<File<_, _>>> = files
-        .iter()
-        .map(|f| dir.join(f))
-        .filter(|p| p.exists())
-        .map(|p| WorkerOptionNamesInLowerCase(File::from(p)))
-        .collect();
+    let files: Vec<WorkerOptionNamesInLowerCase<File<_, _>>> =
+        [dir.join("Settings-default.toml"), local_settings]
+            .into_iter()
+            .filter(|p| p.exists())
+            .map(|p| WorkerOptionNamesInLowerCase(File::from(p)))
+            .collect();
 
     settings = settings.add_source(files);
 
@@ -127,6 +136,23 @@ fn retrieve_settings_dir() -> Result<PathBuf> {
     std::env::current_dir().context(error::MissingWorkingDirectory)
 }
 
+/// The settings file that overrides `Settings-default.toml`: the one that
+/// [`SETTINGS_FILE_ENV_VAR`] names, which must be a file, or else `Settings.toml`, if present.
+#[cfg(not(test))]
+fn local_settings_file(dir: &std::path::Path) -> PathBuf {
+    let Some(file) = std::env::var_os(SETTINGS_FILE_ENV_VAR) else {
+        return dir.join("Settings.toml");
+    };
+
+    let path = dir.join(file);
+    assert!(
+        path.is_file(),
+        "the settings file {} that {SETTINGS_FILE_ENV_VAR} names should be a file",
+        path.display()
+    );
+    path
+}
+
 #[cfg(test)]
 pub fn set_config<T>(key: &str, value: T) -> Result<()>
 where
@@ -177,10 +203,12 @@ pub struct Web {
     #[serde(deserialize_with = "deserialize_api_prefix")]
     pub api_prefix: String,
     pub version_api: bool,
-    /// HTTP worker threads, `0` for actix' default (one per core)
+    /// Worker threads of the runtime that serves HTTP requests, `0` for one per core
     pub workers: usize,
-    /// Max. blocking threads of each HTTP worker, `0` for `max(512 / workers, 32)`
-    pub max_blocking_threads_per_worker: usize,
+    /// Max. threads of the blocking pool of that runtime, e.g. for file uploads and GDAL calls of handlers
+    pub max_blocking_threads: NonZeroUsize,
+    /// The routes of the API this deployment serves
+    pub routes: crate::util::route_filter::RouteFilter,
 }
 
 impl Web {
@@ -224,17 +252,14 @@ impl ConfigElement for ProjectService {
 
 #[derive(Debug, Deserialize)]
 pub struct TilingSpecification {
-    pub tile_shape_pixels_x: usize,
-    pub tile_shape_pixels_y: usize,
+    pub tile_shape_pixels_x: NonZeroUsize,
+    pub tile_shape_pixels_y: NonZeroUsize,
 }
 
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
     fn from(ts: TilingSpecification) -> geoengine_datatypes::raster::TilingSpecification {
         geoengine_datatypes::raster::TilingSpecification {
-            tile_size_in_pixels: geoengine_datatypes::raster::GridShape2D::from([
-                ts.tile_shape_pixels_y,
-                ts.tile_shape_pixels_x,
-            ]),
+            tile_size: TileSize::new_typed(ts.tile_shape_pixels_y, ts.tile_shape_pixels_x),
         }
     }
 }
@@ -252,6 +277,10 @@ pub struct QueryContext {
     pub gdal_source_read_ahead: NonZeroUsize,
     /// GDAL tile reads a `MultiBandGdalSource` query keeps in flight
     pub multi_band_gdal_source_read_ahead: NonZeroUsize,
+    /// The most boxes a footprint keeps for one time step. Footprints with more boxes are merged.
+    pub footprint_boxes_per_step_limit: usize,
+    /// The most output tiles whose source an operator visits for a footprint query, see `Settings-default.toml`.
+    pub footprint_tiles_limit: usize,
     /// Upper limit in MB for the memory that a `Warp` with the downsampling method `mode` keeps per
     /// output tile
     pub warp_mode_max_memory_per_tile_mb: NonZeroUsize,
@@ -337,6 +366,7 @@ impl ConfigElement for ProcessingRuntime {
 pub struct DatasetService {
     pub list_limit: u32,
     pub json_size_limit: usize,
+    pub loading_info_part_steps: usize,
 }
 
 impl ConfigElement for DatasetService {
@@ -377,7 +407,6 @@ pub struct Logging {
     pub log_to_file: bool,
     pub filename_prefix: String,
     pub log_directory: Option<String>,
-    pub raw_error_messages: bool,
 }
 
 impl ConfigElement for Logging {
@@ -605,6 +634,19 @@ pub struct GdalProcessPool {
     pub header_cache_entries: NonZeroUsize,
     #[serde(default)]
     pub worker: GdalProcessPoolWorkerConfig,
+    pub throttling: GdalProcessPoolThrottling,
+}
+
+/// How rate limits of data sources that GDAL workers read from are handled.
+#[serde_with::serde_as]
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct GdalProcessPoolThrottling {
+    /// Without a new rate limit for this long after the last of the pauses that its rate limits
+    /// announced ends, a processing graph is not reported as waiting for rate limited reads
+    /// anymore. Whole seconds in the settings.
+    #[serde(rename = "status_expiry_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub status_expiry: Duration,
 }
 
 impl GdalProcessPool {
@@ -762,6 +804,68 @@ pub struct MachineLearning {
 
 impl ConfigElement for MachineLearning {
     const KEY: &'static str = "machine_learning";
+}
+
+/// The inference worker that runs and checks all ONNX models.
+/// No `Debug`, so that the key is never logged.
+#[serde_with::serde_as]
+#[derive(Deserialize)]
+pub struct InferenceWorker {
+    pub endpoint: String,
+    /// The header that carries the API key
+    pub auth_header: String,
+    /// The value of `auth_header`, e.g. `Bearer <key>`; empty sends no header
+    pub auth_value: String,
+    /// Tiles of one query at the worker at the same time
+    pub requests_per_query: NonZeroUsize,
+    /// Timeout of one request, and how long a busy worker is asked again
+    #[serde(rename = "request_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub request_timeout: Duration,
+    /// Timeout of pushing a model to the worker
+    #[serde(rename = "load_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub load_timeout: Duration,
+    /// The first pause before a busy worker is asked again
+    #[serde(rename = "busy_retry_delay_ms")]
+    #[serde_as(as = "serde_with::DurationMilliSeconds<u64>")]
+    pub busy_retry_delay: Duration,
+    /// Models the server remembers as pushed to the worker
+    pub max_known_models: NonZeroU64,
+}
+
+impl InferenceWorker {
+    /// Rejects durations of 0: no request could finish, or a busy worker would be asked again without a pause.
+    pub fn validate(&self) -> Result<()> {
+        if self.request_timeout.is_zero()
+            || self.load_timeout.is_zero()
+            || self.busy_retry_delay.is_zero()
+        {
+            return Err(crate::error::Error::InvalidConfig {
+                reason: "inference_worker durations must be greater than 0: request_timeout_seconds, load_timeout_seconds, busy_retry_delay_ms".to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl From<InferenceWorker> for InferenceConfig {
+    fn from(config: InferenceWorker) -> Self {
+        Self {
+            endpoint: config.endpoint,
+            authorization: (!config.auth_value.is_empty())
+                .then_some((config.auth_header, config.auth_value)),
+            requests_per_query: config.requests_per_query,
+            request_timeout: config.request_timeout,
+            load_timeout: config.load_timeout,
+            busy_retry_delay: config.busy_retry_delay,
+            max_known_models: config.max_known_models.get(),
+        }
+    }
+}
+
+impl ConfigElement for InferenceWorker {
+    const KEY: &'static str = "inference_worker";
 }
 
 #[derive(Debug, Deserialize)]
@@ -949,6 +1053,19 @@ pub struct StacCache {
     pub size_in_mb: usize,
     /// TTL in seconds for STAC query cache entries.
     pub ttl_secs: u64,
+    /// Number of time steps of one part (chunk) of an answer, and of one footprint search per grid
+    /// cell. The result is stored per step. Chunks start at the origin of the time axis, not at months.
+    pub search_chunk_steps: std::num::NonZeroU32,
+    /// Footprint queries needing more searches than this, for one chunk of time steps or for the
+    /// cells of one time step that are not cached, are rejected as too large, see
+    /// `Settings-default.toml`.
+    pub max_footprint_searches: usize,
+    /// Number of aggregations of a calendar kept, one per view box and chunk.
+    pub max_aggregations: u64,
+    /// TTL in seconds of the temporal extent of a collection, kept also without a query cache.
+    pub collection_time_ttl_secs: u64,
+    /// TTL in seconds of a failed request for the temporal extent of a collection.
+    pub collection_time_failure_ttl_secs: u64,
 }
 
 impl TestDefault for StacCache {
@@ -956,6 +1073,11 @@ impl TestDefault for StacCache {
         Self {
             size_in_mb: 1_000, // 1 GB
             ttl_secs: 3_600,
+            search_chunk_steps: std::num::NonZeroU32::new(30).expect("is not zero"),
+            max_footprint_searches: 50,
+            max_aggregations: 1_000,
+            collection_time_ttl_secs: 3_600,
+            collection_time_failure_ttl_secs: 60,
         }
     }
 }
@@ -976,10 +1098,53 @@ impl ConfigElement for ProviderCache {
     const KEY: &'static str = "provider_cache";
 }
 
+/// The sizes of the [`crate::api::handlers::spatial_references::SpatialReferenceCache`]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(clippy::struct_field_names)] // all are sizes
+pub struct SpatialReferenceCache {
+    /// Memory for the metadata that PROJ resolved for spatial references outside the static
+    /// registry, about 370 bytes per spatial reference
+    pub crs_metadata_size_in_mb: u64,
+    /// Memory for the definitions (PROJJSON, PROJ string) that PROJ resolved, about 3 to 6 KB per
+    /// spatial reference
+    pub proj_definitions_size_in_mb: u64,
+    /// Memory for the extents of data bounds in CRS84, about 340 bytes per bounds
+    pub crs84_bounds_size_in_mb: u64,
+}
+
+impl ConfigElement for SpatialReferenceCache {
+    const KEY: &'static str = "spatial_reference_cache";
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Wildlive {
     pub api_endpoint: Url,
     pub oidc: WildliveOidc,
+    pub token_cache: WildliveTokenCache,
+}
+
+/// How long the `WildLIVE!` connector keeps the tokens and failed logins of sessions.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(clippy::struct_field_names)] // the unit, as in the other durations of the config
+pub struct WildliveTokenCache {
+    /// Seconds until a failed or missing login of a session is tried again.
+    pub anonymous_retry_secs: u64,
+    /// Seconds before their expiry that access tokens are renewed, so that they are still valid
+    /// when they reach the API.
+    pub access_token_expiry_margin_secs: u64,
+    /// Seconds that tokens whose refresh token does not expire (offline tokens) are kept without
+    /// being refreshed, so that the entries of ended sessions are dropped.
+    pub non_expiring_tokens_idle_secs: u64,
+}
+
+impl TestDefault for WildliveTokenCache {
+    fn test_default() -> Self {
+        Self {
+            anonymous_retry_secs: 60,
+            access_token_expiry_margin_secs: 30,
+            non_expiring_tokens_idle_secs: 1_800,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1008,6 +1173,25 @@ mod tests {
             )))
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn it_rejects_inference_worker_durations_of_zero() {
+        let worker = |busy_retry_delay_ms| {
+            config::Config::builder()
+                .add_source(config::File::from_str(
+                    include_str!("../../Settings-default.toml"),
+                    config::FileFormat::Toml,
+                ))
+                .set_override("inference_worker.busy_retry_delay_ms", busy_retry_delay_ms)
+                .unwrap()
+                .build()
+                .unwrap()
+                .get::<InferenceWorker>(InferenceWorker::KEY)
+                .unwrap()
+        };
+        assert!(worker(50).validate().is_ok());
+        assert!(worker(0).validate().is_err());
     }
 
     #[test]
@@ -1083,6 +1267,9 @@ mod tests {
             header_cache_entries:
                 geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
+            throttling: GdalProcessPoolThrottling {
+                status_expiry: Duration::from_secs(30),
+            },
         }
     }
 
@@ -1159,8 +1346,9 @@ mod tests {
         assert_eq!(
             retry(None, None),
             WorkerRetryConfig {
-                max_backoff_seconds: 8,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(8),
+                max_duration: Duration::from_secs(180),
+                rate_limit_wait_in_worker: Duration::from_secs(2),
             }
         );
         // a local file may set one limit and keeps the other; the environment wins
@@ -1168,17 +1356,48 @@ mod tests {
         assert_eq!(
             retry(Some(local), None),
             WorkerRetryConfig {
-                max_backoff_seconds: 2,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(2),
+                ..WorkerRetryConfig::default()
             }
         );
         assert_eq!(
             retry(Some(local), Some("20")),
             WorkerRetryConfig {
-                max_backoff_seconds: 2,
-                max_duration_seconds: 20,
+                max_backoff: Duration::from_secs(2),
+                max_duration: Duration::from_secs(20),
+                ..WorkerRetryConfig::default()
             }
         );
+    }
+
+    #[test]
+    fn it_reads_the_status_expiry_of_rate_limits_in_seconds() {
+        let expiry = |env: Option<&str>| {
+            let config = Config::builder()
+                .add_source(default_settings())
+                .add_source(
+                    Environment::with_prefix("geoengine")
+                        .separator("__")
+                        .source(Some(
+                            env.map(|env| {
+                                (
+                                "GEOENGINE__GDAL_PROCESS_POOL__THROTTLING__STATUS_EXPIRY_SECONDS"
+                                    .to_string(),
+                                env.to_string(),
+                            )
+                            })
+                            .into_iter()
+                            .collect(),
+                        )),
+                )
+                .build()
+                .unwrap();
+            let pool: GdalProcessPool = config.get(GdalProcessPool::KEY).unwrap();
+            pool.throttling.status_expiry
+        };
+
+        assert_eq!(expiry(None), Duration::from_secs(30));
+        assert_eq!(expiry(Some("5")), Duration::from_secs(5));
     }
 
     #[test]
@@ -1325,10 +1544,12 @@ mod tests {
     }
 
     #[test]
-    fn it_web_pool_defaults_are_the_previous_values() {
+    fn it_http_runtime_defaults_are_the_tokio_defaults() {
         let config: Web = default_element();
         assert_eq!(config.workers, 0);
-        assert_eq!(config.max_blocking_threads_per_worker, 0);
+        assert_eq!(config.max_blocking_threads.get(), 512);
+
+        assert!(rejects::<Web>("max_blocking_threads", 0));
     }
 
     #[test]

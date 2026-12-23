@@ -11,8 +11,9 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, SpatialResolution};
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterTile2D};
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use tracing::{debug, warn};
 
 /// Filter bands of a raster
@@ -46,16 +47,15 @@ impl BandsByNameOrIndex {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum BandFilterError {
-    #[snafu(display("No bands selected, must select at least one band."))]
+    #[error(invalid_input, "No bands selected, must select at least one band.")]
     NoBandsSelected,
 
-    #[snafu(display("Band with name '{}' not found in input raster.", name))]
+    #[error(invalid_input, "Band with name '{}' not found in input raster.", name)]
     BandNotFound { name: String },
 
-    #[snafu(display("Bands cannot be mapped to input raster bands."))]
+    #[error(invalid_input, "Bands cannot be mapped to input raster bands.")]
     BandsCannotBeMappedToInput,
 }
 
@@ -147,6 +147,7 @@ pub struct InitializedBandFilter {
     output_band_to_input_band_idx: Vec<u32>,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedBandFilter {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -176,7 +177,7 @@ impl InitializedRasterOperator for InitializedBandFilter {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -185,7 +186,7 @@ impl InitializedRasterOperator for InitializedBandFilter {
                 bands: self.bands.clone(),
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -284,11 +285,43 @@ where
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // Bands can come from different files that cover different areas. So the footprint is the
+        // one of the selected input bands, not of all bands. The time steps do not depend on the
+        // bands.
+        let input_bands = query
+            .attributes()
+            .as_slice()
+            .iter()
+            .map(|band| {
+                self.output_band_to_input_band_idx
+                    .get(*band as usize)
+                    .copied()
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(BandFilterError::BandsCannotBeMappedToInput)?;
+
+        self.source
+            .footprint_query(
+                query.select_attributes(BandSelection::new(input_bands)?),
+                detail,
+                ctx,
+            )
+            .await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_datatypes::raster::TileIdx;
+    use geoengine_datatypes::raster::TileSize;
 
     use crate::{
         engine::{
@@ -311,7 +344,7 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn it_filters_bands() {
-        let tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        let tile_size = GridShape2D::new_2d(2, 2);
         let time_interval = TimeInterval::default();
 
         let result_descriptor = RasterResultDescriptor {
@@ -320,7 +353,7 @@ mod tests {
             time: TimeDescriptor::new_irregular(Some(time_interval)),
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                tile_size_in_pixels.bounding_box(),
+                tile_size.bounding_box(),
             ),
             bands: RasterBandDescriptors::new(vec![
                 RasterBandDescriptor::new_unitless("red".into()),
@@ -332,17 +365,13 @@ mod tests {
 
         let tile_info = TileInformation {
             global_geo_transform: TestDefault::test_default(),
-            global_tile_position: [0, 0].into(),
-            tile_size_in_pixels,
+            tile_position: TileIdx::new_y_x(0, 0),
+            tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),
         };
 
-        let band_0: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![1_u8, 2, 3, 4])
-            .unwrap()
-            .into();
-        let band_1: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![5_u8, 6, 7, 8])
-            .unwrap()
-            .into();
-        let band_2: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![9_u8, 10, 11, 12])
+        let band_0: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![1_u8, 2, 3, 4]).unwrap().into();
+        let band_1: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![5_u8, 6, 7, 8]).unwrap().into();
+        let band_2: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![9_u8, 10, 11, 12])
             .unwrap()
             .into();
 
@@ -389,7 +418,10 @@ mod tests {
         .typed();
 
         let execution_context = MockExecutionContext::new_with_tiling_spec(
-            geoengine_datatypes::raster::TilingSpecification::new(tile_size_in_pixels),
+            geoengine_datatypes::raster::TilingSpecification::new(TileSize::new_unchecked(
+                tile_size.y(),
+                tile_size.x(),
+            )),
         );
         let query_context = execution_context.mock_query_context_test_default();
 
@@ -440,7 +472,7 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn it_filters_bands_by_index() {
-        let tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        let tile_size = GridShape2D::new_2d(2, 2);
         let time_interval = TimeInterval::default();
 
         let result_descriptor = RasterResultDescriptor {
@@ -449,7 +481,7 @@ mod tests {
             time: TimeDescriptor::new_irregular(Some(time_interval)),
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                tile_size_in_pixels.bounding_box(),
+                tile_size.bounding_box(),
             ),
             bands: RasterBandDescriptors::new(vec![
                 RasterBandDescriptor::new_unitless("band0".into()),
@@ -461,17 +493,13 @@ mod tests {
 
         let tile_info = TileInformation {
             global_geo_transform: TestDefault::test_default(),
-            global_tile_position: [0, 0].into(),
-            tile_size_in_pixels,
+            tile_position: TileIdx::new_y_x(0, 0),
+            tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),
         };
 
-        let band_0: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![1_u8, 2, 3, 4])
-            .unwrap()
-            .into();
-        let band_1: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![5_u8, 6, 7, 8])
-            .unwrap()
-            .into();
-        let band_2: MaskedGrid2D<u8> = Grid2D::new(tile_size_in_pixels, vec![9_u8, 10, 11, 12])
+        let band_0: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![1_u8, 2, 3, 4]).unwrap().into();
+        let band_1: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![5_u8, 6, 7, 8]).unwrap().into();
+        let band_2: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![9_u8, 10, 11, 12])
             .unwrap()
             .into();
 
@@ -518,7 +546,10 @@ mod tests {
         .typed();
 
         let execution_context = MockExecutionContext::new_with_tiling_spec(
-            geoengine_datatypes::raster::TilingSpecification::new(tile_size_in_pixels),
+            geoengine_datatypes::raster::TilingSpecification::new(TileSize::new_unchecked(
+                tile_size.y(),
+                tile_size.x(),
+            )),
         );
         let query_context = execution_context.mock_query_context_test_default();
 
@@ -589,8 +620,8 @@ mod tests {
 
         let tile_info = TileInformation {
             global_geo_transform: TestDefault::test_default(),
-            global_tile_position: [0, 0].into(),
-            tile_size_in_pixels,
+            tile_position: TileIdx::new_y_x(0, 0),
+            tile_size: TileSize::new_unchecked(2, 2),
         };
 
         let data = (0..3_u8)
@@ -628,7 +659,7 @@ mod tests {
         .typed();
 
         let execution_context = MockExecutionContext::new_with_tiling_spec(
-            geoengine_datatypes::raster::TilingSpecification::new(tile_size_in_pixels),
+            geoengine_datatypes::raster::TilingSpecification::new(TileSize::new_unchecked(2, 2)),
         );
         let query_context = execution_context.mock_query_context_test_default();
 
@@ -710,5 +741,31 @@ mod tests {
 
         let deserialized: BandFilterParams = serde_json::from_str(&json).unwrap();
         assert_eq!(params, deserialized);
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+    use crate::engine::footprint_test_util::*;
+
+    #[tokio::test]
+    async fn it_band_filter_answers_for_the_selected_input_band() {
+        let band_filter = BandFilter {
+            params: BandFilterParams {
+                bands: BandsByNameOrIndex::Name(vec!["band1".to_string()]),
+            },
+            sources: SingleRasterSource {
+                raster: two_band_source(),
+            },
+        }
+        .typed();
+
+        let footprints = checked_footprints(band_filter, &[0]).await;
+
+        assert_eq!(
+            step_boxes(&footprints),
+            [[tile_box(1)].as_slice(), [tile_box(1)].as_slice()]
+        );
     }
 }

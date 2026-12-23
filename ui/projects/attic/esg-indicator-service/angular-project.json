@@ -1,0 +1,125 @@
+{
+    "esg-indicator-service": {
+        "projectType": "application",
+        "schematics": {
+            "@schematics/angular:component": {
+                "changeDetection": "OnPush",
+                "inlineStyle": false,
+                "inlineTemplate": false,
+                "prefix": "geoengine",
+                "style": "scss"
+            }
+        },
+        "root": "projects/dashboards/esg-indicator-service",
+        "sourceRoot": "projects/dashboards/esg-indicator-service/src",
+        "prefix": "app",
+        "architect": {
+            "build": {
+                "builder": "@angular/build:application",
+                "options": {
+                    "allowedCommonJsDependencies": [
+                        "dagre-d3",
+                        "json-stringify-pretty-compact",
+                        "fast-json-stable-stringify",
+                        "lerc",
+                        "moment",
+                        "xml-utils"
+                    ],
+                    "outputPath": {
+                        "base": "dist/dashboards/esg-indicator-service"
+                    },
+                    "index": "projects/dashboards/esg-indicator-service/src/index.html",
+                    "polyfills": [],
+                    "tsConfig": "projects/dashboards/esg-indicator-service/tsconfig.app.json",
+                    "inlineStyleLanguage": "scss",
+                    "assets": [
+                        "projects/dashboards/esg-indicator-service/src/favicon.ico",
+                        "projects/dashboards/esg-indicator-service/src/assets",
+                        {
+                            "glob": "**/*",
+                            "input": "projects/common/assets",
+                            "output": "assets"
+                        }
+                    ],
+                    "styles": [
+                        "projects/dashboards/esg-indicator-service/src/styles.scss",
+                        "projects/common/assets/fonts/material-design-icons/material-icons.css",
+                        "projects/common/assets/fonts/poppins/poppins.css",
+                        "node_modules/ol/ol.css"
+                    ],
+                    "scripts": [],
+                    "browser": "projects/dashboards/esg-indicator-service/src/main.ts"
+                },
+                "configurations": {
+                    "production": {
+                        "budgets": [
+                            {
+                                "type": "initial",
+                                "maximumWarning": "5mb",
+                                "maximumError": "10mb"
+                            },
+                            {
+                                "type": "anyComponentStyle",
+                                "maximumWarning": "6kb",
+                                "maximumError": "10kb"
+                            }
+                        ],
+                        "outputHashing": "all"
+                    },
+                    "development": {
+                        "optimization": false,
+                        "extractLicenses": false,
+                        "sourceMap": true
+                    }
+                },
+                "defaultConfiguration": "production"
+            },
+            "serve": {
+                "builder": "@angular/build:dev-server:dev-server",
+                "configurations": {
+                    "production": {
+                        "buildTarget": "esg-indicator-service:build:production"
+                    },
+                    "development": {
+                        "buildTarget": "esg-indicator-service:build:development"
+                    }
+                },
+                "defaultConfiguration": "development"
+            },
+            "extract-i18n": {
+                "builder": "@angular/build:dev-server:extract-i18n",
+                "options": {
+                    "buildTarget": "esg-indicator-service:build"
+                }
+            },
+            "test": {
+                "builder": "@angular/build:unit-test",
+                "options": {
+                    "runnerConfig": "vitest.config.ts",
+                    "coverage": true,
+                    "coverageReporters": ["html", "lcovonly"]
+                }
+            },
+            "lint": {
+                "builder": "@angular-eslint/builder:lint",
+                "options": {
+                    "lintFilePatterns": [
+                        "projects/dashboards/esg-indicator-service/**/*.ts",
+                        "projects/dashboards/esg-indicator-service/**/*.html"
+                    ]
+                }
+            },
+            "e2e": {
+                "builder": "playwright-ng-schematics:playwright",
+                "options": {
+                    "devServerTarget": "esg-indicator-service:serve"
+                },
+                "configurations": {
+                    "production": {
+                        "devServerTarget": "esg-indicator-service:serve:production"
+                    }
+                }
+            }
+        }
+    }
+}

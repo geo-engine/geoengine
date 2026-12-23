@@ -2,8 +2,8 @@
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, BoundingBox2D, SpatialPartition2D, SpatialPartitioned},
     raster::{
-        GeoTransform, GridBoundingBox2D, GridIdx2D, GridIntersection, GridShape2D,
-        SpatialGridDefinition, TileInformation, TileInformationIter, TilingStrategy,
+        GeoTransform, GridBoundingBox2D, GridIdx2D, GridIntersection, SpatialGridDefinition,
+        TileInformation, TileInformationIter, TileSize, TilingStrategy,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -35,12 +35,11 @@ impl Default for StacGrid {
 }
 
 impl StacGrid {
-    pub(crate) fn validate(self) -> crate::error::Result<Self> {
-        if self.target_number_of_cells < 1 {
-            return Err(crate::error::Error::InvalidConfig {
-                reason: "STAC target number of cells must be positive".to_owned(),
-            });
-        }
+    pub(crate) fn validate(self) -> Result<Self, super::StacDefinitionError> {
+        snafu::ensure!(
+            self.target_number_of_cells >= 1,
+            super::NonPositiveGridCellCount
+        );
         Ok(self)
     }
 
@@ -118,7 +117,7 @@ pub type StacGridCells = std::iter::Map<
 impl From<TileInformation> for StacGridCell {
     fn from(tile: TileInformation) -> Self {
         Self {
-            index: tile.global_tile_position(),
+            index: tile.tile_position().grid_idx(),
             bbox: tile.spatial_partition().as_bbox(),
         }
     }
@@ -166,7 +165,8 @@ impl ProjectedStacGrid {
     }
 
     fn cells_for_bounds(self, bounds: Option<GridBoundingBox2D>) -> StacGridCells {
-        let tiling = TilingStrategy::new(GridShape2D::new_2d(1, 1), self.raster.geo_transform());
+        let tiling =
+            TilingStrategy::new(TileSize::new_unchecked(1, 1), self.raster.geo_transform());
         let tiles = bounds.map(|bounds| tiling.tile_information_iterator_from_pixel_bounds(bounds));
         tiles
             .into_iter()
@@ -178,7 +178,9 @@ impl ProjectedStacGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
+    use geoengine_datatypes::spatial_reference::{
+        CrsMetadataLookup, MixedCrsMetadataProvider, SpatialReference, SpatialReferenceAuthority,
+    };
 
     fn bbox(x0: f64, y0: f64, x1: f64, y1: f64) -> BoundingBox2D {
         BoundingBox2D::new((x0, y0).into(), (x1, y1).into()).unwrap()
@@ -460,7 +462,10 @@ mod tests {
     fn utm_grids_cover_the_crs_extent_with_square_native_cells() {
         for code in [32632, 32633] {
             let projection = SpatialReference::new(SpatialReferenceAuthority::Epsg, code);
-            let extent = projection.area_of_use_projected::<BoundingBox2D>().unwrap();
+            let extent = MixedCrsMetadataProvider::default()
+                .lookup(projection)
+                .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
+                .unwrap();
             let grid = StacGrid::default().for_extent(extent).unwrap();
             let grid_bounds = grid.raster.grid_bounds();
             let side = grid.raster.geo_transform().x_pixel_size().get();

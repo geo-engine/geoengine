@@ -137,6 +137,7 @@ impl RasterOperator for RasterScaling {
     span_fn!(RasterScaling);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRasterScalingOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -172,7 +173,7 @@ impl InitializedRasterOperator for InitializedRasterScalingOperator {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -184,7 +185,7 @@ impl InitializedRasterOperator for InitializedRasterScalingOperator {
                 scaling_mode: self.scaling_mode,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -312,6 +313,15 @@ where
     {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: geoengine_datatypes::primitives::RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        self.source.footprint_query(query, detail, ctx).await
+    }
 }
 
 #[cfg(test)]
@@ -324,6 +334,7 @@ mod tests {
         },
         mock::{MockRasterSource, MockRasterSourceParams},
     };
+    use geoengine_datatypes::raster::TileIdx;
     use geoengine_datatypes::{
         primitives::{BandSelection, CacheHint, Coordinate2D, TimeInterval},
         raster::{
@@ -336,24 +347,25 @@ mod tests {
     };
 
     use super::*;
+    use geoengine_datatypes::raster::TileSize;
 
     #[tokio::test]
     async fn test_unscale() {
-        let tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        let tile_size = GridShape2D::new_2d(2, 2);
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                tile_size_in_pixels.bounding_box(),
+                tile_size.bounding_box(),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let tiling_specification = TilingSpecification::new(tile_size_in_pixels);
-        let raster =
-            MaskedGrid2D::from(Grid2D::new(tile_size_in_pixels, vec![7_u8, 7, 7, 6]).unwrap());
+        let tiling_specification =
+            TilingSpecification::new(TileSize::new_unchecked(tile_size.y(), tile_size.x()));
+        let raster = MaskedGrid2D::from(Grid2D::new(tile_size, vec![7_u8, 7, 7, 6]).unwrap());
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
         let query_ctx = ctx.mock_query_context(ChunkByteSize::test_default());
@@ -366,8 +378,8 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                global_tile_position: [0, 0].into(),
-                tile_size_in_pixels,
+                tile_position: TileIdx::new_y_x(0, 0),
+                tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),
             },
             0,
             raster.into(),
@@ -450,22 +462,22 @@ mod tests {
 
     #[tokio::test]
     async fn test_scale() {
-        let tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+        let tile_size = GridShape2D::new_2d(2, 2);
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                tile_size_in_pixels.bounding_box(),
+                tile_size.bounding_box(),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let tiling_specification = TilingSpecification::new(tile_size_in_pixels);
+        let tiling_specification =
+            TilingSpecification::new(TileSize::new_unchecked(tile_size.y(), tile_size.x()));
 
-        let raster =
-            MaskedGrid2D::from(Grid2D::new(tile_size_in_pixels, vec![15_u8, 15, 15, 13]).unwrap());
+        let raster = MaskedGrid2D::from(Grid2D::new(tile_size, vec![15_u8, 15, 15, 13]).unwrap());
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
         let query_ctx = ctx.mock_query_context(ChunkByteSize::test_default());
@@ -478,8 +490,8 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                global_tile_position: [0, 0].into(),
-                tile_size_in_pixels,
+                tile_position: TileIdx::new_y_x(0, 0),
+                tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),
             },
             0,
             raster.into(),
@@ -560,5 +572,31 @@ mod tests {
             }
             GridOrEmpty2D::Empty(_) => panic!("expected GridOrEmpty2D::Grid"),
         }
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+    use crate::engine::{RasterOperator, footprint_test_util::*};
+
+    #[tokio::test]
+    async fn it_passes_the_footprints_of_its_source_through() {
+        let scaled = RasterOperator::typed(RasterScaling {
+            params: RasterScalingParams {
+                slope: SlopeOffsetSelection::Constant { value: 1. },
+                offset: SlopeOffsetSelection::Constant { value: 0. },
+                output_measurement: None,
+                scaling_mode: ScalingMode::MulSlopeAddOffset,
+            },
+            sources: SingleRasterSource {
+                raster: two_band_source(),
+            },
+        });
+
+        assert_eq!(
+            checked_footprints(scaled, &[1]).await,
+            checked_footprints(two_band_source(), &[1]).await
+        );
     }
 }

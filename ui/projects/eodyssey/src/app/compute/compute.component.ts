@@ -17,6 +17,7 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import OlPolygon from 'ol/geom/Polygon';
 import {PlotOutputFormat, RasterBandDescriptor, TypedPlotOperator, TypedRasterOperator, WrappedPlotOutput} from '@geoengine/api-client';
 import {
@@ -27,13 +28,15 @@ import {
     RasterLayerMetadata,
     SpatialReference,
     UserService,
+    UUID,
     VegaChartData,
     VegaViewerComponent,
 } from '@geoengine/common';
-import {CoreModule, MapService, ProjectService, UUID} from '@geoengine/core';
-import {PlotDialogComponent} from './plot-dialog.component';
+import {MapService} from '@geoengine/core';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {LayerIdPair} from '../main/main.component';
+import {MapStateService} from '../map-state.service';
+import {PlotDialogComponent} from './plot-dialog.component';
 
 @Component({
     selector: 'geoengine-compute',
@@ -50,7 +53,7 @@ import {LayerIdPair} from '../main/main.component';
                 </mat-select>
             </mat-form-field>
 
-            <button type="button" mat-raised-button color="primary" [disabled]="cannotComputeHistogram()" (click)="computeHistogram()">
+            <button type="button" mat-flat-button [disabled]="cannotComputeHistogram()" (click)="computeHistogram()">
                 Compute histogram
             </button>
 
@@ -60,18 +63,14 @@ import {LayerIdPair} from '../main/main.component';
             }
 
             @if (isLoading()) {
-                <mat-progress-spinner mode="indeterminate" [diameter]="spinnerWidthPx()"></mat-progress-spinner>
+                <mat-progress-spinner mode="indeterminate" [diameter]="spinnerWidthPx()" />
             }
 
             @if (plotData(); as plotData) {
                 @if (isEmptyHistogram(plotData)) {
                     <p class="hint">There are no valid pixels in the selected box.</p>
                 } @else {
-                    <geoengine-vega-viewer
-                        [chartData]="vegaPlotData(plotData)"
-                        [width]="plotWidthPx()"
-                        [height]="plotWidthPx()"
-                    ></geoengine-vega-viewer>
+                    <geoengine-vega-viewer [chartData]="vegaPlotData(plotData)" [width]="plotWidthPx()" [height]="plotWidthPx()" />
                     <div class="histogram-buttons">
                         <button
                             type="button"
@@ -103,7 +102,7 @@ import {LayerIdPair} from '../main/main.component';
 
             .hint {
                 margin: 0;
-                color: var(--geoengine-foreground-text-color, #444);
+                color: var(--mat-sys-on-surface, #444);
                 font-size: 0.85rem;
             }
 
@@ -112,7 +111,7 @@ import {LayerIdPair} from '../main/main.component';
             }
 
             .histogram-buttons {
-                background: var(--geoengine-background-color);
+                background: var(--mat-sys-surface);
                 display: flex;
                 justify-content: flex-end;
                 margin-top: -1rem;
@@ -127,12 +126,12 @@ import {LayerIdPair} from '../main/main.component';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         A11yModule,
-        CoreModule,
         MatButtonModule,
         MatFormFieldModule,
         MatIconModule,
         MatSelectModule,
         MatProgressSpinnerModule,
+        MatTooltipModule,
         VegaViewerComponent,
     ],
 })
@@ -143,7 +142,7 @@ export class ComputeComponent {
     private readonly mapService = inject(MapService);
     private readonly notificationService = inject(NotificationService);
     private readonly plotsService = inject(PlotsService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapStateService);
     private readonly userService = inject(UserService);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
 
@@ -268,8 +267,9 @@ export class ComputeComponent {
         const metadata = this.selectedLayerMetadata.value();
         const processingGraphId = this.selectedProcessingGraphId.value();
         const band = this.selectedBand();
+        const time = this.mapState.time();
 
-        if (!bboxAndSpatialReference || !layer || !band || !processingGraphId || !metadata) return;
+        if (!bboxAndSpatialReference || !layer || !band || !processingGraphId || !metadata || !time) return;
 
         this.isComputingHistogram.set(true);
         this.plotData.set(undefined);
@@ -315,7 +315,7 @@ export class ComputeComponent {
             const plotData = await this.plotsService.getPlot(
                 plotWorkflowId,
                 bboxAndSpatialReference.bbox,
-                await this.projectService.getTimeOnce(),
+                time,
                 undefined,
                 bboxAndSpatialReference.spatialReference,
             );

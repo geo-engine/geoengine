@@ -1,10 +1,11 @@
-INSERT INTO pro_layer_providers (
-    id,
-    type_name,
-    name,
-    definition,
-    priority
-)
+INSERT INTO
+    pro_layer_providers (
+        id,
+        type_name,
+        name,
+        definition,
+        priority
+    )
 VALUES (
     '409add03-2bfa-43da-86d1-6de18cbd1e50',
     'SentinelS2L2ACogsProviderDefinition',

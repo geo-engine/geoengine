@@ -1,10 +1,12 @@
+use geoengine_error::classified_error;
 use std::str::FromStr;
 
 use geoengine_datatypes::{
     primitives::{Coordinate2D, SpatialPartition2D},
-    spatial_reference::{SpatialReference, SpatialReferenceAuthority},
+    spatial_reference::{
+        CrsMetadataLookup, MixedCrsMetadataProvider, SpatialReference, SpatialReferenceAuthority,
+    },
 };
-use snafu::Snafu;
 use strum::IntoStaticStr;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,10 +21,14 @@ pub enum UtmZoneDirection {
     South,
 }
 
-#[derive(Debug, Snafu, IntoStaticStr)]
+#[classified_error]
+#[derive(IntoStaticStr)]
 pub enum UtmZoneError {
+    #[error(invalid_input)]
     IdMustStartWithUtm,
+    #[error(invalid_input)]
     DirectionNotNorthOrSouth,
+    #[error(invalid_input)]
     ZoneSuffixNotANumber,
 }
 
@@ -40,7 +46,10 @@ impl UtmZone {
 
     pub fn extent(self) -> Option<SpatialPartition2D> {
         // TODO: as Sentinel uses enlarged grids, we could return a larger extent
-        self.spatial_reference().area_of_use().ok()
+        MixedCrsMetadataProvider::default()
+            .lookup(self.spatial_reference())
+            .and_then(|metadata| metadata.area_of_use())
+            .ok()
     }
 
     pub fn native_extent(self) -> SpatialPartition2D {

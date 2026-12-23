@@ -28,8 +28,8 @@ use geoengine_operators::{
     },
     mock::MockDatasetDataSourceLoadingInfo,
     source::{
-        GdalLoadingInfo, GdalSource, GdalSourceParameters, MultiBandGdalLoadingInfo,
-        MultiBandGdalLoadingInfoQueryRectangle, OgrSourceDataset,
+        GdalLoadingInfo, GdalSource, GdalSourceParameters, MultiBandGdalMetaDataProvider,
+        OgrSourceDataset,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -407,7 +407,7 @@ impl LayerCollectionProvider for CopernicusDataspaceDataProvider {
 
         match id {
             CopernicusDataspaceLayerCollectionId::Datasets => Ok(self.root_collection()),
-            CopernicusDataspaceLayerCollectionId::Sentinel1 => Err(Error::NotImplemented {
+            CopernicusDataspaceLayerCollectionId::Sentinel1 => Err(Error::UnsupportedRequest {
                 message: "Sentinel-1 not implemented yet".to_string(),
             }),
             CopernicusDataspaceLayerCollectionId::Sentinel2(sentinel2) => {
@@ -446,7 +446,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
             id.clone()
                 .try_into()
                 .map_err(|_| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(Error::DataIdTypeMissMatch),
+                    source: geoengine_error::ClassifiedBox::boxed(Error::DataIdTypeMissMatch),
                 })?;
 
         match id.0 {
@@ -457,30 +457,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
     }
 }
 
-#[async_trait]
-impl
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for CopernicusDataspaceDataProvider
-{
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
-        Err(geoengine_operators::error::Error::NotImplemented)
-    }
-}
+impl MultiBandGdalMetaDataProvider for CopernicusDataspaceDataProvider {}
 
 #[async_trait]
 impl

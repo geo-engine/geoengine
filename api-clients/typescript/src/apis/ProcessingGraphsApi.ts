@@ -18,6 +18,11 @@ import {
     IdResponseToJSON,
 } from '../models/IdResponse';
 import {
+    type ProblemDetails,
+    ProblemDetailsFromJSON,
+    ProblemDetailsToJSON,
+} from '../models/ProblemDetails';
+import {
     type ProcessingGraph,
     ProcessingGraphFromJSON,
     ProcessingGraphToJSON,
@@ -32,6 +37,11 @@ import {
     RasterDatasetFromProcessingGraphFromJSON,
     RasterDatasetFromProcessingGraphToJSON,
 } from '../models/RasterDatasetFromProcessingGraph';
+import {
+    type RasterFootprints,
+    RasterFootprintsFromJSON,
+    RasterFootprintsToJSON,
+} from '../models/RasterFootprints';
 import {
     type RasterStreamWebsocketResultType,
     RasterStreamWebsocketResultTypeFromJSON,
@@ -69,6 +79,35 @@ export interface GetProcessingGraphAllMetadataZipHandlerRequest {
      * Processing graph id
      */
     id: string;
+}
+
+export interface GetProcessingGraphFootprintsHandlerRequest {
+    /**
+     * Processing graph id
+     */
+    id: string;
+    /**
+     * `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
+     */
+    spatialBounds: string;
+    /**
+     * 
+     */
+    timeInterval: string;
+    /**
+     * 
+     */
+    attributes: string;
+    /**
+     * The number of time steps to answer. At most, and by default, 100.
+     */
+    limit?: number;
+    /**
+     * Whether the answer has the boxes in which each time step may have data (the default).
+     * `false`: only which time steps have data, without `bounds`. This is much cheaper for
+     * catalogs that can count items, and it does not reject large areas that they can count.
+     */
+    includeAreas?: boolean;
 }
 
 export interface GetProcessingGraphMetadataHandlerRequest {
@@ -120,6 +159,25 @@ export interface RegisterProcessingGraphHandlerRequest {
      * 
      */
     processingGraph: ProcessingGraph;
+}
+
+export interface VectorStreamWebsocketRequest {
+    /**
+     * Processing graph id
+     */
+    id: string;
+    /**
+     * `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
+     */
+    spatialBounds: string;
+    /**
+     * 
+     */
+    timeInterval: string;
+    /**
+     * 
+     */
+    resultType: RasterStreamWebsocketResultType;
 }
 
 /**
@@ -240,6 +298,100 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
      */
     async getProcessingGraphAllMetadataZipHandler(requestParameters: GetProcessingGraphAllMetadataZipHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile> {
         const response = await this.getProcessingGraphAllMetadataZipHandlerRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
+     * Creates request options for getProcessingGraphFootprintsHandler without sending the request
+     */
+    async getProcessingGraphFootprintsHandlerRequestOpts(requestParameters: GetProcessingGraphFootprintsHandlerRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling getProcessingGraphFootprintsHandler().'
+            );
+        }
+
+        if (requestParameters['spatialBounds'] == null) {
+            throw new runtime.RequiredError(
+                'spatialBounds',
+                'Required parameter "spatialBounds" was null or undefined when calling getProcessingGraphFootprintsHandler().'
+            );
+        }
+
+        if (requestParameters['timeInterval'] == null) {
+            throw new runtime.RequiredError(
+                'timeInterval',
+                'Required parameter "timeInterval" was null or undefined when calling getProcessingGraphFootprintsHandler().'
+            );
+        }
+
+        if (requestParameters['attributes'] == null) {
+            throw new runtime.RequiredError(
+                'attributes',
+                'Required parameter "attributes" was null or undefined when calling getProcessingGraphFootprintsHandler().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        if (requestParameters['spatialBounds'] != null) {
+            queryParameters['spatialBounds'] = requestParameters['spatialBounds'];
+        }
+
+        if (requestParameters['timeInterval'] != null) {
+            queryParameters['timeInterval'] = requestParameters['timeInterval'];
+        }
+
+        if (requestParameters['attributes'] != null) {
+            queryParameters['attributes'] = requestParameters['attributes'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['includeAreas'] != null) {
+            queryParameters['includeAreas'] = requestParameters['includeAreas'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("session_token", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/processingGraphs/{id}/footprints`;
+        urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Gets when and where the data of a raster processing graph may exist.
+     */
+    async getProcessingGraphFootprintsHandlerRaw(requestParameters: GetProcessingGraphFootprintsHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RasterFootprints>> {
+        const requestOptions = await this.getProcessingGraphFootprintsHandlerRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => RasterFootprintsFromJSON(jsonValue));
+    }
+
+    /**
+     * Gets when and where the data of a raster processing graph may exist.
+     */
+    async getProcessingGraphFootprintsHandler(requestParameters: GetProcessingGraphFootprintsHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RasterFootprints> {
+        const response = await this.getProcessingGraphFootprintsHandlerRaw(requestParameters, initOverrides);
         return await response.value();
     }
 
@@ -551,6 +703,91 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
     async registerProcessingGraphHandler(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse> {
         const response = await this.registerProcessingGraphHandlerRaw(requestParameters, initOverrides);
         return await response.value();
+    }
+
+    /**
+     * Creates request options for vectorStreamWebsocket without sending the request
+     */
+    async vectorStreamWebsocketRequestOpts(requestParameters: VectorStreamWebsocketRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        if (requestParameters['spatialBounds'] == null) {
+            throw new runtime.RequiredError(
+                'spatialBounds',
+                'Required parameter "spatialBounds" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        if (requestParameters['timeInterval'] == null) {
+            throw new runtime.RequiredError(
+                'timeInterval',
+                'Required parameter "timeInterval" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        if (requestParameters['resultType'] == null) {
+            throw new runtime.RequiredError(
+                'resultType',
+                'Required parameter "resultType" was null or undefined when calling vectorStreamWebsocket().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        if (requestParameters['spatialBounds'] != null) {
+            queryParameters['spatialBounds'] = requestParameters['spatialBounds'];
+        }
+
+        if (requestParameters['timeInterval'] != null) {
+            queryParameters['timeInterval'] = requestParameters['timeInterval'];
+        }
+
+        if (requestParameters['resultType'] != null) {
+            queryParameters['resultType'] = requestParameters['resultType'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("session_token", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/processingGraphs/{id}/vectorStream`;
+        urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    async vectorStreamWebsocketRaw(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
+        const requestOptions = await this.vectorStreamWebsocketRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.VoidApiResponse(response);
+    }
+
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    async vectorStreamWebsocket(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
+        await this.vectorStreamWebsocketRaw(requestParameters, initOverrides);
     }
 
 }

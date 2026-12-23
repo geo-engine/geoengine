@@ -61,7 +61,7 @@ There is no recipe.
 3. `npx npm-check-updates --target latest` lists the remaining major updates.
    Check each one's peers with `npm view <pkg>@<version> peerDependencies`, especially against `@angular/build` (it limits `typescript` and `vitest`).
    Update the compatible ones in groups, test tooling first, then libraries, and test after each group.
-4. Verify with `just ui lint`, `just ui test --ci` and `just ui build <project>` for `gis`, `manager`, `eodyssey` and the dashboards that use changed packages.
+4. Verify with `just ui lint`, `just ui test --ci` and `just ui build <project>` for `gis`, `vat`, `manager` and `eodyssey`.
    Delete the build output in `dist/` afterwards (`ui/AGENTS.md`).
 
 ## 6. www (`build(www)`)

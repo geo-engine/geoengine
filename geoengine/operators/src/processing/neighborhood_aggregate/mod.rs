@@ -20,10 +20,11 @@ use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, Spati
 use geoengine_datatypes::raster::{
     Grid2D, GridBoundingBox2D, GridShape2D, GridSize, Pixel, RasterTile2D, TilingSpecification,
 };
+use geoengine_error::classified_error;
 use num::Integer;
 use num_traits::AsPrimitive;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::marker::PhantomData;
 
 /// A neighborhood aggregate operator applies an aggregate function to each raster pixel and its surrounding.
@@ -99,31 +100,36 @@ impl TryFrom<NeighborhoodParams> for Neighborhood {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum NeighborhoodAggregateError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The maximum kernel size is {}x{}, but the kernel has size {}x{}",
-        limit.axis_size_x(), limit.axis_size_y(), actual.axis_size_x(), actual.axis_size_y()
-    ))]
+        limit.axis_size_x(),
+        limit.axis_size_y(),
+        actual.axis_size_x(),
+        actual.axis_size_y()
+    )]
     NeighborhoodTooLarge {
         limit: GridShape2D,
         actual: GridShape2D,
     },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The kernel must have an odd number of rows and columns, but the kernel has size {}x{}",
-        actual.axis_size_x(), actual.axis_size_y()
-    ))]
+        actual.axis_size_x(),
+        actual.axis_size_y()
+    )]
     DimensionsNotOdd { actual: GridShape2D },
 
-    #[snafu(display("The input matrix has irregular dimensions"))]
+    #[error(invalid_input, "The input matrix has irregular dimensions")]
     IrregularDimensions,
 
-    #[snafu(display("The kernel matrix dimensions must not be 0"))]
+    #[error(invalid_input, "The kernel matrix dimensions must not be 0")]
     DimensionsZero,
 
-    #[snafu(display("The kernel matrix must be rectangular"))]
+    #[error(invalid_input, "The kernel matrix must be rectangular")]
     MatrixNotRectangular,
 }
 
@@ -141,11 +147,10 @@ impl RasterOperator for NeighborhoodAggregate {
         // dimensions must not be larger as the neighboring tiles
         let dimensions = self.params.neighborhood.dimensions();
         ensure!(
-            dimensions.axis_size_x() <= tiling_specification.tile_size_in_pixels.axis_size_x()
-                && dimensions.axis_size_y()
-                    <= tiling_specification.tile_size_in_pixels.axis_size_y(),
+            dimensions.axis_size_x() <= tiling_specification.tile_size.axis_size_x()
+                && dimensions.axis_size_y() <= tiling_specification.tile_size.axis_size_y(),
             error::NeighborhoodTooLarge {
-                limit: tiling_specification.tile_size_in_pixels,
+                limit: tiling_specification.tile_size.grid_shape(),
                 actual: dimensions
             }
         );
@@ -182,6 +187,7 @@ pub struct InitializedNeighborhoodAggregate {
     tiling_specification: TilingSpecification,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -222,14 +228,14 @@ impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(NeighborhoodAggregate {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.raster_source.optimize(target_resolution)?,
+                raster: self.raster_source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -334,6 +340,39 @@ where
     {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        let tiling_grid = self
+            .source
+            .result_descriptor()
+            .tiling_grid_definition(self.tiling_specification);
+        // the same grid; a pixel reads its neighborhood, so data reaches that far around its box
+        let output_bounds = crate::adapters::source_box_mapping(
+            [
+                self.neighborhood.y_radius() as isize,
+                self.neighborhood.x_radius() as isize,
+            ],
+            tiling_grid.tiling_geo_transform(),
+            tiling_grid.tiling_geo_transform(),
+            None,
+        );
+        crate::adapters::subquery_footprints(
+            &self.source,
+            self.result_descriptor(),
+            query,
+            tiling_grid.generate_data_tiling_strategy(),
+            NeighborhoodAggregateTileNeighborhood::<P, A>::new(self.neighborhood.clone()),
+            detail,
+            ctx,
+            output_bounds,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -356,7 +395,7 @@ mod tests {
         primitives::{
             DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInstance, TimeInterval,
         },
-        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands},
+        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileSize},
         test_data,
         util::{
             assert_image_equals,
@@ -813,5 +852,179 @@ mod tests {
             assert_eq!(tile.grid_array.inner_grid.data, data[i]);
             assert_eq!(tile.grid_array.validity_mask.data, valid[i]);
         }
+    }
+
+    #[tokio::test]
+    async fn it_visits_only_the_tiles_of_its_data_for_footprints_and_tells_nothing_beyond_the_limit()
+     {
+        use crate::engine::footprint_test_util::one_of_four_tiles_source;
+        use crate::engine::{Footprint, FootprintBounds, FootprintDetail};
+        use futures::TryStreamExt as _;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
+        let mut query_ctx = exe_ctx.mock_query_context_test_default();
+        let processor = NeighborhoodAggregate {
+            params: NeighborhoodAggregateParams {
+                neighborhood: NeighborhoodParams::Rectangle { dimensions: [1, 1] },
+                aggregate_function: AggregateFunctionParams::Sum,
+            },
+            sources: one_of_four_tiles_source().into(),
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
+        // far more tiles than there are, of which the four of the data are visited
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new(
+                [-1_000_000_000, -1_000_000_000],
+                [1_000_000_000, 1_000_000_000],
+            )
+            .unwrap(),
+            TimeInterval::new_unchecked(0, 10),
+            BandSelection::first(),
+        );
+        let footprints = async |query_ctx: &crate::engine::MockQueryContext| -> Vec<Footprint> {
+            processor
+                .footprint_query(query.clone(), FootprintDetail::Areas, query_ctx)
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap()
+        };
+
+        query_ctx.footprint_tiles_limit = 4;
+        let within = footprints(&query_ctx).await;
+        assert_eq!(within.len(), 2);
+        assert!(!within[0].bounds.is_empty());
+        assert!(within[1].bounds.is_empty());
+
+        query_ctx.footprint_tiles_limit = 3;
+        let beyond = footprints(&query_ctx).await;
+        assert_eq!(beyond.len(), 2);
+        assert!(
+            beyond
+                .iter()
+                .all(|footprint| footprint.bounds == FootprintBounds::Unknown)
+        );
+    }
+
+    #[tokio::test]
+    async fn it_has_footprints_that_reach_as_far_as_its_neighborhood() {
+        use crate::engine::footprint_test_util::assert_data_within_footprints;
+        use crate::engine::{
+            FootprintDetail, RasterBandDescriptors, SpatialGridDescriptor, TimeDescriptor,
+        };
+        use crate::mock::{MockRasterSource, MockRasterSourceParams};
+        use futures::TryStreamExt as _;
+        use geoengine_datatypes::primitives::CacheHint;
+        use geoengine_datatypes::raster::{EmptyGrid2D, GeoTransform, RasterDataType};
+        use geoengine_datatypes::spatial_reference::SpatialReference;
+
+        // tiles of 6 × 6 pixels in a row, of which the first has data: a neighborhood of 5 × 5
+        // carries it two pixels into the second, where the source has none; one pixel would not
+        // tell, since the boxes of a footprint are grown by one pixel anyway
+        let shape = GridShape2D::new_2d(6, 6);
+        let time = TimeInterval::new_unchecked(0, 5);
+        let data = (0..2)
+            .map(|x| RasterTile2D::<u8> {
+                time,
+                tile_position: TileIdx::new_y_x(-1, x),
+                band: 0,
+                global_geo_transform: TestDefault::test_default(),
+                grid_array: if x == 0 {
+                    Grid2D::new(shape, vec![1; 36]).unwrap().into()
+                } else {
+                    EmptyGrid2D::new(shape).into()
+                },
+                properties: Default::default(),
+                cache_hint: CacheHint::max_duration(),
+            })
+            .collect();
+        let source = MockRasterSource {
+            params: MockRasterSourceParams {
+                data,
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(time)),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        GeoTransform::test_default(),
+                        GridBoundingBox2D::new([-6, 0], [-1, 11]).unwrap(),
+                    ),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed();
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(6, 6);
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let processor = NeighborhoodAggregate {
+            params: NeighborhoodAggregateParams {
+                neighborhood: NeighborhoodParams::Rectangle { dimensions: [5, 5] },
+                // unlike a sum, it ignores neighbours without data, so data spreads
+                aggregate_function: AggregateFunctionParams::StandardDeviation,
+            },
+            sources: source.into(),
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-6, 0], [-1, 11]).unwrap(),
+            time,
+            BandSelection::first(),
+        );
+
+        let footprints: Vec<_> = processor
+            .footprint_query(query.clone(), FootprintDetail::Areas, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let tiles: Vec<RasterTile2D<u8>> = processor
+            .raster_query(query, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        // the data reaches into the second tile
+        assert!(!tiles[1].is_empty());
+        assert_data_within_footprints(&tiles, &footprints);
+    }
+
+    #[tokio::test]
+    async fn it_has_footprints_where_its_tiles_read_data() {
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, one_of_four_tiles_source,
+        };
+
+        // the test tiles of 2 × 2 pixels allow no larger neighborhood
+        assert_footprints_follow_the_data(
+            NeighborhoodAggregate {
+                params: NeighborhoodAggregateParams {
+                    neighborhood: NeighborhoodParams::Rectangle { dimensions: [1, 1] },
+                    aggregate_function: AggregateFunctionParams::Sum,
+                },
+                sources: one_of_four_tiles_source().into(),
+            }
+            .typed(),
+        )
+        .await;
     }
 }

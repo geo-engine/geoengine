@@ -7,11 +7,11 @@ import {get as getProjection, transformExtent} from 'ol/proj';
 import TileWMS from 'ol/source/TileWMS';
 import Tile from 'ol/Tile';
 import TileGrid from 'ol/tilegrid/TileGrid';
+import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
-import {Observable, Subject} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {olExtentToTuple} from '@geoengine/common';
+import {GeoEngineError, olExtentToTuple} from '@geoengine/common';
 import {AbortableTileLayer} from './abortable-tile-layer';
 import {TileDiagnostic, TileFrame, TileInView, TileLoadState, TileLoader, currentViewport, tileExtentInViewProjection} from './tile-loader';
 
@@ -68,6 +68,18 @@ const stubHangingFetch = (signals: AbortSignal[]): void => {
 
 const authHeaders = {Authorization: 'Bearer token'};
 
+/** Makes the requests of tiles obsolete like a layer does: the queries after an abort get a new signal */
+class Obsolescence {
+    private controller = new AbortController();
+
+    readonly signal = (): AbortSignal => this.controller.signal;
+
+    abort(reason: string): void {
+        this.controller.abort(reason);
+        this.controller = new AbortController();
+    }
+}
+
 /**
  * A stand-in for `Blob`, so that the tests do not depend on how a browser schedules its reads.
  * The real `Blob.text()` settles on the event loop in Chromium but on a microtask in jsdom, which
@@ -95,11 +107,37 @@ const unavailableResponse: MockResponse = {
     blob: (): Promise<Blob> => Promise.resolve(mockBlob('', '')),
 };
 
-/** A response of the WMS endpoint that reports a failed request with HTTP 200 and a JSON body. */
-const exceptionDocument = (error: string, message: string): MockResponse => ({
+/** The problem details body of the backend */
+const problemDetails = (status: number, code: string, detail: string, retryable: boolean, requestId = 'request-1'): string =>
+    JSON.stringify({
+        type: `https://geoengine.io/errors/#${code}`,
+        title: code,
+        status,
+        detail,
+        causes: ['the cause'],
+        retryable,
+        requestId,
+    });
+
+/**
+ * A response that is no tile but problem details with HTTP 200, as WMS answers a failed request: the body has the status of the
+ * error.
+ */
+const problemDocument = (status: number, code: string, detail: string, retryable: boolean, requestId?: string): MockResponse => ({
     ok: true,
     status: 200,
-    blob: (): Promise<Blob> => Promise.resolve(mockBlob(JSON.stringify({error, message}), 'application/json')),
+    blob: (): Promise<Blob> =>
+        Promise.resolve(mockBlob(problemDetails(status, code, detail, retryable, requestId), 'application/problem+json')),
+});
+
+/** The problem details of a query that the server cancelled, which the backend never marks as retryable */
+const queryCanceled = (): MockResponse => problemDocument(499, 'query-canceled', 'Query canceled', false);
+
+/** An error response of the backend with problem details */
+const problemResponse = (status: number, code: string, detail: string, retryable: boolean): MockResponse => ({
+    ok: false,
+    status,
+    blob: (): Promise<Blob> => Promise.resolve(mockBlob(problemDetails(status, code, detail, retryable), 'application/problem+json')),
 });
 
 describe('TileLoader', () => {
@@ -114,6 +152,43 @@ describe('TileLoader', () => {
 
     afterEach(() => {
         vi.useRealTimers();
+    });
+
+    it('keeps a paused reprojection out of the loading queue and loads it on resume', () => {
+        const signals: AbortSignal[] = [];
+        stubHangingFetch(signals);
+        const source = new TileWMS({url: 'https://example.com/wms', params: {LAYERS: 'test'}, projection: 'EPSG:4326', wrapX: false});
+        const layer = new AbortableTileLayer({source});
+        const loader = new TileLoader({
+            authHeaders: (): Record<string, string> => authHeaders,
+            onTileError: (tile): void => layer.invalidateAbortedTile(tile),
+        });
+        source.setTileLoadFunction(loader.load);
+        const view = new View({center: [0, 0], zoom: 2});
+        const frame = {viewState: view.getState(), pixelRatio: 1, wantedTiles: {}} as FrameState;
+        frame.tileQueue = new TileQueue(
+            (tile, key, center, resolution): number => getTilePriority(frame, tile, key, center, resolution),
+            (): void => undefined,
+        );
+        const renderer = layer.getRenderer()!;
+        renderer.prepareFrame(frame);
+        try {
+            layer.requestsPaused = true;
+            renderer.enqueueTiles(frame, view.calculateExtent([256, 256]), 2, {}, 0);
+            frame.tileQueue.reprioritize();
+            frame.tileQueue.loadMoreTiles(16, 16);
+            expect(fetch).not.toHaveBeenCalled();
+            expect(frame.tileQueue.getTilesLoading()).toBe(0);
+
+            layer.requestsPaused = false;
+            renderer.enqueueTiles(frame, view.calculateExtent([256, 256]), 2, {}, 0);
+            frame.tileQueue.reprioritize();
+            frame.tileQueue.loadMoreTiles(16, 16);
+            expect(signals.length).toBeGreaterThan(0);
+        } finally {
+            loader.abortAll();
+            layer.dispose();
+        }
     });
 
     it('fetches the tile with the authentication headers and frees the object URL after loading', async () => {
@@ -178,12 +253,13 @@ describe('TileLoader', () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
-        const unsubscribe = vi.fn();
+        const obsolescence = new AbortController().signal;
+        const unsubscribe = vi.spyOn(obsolescence, 'removeEventListener');
         const onStateChange = vi.fn();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => new Observable(() => unsubscribe),
+            abortWhen: (): AbortSignal => obsolescence,
             onStateChange,
         });
         load.mockImplementation(() => loader.load(tile, 'https://example.com/tile'));
@@ -210,13 +286,14 @@ describe('TileLoader', () => {
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
         let visible = true;
-        const unsubscribe = vi.fn();
+        const obsolescence = new AbortController().signal;
+        const unsubscribe = vi.spyOn(obsolescence, 'removeEventListener');
         const onStateChange = vi.fn();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
             canLoad: (): boolean => visible,
-            abortWhen: (): Observable<string> => new Observable(() => unsubscribe),
+            abortWhen: (): AbortSignal => obsolescence,
             onStateChange,
         });
         load.mockImplementation(() => loader.load(tile, 'https://example.com/tile'));
@@ -229,22 +306,6 @@ describe('TileLoader', () => {
         expect(onStateChange).toHaveBeenLastCalledWith('idle');
         expect(unsubscribe).toHaveBeenCalledTimes(1);
         loader.abortAll();
-    });
-
-    it('excludes source tiles before fetching without starting loading state', () => {
-        const fetchMock = vi.fn();
-        vi.stubGlobal('fetch', fetchMock);
-        const onStateChange = vi.fn();
-        const {tile} = makeTile();
-        const loader = new TileLoader({
-            authHeaders: (): Record<string, string> => authHeaders,
-            acceptsTile: (): boolean => false,
-            onStateChange,
-        });
-        loader.load(tile, 'https://example.com/tile');
-        expect(tile.getState()).toBe(TileState.EMPTY);
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(onStateChange).not.toHaveBeenCalled();
     });
 
     it('retries a transient failure after a delay that grows with every attempt', async () => {
@@ -276,6 +337,26 @@ describe('TileLoader', () => {
 
         await vi.advanceTimersByTimeAsync(1);
         expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('leaves a tile without content empty, without an error or another request', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({ok: true, status: 204, blob: () => Promise.resolve(mockBlob('', ''))});
+        vi.stubGlobal('fetch', fetchMock);
+        const onStateChange = vi.fn();
+        const onError = vi.fn();
+
+        const image = document.createElement('img');
+        const {tile, setState} = makeTile(image);
+        new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onStateChange, onError}).load(
+            tile,
+            'https://example.com/tile',
+        );
+
+        await vi.waitFor(() => expect(setState).toHaveBeenCalledWith(TileState.EMPTY));
+        await vi.waitFor(() => expect(onStateChange).toHaveBeenLastCalledWith('idle'));
+        expect(image.src).toBe('');
+        expect(onError).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('does not retry a request that is rejected as broken', async () => {
@@ -374,11 +455,11 @@ describe('TileLoader', () => {
         vi.stubGlobal('fetch', fetchMock);
 
         const url = 'https://example.com/tile';
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         load.mockImplementation(() => loader.load(tile, url));
 
@@ -387,7 +468,7 @@ describe('TileLoader', () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(1000);
         expect(fetchMock).toHaveBeenCalledTimes(2);
-        obsolete.next('resolution changed');
+        obsolete.abort('resolution changed');
         expect(signals[0].aborted).toBe(true);
         await vi.advanceTimersByTimeAsync(0);
 
@@ -402,10 +483,7 @@ describe('TileLoader', () => {
 
     it('reports a failure only once the tile is given up on', async () => {
         vi.useFakeTimers();
-        const fetchMock = vi
-            .fn()
-            .mockResolvedValueOnce(exceptionDocument('QueryCanceled', 'the query was canceled'))
-            .mockResolvedValueOnce(imageResponse);
+        const fetchMock = vi.fn().mockResolvedValueOnce(queryCanceled()).mockResolvedValueOnce(imageResponse);
         vi.stubGlobal('fetch', fetchMock);
 
         const onError = vi.fn();
@@ -448,11 +526,11 @@ describe('TileLoader', () => {
         vi.stubGlobal('fetch', fetchMock);
 
         const url = 'https://example.com/tile';
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         load.mockImplementation(() => loader.load(tile, url));
 
@@ -462,7 +540,7 @@ describe('TileLoader', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
 
         // the tile leaves the viewport while it waits, and the retry is given up on
-        obsolete.next('tile extent left the viewport');
+        obsolete.abort('tile extent left the viewport');
         await vi.advanceTimersByTimeAsync(10000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
@@ -472,10 +550,10 @@ describe('TileLoader', () => {
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
 
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         const tile = new ImageTile([0, 0, 0], TileState.IDLE, 'https://example.com/tile', {}, loader.load);
 
@@ -483,7 +561,7 @@ describe('TileLoader', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(tile.getState()).toBe(TileState.ERROR);
 
-        obsolete.next('tile extent left the viewport');
+        obsolete.abort('tile extent left the viewport');
         await vi.advanceTimersByTimeAsync(10000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -491,27 +569,30 @@ describe('TileLoader', () => {
         expect(tile.getState()).toBe(TileState.IDLE);
     });
 
-    it('releases its obsolescence subscription when a retry tile is evicted', async () => {
+    it('releases its obsolescence watch when a retry tile is evicted', async () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
 
-        const obsolete = new Subject<string>();
+        const obsolescence = new AbortController().signal;
+        const watch = vi.spyOn(obsolescence, 'addEventListener');
+        const unwatch = vi.spyOn(obsolescence, 'removeEventListener');
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: (): AbortSignal => obsolescence,
         });
         const tile = new ImageTile([0, 0, 0], TileState.IDLE, 'https://example.com/tile', {}, loader.load);
         tile.load();
         await vi.advanceTimersByTimeAsync(0);
         expect(tile.getState()).toBe(TileState.ERROR);
-        expect(obsolete.observers).toHaveLength(1);
+        expect(watch).toHaveBeenCalledOnce();
+        expect(unwatch).not.toHaveBeenCalled();
 
         tile.release();
         await vi.advanceTimersByTimeAsync(1000);
 
         expect(fetchMock).toHaveBeenCalledOnce();
-        expect(obsolete.observers).toHaveLength(0);
+        expect(unwatch).toHaveBeenCalledOnce();
         loader.abortAll();
     });
 
@@ -529,18 +610,18 @@ describe('TileLoader', () => {
         });
         vi.stubGlobal('fetch', fetchMock);
 
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         const tile = new ImageTile([0, 0, 0], TileState.IDLE, 'https://example.com/tile', {}, loader.load);
         tile.load();
         await vi.advanceTimersByTimeAsync(0);
         expect(readText).toHaveBeenCalledOnce();
 
-        obsolete.next('resolution changed');
-        finish(JSON.stringify({error: 'QueryCanceled', message: 'canceled'}));
+        obsolete.abort('resolution changed');
+        finish(problemDetails(499, 'query-canceled', 'Query canceled', false));
         await vi.advanceTimersByTimeAsync(10000);
 
         expect(fetchMock).toHaveBeenCalledOnce();
@@ -618,12 +699,12 @@ describe('TileLoader', () => {
         const signals: AbortSignal[] = [];
         stubHangingFetch(signals);
 
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const source = new TileWMS({url: 'https://example.com/wms', params: {LAYERS: 'test'}, projection: 'EPSG:4326', wrapX: false});
         const layer = new AbortableTileLayer({source});
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
             onTileError: (tile): void => layer.invalidateAbortedTile(tile),
         });
         source.setTileLoadFunction(loader.load);
@@ -640,7 +721,7 @@ describe('TileLoader', () => {
             displayTile().load();
             expect(signals.length).toBeGreaterThan(0);
 
-            obsolete.next('resolution changed');
+            obsolete.abort('resolution changed');
             await vi.advanceTimersByTimeAsync(0);
             expect(signals.every((signal) => signal.aborted)).toBe(true);
             renderer.getSourceTileCache().forEach((tile: Tile | null) => expect(tile?.getState()).toBe(TileState.IDLE));
@@ -688,9 +769,9 @@ describe('TileLoader', () => {
         expect(onTileError).toHaveBeenCalled();
     });
 
-    it('retries an exception document that reports a cancelled query', async () => {
+    it('retries a problem that the backend marks as retryable', async () => {
         vi.useFakeTimers();
-        const fetchMock = vi.fn().mockResolvedValue(exceptionDocument('QueryCanceled', 'query canceled'));
+        const fetchMock = vi.fn().mockResolvedValue(problemDocument(502, 'stac-unreachable', 'The STAC API is unreachable', true));
         vi.stubGlobal('fetch', fetchMock);
 
         const url = 'https://example.com/tile';
@@ -706,10 +787,32 @@ describe('TileLoader', () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+        ['a WMS exception with HTTP status 200', queryCanceled()],
+        ['an error response with status 499', problemResponse(499, 'query-canceled', 'Query canceled', false)],
+    ])('retries a query that the server cancelled, although it is not retryable, as %s', async (_, response) => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(response);
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        // the attempts are limited, and only the last failure reaches the user
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(onError).toHaveBeenCalledOnce();
+    });
+
     it('marks a response that is not an image as tile error', async () => {
         vi.useFakeTimers();
-        // a document without a known transient error is not worth another try
-        const fetchMock = vi.fn().mockResolvedValue(exceptionDocument('InvalidChannel', 'requested channel: 7'));
+        // a problem that is not retryable is not worth another try
+        const fetchMock = vi.fn().mockResolvedValue(problemDocument(400, 'invalid-channel', 'requested channel: 7', false));
         vi.stubGlobal('fetch', fetchMock);
 
         const states: TileLoadState[] = [];
@@ -732,26 +835,30 @@ describe('TileLoader', () => {
         expect(image.src).toBe('');
     });
 
-    it('reports the message of an exception document once, not once per tile', async () => {
-        // the WMS endpoint answers failed requests with HTTP 200 and an exception document
-        const fetchMock = vi.fn().mockResolvedValue({
-            ok: true,
-            status: 200,
-            blob: () => Promise.resolve(mockBlob(JSON.stringify({message: 'no such workflow'}), 'application/json')),
+    it('reports the message of a problem once, not once per tile', async () => {
+        let requests = 0;
+        const fetchMock = vi.fn().mockImplementation(() => {
+            requests += 1;
+            // every request has its own id, which must not make the same problem a new one
+            return Promise.resolve(problemDocument(404, 'unknown-processing-graph', 'no such workflow', false, `request-${requests}`));
         });
         vi.stubGlobal('fetch', fetchMock);
 
         const messages: string[] = [];
+        const requestIds: Array<string | undefined> = [];
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            onError: (message): void => {
+            onError: (message, error): void => {
                 messages.push(message);
+                requestIds.push(error.requestId);
             },
         });
 
         loader.load(makeTile().tile, 'https://example.com/1');
         loader.load(makeTile().tile, 'https://example.com/2');
-        await vi.waitFor(() => expect(messages).toEqual(['no such workflow']));
+        await vi.waitFor(() => expect(messages).toEqual(['no such workflow: the cause']));
+        // the error that is shown is the first one of its kind, whose request id is offered
+        expect(requestIds).toEqual(['request-1']);
 
         // a tile that loads again makes the next error visible again
         vi.stubGlobal(
@@ -761,7 +868,102 @@ describe('TileLoader', () => {
         loader.load(makeTile().tile, 'https://example.com/3');
         vi.stubGlobal('fetch', fetchMock);
         loader.load(makeTile().tile, 'https://example.com/4');
-        await vi.waitFor(() => expect(messages).toEqual(['no such workflow', 'no such workflow']));
+        await vi.waitFor(() => expect(messages).toEqual(['no such workflow: the cause', 'no such workflow: the cause']));
+        expect(requestIds).toEqual(['request-1', 'request-3']);
+    });
+
+    it('retries a server error that is not retryable up to the budget and then reports it once per problem', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(problemResponse(500, 'internal', 'An internal error occurred.', false));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        // two tiles fail with the same problem, which reaches the user only once
+        for (const url of ['https://example.com/1', 'https://example.com/2']) {
+            const {tile, load} = makeTile();
+            load.mockImplementation(() => loader.load(tile, url));
+            loader.load(tile, url);
+        }
+
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        // a failure that a retry may still fix is not reported yet
+        expect(onError).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(fetchMock).toHaveBeenCalledTimes(2 * 3);
+        // the request id is reportable, which is what offers the action to copy it
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+            'An internal error occurred.: the cause',
+            expect.objectContaining({requestId: 'request-1', reportableRequestId: 'request-1'}),
+        );
+    });
+
+    it('does not retry a client error that is not retryable', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(problemResponse(400, 'invalid-channel', 'requested channel: 7', false));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+            'requested channel: 7: the cause',
+            expect.objectContaining({status: 400, reportableRequestId: undefined}),
+        );
+    });
+
+    it('offers the request id of a WMS exception with HTTP status 200 by the status of its problem', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(problemDocument(500, 'internal', 'An internal error occurred.', false));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        // the status of the problem makes it a server error, which is retried although the response has status 200
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+            'An internal error occurred.: the cause',
+            expect.objectContaining({status: 500, requestId: 'request-1', reportableRequestId: 'request-1'}),
+        );
+    });
+
+    it('retries a response without problem details by its status and reports it without its body', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 502,
+            statusText: 'Bad Gateway',
+            blob: () => Promise.resolve(mockBlob('<html>proxy</html>', 'text/html')),
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(onError).toHaveBeenCalledExactlyOnceWith('The server answered with an unexpected response', expect.any(GeoEngineError));
     });
 
     it('does not request tiles once it is aborted', () => {
@@ -780,16 +982,79 @@ describe('TileLoader', () => {
     it('cancels requests once the query of a tile is obsolete', () => {
         const signals: AbortSignal[] = [];
         stubHangingFetch(signals);
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
 
-        new TileLoader({authHeaders: (): Record<string, string> => authHeaders, abortWhen: (): Observable<string> => obsolete}).load(
+        new TileLoader({authHeaders: (): Record<string, string> => authHeaders, abortWhen: obsolete.signal}).load(
             makeTile().tile,
             'https://example.com/tile',
         );
 
         expect(signals[0].aborted).toBe(false);
-        obsolete.next('resolution changed');
+        obsolete.abort('resolution changed');
         expect(signals[0].aborted).toBe(true);
+    });
+
+    it('gives up on a tile whose query is obsolete before its request starts', () => {
+        const signals: AbortSignal[] = [];
+        stubHangingFetch(signals);
+        const onDiagnostic = vi.fn<(diagnostic: TileDiagnostic) => void>();
+        const obsolescence = AbortSignal.abort('resolution changed');
+
+        new TileLoader({
+            authHeaders: (): Record<string, string> => authHeaders,
+            abortWhen: (): AbortSignal => obsolescence,
+            onDiagnostic,
+        }).load(makeTile().tile, 'https://example.com/tile');
+
+        expect(signals.every((signal) => signal.aborted)).toBe(true);
+        expect(onDiagnostic).toHaveBeenCalledWith({event: 'aborted', tile: '0/0/0', reason: 'resolution changed'});
+    });
+
+    it('stops watching the query of a tile once the tile is loaded', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(imageResponse));
+        const onDiagnostic = vi.fn<(diagnostic: TileDiagnostic) => void>();
+        const obsolete = new Obsolescence();
+        const image = document.createElement('img');
+
+        new TileLoader({
+            authHeaders: (): Record<string, string> => authHeaders,
+            abortWhen: obsolete.signal,
+            onDiagnostic,
+        }).load(makeTile(image).tile, 'https://example.com/tile');
+        await vi.waitFor(() => expect(image.src).toContain('blob:tile'));
+        image.dispatchEvent(new Event('load'));
+
+        obsolete.abort('resolution changed');
+
+        expect(onDiagnostic).not.toHaveBeenCalledWith(expect.objectContaining({event: 'aborted'}));
+    });
+
+    it('watches the query of a tile only once across its retries', async () => {
+        vi.useFakeTimers();
+        const signals: AbortSignal[] = [];
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(unavailableResponse)
+            .mockImplementation((_url: string, init: RequestInit) => hangingRequest(signals, init));
+        vi.stubGlobal('fetch', fetchMock);
+        const onDiagnostic = vi.fn<(diagnostic: TileDiagnostic) => void>();
+        const obsolete = new Obsolescence();
+
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, abortWhen: obsolete.signal, onDiagnostic});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        // fail once, so that the retry watches the same query again
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        obsolete.abort('resolution changed');
+
+        expect(signals[0].aborted).toBe(true);
+        expect(onDiagnostic.mock.calls.filter(([diagnostic]) => diagnostic.event === 'aborted')).toHaveLength(1);
     });
 
     it('reports the aggregated state of all tiles', async () => {
@@ -832,6 +1097,24 @@ describe('TileLoader', () => {
         expect(jsonUrl).toBe('blob:metadata');
         expect(signals[0].aborted).toBe(true);
         expect(revokeObjectUrl).toHaveBeenCalledWith('blob:metadata');
+    });
+
+    it('returns no metadata URL for a document that does not exist, without reporting an error', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: false, status: 404, blob: () => Promise.resolve(mockBlob('', ''))}));
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).resolves.toBeUndefined();
+        expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('reports and throws other failures of a metadata request', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: false, status: 500, blob: () => Promise.resolve(mockBlob('', ''))}));
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+
+        await expect(loader.jsonUrl('https://example.com/tms', new AbortController().signal)).rejects.toThrow('500');
+        expect(onError).toHaveBeenCalledOnce();
     });
 
     describe('cancelUnwanted', () => {

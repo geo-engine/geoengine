@@ -273,7 +273,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -292,7 +292,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -301,7 +301,7 @@ class LayersApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -311,7 +311,7 @@ class LayersApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -339,8 +339,8 @@ class LayersApi:
     @validate_call
     def add_existing_collection_to_collection(
         self,
-        parent: Annotated[StrictStr, Field(description="Parent layer collection id")],
-        collection: Annotated[StrictStr, Field(description="Layer collection id")],
+        collection: Annotated[StrictStr, Field(description="Parent layer collection id")],
+        sub_collection: Annotated[StrictStr, Field(description="Layer collection id")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -357,10 +357,10 @@ class LayersApi:
         """Add an existing collection to a collection
 
 
-        :param parent: Parent layer collection id (required)
-        :type parent: str
-        :param collection: Layer collection id (required)
+        :param collection: Parent layer collection id (required)
         :type collection: str
+        :param sub_collection: Layer collection id (required)
+        :type sub_collection: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -384,8 +384,8 @@ class LayersApi:
         """ # noqa: E501
 
         _param = self._add_existing_collection_to_collection_serialize(
-            parent=parent,
             collection=collection,
+            sub_collection=sub_collection,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -413,8 +413,8 @@ class LayersApi:
     @validate_call
     def add_existing_collection_to_collection_with_http_info(
         self,
-        parent: Annotated[StrictStr, Field(description="Parent layer collection id")],
-        collection: Annotated[StrictStr, Field(description="Layer collection id")],
+        collection: Annotated[StrictStr, Field(description="Parent layer collection id")],
+        sub_collection: Annotated[StrictStr, Field(description="Layer collection id")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -431,10 +431,10 @@ class LayersApi:
         """Add an existing collection to a collection
 
 
-        :param parent: Parent layer collection id (required)
-        :type parent: str
-        :param collection: Layer collection id (required)
+        :param collection: Parent layer collection id (required)
         :type collection: str
+        :param sub_collection: Layer collection id (required)
+        :type sub_collection: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -458,8 +458,8 @@ class LayersApi:
         """ # noqa: E501
 
         _param = self._add_existing_collection_to_collection_serialize(
-            parent=parent,
             collection=collection,
+            sub_collection=sub_collection,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -483,8 +483,8 @@ class LayersApi:
     @validate_call
     def add_existing_collection_to_collection_without_preload_content(
         self,
-        parent: Annotated[StrictStr, Field(description="Parent layer collection id")],
-        collection: Annotated[StrictStr, Field(description="Layer collection id")],
+        collection: Annotated[StrictStr, Field(description="Parent layer collection id")],
+        sub_collection: Annotated[StrictStr, Field(description="Layer collection id")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -501,10 +501,10 @@ class LayersApi:
         """Add an existing collection to a collection
 
 
-        :param parent: Parent layer collection id (required)
-        :type parent: str
-        :param collection: Layer collection id (required)
+        :param collection: Parent layer collection id (required)
         :type collection: str
+        :param sub_collection: Layer collection id (required)
+        :type sub_collection: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -528,8 +528,8 @@ class LayersApi:
         """ # noqa: E501
 
         _param = self._add_existing_collection_to_collection_serialize(
-            parent=parent,
             collection=collection,
+            sub_collection=sub_collection,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -548,8 +548,8 @@ class LayersApi:
 
     def _add_existing_collection_to_collection_serialize(
         self,
-        parent,
         collection,
+        sub_collection,
         _request_auth,
         _content_type,
         _headers,
@@ -563,7 +563,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -571,10 +571,10 @@ class LayersApi:
         _body_params: Optional[bytes] = None
 
         # process the path parameters
-        if parent is not None:
-            _path_params['parent'] = parent
         if collection is not None:
             _path_params['collection'] = collection
+        if sub_collection is not None:
+            _path_params['sub_collection'] = sub_collection
         # process the query parameters
         # process the header parameters
         # process the form parameters
@@ -590,7 +590,7 @@ class LayersApi:
 
         return self.api_client.param_serialize(
             method='POST',
-            resource_path='/layerDb/collections/{parent}/collections/{collection}',
+            resource_path='/layerDb/collections/{collection}/collections/{sub_collection}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -833,7 +833,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1099,7 +1099,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1118,7 +1118,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1127,7 +1127,7 @@ class LayersApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -1137,7 +1137,7 @@ class LayersApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -1372,7 +1372,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1389,7 +1389,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1398,7 +1398,7 @@ class LayersApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -1408,7 +1408,7 @@ class LayersApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -1708,7 +1708,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1743,7 +1743,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1984,7 +1984,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2235,7 +2235,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2252,7 +2252,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -2506,7 +2506,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2525,7 +2525,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -2779,7 +2779,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2798,7 +2798,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -3052,7 +3052,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3071,7 +3071,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -3351,7 +3351,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3378,7 +3378,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -3632,7 +3632,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3655,7 +3655,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -3909,7 +3909,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3932,7 +3932,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -4173,7 +4173,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -4190,7 +4190,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -4435,7 +4435,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -4479,8 +4479,8 @@ class LayersApi:
     @validate_call
     def remove_collection_from_collection(
         self,
-        parent: Annotated[StrictStr, Field(description="Parent layer collection id")],
-        collection: Annotated[StrictStr, Field(description="Layer collection id")],
+        collection: Annotated[StrictStr, Field(description="Parent layer collection id")],
+        sub_collection: Annotated[StrictStr, Field(description="Layer collection id")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -4497,10 +4497,10 @@ class LayersApi:
         """Delete a collection from a collection
 
 
-        :param parent: Parent layer collection id (required)
-        :type parent: str
-        :param collection: Layer collection id (required)
+        :param collection: Parent layer collection id (required)
         :type collection: str
+        :param sub_collection: Layer collection id (required)
+        :type sub_collection: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -4524,8 +4524,8 @@ class LayersApi:
         """ # noqa: E501
 
         _param = self._remove_collection_from_collection_serialize(
-            parent=parent,
             collection=collection,
+            sub_collection=sub_collection,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -4553,8 +4553,8 @@ class LayersApi:
     @validate_call
     def remove_collection_from_collection_with_http_info(
         self,
-        parent: Annotated[StrictStr, Field(description="Parent layer collection id")],
-        collection: Annotated[StrictStr, Field(description="Layer collection id")],
+        collection: Annotated[StrictStr, Field(description="Parent layer collection id")],
+        sub_collection: Annotated[StrictStr, Field(description="Layer collection id")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -4571,10 +4571,10 @@ class LayersApi:
         """Delete a collection from a collection
 
 
-        :param parent: Parent layer collection id (required)
-        :type parent: str
-        :param collection: Layer collection id (required)
+        :param collection: Parent layer collection id (required)
         :type collection: str
+        :param sub_collection: Layer collection id (required)
+        :type sub_collection: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -4598,8 +4598,8 @@ class LayersApi:
         """ # noqa: E501
 
         _param = self._remove_collection_from_collection_serialize(
-            parent=parent,
             collection=collection,
+            sub_collection=sub_collection,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -4623,8 +4623,8 @@ class LayersApi:
     @validate_call
     def remove_collection_from_collection_without_preload_content(
         self,
-        parent: Annotated[StrictStr, Field(description="Parent layer collection id")],
-        collection: Annotated[StrictStr, Field(description="Layer collection id")],
+        collection: Annotated[StrictStr, Field(description="Parent layer collection id")],
+        sub_collection: Annotated[StrictStr, Field(description="Layer collection id")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -4641,10 +4641,10 @@ class LayersApi:
         """Delete a collection from a collection
 
 
-        :param parent: Parent layer collection id (required)
-        :type parent: str
-        :param collection: Layer collection id (required)
+        :param collection: Parent layer collection id (required)
         :type collection: str
+        :param sub_collection: Layer collection id (required)
+        :type sub_collection: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -4668,8 +4668,8 @@ class LayersApi:
         """ # noqa: E501
 
         _param = self._remove_collection_from_collection_serialize(
-            parent=parent,
             collection=collection,
+            sub_collection=sub_collection,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -4688,8 +4688,8 @@ class LayersApi:
 
     def _remove_collection_from_collection_serialize(
         self,
-        parent,
         collection,
+        sub_collection,
         _request_auth,
         _content_type,
         _headers,
@@ -4703,7 +4703,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -4711,10 +4711,10 @@ class LayersApi:
         _body_params: Optional[bytes] = None
 
         # process the path parameters
-        if parent is not None:
-            _path_params['parent'] = parent
         if collection is not None:
             _path_params['collection'] = collection
+        if sub_collection is not None:
+            _path_params['sub_collection'] = sub_collection
         # process the query parameters
         # process the header parameters
         # process the form parameters
@@ -4730,7 +4730,7 @@ class LayersApi:
 
         return self.api_client.param_serialize(
             method='DELETE',
-            resource_path='/layerDb/collections/{parent}/collections/{collection}',
+            resource_path='/layerDb/collections/{collection}/collections/{sub_collection}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -4956,7 +4956,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -5224,7 +5224,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -5542,7 +5542,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -5577,7 +5577,7 @@ class LayersApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -5831,7 +5831,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -5852,7 +5852,7 @@ class LayersApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -5862,7 +5862,7 @@ class LayersApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -6110,7 +6110,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -6131,7 +6131,7 @@ class LayersApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -6141,7 +6141,7 @@ class LayersApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -6389,7 +6389,7 @@ class LayersApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -6410,7 +6410,7 @@ class LayersApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -6420,7 +6420,7 @@ class LayersApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [

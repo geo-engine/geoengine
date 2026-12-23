@@ -33,7 +33,7 @@ use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo, GdalLoadingInfoTemporalSlice,
     GdalLoadingInfoTemporalSliceIterator, GdalRetryOptions, GdalSource, GdalSourceParameters,
-    MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle, OgrSourceDataset,
+    MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
 use geoengine_operators::util::retry::retry;
 use postgres_types::{FromSql, ToSql};
@@ -778,7 +778,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         debug!("loading_info for: {:?}", &query);
         self.create_loading_info(query).await.map_err(|e| {
             geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })
     }
@@ -831,7 +831,9 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
             .get(
                 &id.external()
                     .ok_or(geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(error::Error::DataIdTypeMissMatch),
+                        source: geoengine_error::ClassifiedBox::boxed(
+                            error::Error::DataIdTypeMissMatch,
+                        ),
                     })?
                     .layer_id,
             )
@@ -849,30 +851,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
     }
 }
 
-#[async_trait]
-impl
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for SentinelS2L2aCogsDataProvider
-{
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
-        Err(geoengine_operators::error::Error::NotImplemented)
-    }
-}
+impl MultiBandGdalMetaDataProvider for SentinelS2L2aCogsDataProvider {}
 
 #[async_trait]
 impl
@@ -1476,7 +1455,7 @@ mod tests {
 
         let data_bounds = SpatialPartition2D::new_unchecked(
             (499_980., 9_804_800.).into(),
-            (499_990., 9_804_810.).into(),
+            (499_990., 9_804_790.).into(),
         );
 
         let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> =

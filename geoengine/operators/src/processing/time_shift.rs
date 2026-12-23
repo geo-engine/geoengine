@@ -16,7 +16,7 @@ use futures::stream::BoxStream;
 use geoengine_datatypes::collections::{
     FeatureCollection, FeatureCollectionInfos, FeatureCollectionModifications,
 };
-use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::primitives::{
     ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeGranularity,
     TimeInstance, TimeInterval,
@@ -24,8 +24,9 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 
 /// Project the query rectangle to a new time interval.
 pub type TimeShift = Operator<TimeShiftParams, SingleRasterOrVectorSource>;
@@ -149,20 +150,34 @@ impl TimeShiftOperation for AbsoluteShift {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum TimeShiftError {
-    #[snafu(display("Output type must match the type of the source"))]
+    #[error(internal, "Output type must match the type of the source")]
     UnmatchedOutput,
-    #[snafu(display("Shifting the time led to an overflowing time interval"))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Shifting the time led to an overflowing time interval"
+    )]
     TimeOverflow { source: Box<dyn ErrorSource> },
-    #[snafu(display("Shifting the time to a faulty time interval: {t1} / {t2}"))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Shifting the time to a faulty time interval: {t1} / {t2}"
+    )]
     FaultyTimeInterval {
         source: Box<dyn ErrorSource>,
         t1: TimeInstance,
         t2: TimeInstance,
     },
-    #[snafu(display("Modifying the timestamps of the feature collection failed"))]
+    #[error(
+        internal,
+        caused_by,
+        recover(geoengine_datatypes::error::Error),
+        "Modifying the timestamps of the feature collection failed"
+    )]
     FeatureCollectionTimeModification { source: Box<dyn ErrorSource> },
 }
 
@@ -367,6 +382,7 @@ pub struct InitializedRasterTimeShift<Shift: TimeShiftOperation> {
     shift: Shift,
 }
 
+#[async_trait::async_trait]
 impl<Shift: TimeShiftOperation + 'static> InitializedVectorOperator
     for InitializedVectorTimeShift<Shift>
 {
@@ -398,19 +414,22 @@ impl<Shift: TimeShiftOperation + 'static> InitializedVectorOperator
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(VectorOperator::typed(TimeShift {
             params: self.params.clone(),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Vector(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Vector(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }))
     }
 }
 
+#[async_trait::async_trait]
 impl<Shift: TimeShiftOperation + 'static> InitializedRasterOperator
     for InitializedRasterTimeShift<Shift>
 {
@@ -442,14 +461,16 @@ impl<Shift: TimeShiftOperation + 'static> InitializedRasterOperator
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(RasterOperator::typed(TimeShift {
             params: self.params.clone(),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Raster(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Raster(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }))
     }
@@ -587,6 +608,30 @@ where
             .boxed();
 
         Ok(stream)
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+        let (time_interval, state) = self.shift.shift(query.time_interval())?;
+        let stream = self
+            .processor
+            .footprint_query(query.select_time_interval(time_interval), detail, ctx)
+            .await?;
+
+        Ok(stream
+            .map(move |footprint| {
+                footprint.and_then(|footprint| {
+                    Ok(crate::engine::Footprint {
+                        time: self.shift.reverse_shift(footprint.time, state)?,
+                        bounds: footprint.bounds,
+                    })
+                })
+            })
+            .boxed())
     }
 }
 
@@ -1327,5 +1372,30 @@ mod tests {
 
         let reverse_shifted = f_shift.reverse_shift(expected_shift, state).unwrap();
         assert_eq!(reverse_shifted, time);
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+    use crate::engine::footprint_test_util::*;
+
+    #[tokio::test]
+    async fn it_time_shift_answers_with_the_output_times() {
+        let shifted = RasterOperator::typed(TimeShift {
+            params: TimeShiftParams::Relative {
+                granularity: TimeGranularity::Millis,
+                value: 5,
+            },
+            sources: SingleRasterOrVectorSource {
+                source: stack_inputs().remove(0).into(),
+            },
+        });
+
+        // shifted by one step, the output step [0, 5) reads the empty input step [5, 10)
+        let footprints = checked_footprints(shifted, &[0]).await;
+
+        assert_eq!(footprints[0].time, TimeInterval::new_unchecked(0, 5));
+        assert!(footprints[0].bounds.is_empty());
     }
 }

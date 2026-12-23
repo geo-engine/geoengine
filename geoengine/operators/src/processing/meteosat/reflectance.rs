@@ -147,6 +147,7 @@ impl RasterOperator for Reflectance {
     span_fn!(Reflectance);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedReflectance {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -179,14 +180,14 @@ impl InitializedRasterOperator for InitializedReflectance {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(Reflectance {
             params: self.params,
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -345,6 +346,19 @@ where
     {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, it could forward the footprint of its source, if no-data stays
+        // no-data; do that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -357,7 +371,7 @@ mod tests {
         ClassificationMeasurement, ContinuousMeasurement, Measurement,
     };
     use geoengine_datatypes::raster::{
-        EmptyGrid2D, Grid2D, GridOrEmpty, MaskedGrid2D, RasterTile2D, TilingSpecification,
+        EmptyGrid2D, Grid2D, GridOrEmpty, MaskedGrid2D, RasterTile2D, TileSize, TilingSpecification,
     };
     use std::collections::BTreeMap;
 
@@ -368,10 +382,8 @@ mod tests {
         empty: bool,
         measurement: Option<Measurement>,
     ) -> Result<RasterTile2D<f32>> {
-        let tile_size_in_pixels = [3, 2].into();
-        let tiling_specification = TilingSpecification {
-            tile_size_in_pixels,
-        };
+        let tile_size = TileSize::new_unchecked(3, 2);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 

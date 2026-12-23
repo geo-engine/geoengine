@@ -21,8 +21,9 @@ pub use self::gdal_worker_process::{
 pub use self::multi_band_gdal_source::{
     GdalMultiBand, GdalSourceError as MultiBandGdalSourceError,
     GdalSourceParameters as MultiBandGdalSourceParameters, LoadingInfoResolution,
-    MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalSource,
-    TileFile,
+    MultiBandGdalFootprints, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart,
+    MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
+    MultiBandGdalSource, StepFootprint, TileFile,
 };
 pub use self::ogr_source::{
     AttributeFilter, CsvHeader, FormatSpecifics, OgrSource, OgrSourceColumnSpec, OgrSourceDataset,

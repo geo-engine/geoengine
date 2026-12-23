@@ -1,5 +1,15 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectorRef, Component, effect, inject, input, linkedSignal, output, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {
+    ChangeDetectorRef,
+    Component,
+    effect,
+    inject,
+    input,
+    linkedSignal,
+    output,
+    signal,
+    viewChild,
+    ChangeDetectionStrategy,
+} from '@angular/core';
 import {
     AbstractControl,
     FormControl,
@@ -13,14 +23,12 @@ import {
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
 import {MatChipInput, MatChipGrid, MatChipRow, MatChipRemove} from '@angular/material/chips';
-import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject, firstValueFrom} from 'rxjs';
 import {Dataset, DatasetListing, GdalMetaDataList, MetaDataDefinition, OgrMetaData, TypedResultDescriptor} from '@geoengine/api-client';
 import {
-    ConfirmationComponent,
+    ConfirmationService,
     DatasetsService,
     OgrDatasetComponent,
     RasterSymbology,
@@ -30,9 +38,7 @@ import {
     WHITE,
     ProcessingGraphsService,
     createVectorSymbology as createDefaultVectorSymbology,
-    errorToText,
     geoengineValidators,
-    AsyncValueDefault,
     CodeEditorComponent,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
@@ -41,6 +47,7 @@ import {ProvenanceComponent} from '../../provenance/provenance.component';
 import {RasterResultDescriptorComponent} from '../../result-descriptors/raster-result-descriptor/raster-result-descriptor.component';
 import {VectorResultDescriptorComponent} from '../../result-descriptors/vector-result-descriptor/vector-result-descriptor.component';
 import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbology-editor.component';
+import {ErrorSnackBarService} from '../../util/error-snack-bar.service';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 export interface DatasetForm {
@@ -82,16 +89,15 @@ export interface DatasetForm {
         RasterResultDescriptorComponent,
         VectorResultDescriptorComponent,
         PermissionsComponent,
-        AsyncPipe,
-        AsyncValueDefault,
         CodeEditorComponent,
     ],
 })
 export class DatasetEditorComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly datasetsService = inject(DatasetsService);
     private readonly processingGraphsService = inject(ProcessingGraphsService);
     private readonly snackBar = inject(MatSnackBar);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly config = inject(AppConfig);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
 
@@ -112,7 +118,7 @@ export class DatasetEditorComponent {
     dataset?: Dataset;
     form: FormGroup<DatasetForm> = this.placeholderForm();
 
-    datasetWorkflowId$ = new BehaviorSubject<UUID | undefined>(undefined);
+    readonly datasetWorkflowId = signal<UUID | undefined>(undefined);
 
     rasterSymbology?: RasterSymbology = undefined;
     vectorSymbology?: VectorSymbology = undefined;
@@ -132,7 +138,7 @@ export class DatasetEditorComponent {
         this.dataset = await this.datasetsService.getDataset(datasetListing.name);
         this.setUpForm(this.dataset);
         const workflowId = await this.getWorkflowId(this.dataset);
-        this.datasetWorkflowId$.next(workflowId);
+        this.datasetWorkflowId.set(workflowId);
         this.setUpColorizer(this.dataset);
 
         const loadingInfo = await this.datasetsService.getLoadingInfo(this.dataset.name);
@@ -173,8 +179,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.form.markAsPristine();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating dataset failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Updating dataset failed.');
         }
     }
 
@@ -207,19 +212,16 @@ export class DatasetEditorComponent {
 
     async saveProvenance(): Promise<void> {
         const provenanceComponent = this.provenanceComponent();
-        if (!provenanceComponent.form.valid) {
-            return;
-        }
+        if (!provenanceComponent.form().valid()) return;
 
         const provenance = provenanceComponent.getProvenance();
 
         try {
             await this.datasetsService.updateProvenance(this.datasetListing().name, provenance);
             this.snackBar.open('Dataset provenance successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
-            provenanceComponent.form.markAsPristine();
+            provenanceComponent.form().reset();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating dataset provenance failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Updating dataset provenance failed.');
         }
     }
 
@@ -241,11 +243,7 @@ export class DatasetEditorComponent {
     }
 
     async deleteDataset(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the dataset. This cannot be undone.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'delete', subject: 'dataset'});
 
         if (!confirm) {
             return;
@@ -256,8 +254,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.datasetDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting dataset failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Deleting dataset failed.');
         }
     }
 
@@ -309,8 +306,7 @@ export class DatasetEditorComponent {
                 gdalMetadataListComponent.form.markAsPristine();
             }
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating dataset loading information failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Updating dataset loading information failed.');
         }
     }
 

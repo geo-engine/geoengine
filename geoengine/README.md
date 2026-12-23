@@ -25,6 +25,14 @@ See `just backend build` for just building without running.
 
 Create `Settings.toml` or environment variables (database connection, bind address, API keys) as required by your environment.
 Cf. [Settings-default.toml](Settings-default.toml) for all available configuration options.
+To read another file instead of `Settings.toml`, set `GEOENGINE_SETTINGS_FILE` to its path, absolute or relative to the working directory.
+
+ML models (the `Onnx` operator and `POST /ml/models`) run in a separate process, the inference worker.
+Start it with a key of your choice, `INFERENCE_WORKER__WEB__API_KEY=<key> just backend run-inference-worker`, and give the server the same key,
+`GEOENGINE__INFERENCE_WORKER__AUTH_VALUE="Bearer <key>" just backend run`.
+The worker listens on `127.0.0.1:8000` by default, which is also the server's default `[inference_worker] endpoint`.
+Its own settings (address, limits, logging) are in [inference-worker/Settings-default.toml](inference-worker/Settings-default.toml);
+override them in a `Settings-inference-worker.toml` in the working directory or with `INFERENCE_WORKER__<SECTION>__<KEY>`.
 
 ## Tests & Formatting
 
@@ -152,13 +160,13 @@ Edit `Settings-test.toml` for environment-specific test parameters.
 #### PostgreSQL
 
 For running the PostgreSQL tests, you need to have it installed.
-Furthermore, you need to create a default user `geoengine` with the password `geoengine`.
+Furthermore, you need to create a default user `geoengine` with the password `geoengine` and create the test database with the `en_US.utf8` locale, as in CI.
 
 ```bash
 postgres psql --host=localhost --user=geoengine << EOF
 \set AUTOCOMMIT on
 CREATE USER geoengine WITH PASSWORD 'geoengine' CREATEDB;
-CREATE DATABASE geoengine OWNER geoengine;
+CREATE DATABASE geoengine OWNER geoengine TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8';
 \c geoengine
 CREATE EXTENSION postgis;
 EOF

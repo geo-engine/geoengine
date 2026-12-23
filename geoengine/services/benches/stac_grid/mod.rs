@@ -10,10 +10,10 @@ use geoengine_datatypes::{
         AxisAlignedRectangle, BandSelection, BoundingBox2D, DateTime, SpatialPartition2D,
         TimeInterval,
     },
-    raster::{GeoTransform, GridIdx2D, GridShape, TileInformation},
-    spatial_reference::SpatialReference,
+    raster::{GeoTransform, TileIdx, TileInformation, TileSize},
+    spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider, SpatialReference},
 };
-use geoengine_operators::{engine::MetaData, source::MultiBandGdalLoadingInfoQueryRectangle};
+use geoengine_operators::source::MultiBandGdalLoadingInfoQueryRectangle;
 use geoengine_services::{
     datasets::external::stac::{StacGrid, StacMultiBandMetaData},
     util::join_base_url_and_path,
@@ -102,8 +102,8 @@ fn viewport(z: u8, center: (f64, f64), reverse: bool) -> Vec<Tile> {
 
 fn tile_information(tile: &Tile) -> TileInformation {
     TileInformation::new(
-        GridIdx2D::new([0, 0]),
-        GridShape::new([1, 1]),
+        TileIdx::new_y_x(0, 0),
+        TileSize::new_unchecked(1, 1),
         GeoTransform::new_unchecked(
             (tile.bbox.0, tile.bbox.3).into(),
             tile.bbox.2 - tile.bbox.0,
@@ -379,10 +379,9 @@ async fn run_case(case: &BenchCase<'_>, repeat: u64, output: &mut BenchOutput) -
     let base_url = Url::parse(&provider.api_url).expect("mock URL parses");
     let items_url =
         join_base_url_and_path(&base_url, "collections/synthetic/items").expect("items URL");
-    let projected = provider
-        .dataset
-        .projection
-        .area_of_use_projected::<BoundingBox2D>()
+    let projected = MixedCrsMetadataProvider::default()
+        .lookup(provider.dataset.projection)
+        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
         .expect("dataset CRS extent");
     let side = if target == 0 {
         0.
@@ -455,25 +454,28 @@ async fn run_case(case: &BenchCase<'_>, repeat: u64, output: &mut BenchOutput) -
                     (tile.bbox.2, tile.bbox.3).into(),
                 )
                 .expect("tile bbox");
-                meta.search_bbox(items_url, bbox, time)
-                    .await
-                    .expect("baseline STAC search succeeds")
-                    .into_iter()
-                    .map(|file| file.file)
-                    .filter(|file| {
-                        file.time.intersects(&time) && file.spatial_partition.intersects(&spatial)
-                    })
-                    .map(|file| file.params.file_path.to_string_lossy().into_owned())
-                    .collect::<BTreeSet<_>>()
+                meta.search_bbox(
+                    items_url,
+                    bbox,
+                    time,
+                    &geoengine_operators::source::gdal_worker_process::noop_read_status_listener(),
+                )
+                .await
+                .expect("baseline STAC search succeeds")
+                .into_iter()
+                .map(|file| file.file)
+                .filter(|file| {
+                    file.time.intersects(&time) && file.spatial_partition.intersects(&spatial)
+                })
+                .map(|file| file.params.file_path.to_string_lossy().into_owned())
+                .collect::<BTreeSet<_>>()
             } else {
                 let query = MultiBandGdalLoadingInfoQueryRectangle::new(
                     spatial,
                     time,
                     BandSelection::first(),
-                    true,
                 );
-                let info = meta
-                    .loading_info(query)
+                let info = first_part(meta, query)
                     .await
                     .expect("production loading_info succeeds");
                 info.tile_files(time, tile_information(&tile), 0)
@@ -735,8 +737,9 @@ pub fn stac_grid_benchmark(criterion: &mut Criterion) {
                         (tile.bbox.2, tile.bbox.1).into(),
                     )
                     .expect("tile bounds");
-                    let projected = SpatialReference::epsg_4326()
-                        .area_of_use_projected::<BoundingBox2D>()
+                    let projected = MixedCrsMetadataProvider::default()
+                        .lookup(SpatialReference::epsg_4326())
+                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
                         .expect("EPSG:4326 extent");
                     let mut ids = Vec::new();
                     for target in [512, 8192, 131_072] {

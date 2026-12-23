@@ -1,4 +1,4 @@
-# @geoengine/api-client@0.10.0
+# @geoengine/api-client@0.11.0
 
 A TypeScript SDK client for the geoengine.io API.
 
@@ -67,7 +67,7 @@ All URIs are relative to *https://geoengine.io/api*
 *GeneralApi* | [**availableHandler**](docs/GeneralApi.md#availablehandler) | **GET** /available | Server availablity check.
 *GeneralApi* | [**serverInfoHandler**](docs/GeneralApi.md#serverinfohandler) | **GET** /info | Shows information about the server software version.
 *LayersApi* | [**addCollection**](docs/LayersApi.md#addcollection) | **POST** /layerDb/collections/{collection}/collections | Add a new collection to an existing collection
-*LayersApi* | [**addExistingCollectionToCollection**](docs/LayersApi.md#addexistingcollectiontocollection) | **POST** /layerDb/collections/{parent}/collections/{collection} | Add an existing collection to a collection
+*LayersApi* | [**addExistingCollectionToCollection**](docs/LayersApi.md#addexistingcollectiontocollection) | **POST** /layerDb/collections/{collection}/collections/{sub_collection} | Add an existing collection to a collection
 *LayersApi* | [**addExistingLayerToCollection**](docs/LayersApi.md#addexistinglayertocollection) | **POST** /layerDb/collections/{collection}/layers/{layer} | Add an existing layer to a collection
 *LayersApi* | [**addLayer**](docs/LayersApi.md#addlayer) | **POST** /layerDb/collections/{collection}/layers | Add a new layer to a collection
 *LayersApi* | [**addProvider**](docs/LayersApi.md#addprovider) | **POST** /layerDb/providers | Add a new provider
@@ -82,7 +82,7 @@ All URIs are relative to *https://geoengine.io/api*
 *LayersApi* | [**listRootCollectionsHandler**](docs/LayersApi.md#listrootcollectionshandler) | **GET** /layers/collections | List all layer collections
 *LayersApi* | [**providerCapabilitiesHandler**](docs/LayersApi.md#providercapabilitieshandler) | **GET** /layers/{provider}/capabilities | Returns the capabilities of the given provider, e.g., whether it supports listing and search.
 *LayersApi* | [**removeCollection**](docs/LayersApi.md#removecollection) | **DELETE** /layerDb/collections/{collection} | Remove a collection
-*LayersApi* | [**removeCollectionFromCollection**](docs/LayersApi.md#removecollectionfromcollection) | **DELETE** /layerDb/collections/{parent}/collections/{collection} | Delete a collection from a collection
+*LayersApi* | [**removeCollectionFromCollection**](docs/LayersApi.md#removecollectionfromcollection) | **DELETE** /layerDb/collections/{collection}/collections/{sub_collection} | Delete a collection from a collection
 *LayersApi* | [**removeLayer**](docs/LayersApi.md#removelayer) | **DELETE** /layerDb/layers/{layer} | Remove a collection
 *LayersApi* | [**removeLayerFromCollection**](docs/LayersApi.md#removelayerfromcollection) | **DELETE** /layerDb/collections/{collection}/layers/{layer} | Remove a layer from a collection
 *LayersApi* | [**searchHandler**](docs/LayersApi.md#searchhandler) | **GET** /layers/collections/search/{provider}/{collection} | Searches the contents of the collection of the given provider
@@ -92,16 +92,16 @@ All URIs are relative to *https://geoengine.io/api*
 *MLApi* | [**addMlModel**](docs/MLApi.md#addmlmodel) | **POST** /ml/models | Create a new ml model.
 *MLApi* | [**getMlModel**](docs/MLApi.md#getmlmodel) | **GET** /ml/models/{model_name} | Get ml model by name.
 *MLApi* | [**listMlModels**](docs/MLApi.md#listmlmodels) | **GET** /ml/models | List ml models.
-*OGCAPIApi* | [**collection**](docs/OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId} | OGC API Collection Metadata
-*OGCAPIApi* | [**collectionCoverageTileset**](docs/OGCAPIApi.md#collectioncoveragetileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
-*OGCAPIApi* | [**collectionCoverageTilesets**](docs/OGCAPIApi.md#collectioncoveragetilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles | OGC API Collection Coverage Tilesets List
-*OGCAPIApi* | [**collectionTileset**](docs/OGCAPIApi.md#collectiontileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
-*OGCAPIApi* | [**collectionTilesets**](docs/OGCAPIApi.md#collectiontilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles | OGC API Collection Tilesets List
+*OGCAPIApi* | [**collection**](docs/OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId} | OGC API Collection Metadata
+*OGCAPIApi* | [**collectionCoverageTileset**](docs/OGCAPIApi.md#collectioncoveragetileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
+*OGCAPIApi* | [**collectionCoverageTilesets**](docs/OGCAPIApi.md#collectioncoveragetilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles | OGC API Collection Coverage Tilesets List
+*OGCAPIApi* | [**collectionTileset**](docs/OGCAPIApi.md#collectiontileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
+*OGCAPIApi* | [**collectionTilesets**](docs/OGCAPIApi.md#collectiontilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles | OGC API Collection Tilesets List
 *OGCAPIApi* | [**collections**](docs/OGCAPIApi.md#collections) | **GET** /ogc/{dataConnectorId}/{layerId}/collections | OGC API Collections List
 *OGCAPIApi* | [**conformance**](docs/OGCAPIApi.md#conformance) | **GET** /ogc/{dataConnectorId}/{layerId}/conformance | OGC API Conformance Classes
-*OGCAPIApi* | [**coverageTile**](docs/OGCAPIApi.md#coveragetile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
+*OGCAPIApi* | [**coverageTile**](docs/OGCAPIApi.md#coveragetile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
 *OGCAPIApi* | [**landingPage**](docs/OGCAPIApi.md#landingpage) | **GET** /ogc/{dataConnectorId}/{layerId}/ | OGC API Landing Page
-*OGCAPIApi* | [**tile**](docs/OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
+*OGCAPIApi* | [**tile**](docs/OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
 *OGCAPIApi* | [**tileMatrixSet**](docs/OGCAPIApi.md#tilematrixset) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId} | OGC API Tile Matrix Set Definition
 *OGCAPIApi* | [**tileMatrixSets**](docs/OGCAPIApi.md#tilematrixsets) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets | OGC API Tile Matrix Set List
 *OGCWCSApi* | [**wcsHandler**](docs/OGCWCSApi.md#wcshandler) | **GET** /wcs/{processingGraph} | OGC WCS endpoint
@@ -110,14 +110,17 @@ All URIs are relative to *https://geoengine.io/api*
 *PermissionsApi* | [**addPermissionHandler**](docs/PermissionsApi.md#addpermissionhandler) | **PUT** /permissions | Adds a new permission.
 *PermissionsApi* | [**getResourcePermissionsHandler**](docs/PermissionsApi.md#getresourcepermissionshandler) | **GET** /permissions/resources/{resource_type}/{resource_id} | Lists permission for a given resource.
 *PermissionsApi* | [**removePermissionHandler**](docs/PermissionsApi.md#removepermissionhandler) | **DELETE** /permissions | Removes an existing permission.
+*PlotsApi* | [**getLayerPlotHandler**](docs/PlotsApi.md#getlayerplothandler) | **GET** /plot/{provider}/{layer} | Generates the plot of a layer, e.g. of a plot in a project.
 *PlotsApi* | [**getPlotHandler**](docs/PlotsApi.md#getplothandler) | **GET** /plot/{id} | Generates a plot.
 *ProcessingGraphsApi* | [**datasetFromProcessingGraphHandler**](docs/ProcessingGraphsApi.md#datasetfromprocessinggraphhandler) | **POST** /datasetFromProcessingGraph/{id} | Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
 *ProcessingGraphsApi* | [**getProcessingGraphAllMetadataZipHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphallmetadataziphandler) | **GET** /processingGraphs/{id}/allMetadata/zip | Gets a ZIP archive of the processing graph, its provenance and the output metadata.
+*ProcessingGraphsApi* | [**getProcessingGraphFootprintsHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphfootprintshandler) | **GET** /processingGraphs/{id}/footprints | Gets when and where the data of a raster processing graph may exist.
 *ProcessingGraphsApi* | [**getProcessingGraphMetadataHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphmetadatahandler) | **GET** /processingGraphs/{id}/metadata | Gets the result metadata of a processing graph
 *ProcessingGraphsApi* | [**getProcessingGraphProvenanceHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphprovenancehandler) | **GET** /processingGraphs/{id}/provenance | Gets the provenance of all datasets used in a processing graph.
 *ProcessingGraphsApi* | [**loadProcessingGraphHandler**](docs/ProcessingGraphsApi.md#loadprocessinggraphhandler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph.
 *ProcessingGraphsApi* | [**rasterStreamWebsocket**](docs/ProcessingGraphsApi.md#rasterstreamwebsocket) | **GET** /processingGraphs/{id}/rasterStream | Query a processing graph raster result as a stream of tiles via a websocket connection.
 *ProcessingGraphsApi* | [**registerProcessingGraphHandler**](docs/ProcessingGraphsApi.md#registerprocessinggraphhandler) | **POST** /processingGraphs | Registers a new processing graph.
+*ProcessingGraphsApi* | [**vectorStreamWebsocket**](docs/ProcessingGraphsApi.md#vectorstreamwebsocket) | **GET** /processingGraphs/{id}/vectorStream | Query a processing graph vector result as a stream of features via a websocket connection.
 *ProjectsApi* | [**createProjectHandler**](docs/ProjectsApi.md#createprojecthandler) | **POST** /project | Create a new project for the user.
 *ProjectsApi* | [**deleteProjectHandler**](docs/ProjectsApi.md#deleteprojecthandler) | **DELETE** /project/{project} | Deletes a project.
 *ProjectsApi* | [**listProjectsHandler**](docs/ProjectsApi.md#listprojectshandler) | **GET** /projects | List all projects accessible to the user that match the selected criteria.
@@ -130,6 +133,7 @@ All URIs are relative to *https://geoengine.io/api*
 *SessionApi* | [**logoutHandler**](docs/SessionApi.md#logouthandler) | **POST** /logout | Ends a session.
 *SessionApi* | [**oidcInit**](docs/SessionApi.md#oidcinit) | **POST** /oidcInit | Initializes the Open Id Connect login procedure by requesting a parametrized url to the configured Id Provider.
 *SessionApi* | [**oidcLogin**](docs/SessionApi.md#oidclogin) | **POST** /oidcLogin | Creates a session for a user via a login with Open Id Connect. This call must be preceded by a call to oidcInit and match the parameters of that call.
+*SessionApi* | [**readStatusHandler**](docs/SessionApi.md#readstatushandler) | **GET** /session/readStatus | Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.
 *SessionApi* | [**registerUserHandler**](docs/SessionApi.md#registeruserhandler) | **POST** /user | Registers a user.
 *SessionApi* | [**sessionHandler**](docs/SessionApi.md#sessionhandler) | **GET** /session | Retrieves details about the current session.
 *SessionApi* | [**sessionProjectHandler**](docs/SessionApi.md#sessionprojecthandler) | **POST** /session/project/{project} | Sets the active project of the session.
@@ -250,7 +254,6 @@ All URIs are relative to *https://geoengine.io/api*
 - [EbvPortalDataProviderDefinition](docs/EbvPortalDataProviderDefinition.md)
 - [EdrDataProviderDefinition](docs/EdrDataProviderDefinition.md)
 - [EdrVectorSpec](docs/EdrVectorSpec.md)
-- [ErrorResponse](docs/ErrorResponse.md)
 - [Expression](docs/Expression.md)
 - [ExpressionParameters](docs/ExpressionParameters.md)
 - [Extent](docs/Extent.md)
@@ -327,6 +330,7 @@ All URIs are relative to *https://geoengine.io/api*
 - [MetaDataDefinition](docs/MetaDataDefinition.md)
 - [MetaDataSuggestion](docs/MetaDataSuggestion.md)
 - [MlModel](docs/MlModel.md)
+- [MlModelInputDimOrder](docs/MlModelInputDimOrder.md)
 - [MlModelInputNoDataHandling](docs/MlModelInputNoDataHandling.md)
 - [MlModelInputNoDataHandlingVariant](docs/MlModelInputNoDataHandlingVariant.md)
 - [MlModelMetadata](docs/MlModelMetadata.md)
@@ -389,11 +393,9 @@ All URIs are relative to *https://geoengine.io/api*
 - [PieChart](docs/PieChart.md)
 - [PieChartCountType](docs/PieChartCountType.md)
 - [PieChartParameters](docs/PieChartParameters.md)
-- [Plot](docs/Plot.md)
 - [PlotOperator](docs/PlotOperator.md)
 - [PlotOutputFormat](docs/PlotOutputFormat.md)
 - [PlotResultDescriptor](docs/PlotResultDescriptor.md)
-- [PlotUpdate](docs/PlotUpdate.md)
 - [PointInPolygonFilter](docs/PointInPolygonFilter.md)
 - [PointInPolygonFilterSource](docs/PointInPolygonFilterSource.md)
 - [PointSymbology](docs/PointSymbology.md)
@@ -409,10 +411,14 @@ All URIs are relative to *https://geoengine.io/api*
 - [PolygonRasterizationValueConstant](docs/PolygonRasterizationValueConstant.md)
 - [PolygonRasterizationValueCount](docs/PolygonRasterizationValueCount.md)
 - [PolygonSymbology](docs/PolygonSymbology.md)
+- [ProblemDetails](docs/ProblemDetails.md)
 - [ProcessingGraph](docs/ProcessingGraph.md)
+- [ProcessingGraphReadStatus](docs/ProcessingGraphReadStatus.md)
 - [Project](docs/Project.md)
 - [ProjectLayer](docs/ProjectLayer.md)
+- [ProjectLayerUpdate](docs/ProjectLayerUpdate.md)
 - [ProjectListing](docs/ProjectListing.md)
+- [ProjectOrderBy](docs/ProjectOrderBy.md)
 - [ProjectResource](docs/ProjectResource.md)
 - [ProjectUpdateToken](docs/ProjectUpdateToken.md)
 - [ProjectVersion](docs/ProjectVersion.md)
@@ -428,6 +434,7 @@ All URIs are relative to *https://geoengine.io/api*
 - [RasterColorizer](docs/RasterColorizer.md)
 - [RasterDataType](docs/RasterDataType.md)
 - [RasterDatasetFromProcessingGraph](docs/RasterDatasetFromProcessingGraph.md)
+- [RasterFootprints](docs/RasterFootprints.md)
 - [RasterOperator](docs/RasterOperator.md)
 - [RasterPropertiesEntryType](docs/RasterPropertiesEntryType.md)
 - [RasterPropertiesKey](docs/RasterPropertiesKey.md)
@@ -554,6 +561,8 @@ All URIs are relative to *https://geoengine.io/api*
 - [TimeShiftParametersAbsolute](docs/TimeShiftParametersAbsolute.md)
 - [TimeShiftParametersRelative](docs/TimeShiftParametersRelative.md)
 - [TimeStep](docs/TimeStep.md)
+- [TimeStepFootprint](docs/TimeStepFootprint.md)
+- [TimeStepFootprintStatus](docs/TimeStepFootprintStatus.md)
 - [TypedDataProviderDefinition](docs/TypedDataProviderDefinition.md)
 - [TypedGeometry](docs/TypedGeometry.md)
 - [TypedGeometryMultiLineString](docs/TypedGeometryMultiLineString.md)
@@ -630,9 +639,9 @@ This TypeScript SDK client supports the [Fetch API](https://fetch.spec.whatwg.or
 and is automatically generated by the
 [OpenAPI Generator](https://openapi-generator.tech) project:
 
-- API version: `0.10.0`
-- Package version: `0.10.0`
-- Generator version: `7.26.0`
+- API version: `0.11.0`
+- Package version: `0.11.0`
+- Generator version: `7.28.0`
 - Build package: `org.openapitools.codegen.languages.TypeScriptFetchClientCodegen`
 
 The generated npm module supports the following:

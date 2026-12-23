@@ -1,70 +1,55 @@
 import {defineConfig, devices} from '@playwright/test';
+import {SCREENSHOT_APPS, SCREENSHOT_BROWSER, serveCommand} from './e2e/screenshot-apps';
 
 /**
- * Read environment variables from file.
- * https://github.com/motdotla/dotenv
+ * Screenshots of the apps for the docs (`docs/screenshots.md`), compared with the committed images.
+ *
+ * Runs for one app at a time, set by `SCREENSHOT_APP` (default `gis`), since every app needs its own dev server.
+ * Use `just ui test-screenshots [app]` to compare and `just ui update-screenshots [app]` to update changed images.
  */
-// require('dotenv').config();
 
-/**
- * See https://playwright.dev/docs/test-configuration.
- */
+const appName = process.env['SCREENSHOT_APP'] ?? 'gis';
+const app = SCREENSHOT_APPS[appName];
+if (!app) {
+    throw new Error(`Unknown SCREENSHOT_APP "${appName}", expected one of ${Object.keys(SCREENSHOT_APPS).join(', ')}`);
+}
+const baseURL = `http://localhost:${app.port}/`;
+
 export default defineConfig({
     testDir: './e2e',
-    /* Run tests in files in parallel */
-    fullyParallel: true,
-    /* Fail the build on CI if you accidentally left test.only in the source code. */
+    snapshotPathTemplate: '{testDir}/../docs/screenshots/{projectName}/{arg}{ext}',
+    fullyParallel: false,
+    workers: 1,
     forbidOnly: !!process.env['CI'],
-    /* Retry on CI only */
-    retries: process.env['CI'] ? 2 : 0,
-    /* Opt out of parallel tests on CI. */
-    workers: process.env['CI'] ? 1 : undefined,
-    /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-    reporter: 'html',
-    /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
-    use: {
-        /* Base URL to use in actions like `await page.goto('/')`. */
-        baseURL: process.env['PLAYWRIGHT_TEST_BASE_URL'] ?? 'http://localhost:4200',
-
-        /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-        trace: 'on-first-retry',
+    // one folder per app, since every app runs on its own
+    reporter: [['list'], ['html', {open: 'never', outputFolder: `playwright-report/${appName}`}]],
+    outputDir: `test-results/${appName}`,
+    timeout: 120_000,
+    expect: {
+        toMatchSnapshot: {
+            // fresh screenshots match the stored ones within the color tolerance per pixel (`threshold`);
+            // the few pixels allowed here absorb anti-aliasing, while a changed button or text already fails
+            maxDiffPixels: 100,
+        },
     },
-
-    /* Configure projects for major browsers */
+    use: {
+        baseURL,
+        trace: 'retain-on-failure',
+    },
     projects: [
         {
-            name: 'chromium',
-            use: {...devices['Desktop Chrome']},
+            name: appName,
+            grep: new RegExp(`@${appName}\\b`),
+            use: {
+                ...devices['Desktop Chrome'],
+                ...SCREENSHOT_BROWSER,
+            },
         },
-
-        {
-            name: 'firefox',
-            use: {...devices['Desktop Firefox']},
-        },
-
-        {
-            name: 'webkit',
-            use: {...devices['Desktop Safari']},
-        },
-
-        /* Test against mobile viewports. */
-        // {
-        //   name: 'Mobile Chrome',
-        //   use: { ...devices['Pixel 5'] },
-        // },
-        // {
-        //   name: 'Mobile Safari',
-        //   use: { ...devices['iPhone 12'] },
-        // },
-
-        /* Test against branded browsers. */
-        // {
-        //   name: 'Microsoft Edge',
-        //   use: { ...devices['Desktop Edge'], channel: 'msedge' },
-        // },
-        // {
-        //   name: 'Google Chrome',
-        //   use: { ...devices['Desktop Chrome'], channel: 'chrome' },
-        // },
     ],
+    webServer: {
+        command: serveCommand(app),
+        url: baseURL,
+        reuseExistingServer: !process.env['CI'],
+        timeout: 300_000,
+    },
 });

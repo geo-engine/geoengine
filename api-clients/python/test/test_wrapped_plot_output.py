@@ -37,13 +37,13 @@ class TestWrappedPlotOutput(unittest.TestCase):
             return WrappedPlotOutput(
                 output_format = 'JsonPlain',
                 plot_type = '',
-                data = None
+                data = { }
             )
         else:
             return WrappedPlotOutput(
                 output_format = 'JsonPlain',
                 plot_type = '',
-                data = None,
+                data = { },
         )
         """
 

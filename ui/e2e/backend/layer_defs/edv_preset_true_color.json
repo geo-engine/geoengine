@@ -1,0 +1,64 @@
+{
+    "id": "e5a8c2f4-9d1b-4f7e-b6a3-4c2d8e1f7b90",
+    "name": "True color",
+    "description": "A visualization preset of the EOdyssey test catalogue",
+    "processingGraph": {
+        "type": "Raster",
+        "operator": {
+            "type": "RasterStacker",
+            "params": {
+                "renameBands": {
+                    "type": "rename",
+                    "values": ["blue", "green", "red"]
+                }
+            },
+            "sources": {
+                "rasters": [
+                    {
+                        "type": "GdalSource",
+                        "params": {
+                            "data": "ne2_raster_blue"
+                        }
+                    },
+                    {
+                        "type": "GdalSource",
+                        "params": {
+                            "data": "ne2_raster_green"
+                        }
+                    },
+                    {
+                        "type": "GdalSource",
+                        "params": {
+                            "data": "ne2_raster_red"
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "symbology": {
+        "type": "raster",
+        "rasterColorizer": {
+            "type": "multiBand",
+            "redBand": 2,
+            "greenBand": 1,
+            "blueBand": 0,
+            "redMin": 0,
+            "redMax": 255,
+            "redScale": 1,
+            "greenMin": 0,
+            "greenMax": 255,
+            "greenScale": 1,
+            "blueMin": 0,
+            "blueMax": 255,
+            "blueScale": 1,
+            "noDataColor": [0, 0, 0, 0]
+        },
+        "opacity": 1.0
+    },
+    "properties": [
+        ["edv:presetKey", "true-color"],
+        ["edv:thumbnail", "assets/rgb.jpg"],
+        ["edv:order", "0"]
+    ]
+}

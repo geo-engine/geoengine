@@ -40,6 +40,13 @@ class TestProcessingGraphsApi(unittest.TestCase):
         """
         pass
 
+    def test_get_processing_graph_footprints_handler(self) -> None:
+        """Test case for get_processing_graph_footprints_handler
+
+        Gets when and where the data of a raster processing graph may exist.
+        """
+        pass
+
     def test_get_processing_graph_metadata_handler(self) -> None:
         """Test case for get_processing_graph_metadata_handler
 
@@ -72,6 +79,13 @@ class TestProcessingGraphsApi(unittest.TestCase):
         """Test case for register_processing_graph_handler
 
         Registers a new processing graph.
+        """
+        pass
+
+    def test_vector_stream_websocket(self) -> None:
+        """Test case for vector_stream_websocket
+
+        Query a processing graph vector result as a stream of features via a websocket connection.
         """
         pass
 

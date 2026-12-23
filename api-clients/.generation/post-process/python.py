@@ -43,9 +43,11 @@ def api_client_py(file_contents: list[str]) -> Generator[str, None, None]:
         dedented_line = dedent(line)
 
         if dedented_line.startswith("self.user_agent = "):
+            # keep a User-Agent that was passed as `header_name`, which the generator's template replaces
             line = indent(
                 dedent(f"""\
-            self.user_agent = 'geoengine/api-client/python/{version()}'
+            if not any(name.lower() == 'user-agent' for name in self.default_headers):
+                self.user_agent = 'geoengine/api-client/python/{version()}'
             """),
                 2 * INDENT,
             )
@@ -62,11 +64,22 @@ def exceptions_py(file_contents: list[str]) -> Generator[str, None, None]:
                 + "\n"
                 + indent(
                     dedent("""\
-            # Note: changed message formatting
+            # Note: changed message formatting of problem details (RFC 9457) responses
             import json
-            parsed_body = json.loads(self.body)
-            return f'{parsed_body["error"]}: {parsed_body["message"]}'
-            
+            try:
+                problem = json.loads(self.body) if self.body else None
+            except ValueError:
+                problem = None
+            if isinstance(problem, dict) and isinstance(problem.get("detail"), str):
+                # the context comes first, as in a chain of errors, and the title only names the category
+                title = problem.get("title") or self.reason
+                detail = problem["detail"]
+                lines = [detail if title == detail else f"{detail} ({title})"]
+                lines.extend(f"Caused by: {cause}" for cause in problem.get("causes") or [])
+                if problem.get("requestId"):
+                    lines.append(f'Request id: {problem["requestId"]}')
+                return "\\n".join(lines)
+
             """),
                     2 * INDENT,
                 )

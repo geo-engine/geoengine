@@ -76,6 +76,7 @@ pub struct InitializedColumnRangeFilter {
     state: ColumnRangeFilterParams,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedColumnRangeFilter {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         Ok(map_typed_query_processor!(
@@ -100,14 +101,14 @@ impl InitializedVectorOperator for InitializedColumnRangeFilter {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(ColumnRangeFilter {
             params: self.state.clone(),
             sources: SingleVectorSource {
-                vector: self.vector_source.optimize(target_resolution)?,
+                vector: self.vector_source.optimize(target_resolution).await?,
             },
         }
         .typed())

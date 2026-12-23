@@ -11,7 +11,7 @@
       "name": "Apache-2.0",
       "url": "https://github.com/geo-engine/geoengine/blob/main/LICENSE"
     },
-    "version": "0.10.0"
+    "version": "0.11.0"
   },
   "servers": [
     {
@@ -168,51 +168,62 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Body is invalid json": {
                     "value": {
-                      "error": "BodyDeserializeError",
-                      "message": "expected `,` or `}` at line 13 column 7"
+                      "type": "https://geoengine.io/errors/#invalid-body",
+                      "title": "Invalid body",
+                      "status": 400,
+                      "detail": "The request body is invalid",
+                      "causes": [
+                        "expected `,` or `}` at line 13 column 7"
+                      ],
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Dataset has no auto-importable layer": {
                     "value": {
-                      "error": "DatasetHasNoAutoImportableLayer",
-                      "message": "Dataset has no auto importable layer"
+                      "type": "https://geoengine.io/errors/#dataset-has-no-auto-importable-layer",
+                      "title": "Dataset has no auto importable layer",
+                      "status": 400,
+                      "detail": "Dataset has no auto importable layer",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Dataset name is empty": {
                     "value": {
-                      "error": "InvalidDatasetName",
-                      "message": "Invalid dataset name"
+                      "type": "https://geoengine.io/errors/#invalid-dataset-name",
+                      "title": "Invalid dataset name",
+                      "status": 400,
+                      "detail": "Invalid dataset name",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Failed to read body": {
                     "value": {
-                      "error": "Payload",
-                      "message": "Error that occur during reading payload: Can not decode content-encoding."
-                    }
-                  },
-                  "File does not exist": {
-                    "value": {
-                      "error": "GdalError",
-                      "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
-                    }
-                  },
-                  "Referenced an unknown upload": {
-                    "value": {
-                      "error": "UnknownUploadId",
-                      "message": "Unknown upload id"
+                      "type": "https://geoengine.io/errors/#unreadable-payload",
+                      "title": "Unreadable payload",
+                      "status": 400,
+                      "detail": "Could not read the request body",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Upload filename is invalid": {
                     "value": {
-                      "error": "InvalidUploadFileName",
-                      "message": "Invalid upload file name"
+                      "type": "https://geoengine.io/errors/#invalid-upload-file-name",
+                      "title": "Invalid upload file name",
+                      "status": 400,
+                      "detail": "Invalid upload file name",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
@@ -221,6 +232,28 @@
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown upload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Referenced an unknown upload": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#unknown-upload-id",
+                      "title": "Unknown upload id",
+                      "status": 404,
+                      "detail": "Unknown upload id",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeResponse"
@@ -305,45 +338,32 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
-                  "Dataset has no auto-importable layer": {
+                  "Body is invalid json": {
                     "value": {
-                      "error": "DatasetHasNoAutoImportableLayer",
-                      "message": "Dataset has no auto importable layer"
-                    }
-                  },
-                  "File does not exist": {
-                    "value": {
-                      "error": "GdalError",
-                      "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
-                    }
-                  },
-                  "Missing field in query string": {
-                    "value": {
-                      "error": "UnableToParseQueryString",
-                      "message": "Unable to parse query string: missing field `offset`"
+                      "type": "https://geoengine.io/errors/#invalid-body",
+                      "title": "Invalid body",
+                      "status": 400,
+                      "detail": "The request body is invalid",
+                      "causes": [
+                        "expected `,` or `}` at line 13 column 7"
+                      ],
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "No suitable mainfile found": {
                     "value": {
-                      "error": "NoMainFileCandidateFound",
-                      "message": "No main file candidate found"
-                    }
-                  },
-                  "Number in query string contains letters": {
-                    "value": {
-                      "error": "UnableToParseQueryString",
-                      "message": "Unable to parse query string: invalid digit found in string"
-                    }
-                  },
-                  "Referenced an unknown upload": {
-                    "value": {
-                      "error": "UnknownUploadId",
-                      "message": "Unknown upload id"
+                      "type": "https://geoengine.io/errors/#no-main-file-candidate-found",
+                      "title": "No main file candidate found",
+                      "status": 400,
+                      "detail": "No main file candidate found",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
@@ -352,6 +372,28 @@
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown upload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Referenced an unknown upload": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#unknown-upload-id",
+                      "title": "Unknown upload id",
+                      "status": 404,
+                      "detail": "Unknown upload id",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -495,26 +537,30 @@
               }
             }
           },
-          "400": {
-            "description": "Bad request",
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown dataset",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "error": "CannotLoadDataset",
-                      "message": "CannotLoadDataset: UnknownDatasetName"
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                      "title": "Unknown dataset name",
+                      "status": 404,
+                      "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedUserResponse"
           }
         },
         "security": [
@@ -554,26 +600,33 @@
           "200": {
             "description": "OK"
           },
-          "400": {
-            "description": "Bad request",
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown dataset",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "error": "CannotLoadDataset",
-                      "message": "CannotLoadDataset: UnknownDatasetName"
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                      "title": "Unknown dataset name",
+                      "status": 404,
+                      "detail": "Cannot load dataset for update",
+                      "causes": [
+                        "Dataset with name 'ndvi' does not exist or is not accessible"
+                      ],
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedUserResponse"
           }
         },
         "security": [
@@ -603,32 +656,52 @@
           "200": {
             "description": "OK"
           },
-          "400": {
-            "description": "Bad request",
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "403": {
+            "description": "Permission denied",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Given dataset can only be deleted by owner": {
                     "value": {
-                      "error": "OperationRequiresOwnerPermission",
-                      "message": "Operation requires owner permission"
-                    }
-                  },
-                  "Referenced an unknown dataset": {
-                    "value": {
-                      "error": "UnknownDatasetName",
-                      "message": "Unknown dataset name"
+                      "type": "https://geoengine.io/errors/#operation-requires-owner-permission",
+                      "title": "Operation requires owner permission",
+                      "status": 403,
+                      "detail": "Operation requires owner permission",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
               }
             }
           },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          "404": {
+            "description": "Unknown dataset",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Referenced an unknown dataset": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                      "title": "Unknown dataset name",
+                      "status": 404,
+                      "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -708,9 +781,9 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -761,9 +834,9 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -814,9 +887,9 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1169,6 +1242,84 @@
         ]
       }
     },
+    "/layerDb/collections/{collection}/collections/{sub_collection}": {
+      "post": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Add an existing collection to a collection",
+        "operationId": "add_existing_collection_to_collection",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "description": "Parent layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerCollectionId"
+            },
+            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
+          },
+          {
+            "name": "sub_collection",
+            "in": "path",
+            "description": "Layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete a collection from a collection",
+        "operationId": "remove_collection_from_collection",
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "path",
+            "description": "Parent layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerCollectionId"
+            },
+            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
+          },
+          {
+            "name": "sub_collection",
+            "in": "path",
+            "description": "Layer collection id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/layerDb/collections/{collection}/layers": {
       "post": {
         "tags": [
@@ -1268,84 +1419,6 @@
             "name": "layer",
             "in": "path",
             "description": "Layer id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session_token": []
-          }
-        ]
-      }
-    },
-    "/layerDb/collections/{parent}/collections/{collection}": {
-      "post": {
-        "tags": [
-          "Layers"
-        ],
-        "summary": "Add an existing collection to a collection",
-        "operationId": "add_existing_collection_to_collection",
-        "parameters": [
-          {
-            "name": "parent",
-            "in": "path",
-            "description": "Parent layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerCollectionId"
-            },
-            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
-          },
-          {
-            "name": "collection",
-            "in": "path",
-            "description": "Layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session_token": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Layers"
-        ],
-        "summary": "Delete a collection from a collection",
-        "operationId": "remove_collection_from_collection",
-        "parameters": [
-          {
-            "name": "parent",
-            "in": "path",
-            "description": "Parent layer collection id",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/LayerCollectionId"
-            },
-            "example": "05102bb3-a855-4a37-8a8a-30026a91fef1"
-          },
-          {
-            "name": "collection",
-            "in": "path",
-            "description": "Layer collection id",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2675,7 +2748,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2701,6 +2774,15 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
           }
         ],
         "responses": {
@@ -2722,7 +2804,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles": {
       "get": {
         "tags": [
           "OGC API"
@@ -2744,6 +2826,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -2772,7 +2863,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2800,9 +2891,18 @@
             }
           },
           {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -2831,7 +2931,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "tags": [
           "OGC API"
@@ -2859,9 +2959,18 @@
             }
           },
           {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -2941,6 +3050,9 @@
           "200": {
             "$ref": "#/components/responses/GeoTiffResponse"
           },
+          "204": {
+            "description": "The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set"
+          },
           "400": {
             "description": "Invalid tile coordinates, datetime or field selection"
           },
@@ -2955,7 +3067,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles": {
       "get": {
         "tags": [
           "OGC API"
@@ -2977,6 +3089,15 @@
             "name": "layerId",
             "in": "path",
             "description": "ID of the layer, which is used as collection ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/LayerId"
@@ -3005,7 +3126,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}": {
       "get": {
         "tags": [
           "OGC API"
@@ -3033,9 +3154,18 @@
             }
           },
           {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3064,7 +3194,7 @@
         ]
       }
     },
-    "/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
+    "/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}": {
       "get": {
         "tags": [
           "OGC API"
@@ -3092,9 +3222,18 @@
             }
           },
           {
+            "name": "collectionId",
+            "in": "path",
+            "description": "ID of the collection, which must be the ID of the layer",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          },
+          {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3147,6 +3286,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/PngResponse"
+          },
+          "204": {
+            "description": "The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set"
           },
           "400": {
             "description": "Invalid tile coordinates or datetime"
@@ -3303,7 +3445,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3668,6 +3810,95 @@
         ]
       }
     },
+    "/plot/{provider}/{layer}": {
+      "get": {
+        "tags": [
+          "Plots"
+        ],
+        "summary": "Generates the plot of a layer, e.g. of a plot in a project.",
+        "operationId": "get_layer_plot_handler",
+        "parameters": [
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "0,-0.3,0.2,0"
+          },
+          {
+            "name": "crs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "example": "EPSG:4326"
+          },
+          {
+            "name": "time",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2020-01-01T00:00:00.0Z"
+          },
+          {
+            "name": "spatialResolution",
+            "in": "query",
+            "description": "Optional resolution (in the units of `crs`) at which the plot may be computed.\n\nIf set, raster inputs are read at the coarsest overview level that is not coarser than\nthis resolution, which speeds up plots of large areas at the cost of exactness.\nIf omitted, raster inputs are read at their native resolution.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "example": "0.1,0.1"
+          },
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "Data provider id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DataProviderId"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "path",
+            "description": "Layer id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LayerId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedPlotOutput"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/processingGraphs": {
       "post": {
         "tags": [
@@ -3823,6 +4054,109 @@
         ]
       }
     },
+    "/processingGraphs/{id}/footprints": {
+      "get": {
+        "tags": [
+          "Processing Graphs"
+        ],
+        "summary": "Gets when and where the data of a raster processing graph may exist.",
+        "operationId": "get_processing_graph_footprints_handler",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Processing graph id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProcessingGraphId"
+            }
+          },
+          {
+            "name": "spatialBounds",
+            "in": "query",
+            "description": "`minX,minY,maxX,maxY` in the spatial reference of the processing graph.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeInterval",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attributes",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The number of time steps to answer. At most, and by default, 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "includeAreas",
+            "in": "query",
+            "description": "Whether the answer has the boxes in which each time step may have data (the default).\n`false`: only which time steps have data, without `bounds`. This is much cheaper for\ncatalogs that can count items, and it does not reject large areas that they can count.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The footprints per time step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasterFootprints"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Needs too many catalog searches, query a smaller area or time range": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#footprint-query-too-large",
+                      "title": "Footprint query too large",
+                      "status": 400,
+                      "detail": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range.",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/processingGraphs/{id}/metadata": {
       "get": {
         "tags": [
@@ -3965,6 +4299,61 @@
           },
           {
             "name": "attributes",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resultType",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RasterStreamWebsocketResultType"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Upgrade to websocket connection"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
+    "/processingGraphs/{id}/vectorStream": {
+      "get": {
+        "tags": [
+          "Processing Graphs"
+        ],
+        "summary": "Query a processing graph vector result as a stream of features via a websocket connection.",
+        "operationId": "vector_stream_websocket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Processing graph id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProcessingGraphId"
+            }
+          },
+          {
+            "name": "spatialBounds",
+            "in": "query",
+            "description": "`minX,minY,maxX,maxY` in the spatial reference of the processing graph.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeInterval",
             "in": "query",
             "required": true,
             "schema": {
@@ -4147,7 +4536,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "The updated project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4298,16 +4694,16 @@
         "parameters": [
           {
             "name": "order",
-            "in": "path",
+            "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/OrderBy"
+              "$ref": "#/components/schemas/ProjectOrderBy"
             },
             "example": "NameAsc"
           },
           {
             "name": "offset",
-            "in": "path",
+            "in": "query",
             "required": true,
             "schema": {
               "type": "integer",
@@ -4318,7 +4714,7 @@
           },
           {
             "name": "limit",
-            "in": "path",
+            "in": "query",
             "required": true,
             "schema": {
               "type": "integer",
@@ -4840,6 +5236,45 @@
         ]
       }
     },
+    "/session/readStatus": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Lists the processing graphs whose queries in the current session wait for reads that their\ndata source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker\nwhile all workers retry rate limited reads, also those of other sessions, and the requests\nto the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.",
+        "description": "Clients can poll this while a layer loads for long, to tell users why its tiles are late.",
+        "operationId": "read_status_handler",
+        "responses": {
+          "200": {
+            "description": "The rate limited processing graphs of the session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProcessingGraphReadStatus"
+                  }
+                },
+                "example": [
+                  {
+                    "processingGraphId": "c2b4f5a6-3e1d-5b8a-9f0e-7d6c5b4a3f21",
+                    "throttledReads": 3,
+                    "throttledForSeconds": 12.4,
+                    "httpStatus": 429,
+                    "retryInSeconds": 2.0
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/session/view": {
       "post": {
         "tags": [
@@ -4936,23 +5371,16 @@
         "parameters": [
           {
             "name": "filter",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/TaskFilter"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/TaskFilter"
             }
           },
           {
             "name": "offset",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -4962,8 +5390,8 @@
           },
           {
             "name": "limit",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
@@ -8511,21 +8939,6 @@
           }
         }
       },
-      "ErrorResponse": {
-        "type": "object",
-        "required": [
-          "error",
-          "message"
-        ],
-        "properties": {
-          "error": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        }
-      },
       "Expression": {
         "type": "object",
         "title": "Raster Expression",
@@ -10154,7 +10567,7 @@
             "$ref": "#/components/schemas/ProjectUpdateToken"
           },
           {
-            "$ref": "#/components/schemas/ProjectLayer"
+            "$ref": "#/components/schemas/ProjectLayerUpdate"
           }
         ]
       },
@@ -10564,6 +10977,14 @@
           }
         }
       },
+      "MlModelInputDimOrder": {
+        "type": "string",
+        "description": "The order of the dimensions of a model's input and output tensors, after an optional batch dimension:\n`[y, x, bands]` (`bandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`bandsFirst`, e.g. `PyTorch`).\nModels of single pixels always get `[pixels, bands]`.\n\nThe height and width of a model may be dynamic; the input and output shapes of the metadata then\ngive the tile size.",
+        "enum": [
+          "bandsLast",
+          "bandsFirst"
+        ]
+      },
       "MlModelInputNoDataHandling": {
         "type": "object",
         "required": [
@@ -10597,7 +11018,9 @@
           "inputShape",
           "outputShape",
           "inputNoDataHandling",
-          "outputNoDataHandling"
+          "outputNoDataHandling",
+          "outputMeasurement",
+          "inputDimOrder"
         ],
         "properties": {
           "inputType": {
@@ -10617,6 +11040,14 @@
           },
           "outputNoDataHandling": {
             "$ref": "#/components/schemas/MlModelOutputNoDataHandling"
+          },
+          "outputMeasurement": {
+            "$ref": "#/components/schemas/Measurement",
+            "description": "The measurement of the output band, e.g. the class names of a classification"
+          },
+          "inputDimOrder": {
+            "$ref": "#/components/schemas/MlModelInputDimOrder",
+            "description": "The order of the model's tensor dimensions"
           }
         }
       },
@@ -12107,21 +12538,6 @@
           }
         }
       },
-      "Plot": {
-        "type": "object",
-        "required": [
-          "processingGraph",
-          "name"
-        ],
-        "properties": {
-          "processingGraph": {
-            "$ref": "#/components/schemas/ProcessingGraphId"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "PlotOperator": {
         "oneOf": [
           {
@@ -12203,16 +12619,6 @@
             ]
           }
         }
-      },
-      "PlotUpdate": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/ProjectUpdateToken"
-          },
-          {
-            "$ref": "#/components/schemas/Plot"
-          }
-        ]
       },
       "PointInPolygonFilter": {
         "type": "object",
@@ -12727,6 +13133,70 @@
           }
         }
       },
+      "ProblemDetails": {
+        "type": "object",
+        "description": "An error response of the API: a problem details object of\n[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), sent with the content type\n`application/problem+json`.\n\nOnly messages that may be shown to API users reach `detail` and `causes`; the full cause\nchain of the error is in the server log, under the `requestId`.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "retryable",
+          "requestId"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "A URI that identifies the type of the problem, e.g.\n`https://geoengine.io/errors/#unknown-dataset-name`."
+          },
+          "title": {
+            "type": "string",
+            "description": "A short summary of the type of the problem."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status code of the response.",
+            "minimum": 0
+          },
+          "detail": {
+            "type": "string",
+            "description": "What went wrong in this occurrence of the problem."
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The causes of `detail`, the most direct cause first.\nOmitted if there are none that may be shown."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Whether retrying the same request may succeed, e.g. after a timeout."
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the request, also sent in the `x-request-id` header.\nReport it to the administrator to find the request in the server log."
+          },
+          "operatorPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The path of the operator in the processing graph that failed, if the error occurred in\none."
+          }
+        },
+        "example": {
+          "type": "https://geoengine.io/errors/#unknown-dataset-name",
+          "title": "Unknown dataset name",
+          "status": 404,
+          "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+          "retryable": false,
+          "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+        }
+      },
       "ProcessingGraph": {
         "oneOf": [
           {
@@ -12793,6 +13263,47 @@
         "type": "string",
         "format": "uuid"
       },
+      "ProcessingGraphReadStatus": {
+        "type": "object",
+        "description": "A processing graph whose queries in the current session wait for reads that their data source\nrate limits. The reads are retried until they succeed, so its tiles arrive late, not never.",
+        "required": [
+          "processingGraphId",
+          "throttledReads",
+          "throttledForSeconds",
+          "httpStatus",
+          "retryInSeconds"
+        ],
+        "properties": {
+          "processingGraphId": {
+            "$ref": "#/components/schemas/ProcessingGraphId"
+          },
+          "throttledReads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of reads that are currently rate limited.",
+            "minimum": 1
+          },
+          "throttledForSeconds": {
+            "type": "number",
+            "format": "double",
+            "description": "How long the first of these reads has been rate limited, in seconds.",
+            "minimum": 0
+          },
+          "httpStatus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status of the latest rate limit, 429 or 503.",
+            "maximum": 599,
+            "minimum": 100
+          },
+          "retryInSeconds": {
+            "type": "number",
+            "format": "double",
+            "description": "The pause before the next attempt of the latest rate limited read, in seconds. 0 if it\nis retried at once.",
+            "minimum": 0
+          }
+        }
+      },
       "Project": {
         "type": "object",
         "required": [
@@ -12827,8 +13338,9 @@
           "plots": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Plot"
-            }
+              "$ref": "#/components/schemas/ProjectLayer"
+            },
+            "description": "Plots are project layers without symbology."
           },
           "bounds": {
             "$ref": "#/components/schemas/STRectangle"
@@ -12844,24 +13356,142 @@
       },
       "ProjectLayer": {
         "type": "object",
+        "description": "A layer or plot of a project.\n\nIt is also a layer of the projects data connector, with the same `id`.\nOnly the visibility is specific to the project.",
         "required": [
-          "processingGraph",
+          "id",
           "name",
-          "visibility",
-          "symbology"
+          "description",
+          "processingGraph",
+          "properties",
+          "metadata",
+          "visibility"
         ],
         "properties": {
-          "processingGraph": {
-            "$ref": "#/components/schemas/ProcessingGraphId"
+          "id": {
+            "$ref": "#/components/schemas/LayerId",
+            "description": "The id of the layer, stable across project versions."
           },
           "name": {
             "type": "string"
           },
+          "description": {
+            "type": "string"
+          },
+          "processingGraph": {
+            "$ref": "#/components/schemas/ProcessingGraphId",
+            "description": "The id of the processing graph of the layer."
+          },
+          "symbology": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Symbology",
+                "description": "The symbology of the layer, which plots do not have."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Property"
+            },
+            "description": "properties, for instance, to be rendered in the UI"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "metadata used for loading the data",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "visibility": {
             "$ref": "#/components/schemas/LayerVisibility"
           },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderLayerId",
+                "description": "The catalog layer this layer was copied from, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ProjectLayerUpdate": {
+        "type": "object",
+        "description": "A layer or plot that is added to or changed in a project.\n\nWithout `id`, it is a new layer and the server assigns an id.\nWith `id`, it replaces the layer of the project with this id, so layers can also be moved.",
+        "required": [
+          "name",
+          "processingGraph"
+        ],
+        "properties": {
+          "id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LayerId",
+                "description": "The id of an existing layer of the project, or none for a new layer."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "processingGraph": {
+            "$ref": "#/components/schemas/ProcessingGraphId",
+            "description": "The id of a registered processing graph."
+          },
           "symbology": {
-            "$ref": "#/components/schemas/Symbology"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Symbology"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Property"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/LayerVisibility"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderLayerId",
+                "description": "The catalog layer this layer was copied from, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -12902,6 +13532,16 @@
             "format": "date-time"
           }
         }
+      },
+      "ProjectOrderBy": {
+        "type": "string",
+        "description": "The order of a project listing.",
+        "enum": [
+          "DateAsc",
+          "DateDesc",
+          "NameAsc",
+          "NameDesc"
+        ]
       },
       "ProjectResource": {
         "type": "object",
@@ -13218,6 +13858,37 @@
               "start": 1388534400000,
               "end": 1388534401000
             }
+          }
+        }
+      },
+      "RasterFootprints": {
+        "type": "object",
+        "description": "When and where the data of a raster processing graph may exist.",
+        "required": [
+          "spatialReference",
+          "steps"
+        ],
+        "properties": {
+          "spatialReference": {
+            "type": "string",
+            "description": "The spatial reference of the `bounds`, which is the one of the processing graph. It is part\nof the answer so that a client can project the boxes onto its map without asking for the\nmetadata of the graph first."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimeStepFootprint"
+            }
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeInterval",
+                "description": "The rest of the requested time interval, if it has more time steps than were answered.\nSend it as `timeInterval` to get the next steps."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -14943,6 +15614,24 @@
             "format": "int32",
             "description": "STAC searches one loading info request runs in parallel; omitted values use 8."
           },
+          "datetimeFrequencyAggregation": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the STAC server has the `datetime_frequency` aggregation and answers in the bucket\nsize it is asked for with `datetime_frequency_interval` (e.g. CODE-DE; Earth Search and the\nCopernicus Data Space cannot).\n\nIf set, the availability of a calendar comes from one aggregation over the view per chunk\nof time steps, at any zoom, instead of one search per grid cell and page, which is much\nfaster. Days without items are stored as empty for the grid cells inside the view, so\ntheir map tiles need no search. Map tiles and the boxes of a date on the map still search.\nOmitted values do not use it.\n\nThe aggregation counts an item only in the time step of its start. Do not set it for a\nsource whose items are longer than a time step, like composites of ten days on daily steps:\ntheir later steps would read as empty, so such an item is answered with an error. A shorter\nitem that crosses the border of a step, like an orbit pass over midnight, is not rejected:\nits part in the later step can read as empty."
+          },
+          "timeBounds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeInterval",
+                "description": "The time of the datasets. Omitted values come from the temporal extent of the collection,\nso this is only needed where that is missing or wrong. Apps use it to ask no dates before\nthe data starts."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "itemTime": {
             "oneOf": [
               {
@@ -15394,115 +16083,123 @@
       "TaskStatus": {
         "oneOf": [
           {
-            "type": "object",
-            "title": "TaskStatusRunning",
-            "required": [
-              "status",
-              "taskType",
-              "pctComplete",
-              "estimatedTimeRemaining",
-              "timeStarted"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "running"
-                ]
-              },
-              "taskType": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "info": {},
-              "pctComplete": {
-                "type": "string"
-              },
-              "estimatedTimeRemaining": {
-                "type": "string"
-              },
-              "timeStarted": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/TaskStatusRunning"
           },
           {
-            "type": "object",
-            "title": "TaskStatusCompleted",
-            "required": [
-              "status",
-              "taskType",
-              "timeTotal",
-              "timeStarted"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "completed"
-                ]
-              },
-              "taskType": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "info": {},
-              "timeTotal": {
-                "type": "string"
-              },
-              "timeStarted": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/TaskStatusCompleted"
           },
           {
-            "type": "object",
-            "title": "TaskStatusAborted",
-            "required": [
-              "status",
-              "cleanUp"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "aborted"
-                ]
-              },
-              "cleanUp": {}
-            }
+            "$ref": "#/components/schemas/TaskStatusAborted"
           },
           {
-            "type": "object",
-            "title": "TaskStatusFailed",
-            "required": [
-              "status",
-              "error",
-              "cleanUp"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "failed"
-                ]
-              },
-              "error": {},
-              "cleanUp": {}
-            }
+            "$ref": "#/components/schemas/TaskStatusFailed"
           }
         ],
         "discriminator": {
           "propertyName": "status",
           "mapping": {
-            "aborted": "TaskStatusAborted",
-            "completed": "TaskStatusCompleted",
-            "failed": "TaskStatusFailed",
-            "running": "TaskStatusRunning"
+            "aborted": "#/components/schemas/TaskStatusAborted",
+            "completed": "#/components/schemas/TaskStatusCompleted",
+            "failed": "#/components/schemas/TaskStatusFailed",
+            "running": "#/components/schemas/TaskStatusRunning"
+          }
+        }
+      },
+      "TaskStatusAborted": {
+        "type": "object",
+        "required": [
+          "status",
+          "cleanUp"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "aborted"
+            ]
+          },
+          "cleanUp": {}
+        }
+      },
+      "TaskStatusCompleted": {
+        "type": "object",
+        "required": [
+          "status",
+          "taskType",
+          "timeTotal",
+          "timeStarted"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed"
+            ]
+          },
+          "taskType": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "info": {},
+          "timeTotal": {
+            "type": "string"
+          },
+          "timeStarted": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskStatusFailed": {
+        "type": "object",
+        "required": [
+          "status",
+          "error",
+          "cleanUp"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ]
+          },
+          "error": {},
+          "cleanUp": {}
+        }
+      },
+      "TaskStatusRunning": {
+        "type": "object",
+        "required": [
+          "status",
+          "taskType",
+          "pctComplete",
+          "estimatedTimeRemaining",
+          "timeStarted"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "running"
+            ]
+          },
+          "taskType": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "info": {},
+          "pctComplete": {
+            "type": "string"
+          },
+          "estimatedTimeRemaining": {
+            "type": "string"
+          },
+          "timeStarted": {
+            "type": "string"
           }
         }
       },
@@ -16618,6 +17315,39 @@
           }
         }
       },
+      "TimeStepFootprint": {
+        "type": "object",
+        "description": "Where the data of one time step may exist.",
+        "required": [
+          "time",
+          "status",
+          "bounds"
+        ],
+        "properties": {
+          "time": {
+            "$ref": "#/components/schemas/TimeInterval"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TimeStepFootprintStatus"
+          },
+          "bounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpatialPartition2D"
+            },
+            "description": "The boxes in which the step may have data. Empty if the status is not `data`, or if only\nthe time steps were asked for (`includeAreas=false`)."
+          }
+        }
+      },
+      "TimeStepFootprintStatus": {
+        "type": "string",
+        "description": "Whether a time step has data in the queried area.",
+        "enum": [
+          "data",
+          "empty",
+          "unknown"
+        ]
+      },
       "TypeNames": {
         "type": "string"
       },
@@ -17030,7 +17760,7 @@
               "null"
             ],
             "items": {
-              "$ref": "#/components/schemas/PlotUpdate"
+              "$ref": "#/components/schemas/LayerUpdate"
             }
           },
           "bounds": {
@@ -17061,6 +17791,7 @@
             {
               "processingGraph": "100ee39c-761c-4218-9d85-ec861a8f3097",
               "name": "L1",
+              "description": "",
               "visibility": {
                 "data": true,
                 "legend": false
@@ -17068,46 +17799,50 @@
               "symbology": {
                 "type": "raster",
                 "opacity": 1.0,
-                "colorizer": {
-                  "type": "linearGradient",
-                  "breakpoints": [
-                    {
-                      "value": 1.0,
-                      "color": [
-                        255,
-                        255,
-                        255,
-                        255
-                      ]
-                    },
-                    {
-                      "value": 2.0,
-                      "color": [
-                        0,
-                        0,
-                        0,
-                        255
-                      ]
-                    }
-                  ],
-                  "noDataColor": [
-                    0,
-                    0,
-                    0,
-                    0
-                  ],
-                  "overColor": [
-                    255,
-                    255,
-                    255,
-                    255
-                  ],
-                  "underColor": [
-                    0,
-                    0,
-                    0,
-                    255
-                  ]
+                "rasterColorizer": {
+                  "type": "singleBand",
+                  "band": 0,
+                  "bandColorizer": {
+                    "type": "linearGradient",
+                    "breakpoints": [
+                      {
+                        "value": 1.0,
+                        "color": [
+                          255,
+                          255,
+                          255,
+                          255
+                        ]
+                      },
+                      {
+                        "value": 2.0,
+                        "color": [
+                          0,
+                          0,
+                          0,
+                          255
+                        ]
+                      }
+                    ],
+                    "noDataColor": [
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "overColor": [
+                      255,
+                      255,
+                      255,
+                      255
+                    ],
+                    "underColor": [
+                      0,
+                      0,
+                      0,
+                      255
+                    ]
+                  }
                 }
               }
             }
@@ -18166,21 +18901,35 @@
       "BadRequestQueryResponse": {
         "description": "Bad request",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "examples": {
               "Missing field in query string": {
                 "value": {
-                  "error": "UnableToParseQueryString",
-                  "message": "Unable to parse query string: missing field `offset`"
+                  "type": "https://geoengine.io/errors/#invalid-query",
+                  "title": "Invalid query",
+                  "status": 400,
+                  "detail": "The query string is invalid",
+                  "causes": [
+                    "missing field `offset`"
+                  ],
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Number in query string contains letters": {
                 "value": {
-                  "error": "UnableToParseQueryString",
-                  "message": "Unable to parse query string: invalid digit found in string"
+                  "type": "https://geoengine.io/errors/#invalid-query",
+                  "title": "Invalid query",
+                  "status": 400,
+                  "detail": "The query string is invalid",
+                  "causes": [
+                    "invalid digit found in string"
+                  ],
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               }
             }
@@ -18224,23 +18973,17 @@
       "PayloadTooLargeResponse": {
         "description": "Payload too large",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
-            "examples": {
-              "Known payload size": {
-                "value": {
-                  "error": "Overflow",
-                  "message": "JSON payload (XXX bytes) is larger than allowed (limit: 2097152 bytes)."
-                }
-              },
-              "Unknown payload size": {
-                "value": {
-                  "error": "Overflow",
-                  "message": "JSON payload has exceeded limit (2097152 bytes)."
-                }
-              }
+            "example": {
+              "type": "https://geoengine.io/errors/#payload-too-large",
+              "title": "Payload too large",
+              "status": 413,
+              "detail": "The request body is larger than allowed (limit: 2097152 bytes)",
+              "retryable": false,
+              "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }
           }
         }
@@ -18259,39 +19002,59 @@
       "UnauthorizedAdminResponse": {
         "description": "Authorization failed",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "examples": {
               "Auth token does not correspond to an admin": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Invalid admin token"
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Invalid admin token",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Authorization Header is missing": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Header with authorization token not provided."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Header with authorization token not provided.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Authorization Scheme other than Bearer is used": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Authentication scheme must be Bearer."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Authentication scheme must be Bearer.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Provided auth token has an invalid format": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Identifier does not have the right format."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Identifier does not have the right format.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Session id is invalid": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: The session id is invalid."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "The session id is invalid.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               }
             }
@@ -18301,33 +19064,49 @@
       "UnauthorizedUserResponse": {
         "description": "Authorization failed",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "examples": {
               "Authorization Header is missing": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Header with authorization token not provided."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Header with authorization token not provided.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Authorization Scheme other than Bearer is used": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Authentication scheme must be Bearer."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Authentication scheme must be Bearer.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Provided auth token has an invalid format": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Identifier does not have the right format."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Identifier does not have the right format.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Session id is invalid": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: The session id is invalid."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "The session id is invalid.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               }
             }
@@ -18337,13 +19116,17 @@
       "UnsupportedMediaTypeForJsonResponse": {
         "description": "Media type of application/json is expected",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "example": {
-              "error": "UnsupportedMediaType",
-              "message": "Unsupported content type header."
+              "type": "https://geoengine.io/errors/#unsupported-media-type",
+              "title": "Unsupported media type",
+              "status": 415,
+              "detail": "The content type of the request body must be `application/json`",
+              "retryable": false,
+              "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }
           }
         }

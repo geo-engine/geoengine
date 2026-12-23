@@ -2,8 +2,6 @@
  * Public API Surface of common
  */
 
-export * from './lib/common.module';
-
 // Services
 export * from './lib/config.service';
 export * from './lib/layout.service';
@@ -11,6 +9,7 @@ export * from './lib/datasets/datasets.service';
 export * from './lib/layer-collections/layers.service';
 export * from './lib/notification.service';
 export * from './lib/uploads/uploads.service';
+export * from './lib/uploads/xhr-fetch';
 export * from './lib/permissions/permissions.service';
 export * from './lib/plots/plots.service';
 export * from './lib/util/services/random-color.service';
@@ -25,6 +24,8 @@ export * from './lib/colors/color-table-editor/color-table-editor.component';
 export * from './lib/colors/percentile-breakpoint-selector/percentile-breakpoint-selector.component';
 export * from './lib/datasets/ogr-dataset/ogr-dataset.component';
 export * from './lib/dialogs/confirmation/confirmation.component';
+export * from './lib/dialogs/confirmation/confirmation.service';
+export * from './lib/dialogs/dialog-ref';
 export * from './lib/layer-collections/layer-collection-dropdown/layer-collection-dropdown.component';
 export * from './lib/layer-collections/layer-collection-layer-details/layer-collection-layer-details.component';
 export * from './lib/layer-collections/layer-collection-layer/layer-collection-layer.component';
@@ -50,6 +51,8 @@ export * from './lib/time/time-input/time-input.component';
 export * from './lib/time/time-input/time-input.component';
 export * from './lib/time/time-interval-input/time-interval-input.component';
 export * from './lib/util/components/code-editor.component';
+export * from './lib/util/components/copy-request-id-button.component';
+export * from './lib/util/components/error-message.component';
 
 // Models
 export * from './lib/colors/color-breakpoint.model';
@@ -70,6 +73,7 @@ export * from './lib/plots/plot-data';
 export * from './lib/spatial-references/spatial-reference.model';
 export * from './lib/symbology/symbology.model';
 export * from './lib/time/time.model';
+export * from './lib/user/session.model';
 export * from './lib/user/user.model';
 export * from './lib/spatial-grid/geo-transform.model';
 export * from './lib/spatial-grid/grid-bounding-box.model';
@@ -80,7 +84,6 @@ export * from './lib/spatial-bounds/bounding-box';
 export * from './lib/spatial-features/coordinate.model';
 
 // Pipes
-export * from './lib/util/pipes/async-converters.pipe';
 export * from './lib/util/pipes/breakpoint-to-css-string.pipe';
 export * from './lib/util/pipes/color-gradients.pipe';
 
@@ -95,6 +98,8 @@ export * from './lib/colors/colormaps/mpl-colormaps';
 export * from './lib/util/assertions';
 export * from './lib/util/constants';
 export * from './lib/util/conversions';
+export * from './lib/util/paged-items';
+export * from './lib/util/waiters';
 export * from './lib/util/directives/autocomplete-select.directive';
 export * from './lib/util/directives/flexbox-legacy.directive';
 export * from './lib/util/errors';

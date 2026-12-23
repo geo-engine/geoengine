@@ -25,6 +25,7 @@ use std::{
 use tracing::{debug, error, info, warn};
 use typed_floats::tf64::NonNaN;
 
+use crate::util::problem::PROBLEM_TYPE_BASE_URI;
 use crate::{
     api::{
         handlers::{
@@ -44,7 +45,7 @@ use crate::{
                 RasterResultDescriptor, RegularTimeDimension, SpatialGridDescriptor,
                 SpatialGridDescriptorState, TimeDescriptor, TimeDimension,
             },
-            responses::{ErrorResponse, IdResponse},
+            responses::{IdResponse, ProblemDetails},
             services::{
                 AddDataset, CreateDataset, DataPath, DatasetDefinition, MetaDataDefinition,
             },
@@ -793,13 +794,11 @@ impl StacImporter {
 
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        if status == reqwest::StatusCode::BAD_REQUEST
-            && let Ok(error_response) = serde_json::from_str::<ErrorResponse>(&body)
+        if status == reqwest::StatusCode::NOT_FOUND
+            && let Ok(problem) = serde_json::from_str::<ProblemDetails>(&body)
+            && problem.r#type == format!("{PROBLEM_TYPE_BASE_URI}unknown-dataset-name")
         {
-            // The dataset API may return a generic CannotLoadDataset message for unknown names.
-            if error_response.error == "CannotLoadDataset" {
-                return Ok(false);
-            }
+            return Ok(false);
         }
 
         anyhow::bail!("Failed to check dataset '{dataset_name}': HTTP {status}: {body}");
@@ -2002,7 +2001,7 @@ fn title_fallback_label(title: Option<&str>) -> String {
 
 fn rededge_variant_from_metadata(eo_name: &str, title: Option<&str>) -> Option<&'static str> {
     let eo = eo_name.to_lowercase();
-    let title_lower = title.map(str::to_lowercase).unwrap_or_default();
+    let title_lower = title.map_or_default(str::to_lowercase);
 
     if eo.contains("b05")
         || eo.contains("band_5")
@@ -2705,12 +2704,16 @@ mod tests {
                 "/api/dataset/sentinel-2-l2a_EPSG32632_U16_10",
             ))
             .respond_with(
-                responders::status_code(400)
-                    .append_header("Content-Type", "application/json")
+                responders::status_code(404)
+                    .append_header("Content-Type", "application/problem+json")
                     .body(
                         serde_json::json!({
-                            "error": "CannotLoadDataset",
-                            "message": "Dataset not found"
+                            "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                            "title": "Unknown dataset name",
+                            "status": 404,
+                            "detail": "Dataset with name 'sentinel-2-l2a_EPSG32632_U16_10' does not exist or is not accessible",
+                            "retryable": false,
+                            "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                         })
                         .to_string(),
                     ),
@@ -2849,12 +2852,16 @@ mod tests {
                 "/api/dataset/sentinel-2-l2a_EPSG32632_U16_10",
             ))
             .respond_with(
-                responders::status_code(400)
-                    .append_header("Content-Type", "application/json")
+                responders::status_code(404)
+                    .append_header("Content-Type", "application/problem+json")
                     .body(
                         serde_json::json!({
-                            "error": "CannotLoadDataset",
-                            "message": "Dataset not found"
+                            "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                            "title": "Unknown dataset name",
+                            "status": 404,
+                            "detail": "Dataset with name 'sentinel-2-l2a_EPSG32632_U16_10' does not exist or is not accessible",
+                            "retryable": false,
+                            "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                         })
                         .to_string(),
                     ),

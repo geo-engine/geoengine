@@ -8,10 +8,7 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     engine::{MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor},
     mock::MockDatasetDataSourceLoadingInfo,
-    source::{
-        GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-        OgrSourceDataset,
-    },
+    source::{GdalLoadingInfo, MultiBandGdalMetaDataProvider, OgrSourceDataset},
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
@@ -357,7 +354,7 @@ where
 {
     async fn provenance(&self, _id: &DataId) -> Result<ProvenanceOutput> {
         // never called but handled by the dataset provider
-        Err(crate::error::Error::NotImplemented {
+        Err(crate::error::Error::UnsupportedRequest {
             message: "provenance output is available via the Dataset DB".to_string(),
         })
     }
@@ -424,32 +421,9 @@ where
     }
 }
 
-#[async_trait]
-impl<D>
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for DatasetLayerListingProvider<D>
-where
-    D: DatasetProvider + Send + Sync + 'static,
+impl<D> MultiBandGdalMetaDataProvider for DatasetLayerListingProvider<D> where
+    D: DatasetProvider + Send + Sync + 'static
 {
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
-        // never called but handled by the dataset provider
-        Err(geoengine_operators::error::Error::NotImplemented)
-    }
 }
 
 fn tags_from_collection_id(collection_id: &LayerCollectionId) -> Result<Option<Vec<String>>> {
@@ -473,7 +447,7 @@ fn tags_from_collection_id(collection_id: &LayerCollectionId) -> Result<Option<V
 
 fn capabilities_check(search_params: &SearchParameters) -> Result<()> {
     if search_params.search_type != SearchType::Fulltext {
-        return Err(crate::error::Error::NotImplemented {
+        return Err(crate::error::Error::UnsupportedRequest {
             message: "Only fulltext search is supported".to_string(),
         });
     }

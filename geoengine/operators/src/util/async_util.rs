@@ -49,10 +49,10 @@ where
     )
 }
 
-/// Builds a stream with `build` and drives it as a task on `runtime`, handing items to the
-/// consumer through a channel of `capacity`. Work mapped onto the built stream, e.g. encoding,
-/// runs in the task too. Dropping the returned stream aborts the task; a build error is the
-/// first item and a panic the last one.
+/// Builds a stream with `build` and drives it as a task on `runtime`, at most `capacity` items
+/// ahead of the consumer: the task reads the next item only when the channel has room for it.
+/// Work mapped onto the built stream, e.g. encoding, runs in the task too. Dropping the returned
+/// stream aborts the task; a build error is the first item and a panic the last one.
 pub fn spawn_stream<T, F>(
     runtime: &Handle,
     capacity: usize,
@@ -74,9 +74,11 @@ where
                         return;
                     }
                 };
-                while let Some(item) = stream.next().await {
-                    if sender.send(item).await.is_err() {
-                        return; // the consumer is gone
+                // room first, then the item, so that no item waits outside of the channel
+                while let Ok(permit) = sender.reserve().await {
+                    match stream.next().await {
+                        Some(item) => permit.send(item),
+                        None => return,
                     }
                 }
             }
@@ -289,8 +291,29 @@ mod tests {
             after_drop,
             "task kept running"
         );
-        // the consumed item, the channel's capacity and one item waiting to be sent
-        assert!(after_drop <= 2 + QUERY_TASK_CHANNEL_CAPACITY);
+        // the consumed item and the channel's capacity
+        assert!(after_drop <= 1 + QUERY_TASK_CHANNEL_CAPACITY);
+    }
+
+    #[tokio::test]
+    async fn it_reads_at_most_capacity_items_ahead() {
+        let produced = Arc::new(AtomicUsize::new(0));
+        let counted = produced.clone();
+        let mut items = spawn_stream(&Handle::current(), 1, async move {
+            Ok(futures::stream::iter(0..)
+                .map(move |i| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Ok(i)
+                })
+                .boxed())
+        });
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(produced.load(Ordering::SeqCst), 1, "one item ahead");
+
+        assert!(matches!(items.next().await, Some(Ok(0))));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(produced.load(Ordering::SeqCst), 2, "one item ahead again");
     }
 
     #[tokio::test]

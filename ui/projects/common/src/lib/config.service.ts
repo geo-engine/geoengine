@@ -34,6 +34,8 @@ export interface Homepage {
  */
 export interface Delays {
     readonly DEBOUNCE: number;
+    /** How long an error notification that offers to copy its request id stays open, so that there is time to copy it */
+    readonly REPORTABLE_ERROR_NOTIFICATION: number;
 }
 
 interface Plots {
@@ -50,6 +52,7 @@ export const DEFAULT_COMMON_CONFIG: CommonConfigStructure = {
     },
     DELAYS: {
         DEBOUNCE: 400,
+        REPORTABLE_ERROR_NOTIFICATION: 15000,
     },
     PLOTS: {
         THEME: 'excel',
@@ -83,6 +86,16 @@ export class CommonConfig {
 
     get API_URL(): string {
         return this.config.API_URL;
+    }
+
+    /** The base URL of the WMS of the backend, without the processing graph id. */
+    get wmsBaseUrl(): string {
+        return `${this.API_URL}/wms`;
+    }
+
+    /** The base URL of the OGC API of the backend, without the data connector id. */
+    get ogcApiBaseUrl(): string {
+        return `${this.API_URL}/ogc`;
     }
 
     get BRANDING(): Branding {
@@ -135,6 +148,12 @@ export class CommonConfig {
         }
     }
 }
+
+/**
+ * Makes every property of `T` optional, recursively, e.g. for configuration defaults that are merged with {@link mergeDeepOverrideLists}.
+ * Arrays stay complete, since the merge replaces them as a whole.
+ */
+export type DeepPartial<T> = T extends ReadonlyArray<unknown> ? T : T extends object ? {[K in keyof T]?: DeepPartial<T[K]>} : T;
 
 /**
  * A version of ImmutableJS `mergeDeep` that replaces Lists instead of concatenating them.

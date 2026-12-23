@@ -10,7 +10,8 @@ use crate::{
     },
     permissions::{Permission, PermissionDb, Role},
 };
-use geoengine_datatypes::{dataset::DatasetId, error::BoxedResultExt, util::helpers::ge_report};
+use geoengine_datatypes::{dataset::DatasetId, error::BoxedResultExt};
+use geoengine_error::ErrorReport;
 use std::{
     collections::HashMap,
     fs::{self, DirEntry, File},
@@ -325,7 +326,7 @@ pub async fn add_datasets_from_directory<D: DatasetDb + PermissionDb>(
                 warn!(
                     "Skipped adding dataset from directory entry: {:?} error: {}",
                     entry,
-                    ge_report(e)
+                    ErrorReport::new(&e)
                 );
             }
         } else {

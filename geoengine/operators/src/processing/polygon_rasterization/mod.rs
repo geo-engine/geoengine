@@ -217,10 +217,13 @@ impl PolygonRasterization {
         let spatial_bounds = in_desc
             .bbox
             .or_else(|| {
-                in_desc
-                    .spatial_reference
-                    .as_option()
-                    .and_then(|srs| srs.area_of_use_projected::<BoundingBox2D>().ok())
+                in_desc.spatial_reference.as_option().and_then(|srs| {
+                    context
+                        .crs_metadata()
+                        .lookup(srs)
+                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
+                        .ok()
+                })
             })
             .ok_or(Error::NoSpatialBoundsAvailable)?;
 
@@ -356,6 +359,7 @@ pub struct InitializedPolygonRasterization {
     time_scan_batch_size: usize,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedPolygonRasterization {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -398,7 +402,7 @@ impl InitializedRasterOperator for InitializedPolygonRasterization {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -416,7 +420,7 @@ impl InitializedRasterOperator for InitializedPolygonRasterization {
                 ..self.params.clone()
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -521,6 +525,19 @@ impl<T: Pixel> RasterQueryProcessor for PolygonRasterizationQueryProcessor<T> {
             }
         }
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, it could tell the bounds of its polygons; do that with a
+        // footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 impl<T: Pixel> PolygonRasterizationQueryProcessor<T> {
@@ -530,7 +547,7 @@ impl<T: Pixel> PolygonRasterizationQueryProcessor<T> {
         tile_info: TileInformation,
         ctx: &dyn QueryContext,
     ) -> Result<RasterTile2D<T>> {
-        let shape = tile_info.tile_size_in_pixels();
+        let shape = tile_info.tile_size.grid_shape();
 
         let (values, cache_hint) = self.shared.burn_value(time_slice, tile_info, ctx).await?;
 
@@ -857,7 +874,7 @@ fn burn_chunk<A: PixelAggregator<f64>>(
     ignore_no_data: bool,
 ) -> Result<Option<Vec<A::State>>> {
     let geo_transform = &tile_info.tile_geo_transform();
-    let shape = tile_info.tile_size_in_pixels;
+    let shape = tile_info.tile_size.grid_shape();
 
     let values: Option<Vec<Option<f64>>> = match column {
         Some(column) => Some(chunk.data(column)?.float_options_iter().collect()),

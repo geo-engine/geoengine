@@ -17,6 +17,7 @@ exports.MultiPolygonFromJSON = MultiPolygonFromJSON;
 exports.MultiPolygonFromJSONTyped = MultiPolygonFromJSONTyped;
 exports.MultiPolygonToJSON = MultiPolygonToJSON;
 exports.MultiPolygonToJSONTyped = MultiPolygonToJSONTyped;
+const Coordinate2D_1 = require("./Coordinate2D");
 /**
  * Check if a given object implements the MultiPolygon interface.
  */
@@ -33,7 +34,7 @@ function MultiPolygonFromJSONTyped(json, ignoreDiscriminator) {
         return json;
     }
     return {
-        'polygons': json['polygons'],
+        'polygons': (json['polygons'].map((v0) => v0 == null ? v0 : v0.map((v1) => v1 == null ? v1 : v1.map(Coordinate2D_1.Coordinate2DFromJSON)))),
     };
 }
 function MultiPolygonToJSON(json) {
@@ -44,6 +45,6 @@ function MultiPolygonToJSONTyped(value, ignoreDiscriminator = false) {
         return value;
     }
     return {
-        'polygons': value['polygons'],
+        'polygons': (value['polygons'].map((v0) => v0 == null ? v0 : v0.map((v1) => v1 == null ? v1 : v1.map(Coordinate2D_1.Coordinate2DToJSON)))),
     };
 }

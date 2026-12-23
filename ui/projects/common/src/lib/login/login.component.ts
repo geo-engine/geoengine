@@ -1,4 +1,3 @@
-import {HttpErrorResponse} from '@angular/common/http';
 import {ChangeDetectionStrategy, Component, input, OnInit, inject, signal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {email, required, form, FormField} from '@angular/forms/signals';
@@ -9,17 +8,18 @@ import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Router, RouterLink, ActivatedRoute} from '@angular/router';
-import {firstValueFrom} from 'rxjs';
 import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {User} from '../user/user.model';
 import {UserService} from '../user/user.service';
+import {ErrorMessageComponent} from '../util/components/error-message.component';
 import {
     FxLayoutDirective,
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
 } from '../util/directives/flexbox-legacy.directive';
+import {GeoEngineError} from '../util/errors';
 import {geoengineValidators} from '../util/form.validators';
 
 enum FormStatus {
@@ -35,6 +35,7 @@ enum FormStatus {
     styleUrls: ['./login.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         FormsModule,
         FxLayoutDirective,
         FxLayoutAlignDirective,
@@ -82,7 +83,8 @@ export class LoginComponent implements OnInit {
     });
 
     readonly user = signal<User | undefined>(undefined);
-    readonly invalidCredentials = signal<boolean>(false);
+    /** The error of the last failed login, e.g., wrong credentials */
+    readonly loginError = signal<GeoEngineError | undefined>(undefined);
 
     private oidcUrl = '';
 
@@ -126,7 +128,7 @@ export class LoginComponent implements OnInit {
             }
         } catch {
             // OIDC login failed show local login
-            const session = await firstValueFrom(this.userService.getSessionOrUndefinedStream());
+            const session = await this.userService.waitForSessionCheck();
 
             if (!session?.user || session.user.isGuest) {
                 this.formStatus.set(FormStatus.LoggedOut);
@@ -157,13 +159,12 @@ export class LoginComponent implements OnInit {
             });
 
             this.user.set(session.user);
-            this.invalidCredentials.set(false);
+            this.loginError.set(undefined);
             this.formStatus.set(FormStatus.LoggedIn);
 
             await this.redirectToMainView();
-        } catch {
-            // on error
-            this.invalidCredentials.set(true);
+        } catch (error) {
+            this.loginError.set(await GeoEngineError.from(error));
             this.loginForm.password().value.set('');
             this.formStatus.set(FormStatus.LoggedOut);
         }
@@ -178,14 +179,13 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            if (
-                error instanceof HttpErrorResponse &&
-                error.error &&
-                typeof error.error === 'object' &&
-                'error' in error.error &&
-                (error.error as {error?: string}).error !== 'AnonymousAccessDisabled'
-            ) {
-                this.notificationService.error(`The backend is currently unavailable (${error.message})`);
+            const geoEngineError = await GeoEngineError.from(error);
+            // the backend refuses a guest login as `unauthorized` if anonymous access is disabled
+            if (geoEngineError.code !== 'unauthorized') {
+                this.notificationService.error(
+                    `The backend is currently unavailable: ${geoEngineError.toText('Unknown error')}`,
+                    geoEngineError,
+                );
             }
         }
     }

@@ -21,9 +21,9 @@ from typing_extensions import Annotated
 from uuid import UUID
 from geoengine_api_client.models.create_project import CreateProject
 from geoengine_api_client.models.id_response import IdResponse
-from geoengine_api_client.models.order_by import OrderBy
 from geoengine_api_client.models.project import Project
 from geoengine_api_client.models.project_listing import ProjectListing
+from geoengine_api_client.models.project_order_by import ProjectOrderBy
 from geoengine_api_client.models.project_version import ProjectVersion
 from geoengine_api_client.models.update_project import UpdateProject
 
@@ -255,7 +255,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -272,7 +272,7 @@ class ProjectsApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -281,7 +281,7 @@ class ProjectsApi:
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -291,7 +291,7 @@ class ProjectsApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [
@@ -526,7 +526,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -570,7 +570,7 @@ class ProjectsApi:
     @validate_call
     def list_projects_handler(
         self,
-        order: OrderBy,
+        order: ProjectOrderBy,
         offset: Annotated[int, Field(strict=True, ge=0)],
         limit: Annotated[int, Field(strict=True, ge=0)],
         _request_timeout: Union[
@@ -590,7 +590,7 @@ class ProjectsApi:
 
 
         :param order: (required)
-        :type order: OrderBy
+        :type order: ProjectOrderBy
         :param offset: (required)
         :type offset: int
         :param limit: (required)
@@ -644,7 +644,7 @@ class ProjectsApi:
     @validate_call
     def list_projects_handler_with_http_info(
         self,
-        order: OrderBy,
+        order: ProjectOrderBy,
         offset: Annotated[int, Field(strict=True, ge=0)],
         limit: Annotated[int, Field(strict=True, ge=0)],
         _request_timeout: Union[
@@ -664,7 +664,7 @@ class ProjectsApi:
 
 
         :param order: (required)
-        :type order: OrderBy
+        :type order: ProjectOrderBy
         :param offset: (required)
         :type offset: int
         :param limit: (required)
@@ -718,7 +718,7 @@ class ProjectsApi:
     @validate_call
     def list_projects_handler_without_preload_content(
         self,
-        order: OrderBy,
+        order: ProjectOrderBy,
         offset: Annotated[int, Field(strict=True, ge=0)],
         limit: Annotated[int, Field(strict=True, ge=0)],
         _request_timeout: Union[
@@ -738,7 +738,7 @@ class ProjectsApi:
 
 
         :param order: (required)
-        :type order: OrderBy
+        :type order: ProjectOrderBy
         :param offset: (required)
         :type offset: int
         :param limit: (required)
@@ -803,7 +803,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -811,20 +811,26 @@ class ProjectsApi:
         _body_params: Optional[bytes] = None
 
         # process the path parameters
-        if order is not None:
-            _path_params['order'] = order.value
-        if offset is not None:
-            _path_params['offset'] = offset
-        if limit is not None:
-            _path_params['limit'] = limit
         # process the query parameters
+        if order is not None:
+            
+            _query_params.append(('order', order.value))
+            
+        if offset is not None:
+            
+            _query_params.append(('offset', offset))
+            
+        if limit is not None:
+            
+            _query_params.append(('limit', limit))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1065,7 +1071,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1082,7 +1088,7 @@ class ProjectsApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1336,7 +1342,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1355,7 +1361,7 @@ class ProjectsApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1596,7 +1602,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1613,7 +1619,7 @@ class ProjectsApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1661,7 +1667,7 @@ class ProjectsApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> None:
+    ) -> Project:
         """Updates a project. This will create a new version.
 
 
@@ -1701,7 +1707,7 @@ class ProjectsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': None,
+            '200': "Project",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1731,7 +1737,7 @@ class ProjectsApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> ApiResponse[None]:
+    ) -> ApiResponse[Project]:
         """Updates a project. This will create a new version.
 
 
@@ -1771,7 +1777,7 @@ class ProjectsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': None,
+            '200': "Project",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1841,7 +1847,7 @@ class ProjectsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': None,
+            '200': "Project",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1867,7 +1873,7 @@ class ProjectsApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1885,10 +1891,17 @@ class ProjectsApi:
             _body_params = update_project
 
 
+        # set the HTTP header `Accept`
+        if not any(key.lower() == 'accept' for key in _header_params):
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
 
         # set the HTTP header `Content-Type`
         if _content_type:
-            _header_params['Content-Type'] = _content_type
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
         else:
             _default_content_type = (
                 self.api_client.select_header_content_type(
@@ -1898,7 +1911,7 @@ class ProjectsApi:
                 )
             )
             if _default_content_type is not None:
-                _header_params['Content-Type'] = _default_content_type
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [

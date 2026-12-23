@@ -17,8 +17,7 @@ use geoengine_operators::engine::{
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-    OgrSourceDataset,
+    GdalLoadingInfo, MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -113,10 +112,7 @@ impl PangaeaDataProvider {
             .send()
             .await?
             .json()
-            .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?;
+            .await?;
 
         let citation_text = client
             .get(format!("{base_url}{doi}?format=citation_text"))
@@ -133,6 +129,17 @@ impl PangaeaDataProvider {
                 uri: pmd.url.to_string(),
             }]),
         })
+    }
+}
+
+/// A failed request to PANGAEA as a loading info error that keeps its classification: an
+/// [`ErrorKind::External`](geoengine_error::ErrorKind::External) error, transient e.g. after a
+/// timeout.
+pub(crate) fn reqwest_loading_info_error(
+    source: reqwest::Error,
+) -> geoengine_operators::error::Error {
+    geoengine_operators::error::Error::LoadingInfo {
+        source: geoengine_error::ClassifiedBox::boxed(Error::Reqwest { source }),
     }
 }
 
@@ -195,7 +202,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             .external()
             .ok_or(Error::InvalidDataId)
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
             .layer_id;
 
@@ -204,20 +211,16 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             .get(format!("{}{}?format=metadata_jsonld", self.base_url, doi))
             .send()
             .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?
+            .map_err(reqwest_loading_info_error)?
             .json()
             .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?;
+            .map_err(reqwest_loading_info_error)?;
 
         let smd = pmd
             .get_ogr_metadata(&self.client, self.cache_ttl)
             .await
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
 
         Ok(Box::new(smd))
@@ -239,30 +242,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
     }
 }
 
-#[async_trait]
-impl
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for PangaeaDataProvider
-{
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
-        Err(geoengine_operators::error::Error::NotImplemented)
-    }
-}
+impl MultiBandGdalMetaDataProvider for PangaeaDataProvider {}
 
 #[async_trait]
 impl

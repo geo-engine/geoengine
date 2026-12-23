@@ -6,6 +6,7 @@ _default:
 # Install dependencies such as llvm-cov.
 [group("install")]
 install: install-llvm-cov
+    cargo install --locked cargo-deny
     cargo install --locked cargo-edit
     cargo install --locked git-cliff
     cargo install --locked request-logging-proxy
@@ -20,16 +21,17 @@ install-llvm-cov:
 prefetch-build-downloads attempts="5" backoff="15":
     just common::retry {{ attempts }} {{ backoff }} cargo build --package ort-sys
 
-# Generate OpenAPI specification as JSON file. The file is generated in the repository root.
+# Generate the OpenAPI specification as JSON file and the overview of all API routes. Both files are generated in the repository root.
 # Set `GEOENGINE_CLI` to the path of a pre-built `geoengine-cli` binary to skip building it, e.g., in CI.
 [group("build")]
 generate-openapi-spec: common::_clear
     {{ env("GEOENGINE_CLI", "cargo run --bin geoengine-cli --") }} openapi > ../openapi.json
+    {{ env("GEOENGINE_CLI", "cargo run --bin geoengine-cli --") }} routes > ../api-routes.txt
 
 # Run lints. Automatically fix issues where possible with `--fix`.
 [arg('fix', long='fix', value='true', help='Automatically apply fixes where possible.')]
 [group("lint")]
-lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } else { "" })) (lint-toml (if fix == "true" { "--write" } else { "" })) (lint-clippy (if fix == "true" { "--fix --allow-dirty" } else { "" })) (lint-sql fix)
+lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } else { "" })) (lint-toml (if fix == "true" { "--write" } else { "" })) (lint-clippy (if fix == "true" { "--fix --allow-dirty" } else { "" })) (lint-sql fix) lint-deny
 
 # Run clippy for all features and all targets.
 [arg('fix', long='fix', value='--fix --allow-dirty', help='Automatically apply fixes where possible.')]
@@ -37,6 +39,11 @@ lint fix="false": common::_clear (lint-rustfmt (if fix == "true" { "--write" } e
 [group("lint")]
 lint-clippy fix="" deny-warnings="": common::_clear
     cargo clippy --all-features --all-targets {{ fix }} -- {{ deny-warnings }}
+
+# Check the dependencies with cargo-deny (`deny.toml`): advisories, licenses, bans and sources, or only the given checks.
+[group("lint")]
+lint-deny *checks: common::_clear
+    cargo deny --locked check {{ checks }}
 
 # Run rustfmt
 [arg('write', long='write', value='--write', help='Write changes to files instead of checking.')]
@@ -54,7 +61,7 @@ lint-toml write="": common::_clear
 [arg('fix', long='fix', value='true', help='Automatically apply fixes where possible.')]
 [group("lint")]
 lint-sql fix="false": common::_clear
-    pipx run sqlfluff==4.4.0 {{ if fix == "true" { "fix" } else { "lint" } }}
+    pipx run sqlfluff==4.6.0 {{ if fix == "true" { "fix" } else { "lint" } }}
 
 # Build in dev or release mode.
 [arg('mode', pattern='|--release')]
@@ -129,6 +136,12 @@ run mode="": common::_clear
     cargo build --bin geoengine-server --bin gdalsource-process {{ mode }}
     cargo run --bin geoengine-server {{ mode }}
 
+# Run the inference worker that runs the ML models, e.g. `INFERENCE_WORKER__WEB__API_KEY=<key> just backend run-inference-worker`.
+[arg('mode', pattern='|--release')]
+[group("run")]
+run-inference-worker mode="":
+    cargo run --bin geoengine-inference-worker {{ mode }}
+
 # Run the CLI
 [group("run")]
 [positional-arguments]
@@ -159,6 +172,12 @@ test-services filter="" lib="--lib": common::_clear build-gdalsource-process
 # Run the tests for the geoengine-macros package. Optionally, a filter can be provided to run only a subset of the tests. Example: just test-macros workflows::workflow::tests
 [group("test")]
 test-macros filter="": common::_clear
+    cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
+
+# Run the tests for the geoengine-error package, including the compile-fail tests of the derive, and the unit tests of the derive in geoengine-macros. Optionally, a filter can be provided to run only a subset of the tests.
+[group("test")]
+test-error filter="": common::_clear
+    cargo test --package geoengine-error -- {{ filter }} --nocapture
     cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
 
 # The operator topic benches of `operators/benches/`, one file per topic. A new topic goes here and

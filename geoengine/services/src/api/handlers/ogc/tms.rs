@@ -1,9 +1,11 @@
+use crate::util::extractors::Path;
+use crate::util::server::AppState;
 use crate::{
     api::{
         handlers::ogc::{
             OgcApiResult,
             tms_spec::{
-                CustomNativeTMS, CustomWebMercatorTMS, TileMatrixSetProvider,
+                CustomInSpatialReferenceTMS, CustomNativeTMS, TileMatrixSetProvider,
                 TypedTileMatrixSetProvider, WebMercatorQuadTMS,
             },
             util::{
@@ -14,7 +16,7 @@ use crate::{
     },
     contexts::{ApplicationContext, SessionContext},
 };
-use actix_web::web;
+use axum::extract::State;
 use geoengine_operators::engine::ExecutionContext;
 use ogcapi_types::{
     common::{link_rel::SELF, media_type::JSON},
@@ -42,16 +44,14 @@ use ogcapi_types::{
 )]
 pub async fn tile_matrix_sets<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId)>,
-) -> OgcApiResult<web::Json<TileMatrixSets>> {
-    let (data_connector_id, layer_id) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id)): Path<(DataProviderId, LayerId)>,
+) -> OgcApiResult<axum::Json<TileMatrixSets>> {
     ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
 
     let create_link = link_creator(data_connector_id, layer_id.clone());
 
-    Ok(web::Json(TileMatrixSets {
+    Ok(axum::Json(TileMatrixSets {
         tile_matrix_sets: vec![
             // Always include custom TMS
             TileMatrixSetItem {
@@ -73,15 +73,18 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
             // Add custom WebMercator TMS
             TileMatrixSetItem {
                 id: Some(TileMatrixSetId::Custom(
-                    CustomWebMercatorTMS::TILE_MATRIX_SET_ID.to_string(),
+                    CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_ID.to_string(),
                 )),
-                title: Some(CustomWebMercatorTMS::TILE_MATRIX_SET_TITLE.to_string()),
+                title: Some(
+                    CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_TITLE.to_string(),
+                ),
                 uri: None,
                 crs: None,
                 links: vec![create_link(
                     &format!(
                         "tileMatrixSets/{TILE_MATRIX_SET_ID}",
-                        TILE_MATRIX_SET_ID = CustomWebMercatorTMS::TILE_MATRIX_SET_ID
+                        TILE_MATRIX_SET_ID =
+                            CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_ID
                     ),
                     SELF,
                     JSON,
@@ -121,7 +124,7 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
-        ("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
+        ("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")
     ),
     security(
         ("session_token" = [])
@@ -129,10 +132,18 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
 )]
 pub async fn tile_matrix_set<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    path: web::Path<(DataProviderId, LayerId, TileMatrixSetId)>,
-) -> OgcApiResult<web::Json<TileMatrixSet>> {
-    let (data_connector_id, layer_id, tile_matrix_set_id) = path.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path((data_connector_id, layer_id, tile_matrix_set_id)): Path<(
+        DataProviderId,
+        LayerId,
+        TileMatrixSetId,
+    )>,
+) -> OgcApiResult<axum::Json<TileMatrixSet>> {
+    let tile_matrix_set = TypedTileMatrixSetProvider::ensure_exists(
+        &tile_matrix_set_id,
+        app_ctx.spatial_reference_cache(),
+    )
+    .await?;
 
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
@@ -143,19 +154,22 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
 
     let tiling_specification = execution_context.tiling_specification();
 
-    let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
-        &tile_matrix_set_id,
+    let layer = TypedTileMatrixSetProvider::layer_descriptor(
+        &tile_matrix_set,
         initialized_operator.result_descriptor(),
-    )?;
+        tiling_specification,
+        execution_context.crs_metadata().clone(),
+    )
+    .await?;
 
     // Resolve the appropriate TMS provider
     let provider = TypedTileMatrixSetProvider::resolve(
-        &tile_matrix_set_id,
-        &layer_descriptor,
+        &tile_matrix_set,
+        layer.descriptor(),
         tiling_specification,
     )?;
 
-    Ok(web::Json(provider.tile_matrix_set_definition(
+    Ok(axum::Json(provider.tile_matrix_set_definition(
         app_ctx.spatial_reference_cache(),
     )?))
 }
@@ -163,9 +177,14 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::model::responses::ProblemDetails;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         api::handlers::ogc::{
-            test_util::{session_and_3857_layer_id, session_and_4326_layer_id},
+            test_util::{
+                session_and_3857_layer_id, session_and_4326_layer_id,
+                session_and_esri_102033_layer_id, session_and_utm32n_layer_id,
+            },
             tms_spec::calculate_number_of_zoom_levels,
             util::raster_processing_graph_metadata,
         },
@@ -176,8 +195,7 @@ mod tests {
         layers::listing::LayerCollectionProvider,
         util::tests::{read_body_json, send_test_request},
     };
-    use actix_web::{http::header, test::TestRequest};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use float_cmp::assert_approx_eq;
     use geoengine_datatypes::raster::GridShape2D;
     use geoengine_operators::engine::RasterResultDescriptor;
@@ -224,12 +242,12 @@ mod tests {
                         ]
                     },
                     {
-                        "id":  CustomWebMercatorTMS::TILE_MATRIX_SET_ID,
-                        "title": CustomWebMercatorTMS::TILE_MATRIX_SET_TITLE,
+                        "id":  CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_ID,
+                        "title": CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_TITLE,
                         "links": [
                             {
                                 "href": format!(
-                                    "{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{TILE_MATRIX_SET_ID}", TILE_MATRIX_SET_ID = CustomWebMercatorTMS::TILE_MATRIX_SET_ID
+                                    "{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{TILE_MATRIX_SET_ID}", TILE_MATRIX_SET_ID = CustomInSpatialReferenceTMS::WEB_MERCATOR_TILE_MATRIX_SET_ID
                                 ),
                                 "rel": "self",
                                 "type": "application/json"
@@ -270,8 +288,8 @@ mod tests {
                 (HashSet::<isize>::new(), HashSet::<isize>::new()),
                 |acc, tile_idx| {
                     let (mut x_indices, mut y_indices) = acc;
-                    x_indices.insert(tile_idx.x());
-                    y_indices.insert(tile_idx.y());
+                    x_indices.insert(tile_idx.grid_idx().x());
+                    y_indices.insert(tile_idx.grid_idx().y());
                     (x_indices, y_indices)
                 },
             );
@@ -601,6 +619,164 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_returns_custom_tile_matrix_set_definition_in_a_non_epsg_crs(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{TILE_MATRIX_SET_ID}",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
+            .expect("Response body should be a valid TileMatrixSet JSON");
+        // the OGC CRS register has no URI for ESRI:102033, so it is a definition as PROJJSON
+        let TilesCrs::Wkt { wkt } = &tile_matrix_set.crs else {
+            panic!("CRS should be PROJJSON, but is {:?}", tile_matrix_set.crs);
+        };
+        assert_eq!(wkt["type"], "ProjectedCRS");
+        assert_eq!(
+            wkt["id"],
+            serde_json::json!({ "authority": "ESRI", "code": 102_033 })
+        );
+        assert_ne!(tile_matrix_set.tile_matrices.len(), 0);
+    }
+
+    #[ge_context::test]
+    async fn it_returns_the_custom_tile_matrix_set_definition_in_a_spatial_reference(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) = session_and_utm32n_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/Custom:EPSG:4326"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
+            .expect("Response body should be a valid TileMatrixSet JSON");
+        assert_eq!(
+            tile_matrix_set.id,
+            TileMatrixSetId::Custom("Custom:EPSG:4326".to_string())
+        );
+        assert_eq!(tile_matrix_set.crs, TilesCrs::Simple(Crs::from_epsg(4326)));
+        assert_ne!(tile_matrix_set.tile_matrices.len(), 0);
+    }
+
+    #[ge_context::test]
+    async fn it_returns_the_custom_tile_matrix_set_definition_in_a_non_epsg_crs(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/Custom:ESRI:102033"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
+            .expect("Response body should be a valid TileMatrixSet JSON");
+        assert_eq!(
+            tile_matrix_set.id,
+            TileMatrixSetId::Custom("Custom:ESRI:102033".to_string())
+        );
+        let TilesCrs::Wkt { wkt } = &tile_matrix_set.crs else {
+            panic!("CRS should be PROJJSON, but is {:?}", tile_matrix_set.crs);
+        };
+        assert_eq!(
+            wkt["id"],
+            serde_json::json!({ "authority": "ESRI", "code": 102_033 })
+        );
+    }
+
+    /// UTM 32N data over Central Europe lies outside of the area of use of UTM 36N, so the tile
+    /// matrix set is one tile over that area of use
+    #[ge_context::test]
+    async fn it_returns_one_tile_for_a_layer_outside_of_the_spatial_reference(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) = session_and_utm32n_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/Custom:EPSG:32636"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
+            .expect("Response body should be a valid TileMatrixSet JSON");
+        assert_eq!(tile_matrix_set.crs, TilesCrs::Simple(Crs::from_epsg(32636)));
+        assert_eq!(tile_matrix_set.tile_matrices.len(), 1);
+        let tile_matrix = &tile_matrix_set.tile_matrices[0];
+        assert_eq!(
+            (
+                tile_matrix.matrix_width.get(),
+                tile_matrix.matrix_height.get()
+            ),
+            (1, 1)
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_returns_not_found_for_a_custom_tile_matrix_set_in_an_unknown_crs(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
+
+        // an unknown authority, and well-formed references that PROJ does not know
+        for srs in ["FOO:1", "EPSG:1", "ESRI:999999"] {
+            for path in [
+                format!("tileMatrixSets/Custom:{srs}"),
+                format!("collections/{layer_id}/map/tiles/Custom:{srs}"),
+                format!(
+                    "collections/{layer_id}/map/tiles/Custom:{srs}/0/0/0?datetime=2014-04-01T00:00:00Z"
+                ),
+            ] {
+                let req = TestRequest::get()
+                    .uri(&format!("/ogc/{data_connector_id}/{layer_id}/{path}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+                let res = send_test_request(req, app_ctx.clone()).await;
+                let status = res.status();
+                let body = read_body_json(res).await;
+
+                assert_eq!(status, 404, "{path}: {body}");
+            }
+        }
+    }
+
+    #[ge_context::test]
     async fn it_returns_not_found_for_unknown_tile_matrix_set(app_ctx: PostgresContext<NoTls>) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -611,27 +787,14 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx).await;
-        let status = res.status();
-        let body = read_body_json(res).await;
 
-        assert_eq!(status, 404, "{body}");
-
-        let expected_exception = serde_json::json!({
-            "type": "about:blank",
-            "title": "Tile matrix set not found",
-            "status": 404,
-            "detail": "Tile matrix set `UnknownTMS` does not exist"
-        });
-
-        let expected_not_found = serde_json::json!({
-            "error": "NotFound",
-            "message": "Not Found"
-        });
-
-        assert!(
-            body == expected_exception || body == expected_not_found,
-            "unexpected 404 body: {body}"
-        );
+        ProblemDetails::assert(
+            res,
+            404,
+            "tile-matrix-set-not-found",
+            "Tile matrix set `UnknownTMS` does not exist",
+        )
+        .await;
     }
 
     #[allow(

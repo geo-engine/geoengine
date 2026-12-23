@@ -1,6 +1,7 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+use super::footprint::Footprint;
 use super::query::QueryContext;
 use super::{RasterResultDescriptor, ResultDescriptor, VectorResultDescriptor};
 use crate::processing::RasterTypeConversionQueryProcessor;
@@ -162,6 +163,44 @@ pub trait RasterQueryProcessor:
                 .wrap(self._time_query(query, ctx).await?),
         ))
     }
+
+    /// Inner logic of [`Self::footprint_query`]. It has no default, so that each processor
+    /// decides: processors that only pass tiles through forward it to their source, others
+    /// without a better answer give [`FootprintBounds::Unknown`] for each step with
+    /// [`crate::engine::unknown_footprints`].
+    ///
+    /// The time steps are those of [`Self::time_query`], which stays the one place that says when
+    /// a processor has time steps; this method adds where their data is. Each implementation has
+    /// a test that compares the two and the tiles of the real query with the footprints (see
+    /// `checked_footprints` in the footprint test helpers).
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>>;
+
+    /// For each time step of `query`, tells where the raster may contain data.
+    ///
+    /// Yields the same time steps as [`Self::time_query`], each exactly once and in time order.
+    /// This is a stream and not a map, so that a long time range is never held in memory as a
+    /// whole. A footprint is a superset: a step can
+    /// be empty (no data), have boxes (data only inside of them) or be
+    /// [`FootprintBounds::Unknown`] (data anywhere). The stream ends with
+    /// [`crate::error::Error::QueryCanceled`] when the query is aborted, so a cut off stream
+    /// never looks complete.
+    async fn footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        #[allow(clippy::used_underscore_items)] // like `query` and `time_query`
+        Ok(Box::pin(
+            ctx.abort_registration()
+                .wrap(self._footprint_query(query, detail, ctx).await?),
+        ))
+    }
 }
 
 pub type BoxRasterQueryProcessor<P> = Box<
@@ -300,6 +339,15 @@ impl<T: Pixel> RasterQueryProcessor for BoxRasterQueryProcessor<T> {
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
         self.as_ref().time_query(query, ctx).await
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        self.as_ref().footprint_query(query, detail, ctx).await
     }
 }
 

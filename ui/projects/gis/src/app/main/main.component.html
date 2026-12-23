@@ -1,79 +1,65 @@
-<mat-toolbar class="navbar mat-elevation-z3" #topToolbar>
-    <img [src]="config.BRANDING.LOGO_URL" class="logo" />
+<geoengine-gis-topbar [navigation]="navigation" />
 
-    <geoengine-layer-list-menu></geoengine-layer-list-menu>
-
-    @if (config.BRANDING.HOMEPAGE; as homepage) {
-        <div class="divider"></div>
-
-        <a [href]="homepage.URL" mat-flat-button color="primary" class="homepage-button">
-            <mat-icon>keyboard_return</mat-icon>
-            <span></span>
-            <img [src]="homepage.BUTTON_IMAGE_URL" [alt]="homepage.BUTTON_ALT_TEXT" [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT" />
-        </a>
-    }
-
-    <div class="divider"></div>
-
-    <geoengine-zoom-handles (zoomIn)="map.zoomIn()" (zoomOut)="map.zoomOut()"></geoengine-zoom-handles>
-
-    <div class="divider"></div>
-
-    <geoengine-small-time-interaction></geoengine-small-time-interaction>
-
-    <div class="divider"></div>
-
-    <div class="space"></div>
-
-    <geoengine-navigation [buttons]="navigationButtons | async | valueDefault: []"></geoengine-navigation>
-</mat-toolbar>
-
-<mat-sidenav-container fullscreen>
-    <mat-sidenav position="end" mode="side">
-        <geoengine-sidenav-container></geoengine-sidenav-container>
-    </mat-sidenav>
-
-    <geoengine-layer-list
-        class="mat-elevation-z3"
-        [height]="layerListHeight$ | async | numberSanitizer"
-        [addAFirstLayerSidenavConfig]="addDataConfig | async | valueDefault: undefined"
-    >
-    </geoengine-layer-list>
-
-    <div class="mid-container" [style.height.px]="middleContainerHeight$ | async">
-        <geoengine-map-container #map [grid]="mapIsGrid$ | async | valueDefault: false">
-            @if (userService.getSessionTokenStream() | async; as sessionToken) {
-                @for (layer of layersReverse$ | async; track idFromLayer($index, layer)) {
-                    @if (layer.layerType === 'vector') {
-                        <geoengine-ol-vector-layer
-                            [layerId]="layer.id"
-                            [workflow]="layer.workflowId"
-                            [symbology]="$any(layer.symbology)"
-                            [isVisible]="layer.isVisible"
-                            (mapRedraw)="map.layerForcesRedraw()"
-                        ></geoengine-ol-vector-layer>
-                    }
-                    @if (layer.layerType === 'raster') {
-                        <geoengine-ol-raster-layer
-                            [layerId]="layer.id"
-                            [workflow]="layer.workflowId"
-                            [symbology]="$any(layer.symbology)"
-                            [isVisible]="layer.isVisible"
-                            [sessionToken]="sessionToken"
-                            (mapRedraw)="map.layerForcesRedraw()"
-                        ></geoengine-ol-raster-layer>
-                    }
+<div class="map-area" #mapArea>
+    <geoengine-map-container #map [grid]="isGrid()" [viewPadding]="overlay.viewPadding()" [showAttribution]="false">
+        @let projectTime = projectService.time();
+        @let projectSpatialReference = projectService.spatialReference();
+        @let tileMatrixSetOfProject = tileMatrixSet();
+        @if (sessionToken(); as sessionToken) {
+            @for (layer of layersReverse(); track layer.id) {
+                @if (layer.layerType === 'vector') {
+                    <geoengine-ol-vector-layer
+                        [layerId]="layer.id"
+                        [processingGraph]="layer.workflowId"
+                        [symbology]="layer.symbology"
+                        [isVisible]="layer.isVisible"
+                        [data]="vectorData(layer.id)"
+                        (mapRedraw)="map.layerForcesRedraw()"
+                    />
+                }
+                @if (layer.layerType === 'raster' && projectTime && projectSpatialReference && tileMatrixSetOfProject) {
+                    <geoengine-ol-ogc-api-map-tile-layer
+                        [layerId]="layer.id"
+                        [dataConnectorId]="projectService.projectsDataConnectorId"
+                        [processingGraph]="layer.workflowId"
+                        [symbology]="layer.symbology"
+                        [isVisible]="layer.isVisible"
+                        [sessionToken]="sessionToken"
+                        [spatialReference]="projectSpatialReference"
+                        [tmsId]="tileMatrixSetOfProject"
+                        [time]="projectTime"
+                        (loadState)="projectService.reportRasterLayerLoadState(layer.id, $event)"
+                        (mapRedraw)="map.layerForcesRedraw()"
+                    />
                 }
             }
-        </geoengine-map-container>
-    </div>
-    @if (config.COMPONENTS.MAP_RESOLUTION_EXTENT_OVERLAY.AVAILABLE) {
-        <geoengine-map-resolution-extent-overlay
-            [bottom]="bottomContainerHeight$ | async | numberSanitizer"
-        ></geoengine-map-resolution-extent-overlay>
-    }
-    <geoengine-tab-panel
-        [visible]="layerDetailViewVisible$ | async | valueDefault: false"
-        [maxHeight]="bottomContainerHeight$ | async | numberSanitizer"
-    ></geoengine-tab-panel>
-</mat-sidenav-container>
+        }
+    </geoengine-map-container>
+
+    <geoengine-map-overlay #overlay>
+        <geoengine-layer-panel geoengineOverlayTopStart [addDataConfig]="navigation.addDataConfig()" />
+
+        <aside class="panel-card" aria-label="Panel" [hidden]="!panelOpen() || layoutService.mapMode()" geoengineOverlayTopEnd>
+            <geoengine-panel-container />
+        </aside>
+
+        <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE" />
+
+        @let sheetContent = sheetService.content();
+        @if (sheetContent && !layoutService.mapMode() && !layoutService.isLayerDetailViewVisible()) {
+            <geoengine-sheet-bar geoengineOverlayBottomStart animate.enter="rise-in" [content]="sheetContent" />
+        }
+
+        <geoengine-map-controls geoengineOverlayBottomEnd [map]="map" />
+
+        @if (sheetContent) {
+            <geoengine-sheet
+                geoengineOverlayBottom
+                [content]="sheetContent"
+                [expanded]="layoutService.isLayerDetailViewVisible()"
+                [height]="layerDetailViewHeight()"
+                [mapHeight]="mapHeight()"
+            />
+        }
+    </geoengine-map-overlay>
+</div>

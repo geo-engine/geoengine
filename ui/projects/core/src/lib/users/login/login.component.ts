@@ -1,14 +1,20 @@
-import {HttpErrorResponse} from '@angular/common/http';
 import {ChangeDetectionStrategy, Component, OnInit, inject, signal} from '@angular/core';
 import {required, form, FormField} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {firstValueFrom} from 'rxjs';
-import {geoengineValidators, NotificationService, UserService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
+import {
+    geoengineValidators,
+    NotificationService,
+    User,
+    UserService,
+    FxLayoutDirective,
+    FxFlexDirective,
+    ErrorMessageComponent,
+    GeoEngineError,
+} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
-import {User} from '../user.model';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 enum FormStatus {
     LoggedOut,
@@ -21,7 +27,17 @@ enum FormStatus {
     templateUrl: './login.component.html',
     styleUrls: ['./login.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [FormField, FxFlexDirective, FxLayoutDirective, MatButton, MatFormField, MatInput, MatProgressSpinner, SidenavHeaderComponent],
+    imports: [
+        ErrorMessageComponent,
+        FormField,
+        FxFlexDirective,
+        FxLayoutDirective,
+        MatButton,
+        MatFormField,
+        MatInput,
+        MatProgressSpinner,
+        PanelHeaderComponent,
+    ],
 })
 export class LoginComponent implements OnInit {
     private readonly config = inject(CoreConfig);
@@ -44,14 +60,15 @@ export class LoginComponent implements OnInit {
     });
 
     readonly user = signal<User | undefined>(undefined);
-    readonly invalidCredentials = signal<boolean>(false);
+    /** The error of the last failed login, e.g., wrong credentials */
+    readonly loginError = signal<GeoEngineError | undefined>(undefined);
 
     ngOnInit(): void {
         void this.onInit();
     }
 
     async onInit(): Promise<void> {
-        const session = await firstValueFrom(this.userService.getSessionStream());
+        const session = await this.userService.waitForSession();
 
         if (!session.user || session.user.isGuest) {
             this.formStatus.set(FormStatus.LoggedOut);
@@ -71,11 +88,10 @@ export class LoginComponent implements OnInit {
             });
 
             this.user.set(session.user);
-            this.invalidCredentials.set(false);
+            this.loginError.set(undefined);
             this.formStatus.set(FormStatus.LoggedIn);
-        } catch {
-            // on error
-            this.invalidCredentials.set(true);
+        } catch (error) {
+            this.loginError.set(await GeoEngineError.from(error));
             this.loginForm.password().value.set('');
             this.formStatus.set(FormStatus.LoggedOut);
         }
@@ -90,14 +106,13 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            if (
-                error instanceof HttpErrorResponse &&
-                error.error &&
-                typeof error.error === 'object' &&
-                'error' in error.error &&
-                (error.error as {error?: string}).error !== 'AnonymousAccessDisabled'
-            ) {
-                this.notificationService.error(`The backend is currently unavailable (${error.message})`);
+            const geoEngineError = await GeoEngineError.from(error);
+            // the backend refuses a guest login as `unauthorized` if anonymous access is disabled
+            if (geoEngineError.code !== 'unauthorized') {
+                this.notificationService.error(
+                    `The backend is currently unavailable: ${geoEngineError.toText('Unknown error')}`,
+                    geoEngineError,
+                );
             }
         }
     }

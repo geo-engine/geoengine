@@ -11,7 +11,7 @@ mat-toolbar {
         flex: 1;
     }
 
-    border-bottom: 1px solid var(--geoengine-divider-color);
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
 
     button[matIconButton],
     a[matIconButton] {
@@ -27,61 +27,126 @@ mat-toolbar {
     z-index: 10;
 }
 
-.zoom-prompt {
+// at the top edge, never over the middle: the map stays usable, only the buttons take clicks
+.map-notice {
     position: absolute;
-    top: 50%;
+    top: 1rem;
     left: 50%;
-    transform: translate(-50%, -50%);
+    transform: translateX(-50%);
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    max-width: calc(100% - 10rem);
-    padding: 1rem;
+    box-sizing: border-box;
+    width: min(36rem, calc(100% - 10rem));
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
     border-radius: 0.5rem;
-    background: var(--geoengine-card-background-color);
-    color: var(--geoengine-foreground-text-color);
-    @include mat.elevation(3);
+    background: var(--mat-sys-surface);
+    color: var(--mat-sys-on-surface);
+    @include mat.elevation(1);
     pointer-events: none;
 
     mat-icon {
         flex-shrink: 0;
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    .notice-text {
+        display: flex;
+        flex-direction: column;
+        flex-grow: 1;
+        min-width: 0;
+    }
+
+    .notice-title {
+        font-weight: 500;
+    }
+
+    .notice-detail {
+        font-size: 0.85rem;
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    .notice-action,
+    .notice-close {
+        flex-shrink: 0;
+        pointer-events: auto;
+    }
+
+    // a region name like "UTM 35N" must not break across lines
+    .notice-action {
+        white-space: nowrap;
     }
 }
 
-mat-drawer {
-    width: 360px;
+// next to the loading indicator, so the map stays visible while the tiles arrive
+.map-notice.rate-limit-prompt {
+    top: auto;
+    bottom: 1.5rem;
+}
 
-    .drawer-container {
+// the toolbar on top, below it the side panel and the map next to each other, filling the window
+:host {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+}
+
+mat-toolbar {
+    flex: none;
+}
+
+.workspace {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.map-area {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.side-panel {
+    flex: none;
+    box-sizing: border-box;
+    width: min(500px, 90vw);
+    border-right: 1px solid var(--mat-sys-outline-variant);
+    display: flex;
+    flex-direction: row;
+
+    mat-nav-list {
         display: flex;
-        flex-direction: row;
-        height: 100%;
+        flex-direction: column;
+        // The theme keeps the pills of the items at a distance to the edges. The items have half of their padding,
+        // so that the navigation is not wider than without that distance.
+        padding-block: 8px;
+        border-right: 1px solid var(--mat-sys-outline-variant);
 
-        mat-nav-list {
-            display: flex;
-            flex-direction: column;
-            border-right: 1px solid var(--geoengine-divider-color);
+        mat-list-item {
+            padding-inline: 8px;
 
-            mat-list-item span {
+            span {
                 text-align: center;
             }
-
-            .geoengine-logo {
-                height: 1.5rem;
-                width: auto;
-            }
-
-            .spacer {
-                flex: 1;
-            }
         }
 
-        .drawer-main {
+        .geoengine-logo {
+            height: 1.5rem;
+            width: auto;
+        }
+
+        .spacer {
             flex: 1;
-            display: flex;
-            flex-direction: column;
-            padding: 0 0.5rem;
-            overflow: auto;
         }
+    }
+
+    .side-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        padding: 0 1rem;
+        overflow: auto;
     }
 }
 
@@ -100,9 +165,10 @@ mat-drawer {
         flex-direction: column;
         gap: 1px;
 
-        box-shadow: var(--mat-fab-small-pressed-container-elevation-shadow);
-        border-radius: 50%;
-        background: solid 1px var(--mat-button-toggle-divider-color);
+        box-shadow: var(--mat-fab-small-container-elevation-shadow, var(--mat-sys-level3));
+        border-radius: var(--mat-fab-small-container-shape, var(--mat-sys-corner-medium));
+        // shows through the gap between the buttons as a divider
+        background-color: var(--mat-sys-outline-variant);
 
         .zoom-in {
             border-bottom-left-radius: 0;

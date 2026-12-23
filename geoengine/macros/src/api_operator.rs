@@ -40,9 +40,7 @@ pub fn api_operator(attr: TokenStream, item: &TokenStream) -> Result<TokenStream
 
     let attrs = &ast.attrs;
 
-    let source_field = sources_ty
-        .map(|sources_ty| quote! { pub sources: #sources_ty, })
-        .unwrap_or_default();
+    let source_field = sources_ty.map_or_default(|sources_ty| quote! { pub sources: #sources_ty, });
 
     Ok(quote_spanned! { span =>
         #(#attrs)*

@@ -1,207 +1,248 @@
 use crate::api::model::datatypes::{
     DatasetId, SpatialReference, SpatialReferenceOption, TimeInstance, TimeInterval,
 };
-use crate::api::model::responses::ErrorResponse;
 use crate::datasets::external::netcdfcf::NetCdfCf4DProviderError;
+use crate::util::problem::problem_response_error;
 use crate::{
     layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
 };
-use actix_web::HttpResponse;
-use actix_web::http::StatusCode;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
-use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::RegularTimeDimension;
-use geoengine_datatypes::util::helpers::ge_report;
-use snafu::prelude::*;
+use geoengine_error::ErrorReport;
+use geoengine_error::{
+    Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorSource, Transience,
+    classified_error,
+};
 use std::fmt;
 use std::path::PathBuf;
 use strum::IntoStaticStr;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-#[derive(Snafu, IntoStaticStr)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(debug = false)]
+#[derive(IntoStaticStr)]
 pub enum Error {
-    #[snafu(transparent)]
+    #[error(transparent)]
     DataType {
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(transparent)]
+    #[error(transparent)]
     Operator {
         source: geoengine_operators::error::Error,
     },
-    #[snafu(display("Uuid error: {source}"))]
-    Uuid {
-        source: uuid::Error,
+    #[error(invalid_input, internal_message, "Uuid error: {source}")]
+    Uuid { source: uuid::Error },
+    #[error(internal, "Serde json error: {source}")]
+    SerdeJson { source: serde_json::Error },
+    #[error(internal)]
+    Io { source: std::io::Error },
+    /// The web server failed to bind or to run.
+    #[error(wrapping, "The web server failed")]
+    WebServer {
+        source: crate::server::WebServerError,
     },
-    #[snafu(display("Serde json error: {source}"))]
-    SerdeJson {
-        source: serde_json::Error,
-    },
-    Io {
-        source: std::io::Error,
-    },
-    TokioJoin {
-        source: tokio::task::JoinError,
-    },
+    #[error(internal)]
+    TokioJoin { source: tokio::task::JoinError },
 
-    TokioSignal {
-        source: std::io::Error,
-    },
+    #[error(internal)]
+    TokioSignal { source: std::io::Error },
 
-    Reqwest {
-        source: reqwest::Error,
-    },
-    #[snafu(display("Unable to parse url: {source}"))]
-    Url {
-        source: url::ParseError,
-    },
-    Proj {
-        source: proj::ProjError,
-    },
+    #[error(external, transience = reqwest_transience)]
+    Reqwest { source: reqwest::Error },
+    #[error(invalid_input, internal_message, "Unable to parse url: {source}")]
+    Url { source: url::ParseError },
+    #[error(internal)]
+    Proj { source: proj::ProjError },
 
-    #[snafu(context(false))]
+    #[error(internal, no_context)]
     TraceOltp {
         source: opentelemetry_otlp::ExporterBuildError,
     },
 
+    #[error(internal)]
     TokioChannelSend,
 
-    #[snafu(display("Unable to parse query string: {}", source))]
-    UnableToParseQueryString {
-        source: serde_urlencoded::de::Error,
-    },
+    #[error(
+        invalid_input,
+        internal_message,
+        "Unable to parse query string: {}",
+        source
+    )]
+    UnableToParseQueryString { source: serde_urlencoded::de::Error },
 
-    #[snafu(display("Unable to serialize query string: {}", source))]
+    #[error(internal, "Unable to serialize query string: {}", source)]
     UnableToSerializeQueryString {
         source: serde_urlencoded::ser::Error,
     },
 
+    #[error(internal)]
     ServerStartup,
 
-    #[snafu(display("Invalid config: {}", reason))]
-    InvalidConfig {
-        reason: String,
+    /// Invalid settings of the server
+    #[error(internal, "Invalid config: {}", reason)]
+    InvalidConfig { reason: String },
+    #[error(
+        invalid_input,
+        caused_by,
+        no_context,
+        "The data connector definition is invalid"
+    )]
+    InvalidDataConnectorDefinition {
+        source: crate::datasets::external::stac::StacDefinitionError,
     },
-    #[snafu(display("Registration failed: {}", reason))]
-    RegistrationFailed {
-        reason: String,
-    },
-    #[snafu(display("Tried to create duplicate: {}", reason))]
-    Duplicate {
-        reason: String,
-    },
-    #[snafu(display("User does not exist or password is wrong."))]
+    #[error(internal, "Registration failed: {}", reason)]
+    RegistrationFailed { reason: String },
+    #[error(conflict, "Tried to create duplicate: {}", reason)]
+    Duplicate { reason: String },
+    #[error(unauthenticated, "User does not exist or password is wrong.")]
     LoginFailed,
+    #[error(internal)]
     LogoutFailed,
-    #[snafu(display("The session id is invalid."))]
+    #[error(unauthenticated, "The session id is invalid.")]
     InvalidSession,
-    #[snafu(display("Invalid admin token"))]
+    #[error(unauthenticated, "Invalid admin token")]
     InvalidAdminToken,
-    #[snafu(display("Header with authorization token not provided."))]
+    #[error(unauthenticated, "Header with authorization token not provided.")]
     MissingAuthorizationHeader,
-    #[snafu(display("Authentication scheme must be Bearer."))]
+    #[error(unauthenticated, "Authentication scheme must be Bearer.")]
     InvalidAuthorizationScheme,
 
-    #[snafu(display("Authorization error: {}", source))]
-    Unauthorized {
-        source: Box<Error>,
-    },
+    #[error(with = unauthorized_classification, "Authorization error: {}", source)]
+    Unauthorized { source: Box<Error> },
+    #[error(permission_denied)]
     AccessDenied,
-    #[snafu(display("Failed to create the project."))]
+    #[error(internal, "Failed to create the project.")]
     ProjectCreateFailed,
-    #[snafu(display("Failed to list projects."))]
+    #[error(internal, "Failed to list projects.")]
     ProjectListFailed,
-    #[snafu(display("The project failed to load."))]
+    #[error(internal, "The project failed to load.")]
     ProjectLoadFailed,
-    #[snafu(display("Failed to update the project."))]
+    #[error(internal, "Failed to update the project.")]
     ProjectUpdateFailed,
-    #[snafu(display("Failed to delete the project."))]
+    #[error(internal, "Failed to delete the project.")]
     ProjectDeleteFailed,
+    #[error(permission_denied)]
     PermissionFailed,
-    #[snafu(display("A permission error occurred: {source}."))]
-    PermissionDb {
-        source: Box<dyn ErrorSource>,
-    },
-    #[snafu(display("A role error occurred: {source}."))]
-    RoleDb {
-        source: Box<dyn ErrorSource>,
-    },
+    #[error(
+        label,
+        recover(crate::permissions::PermissionDbError),
+        fallback(permission_denied, internal_message),
+        "A permission error occurred"
+    )]
+    PermissionDb { source: Box<dyn ErrorSource> },
+    #[error(
+        label,
+        recover(crate::users::RoleDbError),
+        fallback(internal),
+        "A role error occurred"
+    )]
+    RoleDb { source: Box<dyn ErrorSource> },
+    #[error(permission_denied)]
     ProjectDbUnauthorized,
 
+    #[error(invalid_input)]
     InvalidNamespace,
 
+    #[error(invalid_input)]
     InvalidSpatialReference,
-    #[snafu(display("SpatialReferenceMissmatch: Found {}, expected: {}", found, expected))]
+    #[error(
+        invalid_input,
+        "SpatialReferenceMissmatch: Found {}, expected: {}",
+        found,
+        expected
+    )]
     SpatialReferenceMissmatch {
         found: SpatialReferenceOption,
         expected: SpatialReferenceOption,
     },
 
+    #[error(invalid_input)]
     InvalidWfsTypeNames,
 
+    #[error(not_found)]
     NoProcessingGraphForGivenId,
 
+    #[error(internal)]
     TokioPostgres {
         source: bb8_postgres::tokio_postgres::Error,
     },
 
+    #[error(internal, transient)]
     TokioPostgresTimeout,
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Database cannot be cleared on startup because it was started without that setting before."
-    ))]
+    )]
     ClearDatabaseOnStartupNotAllowed,
 
-    #[snafu(display("Database schema must not be `public`."))]
+    #[error(internal, "Database schema must not be `public`.")]
     InvalidDatabaseSchema,
 
-    #[snafu(display("Identifier does not have the right format."))]
+    #[error(invalid_input, "Identifier does not have the right format.")]
     InvalidUuid,
+    #[error(internal)]
     SessionNotInitialized,
 
+    #[error(internal)]
     ConfigLockFailed,
 
-    Config {
-        source: config::ConfigError,
-    },
+    #[error(internal)]
+    Config { source: config::ConfigError },
 
-    #[snafu(display("Unable to parse IP address: {source}"))]
-    AddrParse {
-        source: std::net::AddrParseError,
-    },
+    #[error(internal, "Unable to parse IP address: {source}")]
+    AddrParse { source: std::net::AddrParseError },
 
-    #[snafu(display("Missing working directory"))]
-    MissingWorkingDirectory {
-        source: std::io::Error,
-    },
+    #[error(internal, "Missing working directory")]
+    MissingWorkingDirectory { source: std::io::Error },
 
+    #[error(internal)]
     MissingSettingsDirectory,
 
+    #[error(invalid_input)]
     DataIdTypeMissMatch,
+    #[error(not_found)]
     UnknownDataId,
+    #[error(not_found, "The data connector does not exist or is not accessible")]
     UnknownProviderId,
+    #[error(invalid_input)]
     MissingDatasetId,
 
+    #[error(not_found, "The dataset does not exist or is not accessible")]
     UnknownDatasetId,
 
+    #[error(permission_denied)]
     OperationRequiresAdminPrivilige,
+    #[error(permission_denied)]
     OperationRequiresOwnerPermission,
 
-    #[snafu(display("Permission denied for dataset with id {:?}", dataset))]
-    DatasetPermissionDenied {
-        dataset: DatasetId,
-    },
+    #[error(
+        permission_denied,
+        "Permission denied for dataset with id {:?}",
+        dataset
+    )]
+    DatasetPermissionDenied { dataset: DatasetId },
 
-    #[snafu(display("Updating permission ({}, {:?}, {}) denied", role, dataset, permission))]
+    #[error(
+        permission_denied,
+        "Updating permission ({}, {:?}, {}) denied",
+        role,
+        dataset,
+        permission
+    )]
     UpdateDatasetPermission {
         role: String,
         dataset: DatasetId,
         permission: String,
     },
 
-    #[snafu(display("Permission ({}, {:?}, {}) already exists", role, dataset, permission))]
+    #[error(
+        conflict,
+        "Permission ({}, {:?}, {}) already exists",
+        role,
+        dataset,
+        permission
+    )]
     DuplicateDatasetPermission {
         role: String,
         dataset: DatasetId,
@@ -209,166 +250,212 @@ pub enum Error {
     },
 
     // TODO: move to pro folder, because permissions are pro only
-    #[snafu(display("Permission denied"))]
+    #[error(permission_denied, "Permission denied")]
     PermissionDenied,
 
-    #[snafu(display("Parameter {} must have length between {} and {}", parameter, min, max))]
+    #[error(
+        invalid_input,
+        "Parameter {} must have length between {} and {}",
+        parameter,
+        min,
+        max
+    )]
     InvalidStringLength {
         parameter: String,
         min: usize,
         max: usize,
     },
 
-    #[snafu(display("Limit must be <= {}", limit))]
-    InvalidListLimit {
-        limit: usize,
-    },
+    #[error(invalid_input, "Limit must be <= {}", limit)]
+    InvalidListLimit { limit: usize },
 
+    #[error(
+        invalid_input,
+        "Band {band} does not exist, the processing graph has {count} bands"
+    )]
+    FootprintBandOutOfRange { band: u32, count: u32 },
+
+    #[error(invalid_input)]
     UploadFieldMissingFileName,
+    #[error(not_found)]
     UnknownUploadId,
+    #[error(invalid_input)]
     PathIsNotAFile,
-    #[snafu(display("Failed loading multipart body: {reason}"))]
-    Multipart {
-        // TODO: this error is not send, so this does not work
-        // source: actix_multipart::MultipartError,
-        reason: String,
-    },
+    #[error(
+        invalid_input,
+        internal_message,
+        "Failed loading multipart body: {reason}"
+    )]
+    Multipart { reason: String },
+    #[error(invalid_input)]
     InvalidUploadFileName,
+    #[error(invalid_input)]
     InvalidDatasetIdNamespace,
+    #[error(conflict)]
     DuplicateDatasetId,
-    #[snafu(display("Dataset name '{}' already exists", dataset_name))]
-    DatasetNameAlreadyExists {
-        dataset_name: String,
-        dataset_id: DatasetId,
-    },
-    #[snafu(display("Dataset name '{}' does not exist", dataset_name))]
-    UnknownDatasetName {
-        dataset_name: String,
-    },
+    #[error(conflict, "Dataset name '{}' already exists", dataset_name)]
+    DatasetNameAlreadyExists { dataset_name: String },
+    #[error(
+        not_found,
+        "Dataset with name '{}' does not exist or is not accessible",
+        dataset_name
+    )]
+    UnknownDatasetName { dataset_name: String },
+    #[error(invalid_input)]
     InvalidDatasetName,
-    #[snafu(display("Layer name '{layer_name}' is invalid"))]
-    DatasetInvalidLayerName {
-        layer_name: String,
-    },
+    #[error(invalid_input, "Layer name '{layer_name}' is invalid")]
+    DatasetInvalidLayerName { layer_name: String },
+    #[error(invalid_input)]
     DatasetHasNoAutoImportableLayer,
-    #[snafu(display("GdalError: {}", source))]
-    Gdal {
-        source: gdal::errors::GdalError,
-    },
+    #[error(internal, "GdalError: {}", source)]
+    Gdal { source: gdal::errors::GdalError },
+    #[error(invalid_input)]
     EmptyDatasetCannotBeImported,
+    #[error(invalid_input)]
     NoMainFileCandidateFound,
+    #[error(invalid_input)]
     NoFeatureDataTypeForColumnDataType,
 
-    #[snafu(display("Spatial reference '{srs_string}' is unknown"))]
-    UnknownSpatialReference {
-        srs_string: String,
-    },
+    #[error(invalid_input, "Spatial reference '{srs_string}' is unknown")]
+    UnknownSpatialReference { srs_string: String },
 
+    #[error(internal)]
     NotYetImplemented,
 
-    #[snafu(display("Band '{band_name}' does not exist"))]
-    StacNoSuchBand {
-        band_name: String,
-    },
+    #[error(invalid_input, "Band '{band_name}' does not exist")]
+    StacNoSuchBand { band_name: String },
+    #[error(external)]
     StacInvalidGeoTransform,
+    #[error(external)]
     StacInvalidBbox,
-    #[snafu(display("Irregular time dimensions are not supported by the STAC provider"))]
+    #[error(
+        invalid_input,
+        "Irregular time dimensions are not supported by the STAC provider"
+    )]
     StacIrregularTimeDimensionNotSupported,
-    #[snafu(display(
+    #[error(
+        external,
+        internal_message,
         "Failed to parse stac response from '{url}'. Error: {error}\nOriginal Response: {response}"
-    ))]
+    )]
     StacJsonResponse {
         url: String,
         response: String,
         error: serde_json::Error,
     },
+    #[error(invalid_input)]
     RasterDataTypeNotSupportByGdal,
 
+    #[error(invalid_input)]
     MissingSpatialReference,
 
+    #[error(invalid_input)]
     WcsVersionNotSupported,
+    #[error(invalid_input)]
     WcsGridOriginMustEqualBoundingboxUpperLeft,
+    #[error(invalid_input)]
     WcsBoundingboxCrsMustEqualGridBaseCrs,
+    #[error(invalid_input)]
     WcsInvalidGridOffsets,
 
+    #[error(invalid_input)]
     InvalidDatasetId,
 
+    #[error(external)]
     PangaeaNoTsv,
+    #[error(external)]
     GfbioMissingAbcdField,
-    #[snafu(display("The response from the EDR server does not match the expected format."))]
+    #[error(
+        external,
+        "The response from the EDR server does not match the expected format."
+    )]
     EdrInvalidMetadataFormat,
+    #[error(invalid_input)]
     ExpectedExternalDataId,
+    #[error(invalid_input)]
     InvalidDataId,
 
+    #[error(not_found)]
     Nature40UnknownRasterDbname,
+    #[error(external)]
     Nature40WcsDatasetMissingLabelInMetadata,
 
-    #[snafu(display("FlexiLogger initialization error"))]
+    #[error(internal, "FlexiLogger initialization error")]
     Logger {
         source: flexi_logger::FlexiLoggerError,
     },
 
-    #[snafu(display("Spatial reference system '{srs_string}' is unknown"))]
-    UnknownSrsString {
-        srs_string: String,
-    },
+    #[error(invalid_input, "Spatial reference system '{srs_string}' is unknown")]
+    UnknownSrsString { srs_string: String },
 
-    #[snafu(display("Axis ordering is unknown for SRS '{srs_string}'"))]
-    AxisOrderingNotKnownForSrs {
-        srs_string: String,
-    },
+    #[error(invalid_input, "Axis ordering is unknown for SRS '{srs_string}'")]
+    AxisOrderingNotKnownForSrs { srs_string: String },
 
-    #[snafu(display("Anonymous access is disabled, please log in"))]
+    #[error(unauthenticated, "Anonymous access is disabled, please log in")]
     AnonymousAccessDisabled,
 
-    #[snafu(display("User registration is disabled"))]
+    #[error(permission_denied, "User registration is disabled")]
     UserRegistrationDisabled,
 
-    UserDoesNotExist,
+    #[error(not_found, "User with id {user_id} does not exist.")]
+    UserDoesNotExist { user_id: crate::users::UserId },
+    #[error(not_found)]
     RoleDoesNotExist,
+    #[error(conflict)]
     RoleWithNameAlreadyExists,
+    #[error(conflict)]
     RoleAlreadyAssigned,
+    #[error(conflict)]
     RoleNotAssigned,
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WCS request endpoint {} must match identifier {}",
         endpoint,
         identifier
-    ))]
+    )]
     WCSEndpointIdentifierMissmatch {
         endpoint: ProcessingGraphId,
         identifier: ProcessingGraphId,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WCS request endpoint {} must match identifiers {}",
         endpoint,
         identifiers
-    ))]
+    )]
     WCSEndpointIdentifiersMissmatch {
         endpoint: ProcessingGraphId,
         identifiers: ProcessingGraphId,
     },
-    #[snafu(display("WMS request endpoint {} must match layer {}", endpoint, layer))]
+    #[error(
+        invalid_input,
+        "WMS request endpoint {} must match layer {}",
+        endpoint,
+        layer
+    )]
     WMSEndpointLayerMissmatch {
         endpoint: ProcessingGraphId,
         layer: ProcessingGraphId,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WFS request endpoint {} must match type_names {}",
         endpoint,
         type_names
-    ))]
+    )]
     WFSEndpointTypeNamesMissmatch {
         endpoint: ProcessingGraphId,
         type_names: ProcessingGraphId,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "WMS unsupported image size: {}x{}, max is {}x{}",
         width,
         height,
         max_width,
         max_height
-    ))]
+    )]
     WMSInvalidImageSize {
         width: u32,
         height: u32,
@@ -376,245 +463,300 @@ pub enum Error {
         max_height: u32,
     },
 
-    #[snafu(context(false))]
-    NetCdfCf4DProvider {
-        source: NetCdfCf4DProviderError,
-    },
+    #[error(label, no_context)]
+    NetCdfCf4DProvider { source: NetCdfCf4DProviderError },
 
+    #[error(external)]
     AbcdUnitIdColumnMissingInDatabase,
 
+    #[error(invalid_input)]
     BaseUrlMustEndWithSlash,
 
-    #[snafu(context(false))]
-    LayerDb {
-        source: crate::layers::LayerDbError,
+    #[error(label, no_context)]
+    LayerDb { source: crate::layers::LayerDbError },
+
+    #[error(wrapping, no_context, "{source}")]
+    ProjectDb {
+        source: crate::projects::error::ProjectDbError,
     },
 
-    #[snafu(display("Operator '{operator}' is unknown"))]
-    UnknownOperator {
-        operator: String,
-    },
+    #[error(invalid_input, "Operator '{operator}' is unknown")]
+    UnknownOperator { operator: String },
 
-    #[snafu(display("The id is expected to be an uuid, but it is '{found}'."))]
-    IdStringMustBeUuid {
-        found: String,
-    },
+    #[error(
+        invalid_input,
+        "The id is expected to be an uuid, but it is '{found}'."
+    )]
+    IdStringMustBeUuid { found: String },
 
-    #[snafu(context(false), display("TaskError: {}", source))]
-    Task {
-        source: crate::tasks::TaskError,
-    },
+    #[error(label, no_context, "TaskError: {}", source)]
+    Task { source: crate::tasks::TaskError },
 
-    #[snafu(display("'{id}' is not a known layer collection id"))]
-    UnknownLayerCollectionId {
-        id: LayerCollectionId,
-    },
-    #[snafu(display("'{id}' is not a known layer id"))]
-    UnknownLayerId {
-        id: LayerId,
-    },
+    #[error(not_found, "'{id}' is not a known layer collection id")]
+    UnknownLayerCollectionId { id: LayerCollectionId },
+    #[error(not_found, "'{id}' is not a known layer id")]
+    UnknownLayerId { id: LayerId },
+    #[error(invalid_input)]
     InvalidLayerCollectionId,
+    #[error(invalid_input)]
     InvalidLayerId,
 
-    #[snafu(context(false))]
+    #[error(label, no_context)]
     ProcessingGraphApi {
         source: crate::api::handlers::processing_graphs::ProcessingGraphApiError,
     },
 
-    Api {
-        source: anyhow::Error,
-    },
+    #[error(invalid_input)]
+    Api { source: anyhow::Error },
 
-    #[snafu(display("The sub path '{}' escapes the base path '{}'", sub_path.display(), base.display()))]
-    SubPathMustNotEscapeBasePath {
-        base: PathBuf,
-        sub_path: PathBuf,
-    },
+    #[error(
+        invalid_input,
+        internal_message,
+        "The sub path '{}' escapes the base path '{}'",
+        sub_path.display(),
+        base.display()
+    )]
+    SubPathMustNotEscapeBasePath { base: PathBuf, sub_path: PathBuf },
 
-    #[snafu(display("The sub path '{}' contains references to the parent '{}'", sub_path.display(), base.display()))]
-    PathMustNotContainParentReferences {
-        base: PathBuf,
-        sub_path: PathBuf,
-    },
+    #[error(
+        invalid_input,
+        internal_message,
+        "The sub path '{}' contains references to the parent '{}'",
+        sub_path.display(),
+        base.display()
+    )]
+    PathMustNotContainParentReferences { base: PathBuf, sub_path: PathBuf },
 
-    #[snafu(display("Time instance must be between {} and {}, but is {}", min.inner(), max.inner(), is))]
+    #[error(
+        invalid_input,
+        "Time instance must be between {} and {}, but is {}",
+        min.inner(),
+        max.inner(),
+        is
+    )]
     InvalidTimeInstance {
         min: TimeInstance,
         max: TimeInstance,
         is: i64,
     },
 
-    #[snafu(display("ParseU32: {}", source))]
+    #[error(invalid_input, internal_message, "ParseU32: {}", source)]
     ParseU32 {
         source: <u32 as std::str::FromStr>::Err,
     },
-    #[snafu(display("InvalidSpatialReferenceString: {}", spatial_reference_string))]
-    InvalidSpatialReferenceString {
-        spatial_reference_string: String,
-    },
+    #[error(
+        invalid_input,
+        "InvalidSpatialReferenceString: {}",
+        spatial_reference_string
+    )]
+    InvalidSpatialReferenceString { spatial_reference_string: String },
 
-    #[snafu(context(false), display("OidcError: {}", source))]
-    Oidc {
-        source: crate::users::OidcError,
-    },
+    #[error(label, no_context, "OidcError: {}", source)]
+    Oidc { source: crate::users::OidcError },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Could not resolve a Proj string for this SpatialReference: {}",
         spatial_ref
-    ))]
-    ProjStringUnresolvable {
-        spatial_ref: SpatialReference,
-    },
+    )]
+    ProjStringUnresolvable { spatial_ref: SpatialReference },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Cannot resolve the query's BBOX ({:?}) in the selected SRS ({})",
         query_bbox,
         query_srs
-    ))]
+    )]
     UnresolvableQueryBoundingBox2DInSrs {
         query_srs: SpatialReference,
         query_bbox: crate::api::model::datatypes::BoundingBox2D,
     },
 
-    #[snafu(display("Result Descriptor field '{}' {}", field, cause))]
-    LayerResultDescriptorMissingFields {
-        field: String,
-        cause: String,
-    },
+    #[error(invalid_input, "Result Descriptor field '{}' {}", field, cause)]
+    LayerResultDescriptorMissingFields { field: String, cause: String },
 
+    #[error(invalid_input)]
     ProviderDoesNotSupportBrowsing,
 
+    #[error(invalid_input)]
     InvalidPath,
 
-    #[snafu(display("Functionality is not implemented: '{}'", message))]
-    NotImplemented {
-        message: String,
-    },
+    /// The request asks for something that the addressed resource does not support, e.g. a search
+    /// type or the provenance of a data connector without provenance
+    #[error(invalid_input, "{message}")]
+    UnsupportedRequest { message: String },
 
-    #[snafu(display("Invalid number: {}", source))]
-    InvalidNumber {
-        source: typed_floats::InvalidNumber,
-    },
+    #[error(invalid_input, internal_message, "Invalid number: {}", source)]
+    InvalidNumber { source: typed_floats::InvalidNumber },
 
+    #[error(internal)]
     UnexpectedInvalidDbTypeConversion,
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Unexpected database version during migration, expected `{}` but found `{}`",
         expected,
         found
-    ))]
-    UnexpectedDatabaseVersionDuringMigration {
-        expected: String,
-        found: String,
-    },
+    )]
+    UnexpectedDatabaseVersionDuringMigration { expected: String, found: String },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Aruna providers are no longer supported. Remove them before migrating. Existing Aruna providers (id, name): {}",
         providers.join(", ")
-    ))]
-    ArunaProvidersExist {
-        providers: Vec<String>,
-    },
+    )]
+    ArunaProvidersExist { providers: Vec<String> },
 
-    #[snafu(display("Raster band names must be unique. Found {duplicate_key} more than once."))]
-    RasterBandNamesMustBeUnique {
-        duplicate_key: String,
-    },
-    #[snafu(display("Raster band names must not be empty"))]
+    #[error(
+        invalid_input,
+        "Raster band names must be unique. Found {duplicate_key} more than once."
+    )]
+    RasterBandNamesMustBeUnique { duplicate_key: String },
+    #[error(invalid_input, "Raster band names must not be empty")]
     RasterBandNameMustNotBeEmpty,
-    #[snafu(display("Raster band names must not be longer than 256 bytes"))]
+    #[error(invalid_input, "Raster band names must not be longer than 256 bytes")]
     RasterBandNameTooLong,
 
-    #[snafu(display("Resource id is invalid: type: {}, id: {}", resource_type, resource_id))]
+    #[error(
+        invalid_input,
+        "Resource id is invalid: type: {}, id: {}",
+        resource_type,
+        resource_id
+    )]
     InvalidResourceId {
         resource_type: String,
         resource_id: String,
     },
 
-    #[snafu(display("Unknown volume name: {}", volume_name))]
-    UnknownVolumeName {
-        volume_name: String,
-    },
+    #[error(not_found, "Unknown volume name: {}", volume_name)]
+    UnknownVolumeName { volume_name: String },
 
-    #[snafu(display("Cannot access path of volume with name {}", volume_name))]
-    CannotAccessVolumePath {
-        volume_name: String,
-    },
+    #[error(internal, "Cannot access path of volume with name {}", volume_name)]
+    CannotAccessVolumePath { volume_name: String },
 
-    #[snafu(display("A provider with id '{}' already exists", provider_id))]
-    ProviderIdAlreadyExists {
-        provider_id: DataProviderId,
-    },
+    #[error(conflict, "A provider with id '{}' already exists", provider_id)]
+    ProviderIdAlreadyExists { provider_id: DataProviderId },
 
-    #[snafu(display("An existing provider's type cannot be modified"))]
+    #[error(invalid_input, "An existing provider's type cannot be modified")]
     ProviderTypeUnmodifiable,
 
-    #[snafu(display("An existing provider's id cannot be modified"))]
+    #[error(invalid_input, "An existing provider's id cannot be modified")]
     ProviderIdUnmodifiable,
 
-    #[snafu(display("Unknown resource name {} of kind {}", name, kind))]
-    UnknownResource {
-        kind: String,
-        name: String,
-    },
+    #[error(
+        not_found,
+        "Resource '{name}' of kind {kind} does not exist or is not accessible"
+    )]
+    UnknownResource { kind: String, name: String },
 
-    #[snafu(display("MachineLearning error: {}", source))]
+    #[error(
+        label,
+        recover(crate::machine_learning::error::MachineLearningError),
+        fallback(internal),
+        "MachineLearning error: {}",
+        source
+    )]
     MachineLearning {
         // TODO: make `source: MachineLearningError`, once pro features is removed
         source: Box<dyn ErrorSource>,
     },
 
+    #[error(label)]
     DatasetName {
         source: crate::datasets::DatasetNameError,
     },
 
+    #[error(label)]
     MlModelName {
         source: geoengine_datatypes::machine_learning::MlModelNameError,
     },
 
-    #[snafu(display("WildLIVE connector error: {source}"), context(false))]
+    #[error(label, no_context, "WildLIVE connector error: {source}")]
     Wildlive {
         source: crate::datasets::external::WildliveError,
     },
-    #[snafu(display(
+    #[error(
+        conflict,
         "Dataset tile time `{times:?}` conflict with existing times `{existing_times:?}`"
-    ))]
+    )]
     DatasetTileTimeConflict {
         times: Vec<TimeInterval>,
         existing_times: Vec<TimeInterval>,
     },
-    #[snafu(display(
+    #[error(
+        conflict,
         "Dataset tile times `{times:?}` conflict with dataset regularity {time_dim:?}"
-    ))]
+    )]
     DatasetTileRegularTimeConflict {
         times: Vec<TimeInterval>,
         time_dim: RegularTimeDimension,
     },
-    #[snafu(display(
+    #[error(
+        conflict,
         "Dataset tile z-index of files `{files:?}` conflict with existing tiles with the same z-indexes"
-    ))]
-    DatasetTileZIndexConflict {
-        files: Vec<String>,
-    },
+    )]
+    DatasetTileZIndexConflict { files: Vec<String> },
 }
 
-impl actix_web::error::ResponseError for Error {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from_service_error(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        match self {
-            Error::Unauthorized { source: _ } => StatusCode::UNAUTHORIZED,
-            Error::Duplicate { reason: _ } => StatusCode::CONFLICT,
-            _ => StatusCode::BAD_REQUEST,
-        }
+/// The classification of [`Error::Unauthorized`], which wraps every error of the authentication
+/// of a request: it is [`ErrorKind::Unauthenticated`] only for a genuine authentication failure,
+/// i.e. a missing or invalid header, session or token. Other sources, e.g. an operation that
+/// requires an admin or a database failure while loading the session, keep their own kind and
+/// transience.
+///
+/// Its display text only names the category of its source, so it is a
+/// [label](ErrorLevel::as_label) in both cases: the `detail` of an API response is the message of
+/// the source, e.g. `User does not exist or password is wrong.`, while the type stays
+/// `unauthorized` for a genuine authentication failure.
+fn unauthorized_classification(source: &Error) -> ErrorLevel<'_> {
+    match source.kind() {
+        ErrorKind::Unauthenticated | ErrorKind::InvalidInput => Classification::unauthenticated()
+            .embedding(source)
+            .as_label(),
+        ErrorKind::NotFound
+        | ErrorKind::PermissionDenied
+        | ErrorKind::Conflict
+        | ErrorKind::External
+        | ErrorKind::Internal
+        | ErrorKind::Cancelled => ErrorLevel::label(source),
     }
 }
+
+/// The classification of a failure to get a database connection from the pool: only a timeout of
+/// the pool is transient.
+pub(crate) fn bb8_classification(
+    source: &bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+) -> ErrorLevel<'static> {
+    match source {
+        bb8_postgres::bb8::RunError::User(_) => Classification::internal().into(),
+        bb8_postgres::bb8::RunError::TimedOut => Classification::internal().transient().into(),
+    }
+}
+
+/// Whether retrying a failed HTTP request to an external service may succeed: after a timeout,
+/// a connection failure, rate limiting or an unavailable gateway or service.
+pub(crate) fn reqwest_transience(error: &reqwest::Error) -> Transience {
+    let transient_status = error.status().is_some_and(|status| {
+        matches!(
+            status,
+            reqwest::StatusCode::TOO_MANY_REQUESTS
+                | reqwest::StatusCode::BAD_GATEWAY
+                | reqwest::StatusCode::SERVICE_UNAVAILABLE
+                | reqwest::StatusCode::GATEWAY_TIMEOUT
+        )
+    });
+    if error.is_timeout() || error.is_connect() || transient_status {
+        Transience::Transient
+    } else {
+        Transience::Permanent
+    }
+}
+
+problem_response_error!(Error);
 
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", ge_report(self))
+        write!(f, "{}", ErrorReport::new(self))
     }
 }
 
@@ -671,10 +813,10 @@ impl From<reqwest::Error> for Error {
     }
 }
 
-impl From<actix_multipart::MultipartError> for Error {
-    fn from(source: actix_multipart::MultipartError) -> Self {
+impl From<axum::extract::multipart::MultipartError> for Error {
+    fn from(source: axum::extract::multipart::MultipartError) -> Self {
         Self::Multipart {
-            reason: source.to_string(),
+            reason: source.body_text(),
         }
     }
 }
@@ -718,5 +860,190 @@ impl From<crate::datasets::DatasetNameError> for Error {
 impl From<geoengine_datatypes::machine_learning::MlModelNameError> for Error {
     fn from(source: geoengine_datatypes::machine_learning::MlModelNameError) -> Self {
         Error::MlModelName { source }
+    }
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::*;
+    use crate::api::handlers::ogc::error::OgcApiError;
+    use crate::api::handlers::projects::ProjectHandlerError;
+    use crate::api::model::responses::datasets::errors::AddDatasetTilesError;
+    use crate::permissions::PermissionDbError;
+    use crate::projects::ProjectId;
+    use crate::projects::error::ProjectDbError;
+    use crate::users::RoleDbError;
+    use geoengine_datatypes::dataset::NamedData;
+    use geoengine_error::{ErrorKind, Visibility};
+    use geoengine_operators::source::GdalProcessPoolError;
+    use geoengine_operators::source::gdal_worker_process::process_common::{
+        IpcProcessError, IpcProcessGdalErrorKind,
+    };
+
+    #[test]
+    fn it_delegates_wrapped_operator_errors_and_exposes_their_chain() {
+        let error = Error::Operator {
+            source: geoengine_operators::error::Error::UnknownDatasetName {
+                name: NamedData::with_system_name("ndvi"),
+            },
+        };
+
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(
+            error.classified_source().map(ClassifiedError::kind),
+            Some(ErrorKind::NotFound)
+        );
+        assert_eq!(
+            ErrorReport::public(&error).messages(),
+            ["Dataset with name 'ndvi' does not exist or is not accessible"]
+        );
+    }
+
+    #[test]
+    fn it_classifies_a_database_pool_timeout_as_transient() {
+        let error = Error::TokioPostgresTimeout;
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(error.is_transient());
+    }
+
+    #[test]
+    fn it_keeps_io_errors_internal() {
+        let error = Error::Io {
+            source: std::io::Error::other("/var/lib/geoengine/upload: permission denied"),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert_eq!(error.visibility(), Visibility::Internal);
+        assert!(!error.is_transient());
+        assert_eq!(ErrorReport::public(&error).messages(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn it_classifies_missing_authentication_as_unauthenticated() {
+        let error = Error::Unauthorized {
+            source: Box::new(Error::MissingAuthorizationHeader),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Unauthenticated);
+        assert_eq!(
+            ErrorReport::public(&error).messages(),
+            ["Header with authorization token not provided."]
+        );
+    }
+
+    #[test]
+    fn it_classifies_duplicates_as_conflicts() {
+        let error = Error::Duplicate {
+            reason: "E-mail already exists".to_string(),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+        assert_eq!(error.visibility(), Visibility::Public);
+    }
+
+    #[test]
+    fn it_delegates_handler_errors_to_the_project_database_error() {
+        let project = ProjectId::from_u128(0x1);
+        let error = ProjectHandlerError::LoadProjectVersion {
+            source: ProjectDbError::ProjectNotFound { project },
+        };
+
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(
+            ErrorReport::public(&error).messages(),
+            [
+                "Could not load project version".to_string(),
+                format!("Project {project} does not exist")
+            ]
+        );
+    }
+
+    #[test]
+    fn it_takes_kind_and_transience_of_a_pool_timeout_inside_a_permission_db_error() {
+        let error = Error::PermissionDb {
+            source: Box::new(PermissionDbError::Bb8 {
+                source: bb8_postgres::bb8::RunError::TimedOut,
+            }),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(error.is_transient());
+        assert_eq!(ErrorReport::public(&error).messages(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn it_classifies_a_missing_admin_privilege_inside_unauthorized_as_permission_denied() {
+        let error = Error::Unauthorized {
+            source: Box::new(Error::OperationRequiresAdminPrivilige),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn it_keeps_a_session_lookup_timeout_inside_unauthorized_internal_and_transient() {
+        let error = Error::Unauthorized {
+            source: Box::new(Error::TokioPostgresTimeout),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(error.is_transient());
+    }
+
+    #[test]
+    fn it_delegates_role_db_errors_to_the_recovered_source() {
+        let error = Error::RoleDb {
+            source: Box::new(RoleDbError::RoleAlreadyExists {
+                role_name: "foo".to_string(),
+            }),
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+    }
+
+    #[test]
+    fn it_stays_transient_below_a_level_with_an_own_kind() {
+        let error = OgcApiError::Service {
+            source: Error::TokioPostgresTimeout,
+        };
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(error.is_transient());
+    }
+
+    #[test]
+    fn it_keeps_a_cancelled_query_cancelled_when_wrapped() {
+        let wrapped = Error::Operator {
+            source: geoengine_operators::error::Error::QueryCanceled,
+        };
+
+        assert_eq!(wrapped.kind(), ErrorKind::Cancelled);
+        assert!(!wrapped.is_transient());
+
+        let caused = OgcApiError::Service { source: wrapped };
+
+        assert_eq!(caused.kind(), ErrorKind::Cancelled);
+        assert!(!caused.is_transient());
+    }
+
+    #[test]
+    fn it_blames_the_request_only_for_bad_tile_files() {
+        let missing_file = AddDatasetTilesError::CannotOpenTileFile {
+            source: GdalProcessPoolError::IpcProcessError {
+                source: IpcProcessError::GdalError {
+                    kind: IpcProcessGdalErrorKind::FileNotFound,
+                    details: "tile.tif: No such file or directory".to_string(),
+                },
+            },
+            file_path: "tile.tif".to_string(),
+        };
+        let worker_panic = AddDatasetTilesError::CannotOpenTileFile {
+            source: GdalProcessPoolError::WorkerPanic,
+            file_path: "tile.tif".to_string(),
+        };
+
+        assert_eq!(missing_file.kind(), ErrorKind::InvalidInput);
+        assert_eq!(worker_panic.kind(), ErrorKind::Internal);
     }
 }

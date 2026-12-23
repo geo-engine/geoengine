@@ -37,10 +37,7 @@ use geoengine_operators::source::{
 use geoengine_operators::{
     engine::{MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor},
     mock::MockDatasetDataSourceLoadingInfo,
-    source::{
-        GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-        OgrSourceDataset,
-    },
+    source::{GdalLoadingInfo, MultiBandGdalMetaDataProvider, OgrSourceDataset},
 };
 use reqwest::{Client, header};
 use serde::{Deserialize, Serialize};
@@ -567,20 +564,16 @@ impl GfbioCollectionsDataProvider {
             ))
             .send()
             .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?
+            .map_err(crate::datasets::external::pangaea::reqwest_loading_info_error)?
             .json()
             .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?;
+            .map_err(crate::datasets::external::pangaea::reqwest_loading_info_error)?;
 
         let smd = pmd
             .get_ogr_metadata(&client, self.cache_ttl)
             .await
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
 
         Ok(Box::new(smd))
@@ -808,7 +801,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 .create_gfbio_loading_info(&dataset, unit.as_deref())
                 .await
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 }),
             GfBioCollectionId::PangaeaLayer {
                 collection: _,
@@ -817,7 +810,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 .create_pangaea_loading_info(&dataset)
                 .await
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 }),
             _ => Err(geoengine_operators::error::Error::InvalidDataId),
         }
@@ -839,30 +832,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
     }
 }
 
-#[async_trait]
-impl
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for GfbioCollectionsDataProvider
-{
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
-        Err(geoengine_operators::error::Error::NotYetImplemented)
-    }
-}
+impl MultiBandGdalMetaDataProvider for GfbioCollectionsDataProvider {}
 
 #[cfg(test)]
 mod tests {

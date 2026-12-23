@@ -51,6 +51,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -72,6 +73,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -97,6 +100,7 @@ class OGCAPIApi:
         _param = self._collection_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -122,6 +126,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -143,6 +148,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -168,6 +175,7 @@ class OGCAPIApi:
         _param = self._collection_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -193,6 +201,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -214,6 +223,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -239,6 +250,7 @@ class OGCAPIApi:
         _param = self._collection_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -259,6 +271,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         _request_auth,
         _content_type,
         _headers,
@@ -272,7 +285,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -284,6 +297,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         # process the query parameters
         # process the header parameters
         # process the form parameters
@@ -291,7 +306,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -306,7 +321,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -327,7 +342,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -349,7 +365,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -376,6 +394,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tileset_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -403,7 +422,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -425,7 +445,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -452,6 +474,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tileset_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -479,7 +502,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -501,7 +525,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -528,6 +554,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tileset_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -550,6 +577,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         tile_matrix_set_id,
         _request_auth,
         _content_type,
@@ -564,7 +592,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -576,6 +604,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         if tile_matrix_set_id is not None:
             _path_params['tileMatrixSetId'] = tile_matrix_set_id
         # process the query parameters
@@ -585,7 +615,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -600,7 +630,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -621,6 +651,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -642,6 +673,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -667,6 +700,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -693,6 +727,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -714,6 +749,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -739,6 +776,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -765,6 +803,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -786,6 +825,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -811,6 +852,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -832,6 +874,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         _request_auth,
         _content_type,
         _headers,
@@ -845,7 +888,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -857,6 +900,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         # process the query parameters
         # process the header parameters
         # process the form parameters
@@ -864,7 +909,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -879,7 +924,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -900,7 +945,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -922,7 +968,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -949,6 +997,7 @@ class OGCAPIApi:
         _param = self._collection_tileset_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -976,7 +1025,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -998,7 +1048,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -1025,6 +1077,7 @@ class OGCAPIApi:
         _param = self._collection_tileset_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -1052,7 +1105,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1074,7 +1128,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -1101,6 +1157,7 @@ class OGCAPIApi:
         _param = self._collection_tileset_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -1123,6 +1180,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         tile_matrix_set_id,
         _request_auth,
         _content_type,
@@ -1137,7 +1195,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1149,6 +1207,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         if tile_matrix_set_id is not None:
             _path_params['tileMatrixSetId'] = tile_matrix_set_id
         # process the query parameters
@@ -1158,7 +1218,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1173,7 +1233,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -1194,6 +1254,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1215,6 +1276,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1240,6 +1303,7 @@ class OGCAPIApi:
         _param = self._collection_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1266,6 +1330,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1287,6 +1352,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1312,6 +1379,7 @@ class OGCAPIApi:
         _param = self._collection_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1338,6 +1406,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1359,6 +1428,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1384,6 +1455,7 @@ class OGCAPIApi:
         _param = self._collection_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1405,6 +1477,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         _request_auth,
         _content_type,
         _headers,
@@ -1418,7 +1491,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1430,6 +1503,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         # process the query parameters
         # process the header parameters
         # process the form parameters
@@ -1437,7 +1512,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -1452,7 +1527,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -1746,7 +1821,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -1781,7 +1856,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -2038,7 +2113,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2057,7 +2132,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -2093,7 +2168,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2121,7 +2197,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2160,6 +2238,7 @@ class OGCAPIApi:
         _param = self._coverage_tile_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             tile_matrix=tile_matrix,
             tile_row=tile_row,
@@ -2175,6 +2254,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2194,7 +2274,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2222,7 +2303,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2261,6 +2344,7 @@ class OGCAPIApi:
         _param = self._coverage_tile_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             tile_matrix=tile_matrix,
             tile_row=tile_row,
@@ -2276,6 +2360,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2295,7 +2380,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2323,7 +2409,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2362,6 +2450,7 @@ class OGCAPIApi:
         _param = self._coverage_tile_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             tile_matrix=tile_matrix,
             tile_row=tile_row,
@@ -2377,6 +2466,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2391,6 +2481,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         tile_matrix_set_id,
         tile_matrix,
         tile_row,
@@ -2411,7 +2502,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2423,6 +2514,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         if tile_matrix_set_id is not None:
             _path_params['tileMatrixSetId'] = tile_matrix_set_id
         if tile_matrix is not None:
@@ -2450,7 +2543,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'image/tiff; application=geotiff'
@@ -2465,7 +2558,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -2707,7 +2800,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -2726,7 +2819,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -2762,7 +2855,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2788,7 +2882,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2823,6 +2919,7 @@ class OGCAPIApi:
         _param = self._tile_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             tile_matrix=tile_matrix,
             tile_row=tile_row,
@@ -2836,6 +2933,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2855,7 +2953,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2881,7 +2980,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -2916,6 +3017,7 @@ class OGCAPIApi:
         _param = self._tile_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             tile_matrix=tile_matrix,
             tile_row=tile_row,
@@ -2929,6 +3031,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -2948,7 +3051,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        collection_id: Annotated[StrictStr, Field(description="ID of the collection, which must be the ID of the layer")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         tile_matrix: Annotated[int, Field(strict=True, ge=0, description="Tile matrix level")],
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
@@ -2974,7 +3078,9 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param collection_id: ID of the collection, which must be the ID of the layer (required)
+        :type collection_id: str
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param tile_matrix: Tile matrix level (required)
         :type tile_matrix: int
@@ -3009,6 +3115,7 @@ class OGCAPIApi:
         _param = self._tile_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            collection_id=collection_id,
             tile_matrix_set_id=tile_matrix_set_id,
             tile_matrix=tile_matrix,
             tile_row=tile_row,
@@ -3022,6 +3129,7 @@ class OGCAPIApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytes",
+            '204': None,
             '400': None,
             '404': None,
         }
@@ -3036,6 +3144,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        collection_id,
         tile_matrix_set_id,
         tile_matrix,
         tile_row,
@@ -3054,7 +3163,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3066,6 +3175,8 @@ class OGCAPIApi:
             _path_params['dataConnectorId'] = data_connector_id
         if layer_id is not None:
             _path_params['layerId'] = layer_id
+        if collection_id is not None:
+            _path_params['collectionId'] = collection_id
         if tile_matrix_set_id is not None:
             _path_params['tileMatrixSetId'] = tile_matrix_set_id
         if tile_matrix is not None:
@@ -3085,7 +3196,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'image/png'
@@ -3100,7 +3211,7 @@ class OGCAPIApi:
 
         return self.api_client.param_serialize(
             method='GET',
-            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}',
+            resource_path='/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -3121,7 +3232,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3143,7 +3254,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -3197,7 +3308,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3219,7 +3330,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -3273,7 +3384,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
-        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3295,7 +3406,7 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
-        :param tile_matrix_set_id: Tile matrix set identifier (required)
+        :param tile_matrix_set_id: Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`. (required)
         :type tile_matrix_set_id: TileMatrixSetId
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -3358,7 +3469,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3379,7 +3490,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'
@@ -3636,7 +3747,7 @@ class OGCAPIApi:
 
         _path_params: Dict[str, str] = {}
         _query_params: List[Tuple[str, str]] = []
-        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _header_params: Dict[str, Any] = self.api_client._merge_headers(_headers)
         _form_params: List[Tuple[str, str]] = []
         _files: Dict[
             str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
@@ -3655,7 +3766,7 @@ class OGCAPIApi:
 
 
         # set the HTTP header `Accept`
-        if 'Accept' not in _header_params:
+        if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
                     'application/json'

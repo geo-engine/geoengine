@@ -3,9 +3,11 @@ mod common '../common.justfile'
 _default:
     @just --list
 
+[arg("with-deps", long="with-deps", value="true", help="Whether to install the system dependencies of Playwright.")]
 [group("install")]
-install: common::_clear
+install with-deps="false": common::_clear
     npm ci
+    npx playwright install {{ if with-deps == "true" { "--with-deps" } else { "" } }} --only-shell chromium
 
 [group("install")]
 upgrade: common::_clear
@@ -33,7 +35,19 @@ lint fix="false": common::_clear (format fix)
 format write="false": common::_clear
     npx prettier {{ if write == "true" { "--write" } else { "--check" } }} .
 
-test:
+# Compare the pages with the screenshots in `docs/screenshots` without writing images. Needs `just build`.
+[group("test")]
+test: common::_clear test-screenshots
+
+[group("test")]
+test-screenshots: common::_clear
+    npx playwright test --update-snapshots=none
+
+# Update the screenshots in `docs/screenshots` that changed visibly, and add missing ones. Rewrite all of them with `--force`. Needs `just build`.
+[arg("force", long="force", value="true", help="Whether to rewrite all screenshots, even those without visible changes.")]
+[group("test")]
+update-screenshots force="false": common::_clear
+    npx playwright test --update-snapshots={{ if force == "true" { "all" } else { "changed" } }}
 
 [group("update")]
 update-step1-astro: common::_clear

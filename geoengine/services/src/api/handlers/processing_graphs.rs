@@ -1,8 +1,13 @@
+use crate::util::route_filter::RouteFilter;
+use crate::util::server::routes;
 use crate::{
     api::{
         handlers::tasks::TaskResponse,
         model::{
-            datatypes::{BandSelection, DataId, TimeInterval},
+            datatypes::{
+                BandSelection, DataId, SpatialPartition2D as ApiSpatialPartition2D,
+                SpatialReferenceOption, TimeInterval,
+            },
             processing_graphs::{ProcessingGraph, ProcessingGraphId},
             responses::IdResponse,
             services::RasterDatasetFromProcessingGraph,
@@ -19,86 +24,83 @@ use crate::{
     error::Result,
     layers::storage::LayerProviderDb,
     processing_graphs::{
-        handle_websocket_message,
+        WebsocketStreamTask,
         processing_graph::{
             ProcessingGraph as ServicesProcessingGraph,
             ProcessingGraphId as ServicesProcessingGraphId,
         },
         registry::ProcessingGraphRegistry,
-        send_websocket_message,
+        stream_to_websocket,
     },
     queries::{
+        footprints::raster_footprints,
         run_query,
         stream::{raster_stream, vector_stream},
     },
     util::{
+        extractors::{Json, Path, Query},
         parsing::{parse_band_selection, parse_spatial_partition},
         processing_graphs::validate_processing_graph,
-        server::connection_closed,
+        server::{AppState, request_timeout},
     },
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, web};
-use futures::{StreamExt, future::join_all};
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::{FromRequestParts, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures::future::join_all;
 use geoengine_datatypes::{
-    error::{BoxedResultExt, ErrorSource},
+    error::BoxedResultExt,
     primitives::{BoundingBox2D, ColumnSelection, SpatialPartition2D, VectorQueryRectangle},
 };
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     call_on_typed_operator,
     engine::{ExecutionContext, OperatorData, ProcessingGraphOperatorPath},
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::HashMap,
     io::{Cursor, Write},
     sync::Arc,
 };
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-pub(crate) fn init_processing_graph_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_processing_graph_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(
-        web::scope("/processingGraphs")
-            .service(
-                web::resource("").route(web::post().to(register_processing_graph_handler::<C>)),
-            )
-            .service(
-                web::scope("/{id}")
-                    .service(
-                        web::resource("").route(web::get().to(load_processing_graph_handler::<C>)),
-                    )
-                    .service(
-                        web::resource("/metadata")
-                            .route(web::get().to(get_processing_graph_metadata_handler::<C>)),
-                    )
-                    .service(
-                        web::resource("/provenance")
-                            .route(web::get().to(get_processing_graph_provenance_handler::<C>)),
-                    )
-                    .service(
-                        web::resource("/allMetadata/zip").route(
-                            web::get().to(get_processing_graph_all_metadata_zip_handler::<C>),
-                        ),
-                    )
-                    .service(
-                        web::resource("/rasterStream")
-                            .route(web::get().to(raster_stream_websocket::<C>)),
-                    )
-                    .service(
-                        web::resource("/vectorStream")
-                            .route(web::get().to(vector_stream_websocket::<C>)),
-                    ),
-            ),
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        register_processing_graph_handler,
+        load_processing_graph_handler,
+        get_processing_graph_metadata_handler,
+        get_processing_graph_footprints_handler,
+        get_processing_graph_provenance_handler,
+        get_processing_graph_all_metadata_zip_handler,
+        raster_stream_websocket,
+        vector_stream_websocket,
+        dataset_from_processing_graph_handler,
     )
-    .service(
-        web::resource("datasetFromProcessingGraph/{id}")
-            .route(web::post().to(dataset_from_processing_graph_handler::<C>)),
-    );
+}
+
+/// Answers a request that is no websocket handshake. This happens after the query started, so
+/// the query reports its errors first.
+fn websocket_upgrade(
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+    stream_task: WebsocketStreamTask,
+) -> Response {
+    match upgrade {
+        Ok(upgrade) => upgrade.on_upgrade(move |socket| stream_to_websocket(socket, stream_task)),
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+    }
 }
 
 /// Registers a new processing graph.
@@ -146,15 +148,13 @@ where
 )]
 async fn register_processing_graph_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    processing_graph: web::Json<ProcessingGraph>,
-) -> Result<web::Json<IdResponse<ProcessingGraphId>>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Json(processing_graph): Json<ProcessingGraph>,
+) -> Result<axum::Json<IdResponse<ProcessingGraphId>>> {
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph: ServicesProcessingGraph = processing_graph
-        .into_inner()
-        .try_into()
-        .context(crate::error::Api)?;
+    let processing_graph: ServicesProcessingGraph =
+        processing_graph.try_into().context(crate::error::Api)?;
 
     validate_processing_graph(&processing_graph, &ctx.execution_context()?).await?;
 
@@ -163,7 +163,7 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
         .register_processing_graph(processing_graph)
         .await?
         .into();
-    Ok(web::Json(IdResponse::from(id)))
+    Ok(axum::Json(IdResponse::from(id)))
 }
 
 /// Retrieves an existing processing graph.
@@ -184,17 +184,17 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
     )
 )]
 async fn load_processing_graph_handler<C: ApplicationContext>(
-    id: web::Path<ProcessingGraphId>,
+    Path(id): Path<ProcessingGraphId>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     let wf = app_ctx
         .session_context(session)
         .db()
-        .load_processing_graph(&id.into_inner().into())
+        .load_processing_graph(&id.into())
         .await?;
     let processing_graph = ProcessingGraph::try_from(&wf).context(crate::error::Api)?;
-    Ok(web::Json(processing_graph))
+    Ok(axum::Json(processing_graph))
 }
 
 /// Gets the result metadata of a processing graph
@@ -215,23 +215,20 @@ async fn load_processing_graph_handler<C: ApplicationContext>(
     )
 )]
 async fn get_processing_graph_metadata_handler<C: ApplicationContext>(
-    id: web::Path<ProcessingGraphId>,
+    Path(id): Path<ProcessingGraphId>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph = ctx
-        .db()
-        .load_processing_graph(&id.into_inner().into())
-        .await?;
+    let processing_graph = ctx.db().load_processing_graph(&id.into()).await?;
 
     let execution_context = ctx.execution_context()?;
 
     let result_descriptor =
         processing_graph_metadata::<C::SessionContext>(processing_graph, execution_context).await?;
 
-    Ok(web::Json(result_descriptor))
+    Ok(axum::Json(result_descriptor))
 }
 
 pub(crate) async fn processing_graph_metadata<C: SessionContext>(
@@ -274,20 +271,18 @@ pub(crate) async fn processing_graph_metadata<C: SessionContext>(
     )
 )]
 async fn get_processing_graph_provenance_handler<C: ApplicationContext>(
-    id: web::Path<ProcessingGraphId>,
+    Path(id): Path<ProcessingGraphId>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     let ctx = app_ctx.session_context(session);
 
-    let processing_graph: ServicesProcessingGraph = ctx
-        .db()
-        .load_processing_graph(&id.into_inner().into())
-        .await?;
+    let processing_graph: ServicesProcessingGraph =
+        ctx.db().load_processing_graph(&id.into()).await?;
 
     let provenance = processing_graph_provenance(&processing_graph, &ctx).await?;
 
-    Ok(web::Json(provenance))
+    Ok(axum::Json(provenance))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -368,13 +363,11 @@ pub(crate) async fn processing_graph_provenance<C: SessionContext>(
     )
 )]
 async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
-    id: web::Path<ProcessingGraphId>,
+    Path(id): Path<ProcessingGraphId>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     let ctx = app_ctx.session_context(session);
-
-    let id = id.into_inner();
 
     let processing_graph = ctx.db().load_processing_graph(&id.into()).await?;
 
@@ -440,15 +433,16 @@ async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
     })
     .await??;
 
-    let response = HttpResponse::Ok()
-        .content_type("application/zip")
-        .insert_header((
-            "content-disposition",
-            format!("attachment; filename=\"metadata_{id}.zip\""),
-        ))
-        .body(web::Bytes::from(output));
-
-    Ok(response)
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"metadata_{id}.zip\""),
+            ),
+        ],
+        output,
+    ))
 }
 
 async fn resolve_provenance<C: SessionContext>(
@@ -486,21 +480,18 @@ async fn resolve_provenance<C: SessionContext>(
     )
 )]
 async fn dataset_from_processing_graph_handler<C: ApplicationContext>(
-    id: web::Path<ProcessingGraphId>,
+    Path(id): Path<ProcessingGraphId>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    info: web::Json<RasterDatasetFromProcessingGraph>,
-) -> Result<web::Json<TaskResponse>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Json(info): Json<RasterDatasetFromProcessingGraph>,
+) -> Result<axum::Json<TaskResponse>> {
     let ctx = Arc::new(app_ctx.session_context(session));
-
-    let id = id.into_inner();
 
     let compression_num_threads =
         get_config_element::<crate::config::Gdal>()?.compression_num_threads;
 
-    let info_inner = RasterDatasetFromProcessingGraphParams::from_request_and_result_descriptor(
-        info.into_inner().into(),
-    );
+    let info_inner =
+        RasterDatasetFromProcessingGraphParams::from_request_and_result_descriptor(info.into());
 
     let task_id = schedule_raster_dataset_from_processing_graph_task(
         format!("processing graph {id}"),
@@ -511,7 +502,136 @@ async fn dataset_from_processing_graph_handler<C: ApplicationContext>(
     )
     .await?;
 
-    Ok(web::Json(TaskResponse::new(task_id)))
+    Ok(axum::Json(TaskResponse::new(task_id)))
+}
+
+/// The most time steps one footprints request can cover.
+pub const MAX_FOOTPRINT_TIME_STEPS: usize = 100;
+
+const fn default_footprint_limit() -> usize {
+    MAX_FOOTPRINT_TIME_STEPS
+}
+
+/// The query parameters for `get_processing_graph_footprints_handler`.
+#[derive(Clone, Debug, PartialEq, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct RasterFootprintsQuery {
+    /// `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
+    #[serde(deserialize_with = "parse_spatial_partition")]
+    #[param(value_type = String)]
+    pub spatial_bounds: SpatialPartition2D,
+    #[serde(deserialize_with = "parse_time")]
+    #[param(value_type = String)]
+    pub time_interval: TimeInterval,
+    #[serde(deserialize_with = "parse_band_selection")]
+    #[param(value_type = String)]
+    pub attributes: BandSelection,
+    /// The number of time steps to answer. At most, and by default, 100.
+    #[serde(default = "default_footprint_limit")]
+    pub limit: usize,
+    /// Whether the answer has the boxes in which each time step may have data (the default).
+    /// `false`: only which time steps have data, without `bounds`. This is much cheaper for
+    /// catalogs that can count items, and it does not reject large areas that they can count.
+    #[serde(default = "default_include_areas")]
+    pub include_areas: bool,
+}
+
+const fn default_include_areas() -> bool {
+    true
+}
+
+/// Whether a time step has data in the queried area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum TimeStepFootprintStatus {
+    /// Data may exist: inside of `bounds`, or anywhere in the queried area if only the time steps
+    /// were asked for. A box can still hold no-data, e.g. clouds.
+    Data,
+    /// There is certainly no data.
+    Empty,
+    /// The processing graph cannot tell.
+    Unknown,
+}
+
+/// Where the data of one time step may exist.
+#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeStepFootprint {
+    pub time: TimeInterval,
+    pub status: TimeStepFootprintStatus,
+    /// The boxes in which the step may have data. Empty if the status is not `data`, or if only
+    /// the time steps were asked for (`includeAreas=false`).
+    pub bounds: Vec<ApiSpatialPartition2D>,
+}
+
+/// When and where the data of a raster processing graph may exist.
+#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RasterFootprints {
+    /// The spatial reference of the `bounds`, which is the one of the processing graph. It is part
+    /// of the answer so that a client can project the boxes onto its map without asking for the
+    /// metadata of the graph first.
+    #[schema(value_type = String)]
+    pub spatial_reference: SpatialReferenceOption,
+    pub steps: Vec<TimeStepFootprint>,
+    /// The rest of the requested time interval, if it has more time steps than were answered.
+    /// Send it as `timeInterval` to get the next steps.
+    pub next: Option<TimeInterval>,
+}
+
+/// Gets when and where the data of a raster processing graph may exist.
+#[utoipa::path(
+    tag = "Processing Graphs",
+    get,
+    path = "/processingGraphs/{id}/footprints",
+    responses(
+        (status = 200, description = "The footprints per time step", body = RasterFootprints),
+        (status = 400, description = "Bad request", body = crate::api::model::responses::ProblemDetails, content_type = "application/problem+json", examples(
+            ("Needs too many catalog searches, query a smaller area or time range" = (value = json!({
+                "type": "https://geoengine.io/errors/#footprint-query-too-large",
+                "title": "Footprint query too large",
+                "status": 400,
+                "detail": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range.",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        ))
+    ),
+    params(
+        ("id" = ProcessingGraphId, description = "Processing graph id"),
+        RasterFootprintsQuery,
+    ),
+    security(
+        ("session_token" = [])
+    )
+)]
+async fn get_processing_graph_footprints_handler<C: ApplicationContext>(
+    Path(id): Path<ProcessingGraphId>,
+    session: C::Session,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Query(query): Query<RasterFootprintsQuery>,
+) -> Result<impl IntoResponse> {
+    let ctx = app_ctx.session_context(session);
+    let footprints = run_query(
+        &ctx,
+        request_timeout(None),
+        raster_footprints(
+            ctx.clone(),
+            id.into(),
+            query.spatial_bounds,
+            query.time_interval.into(),
+            query.attributes.try_into()?,
+            query.limit,
+            if query.include_areas {
+                geoengine_operators::engine::FootprintDetail::Areas
+            } else {
+                geoengine_operators::engine::FootprintDetail::TimeSteps
+            },
+        ),
+    )
+    .await?;
+
+    Ok(axum::Json(footprints))
 }
 
 /// The query parameters for `raster_stream_websocket`.
@@ -563,26 +683,23 @@ pub enum RasterStreamWebsocketResultType {
     )
 )]
 async fn raster_stream_websocket<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    id: web::Path<ProcessingGraphId>,
-    query: web::Query<RasterStreamWebsocketQuery>,
-    request: HttpRequest,
-    stream: web::Payload,
-) -> Result<HttpResponse> {
+    Path(id): Path<ProcessingGraphId>,
+    Query(query): Query<RasterStreamWebsocketQuery>,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Result<Response> {
     let ctx = app_ctx.session_context(session);
-    let processing_graph_id: ServicesProcessingGraphId = id.into_inner().into();
-    let query = query.into_inner();
-
+    let processing_graph_id: ServicesProcessingGraphId = id.into();
     // this is the only result type for now
     debug_assert!(matches!(
         query.result_type,
         RasterStreamWebsocketResultType::Arrow
     ));
 
-    let mut stream_task = run_query(
+    let stream_task = run_query(
         &ctx,
-        connection_closed(&request, None),
+        request_timeout(None),
         raster_stream(
             ctx.clone(),
             processing_graph_id,
@@ -593,46 +710,16 @@ async fn raster_stream_websocket<C: ApplicationContext>(
     )
     .await?;
 
-    let (response, mut session, mut msg_stream) = match actix_ws::handle(&request, stream) {
-        Ok((response, session, msg_stream)) => (response, session, msg_stream),
-        Err(e) => return Ok(e.error_response()),
-    };
-
-    actix_web::rt::spawn(async move {
-        loop {
-            let indicator = tokio::select! {
-                Some(Ok(msg)) = msg_stream.next() => {
-                    handle_websocket_message(msg, &mut stream_task, &mut session).await
-                }
-
-                tile = stream_task.receive_tile() => {
-                    send_websocket_message(tile, session.clone()).await
-                }
-
-                else => {
-                    None
-                }
-            };
-
-            if indicator.is_none() {
-                // the stream ended or session was closed, stop processing
-                break;
-            }
-        }
-
-        stream_task.abort_processing();
-        let _ = session.close(None).await;
-    });
-
-    Ok(response)
+    Ok(websocket_upgrade(upgrade, stream_task))
 }
 
 /// The query parameters for `vector_stream_websocket`.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct VectorStreamWebsocketQuery {
+    /// `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
     #[serde(deserialize_with = "parse_bbox")]
-    #[param(value_type = crate::api::model::datatypes::BoundingBox2D)]
+    #[param(value_type = String)]
     pub spatial_bounds: BoundingBox2D,
     #[serde(deserialize_with = "parse_time")]
     #[param(value_type = String)]
@@ -666,15 +753,14 @@ pub struct VectorStreamWebsocketQuery {
     )
 )]
 async fn vector_stream_websocket<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-    id: web::Path<ProcessingGraphId>,
-    query: web::Query<VectorStreamWebsocketQuery>,
-    request: HttpRequest,
-    stream: web::Payload,
-) -> Result<HttpResponse> {
+    Path(id): Path<ProcessingGraphId>,
+    Query(query): Query<VectorStreamWebsocketQuery>,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Result<Response> {
     let ctx = app_ctx.session_context(session);
-    let processing_graph_id: ServicesProcessingGraphId = id.into_inner().into();
+    let processing_graph_id: ServicesProcessingGraphId = id.into();
 
     let query_rectangle = VectorQueryRectangle::new(
         query.spatial_bounds,
@@ -688,64 +774,44 @@ async fn vector_stream_websocket<C: ApplicationContext>(
         RasterStreamWebsocketResultType::Arrow
     ));
 
-    let mut stream_task = run_query(
+    let stream_task = run_query(
         &ctx,
-        connection_closed(&request, None),
+        request_timeout(None),
         vector_stream(ctx.clone(), processing_graph_id, query_rectangle),
     )
     .await?;
 
-    let (response, mut session, mut msg_stream) = match actix_ws::handle(&request, stream) {
-        Ok((response, session, msg_stream)) => (response, session, msg_stream),
-        Err(e) => return Ok(e.error_response()),
-    };
-
-    actix_web::rt::spawn(async move {
-        loop {
-            let indicator = tokio::select! {
-                Some(Ok(msg)) = msg_stream.next() => {
-                    handle_websocket_message(msg, &mut stream_task, &mut session).await
-                }
-
-                tile = stream_task.receive_tile() => {
-                    send_websocket_message(tile, session.clone()).await
-                }
-
-                else => {
-                    None
-                }
-            };
-
-            if indicator.is_none() {
-                // the stream ended or session was closed, stop processing
-                break;
-                // TODO: send `ComputationId`
-            }
-        }
-
-        stream_task.abort_processing();
-        let _ = session.close(None).await;
-    });
-
-    Ok(response)
+    Ok(websocket_upgrade(upgrade, stream_task))
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(module(error), context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(module = error)]
 pub enum ProcessingGraphApiError {
-    #[snafu(display("Adding data to output ZIP file failed"))]
+    #[error(internal, "Adding data to output ZIP file failed")]
     CannotAddDataToZipFile {
         item: &'static str,
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("Finishing to output ZIP file failed"))]
+    #[error(internal, "Finishing to output ZIP file failed")]
     CannotFinishZipFile { source: Box<dyn ErrorSource> },
-    #[snafu(display("You can only query a raster stream for a raster processing graph"))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_operators::error::Error),
+        "You can only query a raster stream for a raster processing graph"
+    )]
     ProcessingGraphMustBeOfTypeRaster { source: Box<dyn ErrorSource> },
-    #[snafu(display("You can only query a vector stream for a vector processing graph"))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_operators::error::Error),
+        "You can only query a vector stream for a vector processing graph"
+    )]
     ProcessingGraphMustBeOfTypeVector { source: Box<dyn ErrorSource> },
-    #[snafu(display("Unsupported operator type in processing graph: {source}"))]
+    #[error(
+        invalid_input,
+        internal_message,
+        "Unsupported operator type in processing graph: {source}"
+    )]
     EngineTypeConversion { source: anyhow::Error },
 }
 
@@ -755,6 +821,8 @@ mod tests {
     use geoengine_datatypes::util::Identifier;
 
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body, read_body_json_as};
+    use crate::util::tests::{connect_test_websocket, create_test_app, spawn_test_server};
     use crate::{
         api::model::{
             datatypes::Coordinate2D,
@@ -764,7 +832,7 @@ mod tests {
                 SingleRasterOrVectorSource, SpatialBoundsDerive, Statistics, StatisticsParameters,
                 TypedOperator, VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
         },
         contexts::{PostgresContext, Session},
         datasets::{DatasetName, RasterDatasetFromProcessingGraphResult, storage::DatasetStore},
@@ -772,29 +840,23 @@ mod tests {
         processing_graphs::registry::ProcessingGraphRegistry,
         tasks::{TaskManager, TaskStatus, util::test::wait_for_task_to_finish},
         users::UserAuth,
-        util::{
-            tests::{
-                TestDataUploads, add_ndvi_to_datasets, add_ports_to_datasets, admin_login,
-                check_allowed_http_methods, check_allowed_http_methods2, read_body_string,
-                register_ndvi_processing_graph_helper, send_test_request,
-            },
-            websocket_tests,
+        util::tests::{
+            TestDataUploads, add_ndvi_to_datasets, add_ports_to_datasets, admin_login,
+            check_allowed_http_methods, check_allowed_http_methods2, read_body_string,
+            register_ndvi_processing_graph_helper, send_test_request,
         },
     };
-    use actix_web::{
-        dev::ServiceResponse,
-        http::{Method, header},
-        test,
-    };
-    use actix_web_httpauth::headers::authorization::Bearer;
-    use futures::StreamExt;
+    use axum::http::Method;
+    use futures::{SinkExt, StreamExt};
     use geoengine_datatypes::{
         collections::MultiPointCollection,
         primitives::{
-            CacheHint, ContinuousMeasurement, DateTime, FeatureData, Measurement, MultiPoint,
+            CacheHint, ContinuousMeasurement, FeatureData, Measurement, MultiPoint,
             RasterQueryRectangle, TimeInterval,
         },
-        raster::{GeoTransform, GridBoundingBox2D, GridShape, RasterDataType, TilingSpecification},
+        raster::{
+            GeoTransform, GridBoundingBox2D, RasterDataType, TileIdx, TileSize, TilingSpecification,
+        },
         spatial_reference::SpatialReference,
         util::{arrow::arrow_ipc_file_to_record_batches, test::TestDefault},
     };
@@ -810,13 +872,11 @@ mod tests {
     use std::io::Read;
     use std::sync::Arc;
     use tokio_postgres::NoTls;
+    use tokio_tungstenite::tungstenite::Message;
     use zip::ZipArchive;
     use zip::read::ZipFile;
 
-    async fn register_test_helper(
-        app_ctx: PostgresContext<NoTls>,
-        method: Method,
-    ) -> ServiceResponse {
+    async fn register_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -839,7 +899,7 @@ mod tests {
         };
 
         // insert processing graph
-        let req = test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri("/processingGraphs")
             .append_header((header::CONTENT_LENGTH, 0))
@@ -854,7 +914,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let _id: IdResponse<ProcessingGraphId> = test::read_body_json(res).await;
+        let _id: IdResponse<ProcessingGraphId> = read_body_json_as(res).await;
     }
 
     #[ge_context::test]
@@ -890,19 +950,20 @@ mod tests {
         };
 
         // insert processing graph
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/processingGraphs")
             .append_header((header::CONTENT_LENGTH, 0))
             .set_json(&processing_graph);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -912,7 +973,7 @@ mod tests {
         let session_id = session.id();
 
         // insert processing graph
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/processingGraphs")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::CONTENT_TYPE, mime::APPLICATION_JSON))
@@ -920,11 +981,12 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: expected ident at line 1 column 2",
+            "invalid-body",
+            "The request body is invalid",
+            &["expected ident at line 1 column 2"],
         )
         .await;
     }
@@ -938,18 +1000,19 @@ mod tests {
         let processing_graph = json!({});
 
         // insert processing graph
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/processingGraphs")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .set_json(&processing_graph);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `type` at line 1 column 2",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `type` at line 1 column 2"],
         )
         .await;
     }
@@ -957,7 +1020,7 @@ mod tests {
     async fn load_test_helper(
         app_ctx: PostgresContext<NoTls>,
         method: Method,
-    ) -> (ServicesProcessingGraph, ServiceResponse) {
+    ) -> (ServicesProcessingGraph, TestResponse) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -965,7 +1028,7 @@ mod tests {
 
         let (processing_graph, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri(&format!("/processingGraphs/{id}"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -1011,16 +1074,17 @@ mod tests {
     async fn load_missing_header(app_ctx: PostgresContext<NoTls>) {
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
-        let req = test::TestRequest::get().uri(&format!("/processingGraphs/{id}"));
+        let req = TestRequest::get().uri(&format!("/processingGraphs/{id}"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1029,18 +1093,38 @@ mod tests {
 
         let session_id = session.id();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/processingGraphs/1")
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let res = send_test_request(req, app_ctx.clone()).await;
+
+        ProblemDetails::assert_with_causes(
+            res,
+            400,
+            "invalid-path",
+            "The path is invalid",
+            &["Cannot parse `id` with value `1`: UUID parsing failed: invalid length: found 1"],
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri("/processingGraphs/1bbc5d75-5bd0-49d4-8b3d-7fd2bbb4fca5")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(res, 404, "NotFound", "Not Found").await;
+        ProblemDetails::assert(
+            res,
+            404,
+            "no-processing-graph-for-given-id",
+            "No processing graph for given id",
+        )
+        .await;
     }
 
     async fn vector_metadata_test_helper(
         app_ctx: PostgresContext<NoTls>,
         method: Method,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1072,7 +1156,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::default()
+        let req = TestRequest::default()
             .method(method)
             .uri(&format!("/processingGraphs/{id}/metadata"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
@@ -1154,7 +1238,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/processingGraphs/{id}/metadata"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
@@ -1203,6 +1287,198 @@ mod tests {
         );
     }
 
+    /// A raster graph with a tile at 0 to 1000 ms and one at 1000 to 2000 ms. Both cover the pixels
+    /// 0 to 1 of band 0.
+    async fn register_footprints_test_graph(
+        ctx: &<PostgresContext<NoTls> as ApplicationContext>::SessionContext,
+    ) -> ServicesProcessingGraphId {
+        let tile = |start| geoengine_datatypes::raster::RasterTile2D::<u8> {
+            time: TimeInterval::new_unchecked(start, start + 1000),
+            tile_position: TileIdx::new_y_x(0, 0),
+            band: 0,
+            global_geo_transform: GeoTransform::test_default(),
+            grid_array: geoengine_datatypes::raster::Grid::new([2, 2].into(), vec![1, 2, 3, 4])
+                .unwrap()
+                .into(),
+            properties: Default::default(),
+            cache_hint: geoengine_datatypes::primitives::CacheHint::no_cache(),
+        };
+
+        let processing_graph = ServicesProcessingGraph {
+            operator: geoengine_operators::mock::MockRasterSource::<u8> {
+                params: MockRasterSourceParams::<u8> {
+                    data: vec![tile(0), tile(1000)],
+                    result_descriptor: RasterResultDescriptor {
+                        data_type: RasterDataType::U8,
+                        spatial_reference: SpatialReference::epsg_4326().into(),
+                        time: TimeDescriptor::new_irregular(None),
+                        spatial_grid: SpatialGridDescriptor::source_from_parts(
+                            GeoTransform::test_default(),
+                            GridBoundingBox2D::new([0, 0], [199, 199]).unwrap(),
+                        ),
+                        bands: RasterBandDescriptors::new(vec![RasterBandDescriptor::new(
+                            "band".into(),
+                            Measurement::Unitless,
+                        )])
+                        .unwrap(),
+                    },
+                },
+            }
+            .typed()
+            .into(),
+        };
+
+        ctx.db()
+            .register_processing_graph(processing_graph)
+            .await
+            .unwrap()
+    }
+
+    /// The mock tile of `register_footprints_test_graph` has 2 x 2 pixels.
+    fn footprints_test_tiling_spec() -> TilingSpecification {
+        TilingSpecification::new(TileSize::new_unchecked(2, 2))
+    }
+
+    const FOOTPRINTS_QUERY: &str =
+        "spatialBounds=0,-10,10,0&timeInterval=1970-01-01T00:00:00.000Z/1970-01-01T00:00:01.000Z";
+
+    #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
+    async fn it_footprints(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let id = register_footprints_test_graph(&ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/processingGraphs/{id}/footprints?{FOOTPRINTS_QUERY}&attributes=0"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let res_status = res.status();
+        let res_body = read_body_string(res).await;
+        assert_eq!(res_status, 200, "{res_body:?}");
+
+        let body: serde_json::Value = serde_json::from_str(&res_body).unwrap();
+        assert_eq!(body["spatialReference"], "EPSG:4326");
+        assert_eq!(body["next"], serde_json::Value::Null);
+        let steps = body["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1, "{body}");
+        assert_eq!(steps[0]["status"], "data");
+        assert_eq!(steps[0]["bounds"].as_array().unwrap().len(), 1);
+    }
+
+    #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
+    async fn it_footprints_without_areas(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let id = register_footprints_test_graph(&ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/processingGraphs/{id}/footprints?{FOOTPRINTS_QUERY}&attributes=0&includeAreas=false"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let res_status = res.status();
+        let res_body = read_body_string(res).await;
+        assert_eq!(res_status, 200, "{res_body:?}");
+
+        let body: serde_json::Value = serde_json::from_str(&res_body).unwrap();
+        let steps = body["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1, "{body}");
+        assert_eq!(steps[0]["status"], "data");
+        assert_eq!(steps[0]["bounds"], serde_json::json!([]));
+    }
+
+    #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
+    async fn it_footprints_in_pages(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let id = register_footprints_test_graph(&ctx).await;
+        let api_time = |start, end| {
+            serde_json::to_value(crate::api::model::datatypes::TimeInterval::from(
+                TimeInterval::new_unchecked(start, end),
+            ))
+            .unwrap()
+        };
+
+        // two time steps, one per page
+        let mut pages = Vec::new();
+        for time_interval in [
+            "1970-01-01T00:00:00.000Z/1970-01-01T00:00:02.000Z",
+            // the `next` of the first page
+            "1970-01-01T00:00:01.000Z/1970-01-01T00:00:02.000Z",
+        ] {
+            let req = TestRequest::get()
+                .uri(&format!(
+                    "/processingGraphs/{id}/footprints?spatialBounds=0,-10,10,0&timeInterval={time_interval}&attributes=0&limit=1"
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+            let res = send_test_request(req, app_ctx.clone()).await;
+
+            let res_status = res.status();
+            let res_body = read_body_string(res).await;
+            assert_eq!(res_status, 200, "{res_body:?}");
+            pages.push(serde_json::from_str::<serde_json::Value>(&res_body).unwrap());
+        }
+
+        let steps = |page: &serde_json::Value| {
+            page["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|step| step["time"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(steps(&pages[0]), [api_time(0, 1000)]);
+        // the rest of the requested time, to send as it is
+        assert_eq!(pages[0]["next"], api_time(1000, 2000));
+        assert_eq!(steps(&pages[1]), [api_time(1000, 2000)]);
+        assert_eq!(pages[1]["next"], serde_json::Value::Null);
+    }
+
+    #[ge_context::test]
+    async fn it_footprints_missing_header(app_ctx: PostgresContext<NoTls>) {
+        let req = TestRequest::get().uri(&format!(
+            "/processingGraphs/{}/footprints?{FOOTPRINTS_QUERY}&attributes=0",
+            ServicesProcessingGraphId::new()
+        ));
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem = ProblemDetails::assert(
+            res,
+            401,
+            "unauthorized",
+            "Header with authorization token not provided.",
+        )
+        .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
+    }
+
+    #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
+    async fn it_footprints_of_a_band_that_does_not_exist(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let id = register_footprints_test_graph(&ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/processingGraphs/{id}/footprints?{FOOTPRINTS_QUERY}&attributes=7"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        ProblemDetails::assert(
+            res,
+            400,
+            "footprint-band-out-of-range",
+            "Band 7 does not exist, the processing graph has 1 bands",
+        )
+        .await;
+    }
+
     #[ge_context::test]
     async fn metadata_invalid_method(app_ctx: PostgresContext<NoTls>) {
         check_allowed_http_methods(
@@ -1237,16 +1513,17 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::get().uri(&format!("/processingGraphs/{id}/metadata"));
+        let req = TestRequest::get().uri(&format!("/processingGraphs/{id}/metadata"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1285,7 +1562,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/processingGraphs/{id}/metadata"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
@@ -1333,7 +1610,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/processingGraphs/{id}/provenance"))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
@@ -1386,25 +1663,25 @@ mod tests {
           }
         });
 
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/processingGraphs")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .append_header((header::CONTENT_TYPE, mime::APPLICATION_JSON))
             .set_payload(processing_graph.to_string());
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400);
-
-        let res_body = read_body_string(res).await;
-        assert_eq!(
-            res_body,
-            json!({"error": "InvalidOperatorType", "message": "Invalid operator type: expected Vector found Raster"}).to_string()
-        );
+        ProblemDetails::assert(
+            res,
+            400,
+            "invalid-operator-type",
+            "Invalid operator type: expected Vector found Raster",
+        )
+        .await;
     }
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {
         TilingSpecification {
-            tile_size_in_pixels: GridShape::new([600, 600]),
+            tile_size: TileSize::new_unchecked(600, 600),
         }
     }
 
@@ -1443,7 +1720,7 @@ mod tests {
             .unwrap();
 
         // create dataset from processing graph
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/processingGraphs/{processing_graph_id}/allMetadata/zip"
             ))
@@ -1452,7 +1729,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let zip_bytes = test::read_body(res).await;
+        let zip_bytes = read_body(res).await;
 
         let mut zip = ZipArchive::new(Cursor::new(zip_bytes)).unwrap();
 
@@ -1542,7 +1819,7 @@ mod tests {
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn dataset_from_processing_graph_task_success_tiling_spec() -> TilingSpecification {
         TilingSpecification {
-            tile_size_in_pixels: GridShape::new([512, 512]),
+            tile_size: TileSize::new_unchecked(512, 512),
         }
     }
 
@@ -1582,7 +1859,7 @@ mod tests {
             .unwrap();
 
         // create dataset from processing graph
-        let req = test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!(
                 "/datasetFromProcessingGraph/{processing_graph_id}"
             ))
@@ -1616,7 +1893,7 @@ mod tests {
             );
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 200, "{:?}", res.response());
+        assert_eq!(res.status(), 200, "{res:?}");
 
         let task_response =
             serde_json::from_str::<TaskResponse>(&read_body_string(res).await).unwrap();
@@ -1694,61 +1971,34 @@ mod tests {
             .await
             .unwrap();
 
-        let (req, payload, mut input_tx, send_next_msg_trigger) =
-            websocket_tests::test_client().await;
+        let address = spawn_test_server(create_test_app(app_ctx.clone())).await;
+        let mut socket = connect_test_websocket(
+            address,
+            &format!(
+                "/processingGraphs/{processing_graph_id}/rasterStream?spatialBounds=-180,-90,180,90&timeInterval=2014-03-01T00:00:00Z&attributes=0&resultType=arrow"
+            ),
+            session.id(),
+        )
+        .await;
 
-        tokio::task::spawn(async move {
-            // Simulate sending messages to the websocket
-            for _ in 0..4 {
-                websocket_tests::send_text(&mut input_tx, "NEXT").await;
-            }
-            websocket_tests::send_close(&mut input_tx).await;
-        });
+        for _ in 0..4 {
+            socket.send(Message::text("NEXT")).await.unwrap();
+            let Message::Binary(tile_bytes) = socket.next().await.unwrap().unwrap() else {
+                panic!("expected a binary message");
+            };
 
-        tokio::task::LocalSet::new()
-            .run_until(async move {
-                let response = raster_stream_websocket(
-                    web::Data::new(app_ctx.clone()),
-                    session.clone(),
-                    web::Path::from(ProcessingGraphId::from(processing_graph_id)),
-                    web::Query(RasterStreamWebsocketQuery {
-                        spatial_bounds: SpatialPartition2D::new(
-                            (-180., 90.).into(),
-                            (180., -90.).into(),
-                        )
-                        .unwrap(),
-                        time_interval: TimeInterval::new_instant(DateTime::new_utc(
-                            2014, 3, 1, 0, 0, 0,
-                        ))
-                        .unwrap()
-                        .into(),
-                        attributes: geoengine_datatypes::primitives::BandSelection::first().into(),
-                        result_type: RasterStreamWebsocketResultType::Arrow,
-                    }),
-                    req,
-                    payload,
-                )
-                .await
-                .unwrap();
+            let record_batches = arrow_ipc_file_to_record_batches(&tile_bytes).unwrap();
+            assert_eq!(record_batches.len(), 1);
+            let record_batch = record_batches.first().unwrap();
+            let schema = record_batch.schema();
 
-                let mut response_stream =
-                    websocket_tests::response_messages(response, send_next_msg_trigger)
-                        .boxed_local();
+            assert_eq!(schema.metadata()["spatialReference"], "EPSG:4326");
+        }
 
-                for _ in 0..4 {
-                    let tile_bytes = response_stream.next().await.unwrap();
-
-                    let record_batches = arrow_ipc_file_to_record_batches(&tile_bytes).unwrap();
-                    assert_eq!(record_batches.len(), 1);
-                    let record_batch = record_batches.first().unwrap();
-                    let schema = record_batch.schema();
-
-                    assert_eq!(schema.metadata()["spatialReference"], "EPSG:4326");
-                }
-
-                assert!(response_stream.next().await.is_none()); // No more messages expected
-            })
-            .await;
+        // the server answers a close with a close and ends the stream
+        socket.send(Message::Close(None)).await.unwrap();
+        let msg = socket.next().await.unwrap().unwrap();
+        assert!(matches!(msg, Message::Close(_)), "{msg:?}");
     }
 
     #[ge_context::test]
@@ -1780,59 +2030,33 @@ mod tests {
             .await
             .unwrap();
 
-        let (req, payload, mut input_tx, send_next_msg_trigger) =
-            websocket_tests::test_client().await;
+        let address = spawn_test_server(create_test_app(app_ctx.clone())).await;
+        let mut socket = connect_test_websocket(
+            address,
+            &format!(
+                "/processingGraphs/{processing_graph_id}/vectorStream?spatialBounds=-180,-90,180,90&timeInterval=2014-03-01T00:00:00Z&resultType=arrow"
+            ),
+            session.id(),
+        )
+        .await;
 
-        tokio::task::spawn(async move {
-            // Simulate sending messages to the websocket
-            for _ in 0..1 {
-                websocket_tests::send_text(&mut input_tx, "NEXT").await;
-            }
-            websocket_tests::send_close(&mut input_tx).await;
-        });
+        for _ in 0..1 {
+            socket.send(Message::text("NEXT")).await.unwrap();
+            let Message::Binary(tile_bytes) = socket.next().await.unwrap().unwrap() else {
+                panic!("expected a binary message");
+            };
 
-        tokio::task::LocalSet::new()
-            .run_until(async move {
-                let response = vector_stream_websocket(
-                    web::Data::new(app_ctx.clone()),
-                    session.clone(),
-                    web::Path::from(ProcessingGraphId::from(processing_graph_id)),
-                    web::Query(VectorStreamWebsocketQuery {
-                        spatial_bounds: BoundingBox2D::new(
-                            (-180., -90.).into(),
-                            (180., 90.).into(),
-                        )
-                        .unwrap(),
-                        time_interval: TimeInterval::new_instant(DateTime::new_utc(
-                            2014, 3, 1, 0, 0, 0,
-                        ))
-                        .unwrap()
-                        .into(),
-                        result_type: RasterStreamWebsocketResultType::Arrow,
-                    }),
-                    req,
-                    payload,
-                )
-                .await
-                .unwrap();
+            let record_batches = arrow_ipc_file_to_record_batches(&tile_bytes).unwrap();
+            assert_eq!(record_batches.len(), 1);
+            let record_batch = record_batches.first().unwrap();
+            let schema = record_batch.schema();
 
-                let mut response_stream =
-                    websocket_tests::response_messages(response, send_next_msg_trigger)
-                        .boxed_local();
+            assert_eq!(schema.metadata()["spatialReference"], "EPSG:4326");
+        }
 
-                for _ in 0..1 {
-                    let tile_bytes = response_stream.next().await.unwrap();
-
-                    let record_batches = arrow_ipc_file_to_record_batches(&tile_bytes).unwrap();
-                    assert_eq!(record_batches.len(), 1);
-                    let record_batch = record_batches.first().unwrap();
-                    let schema = record_batch.schema();
-
-                    assert_eq!(schema.metadata()["spatialReference"], "EPSG:4326");
-                }
-
-                assert!(response_stream.next().await.is_none()); // No more messages expected
-            })
-            .await;
+        // the server answers a close with a close and ends the stream
+        socket.send(Message::Close(None)).await.unwrap();
+        let msg = socket.next().await.unwrap().unwrap();
+        assert!(matches!(msg, Message::Close(_)), "{msg:?}");
     }
 }

@@ -4,13 +4,17 @@ use crate::datasets::listing::ProvenanceOutput;
 use crate::layers::external::{DataProvider, DataProviderDefinition, TypedDataProviderDefinition};
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::DataProviderId;
-use geoengine_datatypes::primitives::{CacheTtlSeconds, SpatialResolution, TimeDimension};
+use geoengine_datatypes::primitives::{
+    CacheTtlSeconds, SpatialResolution, TimeDimension, TimeInterval,
+};
 use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
 use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
+use snafu::{OptionExt, ensure};
 use std::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
@@ -26,6 +30,7 @@ mod grid;
 mod listing;
 mod loading_info;
 mod storage;
+mod throttles;
 use cache::StacQueryCache;
 pub(crate) use coordinator::StacClient;
 pub use coordinator::StacRequestRegistry;
@@ -37,60 +42,98 @@ const DEFAULT_PAGE_LIMIT: i64 = 100;
 /// The default of the limits of parallel cell searches and asset header probes
 const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
-/// The positive number of parallel `what`, e.g. cell searches, since a limit of zero would never
-/// make progress
-fn positive_limit(limit: Option<i32>, what: &str) -> crate::error::Result<NonZeroUsize> {
+/// Why a STAC data connector definition that a user submits cannot work.
+#[classified_error(strict)]
+pub enum StacDefinitionError {
+    #[error(invalid_input, "STAC max concurrent {limit} must be positive")]
+    NonPositiveConcurrencyLimit { limit: StacConcurrencyLimit },
+    #[error(
+        invalid_input,
+        "STAC authentication password must not be the secret replacement placeholder"
+    )]
+    PasswordIsSecretPlaceholder,
+    #[error(
+        invalid_input,
+        "STAC S3 credentials must not use the secret replacement placeholder"
+    )]
+    S3CredentialsAreSecretPlaceholder,
+    #[error(
+        invalid_input,
+        "STAC coarser assets of band `{band}` in dataset `{dataset}` need factors of at least 2, finest first"
+    )]
+    InvalidCoarserAssetFactors { band: String, dataset: String },
+    #[error(invalid_input, "STAC regular time dimension step must be positive")]
+    NonPositiveTimeStep,
+    #[error(invalid_input, "STAC target number of cells must be positive")]
+    NonPositiveGridCellCount,
+}
+
+/// A limit of the parallel work of a STAC data connector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StacConcurrencyLimit {
+    CellSearches,
+    AssetProbes,
+}
+
+impl fmt::Display for StacConcurrencyLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::CellSearches => "cell searches",
+            Self::AssetProbes => "asset probes",
+        })
+    }
+}
+
+/// The positive number of parallel tasks of `kind`, e.g. cell searches, since a limit of zero
+/// would never make progress
+fn positive_limit(
+    limit: Option<i32>,
+    kind: StacConcurrencyLimit,
+) -> Result<NonZeroUsize, StacDefinitionError> {
     let Some(limit) = limit else {
         return Ok(DEFAULT_MAX_CONCURRENCY);
     };
     usize::try_from(limit)
         .ok()
         .and_then(NonZeroUsize::new)
-        .ok_or_else(|| crate::error::Error::InvalidConfig {
-            reason: format!("STAC max concurrent {what} must be positive"),
-        })
+        .context(NonPositiveConcurrencyLimit { limit: kind })
 }
 
 fn validate_authentication(
     authentication: Option<&StacProviderAuthentication>,
-) -> crate::error::Result<()> {
-    if authentication.is_some_and(|authentication| authentication.password == SECRET_REPLACEMENT) {
-        return Err(crate::error::Error::InvalidConfig {
-            reason: "STAC authentication password must not be the secret replacement placeholder"
-                .to_owned(),
-        });
-    }
+) -> Result<(), StacDefinitionError> {
+    ensure!(
+        authentication.is_none_or(|authentication| authentication.password != SECRET_REPLACEMENT),
+        PasswordIsSecretPlaceholder
+    );
     Ok(())
 }
 
-fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> crate::error::Result<()> {
-    if s3_config.is_some_and(|s3_config| {
-        s3_config.access_key.as_deref() == Some(SECRET_REPLACEMENT)
-            || s3_config.secret_key.as_deref() == Some(SECRET_REPLACEMENT)
-    }) {
-        return Err(crate::error::Error::InvalidConfig {
-            reason: "STAC S3 credentials must not use the secret replacement placeholder"
-                .to_owned(),
-        });
-    }
+fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> Result<(), StacDefinitionError> {
+    ensure!(
+        !s3_config.is_some_and(|s3_config| {
+            s3_config.access_key.as_deref() == Some(SECRET_REPLACEMENT)
+                || s3_config.secret_key.as_deref() == Some(SECRET_REPLACEMENT)
+        }),
+        S3CredentialsAreSecretPlaceholder
+    );
     Ok(())
 }
 
 /// Coarser assets need a factor of at least 2, and each band lists them finest first, so that
 /// every factor names one file.
-fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> crate::error::Result<()> {
+fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> Result<(), StacDefinitionError> {
     for dataset in datasets {
         for band in &dataset.bands {
             let mut previous = 1;
             for coarser in &band.coarser_assets {
-                if coarser.factor.get() <= previous {
-                    return Err(crate::error::Error::InvalidConfig {
-                        reason: format!(
-                            "STAC coarser assets of band `{}` in dataset `{}` need factors of at least 2, finest first",
-                            band.band_descriptor.name, dataset.name
-                        ),
-                    });
-                }
+                ensure!(
+                    coarser.factor.get() > previous,
+                    InvalidCoarserAssetFactors {
+                        band: band.band_descriptor.name.clone(),
+                        dataset: dataset.name.clone(),
+                    }
+                );
                 previous = coarser.factor.get();
             }
         }
@@ -101,9 +144,7 @@ fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> crate::error::Re
 fn validate_time_dimension(time_dimension: TimeDimension) -> crate::error::Result<()> {
     match time_dimension {
         TimeDimension::Regular(regular) if regular.step.step > 0 => Ok(()),
-        TimeDimension::Regular(_) => Err(crate::error::Error::InvalidConfig {
-            reason: "STAC regular time dimension step must be positive".to_owned(),
-        }),
+        TimeDimension::Regular(_) => Err(StacDefinitionError::NonPositiveTimeStep.into()),
         TimeDimension::Irregular => {
             Err(crate::error::Error::StacIrregularTimeDimensionNotSupported)
         }
@@ -137,6 +178,28 @@ pub struct StacDataProviderDefinition {
     /// STAC searches one loading info request runs in parallel; omitted values use 8.
     #[serde(default)]
     pub max_concurrent_cell_searches: Option<i32>,
+    /// Whether the STAC server has the `datetime_frequency` aggregation and answers in the bucket
+    /// size it is asked for with `datetime_frequency_interval` (e.g. CODE-DE; Earth Search and the
+    /// Copernicus Data Space cannot).
+    ///
+    /// If set, the availability of a calendar comes from one aggregation over the view per
+    /// `search_chunk_steps` time steps, at any zoom, instead of one search per grid cell and page
+    /// (measured on CODE-DE for 100 days: 0.6-1.3 s instead of 27-42 s). Days without items are
+    /// stored as empty for the grid cells inside the view, so their map tiles need no search. Map
+    /// tiles and the boxes of a date on the map still search. Omitted values do not use it.
+    ///
+    /// The aggregation counts an item only in the time step of its start. Do not set it for a
+    /// source whose items are longer than a time step, like composites of ten days on daily steps:
+    /// their later steps would read as empty, so such an item is answered with an error. A shorter
+    /// item that crosses the border of a step, like an orbit pass over midnight, is not rejected:
+    /// its part in the later step can read as empty.
+    #[serde(default)]
+    pub datetime_frequency_aggregation: Option<bool>,
+    /// The time of the datasets. Omitted values come from the temporal extent of the collection,
+    /// so this is only needed where that is missing or wrong. Apps use it to ask no dates before
+    /// the data starts.
+    #[serde(default)]
+    pub time_bounds: Option<TimeInterval>,
     /// Which item time decides the layer time steps an item belongs to; omitted values use
     /// [`StacItemTime::Datetime`].
     #[serde(default)]
@@ -444,8 +507,14 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 validate_authentication(new.authentication.as_ref())?;
                 validate_s3_config(new.s3_config.as_ref())?;
                 new.stac_grid.unwrap_or_default().validate()?;
-                positive_limit(new.max_concurrent_cell_searches, "cell searches")?;
-                positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
+                positive_limit(
+                    new.max_concurrent_cell_searches,
+                    StacConcurrencyLimit::CellSearches,
+                )?;
+                positive_limit(
+                    new.max_concurrent_asset_probes,
+                    StacConcurrencyLimit::AssetProbes,
+                )?;
                 validate_time_dimension(new.time_dimension)?;
                 validate_coarser_assets(&new.datasets)?;
 
@@ -478,6 +547,10 @@ pub struct StacDataProvider {
     /// Asset file headers one STAC search reads in parallel
     max_concurrent_asset_probes: NonZeroUsize,
     item_time: StacItemTime,
+    /// Whether the server answers `datetime_frequency` aggregations in the size asked for
+    datetime_frequency_aggregation: bool,
+    /// The time of the datasets from the definition, which overrides that of the collection
+    time_bounds: Option<TimeInterval>,
     grid: StacGrid,
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
@@ -511,16 +584,21 @@ impl StacDataProvider {
         validate_time_dimension(definition.time_dimension)?;
         validate_coarser_assets(&definition.datasets)?;
         let grid = definition.stac_grid.unwrap_or_default().validate()?;
-        let max_concurrent_cell_searches =
-            positive_limit(definition.max_concurrent_cell_searches, "cell searches")?;
-        let max_concurrent_asset_probes =
-            positive_limit(definition.max_concurrent_asset_probes, "asset probes")?;
+        let max_concurrent_cell_searches = positive_limit(
+            definition.max_concurrent_cell_searches,
+            StacConcurrencyLimit::CellSearches,
+        )?;
+        let max_concurrent_asset_probes = positive_limit(
+            definition.max_concurrent_asset_probes,
+            StacConcurrencyLimit::AssetProbes,
+        )?;
 
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(
                 definition.query_timeout_secs as u64,
             ))
             .build()?;
+        let query_cache = Arc::new(request_registry.new_query_cache());
         let client = StacClient::new(client, &definition.api_url, request_registry)?;
 
         Ok(Self {
@@ -535,8 +613,12 @@ impl StacDataProvider {
             page_limit: definition.page_limit,
             client,
             cache_ttl_secs: definition.cache_ttl_secs,
-            query_cache: Arc::new(StacQueryCache::default()),
+            query_cache,
             max_concurrent_cell_searches,
+            datetime_frequency_aggregation: definition
+                .datetime_frequency_aggregation
+                .unwrap_or(false),
+            time_bounds: definition.time_bounds,
             max_concurrent_asset_probes,
             item_time: definition.item_time.unwrap_or_default(),
             grid,
@@ -563,7 +645,7 @@ impl DataProvider for StacDataProvider {
         &self,
         _id: &geoengine_datatypes::dataset::DataId,
     ) -> crate::error::Result<ProvenanceOutput> {
-        Err(crate::error::Error::NotImplemented {
+        Err(crate::error::Error::UnsupportedRequest {
             message: "STAC provenance is not yet implemented".to_owned(),
         })
     }
@@ -573,6 +655,7 @@ impl DataProvider for StacDataProvider {
 mod tests {
     use super::coordinator::StacClientError;
     use super::*;
+    use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
     use httptest::{Expectation, Server, matchers::request, responders};
     use std::time::Duration;
 
@@ -594,6 +677,7 @@ mod tests {
             Arc::new(crate::layers::provider_registry::DataConnectorRegistry::default()),
             request_registry.clone(),
             crate::util::tests::gdal_process_pool_without_workers(),
+            crate::users::OidcManager::default(),
         );
         let mut definition: StacDataProviderDefinition =
             serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(
@@ -631,6 +715,34 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(&expected, &first_coordinator));
         assert!(Arc::ptr_eq(&expected, &second_coordinator));
+    }
+
+    #[test]
+    fn it_configures_the_cache_of_a_provider_with_the_settings_of_its_registry() {
+        use geoengine_datatypes::util::test::TestDefault;
+
+        let definition: StacDataProviderDefinition =
+            serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(
+                include_str!("../../../../../test_data/provider_defs_api/stac_sentinel2.json"),
+            )
+            .unwrap()
+            .into();
+        let config = crate::config::StacCache {
+            search_chunk_steps: std::num::NonZeroU32::new(11).unwrap(),
+            max_footprint_searches: 7,
+            ..crate::config::StacCache::test_default()
+        };
+
+        let configured = StacDataProvider::from_definition_with_request_registry(
+            definition,
+            StacRequestRegistry::new().with_config(config),
+            crate::util::tests::gdal_process_pool_without_workers(),
+        )
+        .unwrap();
+
+        let cache = &configured.query_cache;
+        assert_eq!(cache.search_chunk_steps().get(), 11);
+        assert_eq!(cache.max_footprint_searches(), 7);
     }
 
     type AuthenticationBucketArrivals =
@@ -738,10 +850,18 @@ mod tests {
         let policy = crate::util::retry::RetryPolicy::new().stop_on_status(&[400, 404]);
         let exhausted = Instant::now();
         first
-            .execute_json::<Value>(first.get(server.url_str("/probe")), &policy)
+            .execute_json::<Value>(
+                first.get(server.url_str("/probe")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
-        let waiting = same.execute_json::<Value>(same.get(server.url_str("/shared")), &policy);
+        let waiting = same.execute_json::<Value>(
+            same.get(server.url_str("/shared")),
+            &policy,
+            &NoopReadStatusListener,
+        );
         tokio::pin!(waiting);
         assert!(
             tokio::time::timeout(Duration::from_millis(50), &mut waiting)
@@ -751,7 +871,11 @@ mod tests {
         );
         tokio::time::timeout(
             Duration::from_millis(300),
-            other.execute_json::<Value>(other.get(server.url_str("/independent")), &policy),
+            other.execute_json::<Value>(
+                other.get(server.url_str("/independent")),
+                &policy,
+                &NoopReadStatusListener,
+            ),
         )
         .await
         .expect("different authentication has an independent quota")
@@ -759,8 +883,11 @@ mod tests {
         if authenticated {
             tokio::time::timeout(
                 Duration::from_millis(300),
-                anonymous
-                    .execute_json::<Value>(anonymous.get(server.url_str("/anonymous")), &policy),
+                anonymous.execute_json::<Value>(
+                    anonymous.get(server.url_str("/anonymous")),
+                    &policy,
+                    &NoopReadStatusListener,
+                ),
             )
             .await
             .expect("anonymous quota is independent of authenticated quota")
@@ -813,12 +940,20 @@ mod tests {
         let policy = crate::util::retry::RetryPolicy::new().max_retries(1);
         let started = Instant::now();
         client
-            .execute_json::<Value>(client.get(server.url_str("/items")), &policy)
+            .execute_json::<Value>(
+                client.get(server.url_str("/items")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         tokio::time::timeout(
             Duration::from_secs(3),
-            cloned.execute_json::<Value>(cloned.get(server.url_str("/next")), &policy),
+            cloned.execute_json::<Value>(
+                cloned.get(server.url_str("/next")),
+                &policy,
+                &NoopReadStatusListener,
+            ),
         )
         .await
         .expect("the cloned client should proceed after the shared quota resets")
@@ -897,12 +1032,16 @@ mod tests {
             .timeout(Duration::from_millis(100));
         let policy = crate::util::retry::RetryPolicy::new().stop_on_status(&[400, 404]);
         client
-            .execute_json::<serde_json::Value>(client.get(server.url_str("/probe")), &policy)
+            .execute_json::<serde_json::Value>(
+                client.get(server.url_str("/probe")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         tokio::time::timeout(
             Duration::from_secs(3),
-            client.execute_json::<serde_json::Value>(queued, &policy),
+            client.execute_json::<serde_json::Value>(queued, &policy, &NoopReadStatusListener),
         )
         .await
         .unwrap()
@@ -1099,16 +1238,23 @@ mod tests {
 
     #[test]
     fn it_validates_positive_limits() {
-        assert_eq!(positive_limit(None, "cell searches").unwrap().get(), 8);
-        assert_eq!(positive_limit(Some(4), "cell searches").unwrap().get(), 4);
-        assert!(positive_limit(Some(-1), "cell searches").is_err());
+        let cell_searches = StacConcurrencyLimit::CellSearches;
+        assert_eq!(positive_limit(None, cell_searches).unwrap().get(), 8);
+        assert_eq!(positive_limit(Some(4), cell_searches).unwrap().get(), 4);
+        assert!(positive_limit(Some(-1), cell_searches).is_err());
 
-        let Err(crate::error::Error::InvalidConfig { reason }) =
-            positive_limit(Some(0), "asset probes")
-        else {
-            panic!("a limit of zero must be invalid");
-        };
-        assert_eq!(reason, "STAC max concurrent asset probes must be positive");
+        let error = positive_limit(Some(0), StacConcurrencyLimit::AssetProbes)
+            .expect_err("a limit of zero must be invalid");
+        assert!(matches!(
+            error,
+            StacDefinitionError::NonPositiveConcurrencyLimit {
+                limit: StacConcurrencyLimit::AssetProbes
+            }
+        ));
+        assert_eq!(
+            error.to_string(),
+            "STAC max concurrent asset probes must be positive"
+        );
     }
 
     #[tokio::test]
@@ -1138,15 +1284,27 @@ mod tests {
         let coordinator = registry.shared(&origin, None).unwrap();
 
         client
-            .execute_json::<Value>(client.get(server.url_str("/first")), &policy)
+            .execute_json::<Value>(
+                client.get(server.url_str("/first")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         clone
-            .execute_json::<Value>(clone.get(server.url_str("/second")), &policy)
+            .execute_json::<Value>(
+                clone.get(server.url_str("/second")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         client
-            .execute_json::<Value>(client.get(server.url_str("/third")), &policy)
+            .execute_json::<Value>(
+                client.get(server.url_str("/third")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
 
@@ -1203,6 +1361,7 @@ mod tests {
             .execute_json::<Value>(
                 existing_anonymous_clone.get(server.url_str("/anonymous")),
                 &policy,
+                &NoopReadStatusListener,
             )
             .await
             .unwrap();
@@ -1219,12 +1378,20 @@ mod tests {
             .unwrap();
         for _ in 0..2 {
             authenticated
-                .execute_json::<Value>(authenticated.get(server.url_str("/authenticated")), &policy)
+                .execute_json::<Value>(
+                    authenticated.get(server.url_str("/authenticated")),
+                    &policy,
+                    &NoopReadStatusListener,
+                )
                 .await
                 .unwrap();
         }
         anonymous
-            .execute_json::<Value>(anonymous.get(server.url_str("/anonymous")), &policy)
+            .execute_json::<Value>(
+                anonymous.get(server.url_str("/anonymous")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
     }
@@ -1258,7 +1425,7 @@ mod tests {
         let origin = url::Url::parse(&server.url_str("/")).unwrap();
         let first_coordinator = first_runtime.block_on(async {
             client
-                .execute_json::<Value>(request("/first"), &policy)
+                .execute_json::<Value>(request("/first"), &policy, &NoopReadStatusListener)
                 .await
                 .unwrap();
             registry.shared(&origin, None).unwrap()
@@ -1272,14 +1439,14 @@ mod tests {
             .unwrap();
         second_runtime.block_on(async {
             client
-                .execute_json::<Value>(request("/second"), &policy)
+                .execute_json::<Value>(request("/second"), &policy, &NoopReadStatusListener)
                 .await
                 .unwrap();
             let replacement = registry.shared(&origin, None).unwrap();
             assert!(!replacement.is_closed());
             assert!(!Arc::ptr_eq(&first_coordinator, &replacement));
             client
-                .execute_json::<Value>(request("/third"), &policy)
+                .execute_json::<Value>(request("/third"), &policy, &NoopReadStatusListener)
                 .await
                 .unwrap();
             assert!(Arc::ptr_eq(
@@ -1306,6 +1473,7 @@ mod tests {
             client.execute_json::<serde_json::Value>(
                 request,
                 &crate::util::retry::RetryPolicy::new(),
+                &NoopReadStatusListener,
             ),
         )
         .await
@@ -1346,12 +1514,20 @@ mod tests {
         .unwrap();
         let policy = crate::util::retry::RetryPolicy::new().max_retries(1);
         let error = fast
-            .execute_json::<serde_json::Value>(fast.get(server.url_str("/items")), &policy)
+            .execute_json::<serde_json::Value>(
+                fast.get(server.url_str("/items")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap_err();
         assert!(matches!(error, StacClientError::Http { source } if source.is_timeout()));
         let result = slow
-            .execute_json::<serde_json::Value>(slow.get(server.url_str("/items")), &policy)
+            .execute_json::<serde_json::Value>(
+                slow.get(server.url_str("/items")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         assert_eq!(result, serde_json::json!({"complete": true}));

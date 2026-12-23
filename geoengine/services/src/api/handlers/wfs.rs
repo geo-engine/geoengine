@@ -1,4 +1,8 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
+use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
+use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::ogc::{
         util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
@@ -15,9 +19,11 @@ use crate::{
         run_query,
         vector::{VectorQuery, features_geojson},
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::server::{CacheControlHeader, request_timeout},
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
+use axum::extract::{FromRequestParts, State};
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
 use geoengine_datatypes::{
     collections::{MultiPointCollection, ToGeoJson},
     primitives::{CacheHint, FeatureData, MultiPoint},
@@ -32,13 +38,14 @@ use utoipa::{
     IntoParams, ToSchema,
     openapi::{Ref, Required},
 };
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wfs_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_wfs_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/wfs/{processingGraph}").route(web::get().to(wfs_handler::<C>)));
+    routes!(OpenApiRouter::new(), filter, wfs_handler,)
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,30 +298,23 @@ impl IntoParams for WfsQueryParams {
 )]
 
 async fn wfs_handler<C>(
-    req: HttpRequest,
-    processing_graph: web::Path<ProcessingGraphId>,
-    request: OgcQueryExtractor<WfsQueryParams>, // case insensitive query params
-    app_ctx: web::Data<C>,
+    State(state): State<AppState<C>>,
+    Path(processing_graph): Path<ProcessingGraphId>,
+    OgcQueryExtractor(request): OgcQueryExtractor<WfsQueryParams>, // case insensitive query params
     session: C::Session,
-) -> Result<HttpResponse>
+) -> Result<Response>
 where
     C: ApplicationContext,
 {
-    let request = request.into_inner();
+    let processing_graph: ServicesProcessingGraphId = processing_graph.into();
+    let app_ctx = state.app_ctx;
 
     match request {
         WfsQueryParams::GetCapabilities(r) => {
-            wfs_get_capabilities(processing_graph.into_inner().into(), r, app_ctx, session).await
+            wfs_get_capabilities(processing_graph, r, app_ctx, session).await
         }
         WfsQueryParams::GetFeature(r) => {
-            wfs_get_feature(
-                req,
-                processing_graph.into_inner().into(),
-                r,
-                app_ctx,
-                session,
-            )
-            .await
+            wfs_get_feature(processing_graph, r, app_ctx, session).await
         }
     }
 }
@@ -324,9 +324,9 @@ async fn wfs_get_capabilities<C>(
     processing_graph_id: ServicesProcessingGraphId,
     // TODO: react on capabilities
     _request: GetCapabilities,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     session: C::Session,
-) -> Result<HttpResponse>
+) -> Result<Response>
 where
     C: ApplicationContext,
 {
@@ -443,9 +443,14 @@ where
         srs_code = spatial_reference.code(),
     );
 
-    Ok(HttpResponse::Ok()
-        .content_type(mime::TEXT_HTML_UTF_8)
-        .body(response))
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(mime::TEXT_HTML_UTF_8.as_ref()),
+        )],
+        response,
+    )
+        .into_response())
 }
 
 fn wfs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
@@ -456,26 +461,31 @@ fn wfs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 }
 
 async fn wfs_get_feature<C: ApplicationContext>(
-    req: HttpRequest,
     endpoint: ServicesProcessingGraphId,
     request: GetFeature,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     session: C::Session,
-) -> Result<HttpResponse> {
+) -> Result<Response> {
+    let ctx = app_ctx.session_context(session);
+
     let type_names = match request.type_names.namespace.as_deref() {
-        None => ServicesProcessingGraphId::from_str(&request.type_names.feature_type)?,
+        None => {
+            let type_names = ServicesProcessingGraphId::from_str(&request.type_names.feature_type)?;
+            ensure!(
+                endpoint == type_names,
+                error::WFSEndpointTypeNamesMissmatch {
+                    endpoint,
+                    type_names
+                }
+            );
+            type_names
+        }
+        // `layer:<providerId>:<layerId>` addresses the layer of a data connector, e.g. a project layer
+        Some("layer") => processing_graph_of_layer(&ctx, &request.type_names.feature_type).await?,
         Some(_) => {
             return Err(error::Error::InvalidNamespace);
         }
     };
-
-    ensure!(
-        endpoint == type_names,
-        error::WFSEndpointTypeNamesMissmatch {
-            endpoint,
-            type_names
-        }
-    );
 
     // TODO: validate request further
 
@@ -483,8 +493,7 @@ async fn wfs_get_feature<C: ApplicationContext>(
         return get_feature_mock(&request);
     }
 
-    let conn_closed = connection_closed(
-        &req,
+    let timeout = request_timeout(
         config::get_config_element::<config::Wfs>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
@@ -502,14 +511,31 @@ async fn wfs_get_feature<C: ApplicationContext>(
             .map_or_else(config::default_time_from_config::<config::Wfs>, Into::into),
     };
 
-    let ctx = app_ctx.session_context(session);
     let (json, cache_hint, computation_id) =
-        run_query(&ctx, conn_closed, features_geojson(ctx.clone(), query)).await?;
+        run_query(&ctx, timeout, features_geojson(ctx.clone(), query)).await?;
 
-    Ok(HttpResponse::Ok()
-        .append_header(cache_hint.cache_control_header())
-        .append_header(computation_id)
-        .json(json))
+    Ok((
+        [cache_hint.cache_control()],
+        computation_id,
+        axum::Json(json),
+    )
+        .into_response())
+}
+
+/// Registers the processing graph of the layer `<providerId>:<layerId>` and returns its id.
+async fn processing_graph_of_layer<C: SessionContext>(
+    ctx: &C,
+    provider_and_layer: &str,
+) -> Result<ServicesProcessingGraphId> {
+    let (provider, layer) = provider_and_layer
+        .split_once(':')
+        .ok_or(error::Error::InvalidNamespace)?;
+    let provider = geoengine_datatypes::dataset::DataProviderId::from_str(provider)?;
+    let layer = geoengine_datatypes::dataset::LayerId(layer.to_string());
+
+    let db = ctx.db();
+    let layer = crate::layers::dispatch::load_layer(&db, provider, &layer).await?;
+    db.register_processing_graph(layer.processing_graph).await
 }
 
 // Define GeoJson types purely for modelling the output of the WFS handler for OpenAPI
@@ -525,7 +551,7 @@ pub enum CollectionType {
     FeatureCollection,
 }
 
-fn get_feature_mock(_request: &GetFeature) -> Result<HttpResponse> {
+fn get_feature_mock(_request: &GetFeature) -> Result<Response> {
     let collection = MultiPointCollection::from_data(
         MultiPoint::many(vec![
             (0.0, 0.1),
@@ -545,21 +571,27 @@ fn get_feature_mock(_request: &GetFeature) -> Result<HttpResponse> {
         CacheHint::no_cache(),
     )?;
 
-    Ok(HttpResponse::Ok()
-        .content_type(mime::APPLICATION_JSON)
-        .body(collection.to_geo_json()))
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(mime::APPLICATION_JSON.as_ref()),
+        )],
+        collection.to_geo_json(),
+    )
+        .into_response())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body, read_body_json_as};
     use crate::{
         api::model::{
             processing_graphs::{
                 MockPointSource, MockPointSourceParameters, SpatialBoundsDerive, TypedOperator,
                 VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
         },
         contexts::{PostgresContext, Session},
         datasets::DatasetIdAndName,
@@ -571,20 +603,14 @@ mod tests {
             read_body_string, send_test_request,
         },
     };
-    use actix_web::{
-        dev::ServiceResponse,
-        http::{Method, header},
-        test,
+    use axum::http::Method;
+    use geoengine_datatypes::raster::{TileSize, TilingSpecification};
+    use geoengine_datatypes::test_data;
+    use geoengine_operators::engine::{
+        TypedOperator as OperatorsTypedOperator, VectorOperator as _,
     };
-    use actix_web_httpauth::headers::authorization::Bearer;
-    use geoengine_datatypes::{
-        raster::{GridShape2D, TilingSpecification},
-        test_data,
-    };
-    use geoengine_operators::{
-        engine::{TypedOperator as OperatorsTypedOperator, VectorOperator as _},
-        source::{CsvGeometrySpecification, CsvSource, CsvSourceParameters, CsvTimeSpecification},
-    };
+    use geoengine_operators::source::CsvSourceParameters;
+    use geoengine_operators::source::{CsvGeometrySpecification, CsvSource, CsvTimeSpecification};
     use serde_json::json;
     use std::io::{Seek, SeekFrom, Write};
     use tokio_postgres::NoTls;
@@ -596,7 +622,7 @@ mod tests {
 
         let session_id = session.id();
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri("/wfs/93d6785e-5eea-4e0e-8074-e7f78733d988?request=GetFeature&service=WFS&version=2.0.0&typeNames=93d6785e-5eea-4e0e-8074-e7f78733d988&bbox=1,2,3,4")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
@@ -686,7 +712,7 @@ mod tests {
     async fn get_capabilities_test_helper(
         app_ctx: PostgresContext<NoTls>,
         method: Method,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -710,7 +736,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = test::TestRequest::with_uri(&format!(
+        let req = TestRequest::with_uri(&format!(
             "/wfs/{processing_graph_id}?request=GetCapabilities&service=WFS"
         ))
         .method(method)
@@ -725,7 +751,7 @@ mod tests {
         assert_eq!(res.status(), 200);
 
         // TODO: validate against schema
-        let body = test::read_body(res).await;
+        let body = read_body(res).await;
         let reader = ParserConfig::default().create_reader(body.as_ref());
 
         for event in reader {
@@ -745,7 +771,7 @@ mod tests {
     async fn get_feature_registry_test_helper(
         app_ctx: PostgresContext<NoTls>,
         method: Method,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let mut temp_file = tempfile::NamedTempFile::new().unwrap();
         write!(
             temp_file,
@@ -787,7 +813,7 @@ x;y
             .await
             .unwrap();
 
-        let req = test::TestRequest::with_uri(&format!("/wfs/{id}?request=GetFeature&service=WFS&version=2.0.0&typeNames={id}&bbox=-90,-180,90,180&srsName=EPSG:4326", id = id.to_string())).method(method).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let req = TestRequest::with_uri(&format!("/wfs/{id}?request=GetFeature&service=WFS&version=2.0.0&typeNames={id}&bbox=-90,-180,90,180&srsName=EPSG:4326", id = id.to_string())).method(method).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         send_test_request(req, app_ctx).await
     }
 
@@ -857,16 +883,17 @@ x;y
 
         let session_id = session.id();
 
-        let req = test::TestRequest::get().uri(
+        let req = TestRequest::get().uri(
             "/wfs/93d6785e-5eea-4e0e-8074-e7f78733d988?request=GetFeature&service=WFS&version=2.0.0&bbox=-90,-180,90,180&crs=EPSG:4326",
         ).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }
@@ -874,7 +901,7 @@ x;y
     async fn get_feature_json_test_helper(
         app_ctx: PostgresContext<NoTls>,
         method: Method,
-    ) -> ServiceResponse {
+    ) -> TestResponse {
         let mut temp_file = tempfile::NamedTempFile::new().unwrap();
         write!(
             temp_file,
@@ -924,7 +951,7 @@ x;y
             ("bbox", "-90,-180,90,180"),
             ("srsName", "EPSG:4326"),
         ];
-        let req = test::TestRequest::with_uri(&format!(
+        let req = TestRequest::with_uri(&format!(
             "/wfs/{}?{}",
             processing_graph_id,
             serde_urlencoded::to_string(params).unwrap()
@@ -1007,7 +1034,7 @@ x;y
             ("bbox", "-90,-180,90,180"),
             ("crs", "EPSG:4326"),
         ];
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wfs/93d6785e-5eea-4e0e-8074-e7f78733d988?{}",
                 serde_urlencoded::to_string(params).unwrap()
@@ -1015,11 +1042,12 @@ x;y
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }
@@ -1027,7 +1055,7 @@ x;y
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn raster_vector_join_tiling_spec() -> TilingSpecification {
         TilingSpecification {
-            tile_size_in_pixels: GridShape2D::new([600, 600]),
+            tile_size: TileSize::new_unchecked(600, 600),
         }
     }
 
@@ -1105,7 +1133,7 @@ x;y
             ("srsName", "EPSG:4326"),
             ("time", "2014-04-01T12:00:00.000Z/2014-04-01T12:00:00.000Z"),
         ];
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wfs/{}?{}",
                 processing_graph_id,
@@ -1114,7 +1142,7 @@ x;y
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        let body: serde_json::Value = test::read_body_json(res).await;
+        let body: serde_json::Value = read_body_json_as(res).await;
 
         assert_eq!(
             body,

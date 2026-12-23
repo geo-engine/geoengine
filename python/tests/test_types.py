@@ -1,7 +1,7 @@
 """Tests for the types module."""
 
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 
@@ -35,8 +35,8 @@ class TypesTests(unittest.TestCase):
 
     def test_time_interval_with_end(self):
         """Test time intervals with start and end times."""
-        start = datetime(2014, 4, 1, 12, 0, 0, tzinfo=timezone.utc)
-        end = datetime(2014, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+        start = datetime(2014, 4, 1, 12, 0, 0, tzinfo=UTC)
+        end = datetime(2014, 5, 1, 12, 0, 0, tzinfo=UTC)
 
         ti = ge.TimeInterval(start, end)
         self.assertEqual(ti.start, np.datetime64("2014-04-01T12:00:00"))
@@ -44,8 +44,8 @@ class TypesTests(unittest.TestCase):
 
     def test_time_interval_invalid_range(self):
         """Test that time intervals reject invalid ranges."""
-        start = datetime(2014, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
-        end = datetime(2014, 4, 1, 12, 0, 0, tzinfo=timezone.utc)
+        start = datetime(2014, 5, 1, 12, 0, 0, tzinfo=UTC)
+        end = datetime(2014, 4, 1, 12, 0, 0, tzinfo=UTC)
 
         with self.assertRaises(ge.InputException):
             ge.TimeInterval(start, end)
@@ -119,7 +119,7 @@ class TypesTests(unittest.TestCase):
     def test_query_rectangle_with_bbox(self):
         """Test query rectangle construction with bounding box."""
         bbox = ge.BoundingBox2D(0.0, 10.0, 100.0, 110.0)
-        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=timezone.utc))
+        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=UTC))
 
         qr = ge.QueryRectangle(bbox, time_interval)
 
@@ -130,7 +130,7 @@ class TypesTests(unittest.TestCase):
     def test_query_rectangle_to_raster(self):
         """Test conversion of query rectangle to raster query rectangle."""
         bbox = ge.BoundingBox2D(0.0, 10.0, 100.0, 110.0)
-        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=timezone.utc))
+        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=UTC))
 
         qr = ge.QueryRectangle(bbox, time_interval)
         rqr = qr.with_raster_bands([1, 2, 3])
@@ -141,7 +141,7 @@ class TypesTests(unittest.TestCase):
     def test_raster_query_rectangle_with_single_band(self):
         """Test raster query rectangle with single band."""
         bbox = ge.BoundingBox2D(0.0, 10.0, 100.0, 110.0)
-        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=timezone.utc))
+        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=UTC))
 
         rqr = ge.RasterQueryRectangle(bbox, time_interval, 1)
         self.assertEqual(rqr.raster_bands, [1])
@@ -149,7 +149,7 @@ class TypesTests(unittest.TestCase):
     def test_raster_query_rectangle_with_no_bands(self):
         """Test raster query rectangle with no bands."""
         bbox = ge.BoundingBox2D(0.0, 10.0, 100.0, 110.0)
-        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=timezone.utc))
+        time_interval = ge.TimeInterval(datetime(2014, 4, 1, tzinfo=UTC))
 
         rqr = ge.RasterQueryRectangle(bbox, time_interval, None)
         self.assertEqual(rqr.raster_bands, [0])

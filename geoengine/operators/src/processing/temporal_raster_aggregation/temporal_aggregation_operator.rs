@@ -154,6 +154,7 @@ pub struct InitializedTemporalRasterAggregation {
     output_type: Option<RasterDataType>,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedTemporalRasterAggregation {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -203,7 +204,7 @@ impl InitializedRasterOperator for InitializedTemporalRasterAggregation {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -215,7 +216,7 @@ impl InitializedRasterOperator for InitializedTemporalRasterAggregation {
                 output_type: self.output_type,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -449,6 +450,19 @@ where
             .intersecting_intervals(query.time())?
             .map(Ok);
         Ok(futures::stream::iter(ti_iter).boxed())
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, a window would have to combine the footprints of the source
+        // steps in it; do that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
     }
 }
 

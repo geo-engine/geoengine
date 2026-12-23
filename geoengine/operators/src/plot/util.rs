@@ -56,7 +56,7 @@ pub(super) fn select_bands(
 /// the source is read at the coarsest overview level (power of two of its native resolution)
 /// that is not coarser than `target_resolution`. If `target_resolution` is finer than the
 /// native resolution, the source is read at its native resolution.
-pub(super) fn optimize_raster_plot_source(
+pub(super) async fn optimize_raster_plot_source(
     source: &dyn InitializedRasterOperator,
     target_resolution: SpatialResolution,
 ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -71,7 +71,7 @@ pub(super) fn optimize_raster_plot_source(
         resolution = next_resolution;
     }
 
-    source.optimize(resolution)
+    source.optimize(resolution).await
 }
 
 /// Returns the part of `tile` that lies within `query_bounds`, both in global pixel indices.
@@ -124,6 +124,7 @@ mod tests {
     use super::*;
     use crate::engine::RasterBandDescriptor;
     use geoengine_datatypes::primitives::{CacheHint, Measurement, TimeInterval};
+    use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::raster::{
         EmptyGrid2D, GeoTransform, Grid2D, GridShape2D, MaskedGrid2D, TileInformation,
     };
@@ -134,8 +135,8 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: GeoTransform::test_default(),
-                global_tile_position: [1, 1].into(),
-                tile_size_in_pixels: [3, 2].into(),
+                tile_position: [1, 1].into(),
+                tile_size: TileSize::new_unchecked(3, 2),
             },
             0,
             grid_array,

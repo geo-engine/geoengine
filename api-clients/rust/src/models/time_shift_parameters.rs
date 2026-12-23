@@ -11,18 +11,48 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// TimeShiftParameters : Time shifts can be expressed either as a relative offset or as a fixed absolute time interval.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TimeShiftParameters {
-    #[serde(rename="relative")]
     Relative(Box<models::TimeShiftParametersRelative>),
-    #[serde(rename="absolute")]
     Absolute(Box<models::TimeShiftParametersAbsolute>),
 }
 
 impl Default for TimeShiftParameters {
     fn default() -> Self {
         Self::Relative(Default::default())
+    }
+}
+
+impl Serialize for TimeShiftParameters {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Relative(x) => ("relative", serde_json::to_value(x)),
+            Self::Absolute(x) => ("absolute", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TimeShiftParameters {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("relative") => serde_json::from_value(value).map(Self::Relative).map_err(serde::de::Error::custom),
+            Some("absolute") => serde_json::from_value(value).map(Self::Absolute).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["relative", "absolute"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 
