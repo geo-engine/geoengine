@@ -1,10 +1,13 @@
 import {Component, output, signal} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
+import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {defaults as defaultInteractions, DoubleClickZoom} from 'ol/interaction';
 import OlMap from 'ol/Map';
+import OlSource from 'ol/source/Source';
+import OlTileWmsSource from 'ol/source/TileWMS';
+import OlSourceVectorTile from 'ol/source/VectorTile';
 import OlView from 'ol/View';
-import {describe, expect, it, beforeAll, vi} from 'vitest';
+import {afterEach, describe, expect, it, beforeAll, vi} from 'vitest';
 import {SpatialReference} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../../config.service';
 import {BasemapService} from '../../layers/basemap.service';
@@ -87,7 +90,7 @@ describe('MapContainerComponent', () => {
                     useValue: {spatialReference: signal(new SpatialReference('EPSG:3857')), selectedFeature: signal({feature: undefined})},
                 },
                 {provide: SpatialReferenceService, useValue: {}},
-                {provide: BasemapService, useValue: {basemap: signal(undefined)}},
+                {provide: BasemapService, useValue: {basemap: signal(undefined), unreachableBasemaps: signal(new Set())}},
             ],
         });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -133,7 +136,7 @@ describe('MapContainerComponent', () => {
                 {provide: MapService, useValue: {}},
                 {provide: MapState, useValue: {spatialReference, selectedFeature: signal({feature: undefined})}},
                 {provide: SpatialReferenceService, useValue: {}},
-                {provide: BasemapService, useValue: {basemap: signal(undefined)}},
+                {provide: BasemapService, useValue: {basemap: signal(undefined), unreachableBasemaps: signal(new Set())}},
             ],
         });
         // only the order of the zoom and the initialization is under test, not drawing with OpenLayers
@@ -167,6 +170,85 @@ describe('MapContainerComponent', () => {
 
         fit.mockRestore();
         spies.forEach((spy) => spy.mockRestore());
+    });
+});
+
+/** Answers a request of the style of a basemap */
+interface StyleRequest {
+    readonly resolve: (response: Response) => void;
+    readonly reject: (error: Error) => void;
+}
+
+describe('basemap of the MapContainerComponent', () => {
+    const NATURAL_EARTH = 'Natural Earth Countries 10m';
+    const BLUE_MARBLE = 'Blue Marble (DLR EOC Basemap)';
+
+    /** The answers to the requests of the style, in the order of the requests */
+    let styleRequests: Array<StyleRequest>;
+
+    const setup = async (): Promise<{fixture: ComponentFixture<HostComponent>; service: BasemapService; source: () => OlSource}> => {
+        localStorage.clear();
+        styleRequests = [];
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+            return new Promise<Response>((resolve, reject) => styleRequests.push({resolve, reject}));
+        });
+        TestBed.configureTestingModule({
+            providers: [
+                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
+                {provide: MapService, useValue: {}},
+                {
+                    provide: MapState,
+                    useValue: {spatialReference: signal(new SpatialReference('EPSG:3857')), selectedFeature: signal({feature: undefined})},
+                },
+                {provide: SpatialReferenceService, useValue: {}},
+            ],
+        });
+        const prototype = MapContainerComponent.prototype as unknown as Record<string, () => void>;
+        vi.spyOn(prototype, 'initMap').mockImplementation(() => undefined);
+        vi.spyOn(prototype, 'createAndSetView').mockImplementation(() => undefined);
+        vi.spyOn(prototype, 'attachUserSelectToMap').mockImplementation(() => undefined);
+
+        const fixture = TestBed.createComponent(HostComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const container = fixture.debugElement.query(By.directive(MapContainerComponent)).componentInstance as MapContainerComponent;
+        return {
+            fixture,
+            service: TestBed.inject(BasemapService),
+            source: () => (container as unknown as {backgroundLayerSource: OlSource}).backgroundLayerSource,
+        };
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+        ['cannot be requested', (request: StyleRequest): void => request.reject(new TypeError('Failed to fetch'))],
+        ['has an HTTP error', (request: StyleRequest): void => request.resolve(new Response('', {status: 502}))],
+    ])('is the next one if the style %s', async (_case, fail) => {
+        const {fixture, service, source} = await setup();
+        expect(source()).toBeInstanceOf(OlSourceVectorTile);
+
+        fail(styleRequests[styleRequests.length - 1]);
+        await vi.waitFor(() => expect(service.unreachableBasemaps()).toEqual(new Set([NATURAL_EARTH])));
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(source()).toBeInstanceOf(OlTileWmsSource);
+    });
+
+    it('stays if the style of a basemap fails that the map no longer shows', async () => {
+        const {fixture, service} = await setup();
+        const outdatedRequest = styleRequests[styleRequests.length - 1];
+        service.selectBasemap(BLUE_MARBLE);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        outdatedRequest.reject(new TypeError('Failed to fetch'));
+        await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
+
+        expect(service.unreachableBasemaps().size).toBe(0);
     });
 });
 

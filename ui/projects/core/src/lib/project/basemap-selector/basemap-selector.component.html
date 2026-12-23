@@ -11,6 +11,13 @@
     </mat-select>
 </mat-form-field>
 
+<div role="status">
+    @if (replacement(); as shown) {
+        <p>{{ selectedBasemap() }} could not be reached, so the map shows {{ shown.name }} instead.</p>
+        <button type="button" mat-stroked-button (click)="retry()">Try again</button>
+    }
+</div>
+
 <p>Available projections:</p>
 
 <ul>
@@ -21,5 +28,6 @@
 
 <p>
     <em>Note:</em>
-    If you select a basemap that is not compatible with the current projection, the map will use a basic natural earth relief instead.
+    If you select a basemap that is not compatible with the current projection, the map will use a basic natural earth relief instead. If a
+    basemap cannot be reached, the map will use the next one that is available.
 </p>

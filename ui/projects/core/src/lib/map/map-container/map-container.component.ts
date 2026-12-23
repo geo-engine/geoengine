@@ -36,6 +36,7 @@ import OlLayerVector from 'ol/layer/Vector';
 import OlLayerVectorTile from 'ol/layer/VectorTile';
 import OlMap from 'ol/Map';
 import OlSource from 'ol/source/Source';
+import OlTileSource from 'ol/source/Tile';
 import OlTileWmsSource from 'ol/source/TileWMS';
 import OlSourceVector from 'ol/source/Vector';
 import OlSourceVectorTile from 'ol/source/VectorTile';
@@ -46,10 +47,11 @@ import OlStyleStyle, {StyleLike as OlStyleLike} from 'ol/style/Style';
 import OlView from 'ol/View';
 import {applyBackground, stylefunction} from 'ol-mapbox-style';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
-import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
-import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
+import {Basemap, CoreConfig, DrawSettingsStyle, VectorTiles, withApiKey, Wms} from '../../config.service';
+import {BasemapService, ShownBasemap} from '../../layers/basemap.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {AsyncSequencer} from '../../util/sequencer';
+import {watchTileReachability} from '../basemap-reachability';
 import {MapLayerComponent} from '../map-layer.component';
 import {FeatureSelection, MapState} from '../map-state';
 import {Extent, MapService} from '../map.service';
@@ -139,6 +141,9 @@ export class MapContainerComponent {
     /** The extent that the map zooms to once it is initialized, if `zoomTo` came before */
     private pendingZoom?: MapZoom;
     private backgroundLayerSource?: OlSource;
+    /** The basemap of the `backgroundLayerSource` */
+    private shownBasemap?: ShownBasemap;
+    private stopWatchingBasemap?: VoidFunction;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     private backgroundLayers: Array<OlLayer<OlSource, any>> = [];
 
@@ -186,9 +191,15 @@ export class MapContainerComponent {
             }),
         ];
 
+        this.destroyRef.onDestroy(() => {
+            this.stopWatchingBasemap?.();
+            this.backgroundLayerSource = undefined; // ignores a style that fails later
+        });
+
         // a redraw reads the layers and their visibility: untracked, so each effect only reruns for what it names
         effect(() => {
             this.basemapService.basemap();
+            this.basemapService.unreachableBasemaps();
             untracked(() => {
                 this.backgroundLayerSource = undefined; // reset source to force recreation
                 this.redraw();
@@ -608,8 +619,7 @@ export class MapContainerComponent {
         }
 
         if (projectionChanged || !this.backgroundLayerSource) {
-            this.backgroundLayerSource = this.createBackgroundLayerSource(projection, this.basemapService.basemap());
-
+            this.replaceBackgroundLayerSource(projection);
             this.backgroundLayers.length = 0;
         }
 
@@ -617,9 +627,9 @@ export class MapContainerComponent {
             // reduce background layers if necessary
             this.backgroundLayers.length = this.desiredNumberOfMaps();
         }
-        while (this.backgroundLayers.length < this.desiredNumberOfMaps()) {
+        while (this.shownBasemap && this.backgroundLayers.length < this.desiredNumberOfMaps()) {
             // create background layers if necessary
-            this.backgroundLayers.push(this.createBackgroundLayer(projection, this.basemapService.basemap()));
+            this.backgroundLayers.push(this.createBackgroundLayer(this.shownBasemap.basemap));
         }
 
         this.maps.forEach((map, index) => {
@@ -747,20 +757,35 @@ export class MapContainerComponent {
         });
     }
 
-    /** `basemap`, or the fallback if `basemap` is not available for `projection`. */
-    private basemapForProjection(projection: SpatialReference, basemap: Basemap): Basemap {
-        if (allowedBasemapProjections(basemap, this.config.MAP.VALID_CRS).includes(projection.srsString)) {
-            return basemap;
+    /** Creates the source of the basemap that is shown in `projection`, and shows another basemap if it cannot be reached. */
+    private replaceBackgroundLayerSource(projection: SpatialReference): void {
+        this.stopWatchingBasemap?.();
+
+        const shownBasemap = this.basemapService.shownBasemap(projection.srsString);
+        if (shownBasemap.unavailable?.reason === 'projection') {
+            console.warn(`The basemap "${shownBasemap.unavailable.name}" is not available for projection ${projection.srsString}`);
         }
 
-        console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-        return FALLBACK_BASEMAP;
+        const source = this.createBackgroundLayerSource(projection, shownBasemap.basemap);
+        this.shownBasemap = shownBasemap;
+        this.backgroundLayerSource = source;
+
+        if (source instanceof OlTileSource) {
+            this.stopWatchingBasemap = watchTileReachability(source as OlTileSource, this.config.DELAYS.BASEMAP_TIMEOUT, () =>
+                this.reportUnreachable(source),
+            );
+        }
+    }
+
+    /** Reports the basemap of `source`, unless the map shows another source by now. */
+    private reportUnreachable(source: OlSource): void {
+        if (this.shownBasemap && source === this.backgroundLayerSource) {
+            this.basemapService.reportUnreachable(this.shownBasemap.name);
+        }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private createBackgroundLayer(projection: SpatialReference, selectedBasemap: Basemap): OlLayer<OlSource, any> {
-        const basemap = this.basemapForProjection(projection, selectedBasemap);
-
+    private createBackgroundLayer(basemap: Basemap): OlLayer<OlSource, any> {
         switch (basemap.TYPE) {
             case 'MVT': {
                 const vectorTilesBasemap = basemap as VectorTiles;
@@ -770,10 +795,11 @@ export class MapContainerComponent {
                 const layer = new OlLayerVectorTile({source, declutter: true});
 
                 // the error messages leave out the URL, because it can contain the API key
-                void fetch(vectorTileStyleUrl(vectorTilesBasemap))
+                void fetch(vectorTileStyleUrl(vectorTilesBasemap), {signal: AbortSignal.timeout(this.config.DELAYS.BASEMAP_TIMEOUT)})
                     .then(async (response) => {
                         if (!response.ok) {
                             console.error(`Could not load the style of the vector tile basemap (HTTP ${response.status})`);
+                            this.reportUnreachable(source);
                             return;
                         }
                         // eslint-disable-next-line @typescript-eslint/naming-convention
@@ -787,7 +813,10 @@ export class MapContainerComponent {
                         const resolutions = tileGridResolutions ? resolutionsUpToZoom(tileGridResolutions, MAX_ZOOM_LEVEL) : undefined;
                         stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE, resolutions);
                     })
-                    .catch(() => console.error('Could not load the style of the vector tile basemap'));
+                    .catch(() => {
+                        console.error('Could not load the style of the vector tile basemap');
+                        this.reportUnreachable(source);
+                    });
 
                 return layer;
             }
@@ -824,9 +853,7 @@ export class MapContainerComponent {
         }
     }
 
-    private createBackgroundLayerSource(projection: SpatialReference, selectedBasemap: Basemap): OlSource {
-        const basemap = this.basemapForProjection(projection, selectedBasemap);
-
+    private createBackgroundLayerSource(projection: SpatialReference, basemap: Basemap): OlSource {
         const attributions = `<em>Basemap:</em> ${basemap.ATTRIBUTION}`;
 
         switch (basemap.TYPE) {
@@ -888,7 +915,13 @@ export class MapContainerComponent {
 
                 source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
                     const dataProjection = 'EPSG:4326';
-                    const response = await fetch(basemap.URL);
+                    const response = await fetch(basemap.URL).catch(() => undefined);
+
+                    if (!response?.ok) {
+                        console.error('Could not load the features of the basemap');
+                        this.reportUnreachable(source);
+                        return [];
+                    }
 
                     if (response.body === null) {
                         return [];
