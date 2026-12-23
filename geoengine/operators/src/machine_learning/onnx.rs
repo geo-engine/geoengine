@@ -7,11 +7,10 @@ use crate::{
     },
     error,
     machine_learning::{
-        MachineLearningError, MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo,
-        MlModelMetadata,
+        MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         error::InputTypeMismatch,
         inference::InferenceEnvironment,
-        model_checks::{check_model_input_features, check_model_shape},
+        model_checks::{check_model_input_features, model_tile_size},
     },
     optimization::OptimizationError,
     util::Result,
@@ -74,14 +73,18 @@ impl RasterOperator for Onnx {
 
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
 
-        // the model sees the input's tiles, whose size is source-specific
-        let tiling_shape = in_descriptor.spatial_grid.tile_size().grid_shape();
-
-        // check that we can use the model input / output shape with the operator
-        check_model_shape(&model_loading_info.metadata, tiling_shape)?;
+        let tile_size = model_tile_size(
+            &model_loading_info.metadata,
+            in_descriptor.spatial_grid.tile_size(),
+            context.tiling_specification().max_tile_size_pixels,
+        )?;
+        let [halo_y, halo_x] = model_loading_info.metadata.halo();
         check_model_input_features(
             &model_loading_info.metadata,
-            tiling_shape,
+            GridShape2D::new([
+                tile_size.axis_size_y() + 2 * halo_y,
+                tile_size.axis_size_x() + 2 * halo_x,
+            ]),
             in_descriptor.bands.count(),
         )?;
 
@@ -114,7 +117,7 @@ impl RasterOperator for Onnx {
             result_descriptor: out_descriptor,
             source,
             model_loading_info,
-            tile_shape: tiling_shape,
+            tile_shape: tile_size.grid_shape(),
             inference_environment: context.inference_environment().clone(),
         }))
     }
@@ -299,7 +302,7 @@ where
                     let input = crate::util::spawn_blocking(move || {
                         model_input(&tiles, &metadata, tile_shape, in_no_data_value)
                     })
-                    .await??;
+                    .await?;
                     let Some(ModelInput {
                         shape,
                         pixels,
@@ -478,7 +481,7 @@ fn model_input<TIn: Pixel>(
     metadata: &MlModelMetadata,
     tile_shape: GridShape2D,
     in_no_data_value: TIn,
-) -> Result<Option<ModelInput<TIn>>> {
+) -> Option<ModelInput<TIn>> {
     let num_bands = tiles.len();
     let width = tile_shape.axis_size_x();
     let height = tile_shape.axis_size_y();
@@ -529,7 +532,7 @@ fn model_input<TIn: Pixel>(
 
     // if the tile is skipable or the output mask has no valid pixels:
     if skip_tile {
-        return Ok(None);
+        return None;
     }
 
     // a tile model with the bands first takes the bands one after the other,
@@ -566,23 +569,17 @@ fn model_input<TIn: Pixel>(
             valid
         });
         vec![(pixels.len() / num_bands) as i64, num_bands as i64]
-    } else if metadata.input_shape.yx_matches_tile_shape(&tile_shape) && bands_first {
+    } else if bands_first {
         vec![1, num_bands as i64, height as i64, width as i64]
-    } else if metadata.input_shape.yx_matches_tile_shape(&tile_shape) {
-        vec![1, height as i64, width as i64, num_bands as i64] // y,x, attributes
     } else {
-        return Err(MachineLearningError::InvalidInputPixelShape {
-            tensor_shape: metadata.input_shape,
-            tiling_shape: tile_shape,
-        }
-        .into());
+        vec![1, height as i64, width as i64, num_bands as i64] // y,x, attributes
     };
 
-    Ok(Some(ModelInput {
+    Some(ModelInput {
         shape,
         pixels,
         output_mask,
-    }))
+    })
 }
 
 /// Turns the model output of one tile into its grid, masked by `output_mask` and the no-data value of the output.
@@ -720,7 +717,7 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
             };
-            model_input(&tiles, &metadata, shape, -1.).unwrap().unwrap()
+            model_input(&tiles, &metadata, shape, -1.).unwrap()
         };
         let pixel_shape = MlTensorShape3D::new_single_pixel_bands(2);
         let skip = MlModelInputNoDataHandling::SkipIfNoData;

@@ -1,86 +1,80 @@
 use crate::machine_learning::{
     MachineLearningError, MlModelInputDimOrder, MlModelMetadata,
     error::{
-        InvalidInputPixelShape, InvalidInputTensorShape, InvalidOutputPixelShape,
-        MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
-        MetadataModelOutputShapeMismatch, MetadataModelOutputTypeMismatch, MissingTensorOutput,
-        UnsupportedInOutMapping, UnsupportedNumberOfOutputAttributes,
+        AsymmetricModelHalo, InvalidInputTensorShape, MetadataModelInputShapeMismatch,
+        MetadataModelInputTypeMismatch, MetadataModelOutputShapeMismatch,
+        MetadataModelOutputTypeMismatch, MissingTensorOutput, ModelOutputLargerThanInput,
+        ModelShapeTooLarge, SingleOutputPixelNotSupported, UnsupportedNumberOfOutputAttributes,
     },
     inference::{ModelMetadata, TensorMetadata},
 };
+use crate::util::Result;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{GridShape2D, GridSize, RasterDataType},
+    raster::{GridShape2D, GridSize, RasterDataType, TileSize},
 };
 use snafu::ensure;
+use std::num::NonZeroUsize;
 
-pub fn check_model_shape(
+/// The size of the output tiles of the model, whose windows reach [`MlModelMetadata::halo`] pixels
+/// beyond each tile. A model of single pixels runs on the tiles of its input.
+pub fn model_tile_size(
     model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    check_model_input_shape_supported(model_metadata, tiling_shape)?;
-    check_model_output_shape_supported(model_metadata, tiling_shape)?;
-    check_input_output_mapping_supported(model_metadata)
-}
-
-pub fn check_model_input_shape_supported(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    // check that we can use the model input shape with the operator
-    ensure!(
-        model_metadata.input_is_single_pixel()
-            || model_metadata
-                .input_shape
-                .yx_matches_tile_shape(&tiling_shape),
-        InvalidInputPixelShape {
-            tensor_shape: model_metadata.input_shape,
-            tiling_shape
-        }
-    );
-
-    Ok(())
-}
-
-pub fn check_model_output_shape_supported(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    // check that we can use the model output shape with the operator
-    ensure!(
-        model_metadata.output_is_single_pixel()
-            || model_metadata
-                .output_shape
-                .yx_matches_tile_shape(&tiling_shape),
-        InvalidOutputPixelShape {
-            tensor_shape: model_metadata.output_shape,
-            tiling_shape
-        }
-    );
-
+    input_tile_size: TileSize,
+    max_tile_size: NonZeroUsize,
+) -> Result<TileSize> {
+    check_model_shape_limits(model_metadata, max_tile_size)?;
     ensure!(
         model_metadata.output_is_single_attribute(),
         UnsupportedNumberOfOutputAttributes {
             output_attributes: model_metadata.num_output_bands()
         }
     );
+    if model_metadata.input_is_single_pixel() && model_metadata.output_is_single_pixel() {
+        return Ok(input_tile_size);
+    }
 
-    Ok(())
-}
-
-pub fn check_input_output_mapping_supported(
-    model_metadata: &MlModelMetadata,
-) -> Result<(), MachineLearningError> {
+    let (in_shape, out_shape) = (model_metadata.input_shape, model_metadata.output_shape);
+    // shortcut: no single output pixel for a larger input, it needs one window per pixel; build that when a model needs it
     ensure!(
-        model_metadata.input_shape.axis_size_x() == model_metadata.output_shape.axis_size_x()
-            && model_metadata.input_shape.axis_size_y()
-                == model_metadata.output_shape.axis_size_y(),
-        UnsupportedInOutMapping {
-            in_shape: model_metadata.input_shape,
-            out_shape: model_metadata.output_shape
+        !model_metadata.output_is_single_pixel(),
+        SingleOutputPixelNotSupported {
+            in_shape,
+            out_shape
         }
     );
+    ensure!(
+        in_shape.y >= out_shape.y && in_shape.x >= out_shape.x,
+        ModelOutputLargerThanInput {
+            in_shape,
+            out_shape
+        }
+    );
+    ensure!(
+        (in_shape.y - out_shape.y) % 2 == 0 && (in_shape.x - out_shape.x) % 2 == 0,
+        AsymmetricModelHalo {
+            in_shape,
+            out_shape
+        }
+    );
+    Ok(TileSize::new(out_shape.y as usize, out_shape.x as usize)?)
+}
 
+/// Rejects a model with more rows or columns than the largest tile: a model file must not make a
+/// query allocate huge grids.
+pub fn check_model_shape_limits(
+    model_metadata: &MlModelMetadata,
+    max_tile_size: NonZeroUsize,
+) -> Result<(), MachineLearningError> {
+    for shape in [model_metadata.input_shape, model_metadata.output_shape] {
+        ensure!(
+            shape.y as usize <= max_tile_size.get() && shape.x as usize <= max_tile_size.get(),
+            ModelShapeTooLarge {
+                shape,
+                max: max_tile_size
+            }
+        );
+    }
     Ok(())
 }
 
@@ -267,6 +261,66 @@ pub(crate) fn try_raster_datatype_from_tensor_element_type(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::machine_learning::{MlModelInputNoDataHandling, MlModelOutputNoDataHandling};
+    use geoengine_datatypes::primitives::Measurement;
+
+    /// The output tile size and halo of a square model of one band, over input tiles of 7.
+    fn tiling(input: u32, output: u32) -> Result<(usize, usize)> {
+        let metadata = MlModelMetadata {
+            input_type: RasterDataType::F32,
+            output_type: RasterDataType::F32,
+            input_shape: MlTensorShape3D::new_y_x_bands(input, input, 1),
+            output_shape: MlTensorShape3D::new_y_x_bands(output, output, 1),
+            input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+            output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+            output_measurement: Measurement::Unitless,
+            input_dim_order: MlModelInputDimOrder::BandsLast,
+        };
+        let tile_size = model_tile_size(
+            &metadata,
+            TileSize::new_unchecked(7, 7),
+            NonZeroUsize::new(4096).expect("it is not zero"),
+        )?;
+        assert_eq!(tile_size.axis_size_y(), tile_size.axis_size_x());
+        let [halo_y, halo_x] = metadata.halo();
+        assert_eq!(halo_y, halo_x);
+        Ok((tile_size.axis_size_y(), halo_y))
+    }
+
+    fn error(input: u32, output: u32) -> String {
+        tiling(input, output).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn it_derives_tile_size_and_halo() {
+        assert_eq!(tiling(512, 512).unwrap(), (512, 0));
+        assert_eq!(tiling(572, 388).unwrap(), (388, 92));
+        assert_eq!(tiling(6, 4).unwrap(), (4, 1));
+        // a model of single pixels runs on the input's tiles
+        assert_eq!(tiling(1, 1).unwrap(), (7, 0));
+    }
+
+    #[test]
+    fn it_rejects_models_larger_than_the_largest_tile() {
+        assert!(error(5000, 4096).contains("more than 4096"));
+        assert!(error(4096, 5000).contains("more than 4096"));
+        assert!(tiling(4096, 4096).is_ok());
+    }
+
+    #[test]
+    fn it_rejects_unsupported_mappings_of_input_to_output() {
+        assert!(error(5, 1).contains("not supported yet"), "{}", error(5, 1));
+        assert!(
+            error(256, 1024).contains("change the resolution"),
+            "{}",
+            error(256, 1024)
+        );
+        assert!(
+            error(512, 511).contains("asymmetric"),
+            "{}",
+            error(512, 511)
+        );
+    }
 
     #[test]
     fn it_fits_tensor_dimensions() {

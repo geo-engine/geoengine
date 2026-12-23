@@ -53,8 +53,6 @@ impl MlModelLoadingInfo {
     }
 }
 
-// For now we assume all models are pixel-wise, i.e., they take a single pixel with multiple bands as input and produce a single output value.
-// To support different inputs, we would need a more sophisticated logic to produce the inputs for the model.
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
 pub struct MlModelMetadata {
     pub input_type: RasterDataType,
@@ -96,5 +94,14 @@ impl MlModelMetadata {
 
     pub fn output_is_single_attribute(&self) -> bool {
         self.num_output_bands() == 1
+    }
+
+    /// The pixels `[y, x]` that the model reads beyond each side of its output, `(input - output) / 2`.
+    pub fn halo(&self) -> [usize; 2] {
+        let (input, output) = (self.input_shape, self.output_shape);
+        [
+            (input.y - output.y) as usize / 2,
+            (input.x - output.x) as usize / 2,
+        ]
     }
 }
