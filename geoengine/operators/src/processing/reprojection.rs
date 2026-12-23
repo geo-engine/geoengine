@@ -47,7 +47,10 @@ pub enum DeriveOutRasterSpecsSource {
 
 impl DeriveOutRasterSpecsSource {
     /// Whether this is the default, which serialized operators leave out
-    #[allow(clippy::trivially_copy_pass_by_ref)] // must adhere to serde's signature
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "must adhere to serde's signature"
+    )]
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }

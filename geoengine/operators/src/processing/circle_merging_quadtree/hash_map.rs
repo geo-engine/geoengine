@@ -190,7 +190,7 @@ where
         }
     }
 
-    #[allow(unused)]
+    #[cfg(test)]
     pub fn capacity(&self) -> usize {
         self.table.len()
     }

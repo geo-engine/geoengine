@@ -582,18 +582,21 @@ fn mode_memory_of_spans(
         };
     }
     // the input tiles row by row, as they come
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(clippy::cast_sign_loss, reason = "`min` is not greater than `max`")]
     let columns = (max[1] - min[1] + 1) as usize;
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(clippy::cast_sign_loss, reason = "no tile is before `min`")]
     let order = |[y, x]: [isize; 2]| (y - min[0]) as usize * columns + (x - min[1]) as usize;
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(clippy::cast_sign_loss, reason = "`min` is not greater than `max`")]
     let tiles = (max[0] - min[0] + 1) as usize * columns;
 
     // the bytes of the pixels that start at a tile and of those that are finalized after it
     let (mut starting, mut ending) = (vec![0_u64; tiles], vec![0_u64; tiles]);
     let mut footprint_pixels = 0;
     for (y, x) in spans.iter().flatten() {
-        #[allow(clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "the end of a span is not before its start"
+        )]
         let footprint = (y.end - y.start) as u64 * (x.end - x.start) as u64;
         footprint_pixels = footprint_pixels.max(footprint);
         let bytes = mode_pixel_bytes(data_type, footprint);
@@ -626,10 +629,11 @@ fn mode_memory_of_spans(
 ///
 /// Each open pixel keeps an entry per distinct value, at most one per input pixel of its footprint and
 /// at most one per value of `data_type`, or a histogram of 2 KB for 8-bit inputs.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+    clippy::cast_precision_loss,
+    reason = "an estimate of positive sizes does not need to be exact"
 )]
 pub fn mode_memory_per_tile(
     data_type: RasterDataType,
@@ -819,7 +823,10 @@ impl<P: Pixel> PixelState<P> {
             }
             Self::Mode(mode) => {
                 if weight > 0. {
-                    #[allow(clippy::cast_possible_truncation)]
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "the sums of the weights are `f32` to save memory"
+                    )]
                     mode.add(value, weight as f32, position);
                 }
             }
@@ -887,10 +894,6 @@ where
     /// With `projection`, `mode` checks for each output tile that its footprints keep at most
     /// `mode_memory_budget` bytes (see [`mode_memory_of_spans`]). Without, the footprints are the
     /// same for all tiles, so [`mode_memory_per_tile`] checks that once at initialization.
-    #[allow(
-        clippy::large_types_passed_by_value,
-        reason = "the projection is moved into the processor"
-    )]
     pub fn new(
         source: Q,
         kernel: WarpKernel,
@@ -1304,7 +1307,11 @@ impl<'a, P: Pixel> InputTile<'a, P> {
                 let local: GridIdx2D = [in_y - self.min[0], in_x - self.min[1]].into();
                 if let Some(value) = grid.get_at_grid_index_unchecked(local) {
                     let center = in_y == y_span.center && in_x == x_span.center;
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "the size of a footprint is limited to `u32::MAX` when the operator is initialized"
+                    )]
                     let position = (row_position + in_x - x_span.start) as u32;
                     state.add(
                         kernel,

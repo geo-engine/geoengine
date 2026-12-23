@@ -23,7 +23,11 @@
 //!
 //! The bench uses no criterion measurement: a round depends on the state of the rate limit, so
 //! the rounds are reported one by one, with their median.
-
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

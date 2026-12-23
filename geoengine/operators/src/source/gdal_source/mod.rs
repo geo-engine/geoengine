@@ -505,7 +505,10 @@ impl InitializedGdalSourceOperator {
     /// # Panics
     /// Panics if the result descriptor does not contain a source spatial grid definition or if the overview level is greater than 1 but the overview level spatial grid could not be created.
     /// The latter can only happen if the overview level is greater than 1 but the source spatial grid is smaller than the overview level, which should not happen in practice.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "TODO: refactor to reduce arguments"
+    )]
     pub fn initialize_with_overview_level(
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
@@ -571,7 +574,6 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         &self.produced_result_descriptor
     }
 
-    #[allow(clippy::too_many_lines)]
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         Ok(match self.result_descriptor().data_type {
             RasterDataType::U8 => TypedRasterQueryProcessor::U8(self.processor::<u8>().boxed()),

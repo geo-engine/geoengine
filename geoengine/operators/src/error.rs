@@ -656,7 +656,7 @@ fn recover_boxed_source<'e>(
 /// The classification of a boxed source (`Box<dyn Error + Send + Sync>`) of an [`Error`]:
 /// the classification of the recovered classified error (see [`recover_boxed_source`]), that of
 /// a database pool error like [`Error::Bb8Postgres`], and an internal error otherwise.
-#[allow(
+#[expect(
     clippy::borrowed_box,
     reason = "`with = ...` in `#[error(...)]` passes the boxed field by reference"
 )]
@@ -692,7 +692,7 @@ impl From<crate::mock::MockRasterSourceError> for Error {
 mod requirements {
     use super::*;
 
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "only checks the bound at compile time")]
     trait RequiresSend: Send {}
 
     impl RequiresSend for Error {}

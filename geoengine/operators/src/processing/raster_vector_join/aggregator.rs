@@ -19,6 +19,7 @@ pub trait Aggregator {
 
     fn add_null(&mut self, feature_idx: usize);
 
+    #[cfg(test)]
     fn nulls(&self) -> &[bool];
 
     fn into_data(self) -> Vec<Option<Self::Output>>;
@@ -80,7 +81,7 @@ impl TypedAggregator {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn nulls(&self) -> &[bool] {
         match self {
             TypedAggregator::FirstValueFloat(aggregator) => aggregator.nulls(),
@@ -160,6 +161,7 @@ where
         self.number_of_pristine_values -= 1;
     }
 
+    #[cfg(test)]
     fn nulls(&self) -> &[bool] {
         &self.null
     }
@@ -281,6 +283,7 @@ impl Aggregator for MeanValueAggregator {
         self.number_of_non_null_values -= 1;
     }
 
+    #[cfg(test)]
     fn nulls(&self) -> &[bool] {
         &self.null
     }

@@ -41,7 +41,10 @@ pub struct CacheBackend {
 
 impl CacheBackend {
     /// This method removes entries from the cache until it can fit the given amount of bytes.
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the LRU list only has entries that are in the cache"
+    )]
     pub fn evict_until_can_fit_bytes(&mut self, bytes: usize) {
         while !self.cache_size.can_fit_bytes(bytes) {
             if let Some((pop_id, pop_key)) = self.lru.pop_lru() {
@@ -134,7 +137,10 @@ pub trait CacheView<C, L>: CacheEvictUntilFit {
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[expect(
+    clippy::type_complexity,
+    reason = "the types follow from those of the cache backend"
+)]
 pub struct OperatorCacheEntryView<'a, C: CacheBackendElementExt> {
     operator_cache: &'a mut OperatorCacheEntry<
         CacheQueryEntry<C::Query, C::CacheContainer>,

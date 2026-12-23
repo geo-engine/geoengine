@@ -334,7 +334,6 @@ where
     }
 }
 
-#[allow(clippy::large_enum_variant)] // TODO: Box instead?
 enum SourceStreamEvent<E: CacheElement> {
     Element(E),
     Abort,

@@ -754,7 +754,6 @@ impl GdalHandling {
 
     /// This method reads the data for a single grid with a specified size from the GDAL dataset.
     /// It fails if the tile is not within the dataset.
-    #[allow(clippy::float_cmp)]
     pub fn read_grid_from_raster<T, D>(
         rasterband: &GdalRasterBand,
         read_window: &GdalReadWindow,
