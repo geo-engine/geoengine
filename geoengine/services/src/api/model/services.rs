@@ -16,7 +16,7 @@ use crate::{
         DatasetName,
         external::{GdalRetries, WildliveDataConnectorAuth},
         storage::validate_tags,
-        upload::{UploadId, UploadRootPath, VolumeName, Volumes},
+        upload::{UploadFileName, UploadId, UploadRootPath, VolumeName, Volumes},
     },
     error::{self, Error, Result},
     layers::layer::{Property, ProviderLayerId},
@@ -1585,7 +1585,8 @@ pub struct MlModel {
     pub description: String,
     pub upload: UploadId,
     pub metadata: MlModelMetadata,
-    pub file_name: String,
+    #[schema(value_type = String)]
+    pub file_name: UploadFileName,
 }
 
 impl From<MlModel> for crate::machine_learning::MlModel {
