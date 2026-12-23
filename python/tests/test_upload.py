@@ -7,7 +7,7 @@ import pandas as pd
 
 import geoengine as ge
 from geoengine.datasets import DatasetName, OgrSourceDatasetTimeType, OgrSourceDuration, OgrSourceTimeFormat
-from geoengine.types import TimeStepGranularity
+from geoengine.types import TimeStepGranularity, VectorDataType
 from tests.ge_test import GeoEngineTestInstance
 
 
@@ -38,6 +38,19 @@ class UploadTests(unittest.TestCase):
             dataset_name = ge.upload_dataframe(gdf, name=dataset_name_str)
 
             self.assertEqual(dataset_name, DatasetName(dataset_name_str))
+
+    def test_vector_data_type_from_geopandas(self):
+        for wkt, expected in {
+            "POINT (1 2)": VectorDataType.MULTI_POINT,
+            "MULTIPOINT (1 2)": VectorDataType.MULTI_POINT,
+            "LINESTRING (0 0, 1 1)": VectorDataType.MULTI_LINE_STRING,
+            "MULTILINESTRING ((0 0, 1 1))": VectorDataType.MULTI_LINE_STRING,
+            "POLYGON ((0 0, 1 0, 1 1, 0 0))": VectorDataType.MULTI_POLYGON,
+            "MULTIPOLYGON (((0 0, 1 0, 1 1, 0 0)))": VectorDataType.MULTI_POLYGON,
+        }.items():
+            with self.subTest(wkt):
+                geom_type = geopandas.GeoSeries.from_wkt([wkt]).geom_type[0]
+                self.assertEqual(VectorDataType.from_geopandas_type_name(geom_type), expected)
 
     def test_time_specification(self):
         time = OgrSourceDatasetTimeType.start(
