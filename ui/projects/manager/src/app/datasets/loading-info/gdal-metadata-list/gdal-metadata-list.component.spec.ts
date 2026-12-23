@@ -2,11 +2,17 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {FileNotFoundHandling, GdalMetaDataList, RasterDataType} from '@geoengine/api-client';
 import {DatasetsService} from '@geoengine/common';
+import {ErrorSnackBarService} from '../../../util/error-snack-bar.service';
 import {GdalMetadataListComponent} from './gdal-metadata-list.component';
 
 describe('GdalMetadataListComponent', () => {
     beforeEach(() => {
-        TestBed.configureTestingModule({providers: [{provide: DatasetsService, useValue: {}}]});
+        TestBed.configureTestingModule({
+            providers: [
+                {provide: DatasetsService, useValue: {}},
+                {provide: ErrorSnackBarService, useValue: {}},
+            ],
+        });
     });
 
     function metaData(tileSize: number[] | null): GdalMetaDataList {
