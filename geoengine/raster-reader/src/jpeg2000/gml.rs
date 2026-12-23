@@ -456,7 +456,7 @@ mod tests {
             "northing first, no URN"
         );
         assert_eq!(
-            parse(&grid("urn:ogc:def:crs:EPSG::2263", "")),
+            parse(&grid("urn:ogc:def:crs:EPSG::2046", "")),
             None,
             "unknown axes"
         );
