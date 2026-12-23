@@ -172,6 +172,14 @@
 //! `dyn ClassifiedError` finds the level that decides the classification, below the wrapping
 //! levels: together they give the most specific name of an error, e.g. for the type of an API
 //! error response.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "exceptions in tests need no explanation"
+    )
+)]
 
 mod kind;
 mod report;
