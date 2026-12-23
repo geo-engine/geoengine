@@ -6,7 +6,9 @@ use crate::util::{
     statistics::{SafePSquareQuantileEstimator, incremental_mean},
 };
 use geoengine_datatypes::raster::{Grid2D, GridOrEmpty2D, GridShape2D, MaskedGrid2D, Pixel};
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{
+    IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
+};
 use std::marker::PhantomData;
 
 /// Aggregates the values of a pixel into a state and computes the output value from it.
@@ -265,10 +267,13 @@ pub fn finish_states<P: Pixel, A: PixelAggregator<P>>(
     aggregator: &A,
     states: &[A::State],
 ) -> Vec<Option<P>> {
-    states
-        .par_iter()
-        .map(|state| aggregator.finish(state))
-        .collect()
+    // `zip` and `for_each` into a buffer instead of `map` and `collect`: much less rayon code per aggregator
+    let mut values = vec![None; states.len()];
+    values
+        .par_iter_mut()
+        .zip(states.par_iter())
+        .for_each(|(value, state)| *value = aggregator.finish(state));
+    values
 }
 
 /// Converts pixel values into a grid of `shape`, masking `None` as no-data.
