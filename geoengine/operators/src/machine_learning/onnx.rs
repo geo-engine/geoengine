@@ -336,11 +336,18 @@ where
                         ));
                     };
 
-                    // the worker returns the first output, which is the prediction (e.g. not the probabilities of a classification)
-                    let out_tensor_data: Vec<TOut> = self
+                    // the first output is the prediction (e.g. not the probabilities of a classification)
+                    let outputs = self
                         .inference_environment
-                        .infer(&remote_model, &self.model_loading_info, &shape, pixels)
+                        .infer(
+                            &remote_model,
+                            &self.model_loading_info,
+                            &shape,
+                            pixels,
+                            &[remote_model.output_name.as_str()],
+                        )
                         .await?;
+                    let out_tensor_data: Vec<TOut> = outputs[0].values()?;
 
                     let final_grid = crate::util::spawn_blocking(move || {
                         output_grid(
