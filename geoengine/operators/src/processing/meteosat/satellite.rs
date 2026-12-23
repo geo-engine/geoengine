@@ -57,6 +57,7 @@ impl Satellite {
 
     /// Returns the HRV channel
     pub fn hrv(&self) -> &Channel {
+        // SAFETY: `channels` is an array of 12 elements
         unsafe { self.channels.get_unchecked(11) }
     }
 }

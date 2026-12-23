@@ -671,6 +671,8 @@ where
         ($n:literal, $($i:ident),*) => {
             {
                 let [ $($i),* ] = <[_; $n]>::try_from(float_inputs).expect("it matches the match condition");
+                // SAFETY: the type matches the expression, which is parsed with the geometry as first parameter, a number per
+                // column after it and the result type of the output column
                 let f = unsafe {
                     expression.function_nary::<fn(
                         Option<ExpressionGeometryType<'_, GIn>>,
@@ -694,6 +696,8 @@ where
 
     Ok(match float_inputs.len() {
         0 => {
+            // SAFETY: the type matches the expression, which is parsed with the geometry as first parameter, a number per
+            // column after it and the result type of the output column
             let f = unsafe {
                 expression.function_nary::<fn(
                     Option<ExpressionGeometryType<'_, GIn>>,

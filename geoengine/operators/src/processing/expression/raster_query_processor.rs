@@ -286,8 +286,8 @@ where
         _map_no_data: bool,
         empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>> {
+        // SAFETY: `function_1` matches the expression, which is parsed with one number as parameter and a number as result
         let expression = unsafe {
-            // we have to "trust" that the function has the signature we expect
             program
                 .function_1::<Option<f64>>()
                 .map_err(RasterExpressionError::from)?
@@ -325,8 +325,8 @@ where
     }
 
     fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
+        // SAFETY: `function_1` matches the expression, which is parsed with one number as parameter and a number as result
         let expression = unsafe {
-            // we have to "trust" that the function has the signature we expect
             program
                 .function_1::<Option<f64>>()
                 .map_err(RasterExpressionError::from)?
@@ -424,8 +424,9 @@ where
         map_no_data: bool,
         empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>> {
+        // SAFETY: `function_2` matches the expression, which is parsed with one number per band and a number as result.
+        // This processor is only used for two bands.
         let expression = unsafe {
-            // we have to "trust" that the function has the signature we expect
             program
                 .function_2::<Option<f64>, Option<f64>>()
                 .map_err(RasterExpressionError::from)?
@@ -478,8 +479,9 @@ where
     }
 
     fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
+        // SAFETY: `function_2` matches the expression, which is parsed with one number per band and a number as result.
+        // This processor is only used for two bands.
         let expression = unsafe {
-            // we have to "trust" that the function has the signature we expect
             program
                 .function_2::<Option<f64>, Option<f64>>()
                 .map_err(RasterExpressionError::from)?
@@ -625,8 +627,9 @@ macro_rules! impl_expression_tuple_processor {
                 map_no_data: bool,
                 empty_result: Option<f64>,
             ) -> Result<GridOrEmpty2D<TO>> {
+                // SAFETY: `$FN_T` matches the expression, which is parsed with one number per band and a number as result.
+                // This processor is only used for `$N` bands.
                 let expression: Symbol<$FN_T> = unsafe {
-                    // we have to "trust" that the function has the signature we expect
                     program.function_nary().map_err(RasterExpressionError::from)?
                 };
 
@@ -670,8 +673,9 @@ macro_rules! impl_expression_tuple_processor {
             }
 
             fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
+                // SAFETY: `$FN_T` matches the expression, which is parsed with one number per band and a number as result.
+                // This processor is only used for `$N` bands.
                 let expression: Symbol<$FN_T> = unsafe {
-                    // we have to "trust" that the function has the signature we expect
                     program.function_nary().map_err(RasterExpressionError::from)?
                 };
                 // call expression with $N None values correctly:
