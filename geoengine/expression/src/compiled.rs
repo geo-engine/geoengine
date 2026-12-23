@@ -79,7 +79,10 @@ impl LinkedExpression {
     ///
     /// The caller must ensure that the function is called with the correct type of input parameter
     ///
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the type is the signature of the function"
+    )]
     pub unsafe fn function_1<A>(&self) -> Result<Symbol<'_, fn(A) -> Option<f64>>> {
         // SAFETY: the caller guarantees the type of the function, see `# Safety`
         unsafe {
@@ -96,7 +99,10 @@ impl LinkedExpression {
     ///
     /// The caller must ensure that the function is called with the correct type of input parameter
     ///
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the type is the signature of the function"
+    )]
     pub unsafe fn function_2<A, B>(&self) -> Result<Symbol<'_, fn(A, B) -> Option<f64>>> {
         // SAFETY: the caller guarantees the type of the function, see `# Safety`
         unsafe {
@@ -114,7 +120,6 @@ impl LinkedExpression {
     ///
     /// The caller must ensure that the function is called with the correct type of input and output parameters
     ///
-    #[allow(clippy::type_complexity)]
     pub unsafe fn function_nary<F>(&self) -> Result<Symbol<'_, F>> {
         // SAFETY: the caller guarantees the type of the function, see `# Safety`
         unsafe {
