@@ -252,6 +252,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the test runs on a single thread"
+    )]
     async fn it_logs_stream_metrics_once_with_the_completion() {
         let log = Log::default();
         let writer = log.clone();

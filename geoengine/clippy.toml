@@ -5,3 +5,40 @@ doc-valid-idents = ["OpenAPI", "PostgreSQL", ".."]
 
 # It is okay to being able to easily write tests.
 allow-unwrap-in-tests = true
+
+# Guards that must not be held across an `await`, in addition to those of `std` and `parking_lot`, which clippy knows.
+# Only the type itself is recognized, not e.g. an `Option` of it.
+await-holding-invalid-types = [
+    # hold a blocking lock on a shard of the map or set
+    "dashmap::iter::Iter",
+    "dashmap::iter::IterMut",
+    "dashmap::iter_set::Iter",
+    "dashmap::mapref::entry::Entry",
+    "dashmap::mapref::entry::OccupiedEntry",
+    "dashmap::mapref::entry::VacantEntry",
+    "dashmap::mapref::multiple::RefMulti",
+    "dashmap::mapref::multiple::RefMutMulti",
+    "dashmap::mapref::one::MappedRef",
+    "dashmap::mapref::one::MappedRefMut",
+    "dashmap::mapref::one::Ref",
+    "dashmap::mapref::one::RefMut",
+    "dashmap::setref::multiple::RefMulti",
+    "dashmap::setref::one::Ref",
+    # holds a blocking lock on the value of the channel
+    "tokio::sync::watch::Ref",
+    # apply to the thread, so other tasks would run in them while this one waits
+    "tokio::runtime::EnterGuard",
+    "tracing::span::Entered",
+    "tracing::span::EnteredSpan",
+    "tracing::subscriber::DefaultGuard",
+]
+
+# These return a guard inside of an `Option` or `TryResult`, which `await-holding-invalid-types` does not recognize.
+disallowed-methods = [
+    { path = "dashmap::DashMap::get", reason = "the guard could be held across an `await`, use `view`" },
+    { path = "dashmap::DashMap::get_mut", reason = "the guard could be held across an `await`, use `entry`" },
+    { path = "dashmap::DashMap::try_entry", reason = "the guard could be held across an `await`, use `entry`" },
+    { path = "dashmap::DashMap::try_get", reason = "the guard could be held across an `await`, use `view`" },
+    { path = "dashmap::DashMap::try_get_mut", reason = "the guard could be held across an `await`, use `entry`" },
+    { path = "dashmap::DashSet::get", reason = "the guard could be held across an `await`, use `contains`" },
+]

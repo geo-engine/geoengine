@@ -1,5 +1,9 @@
 // generated code of `_OgrDatasetIterator` needs this lint for the `peeked` field
 #![allow(clippy::option_option)]
+#![expect(
+    clippy::mem_forget,
+    reason = "the generated code of `ouroboros` uses it"
+)]
 
 use super::{AttributeFilter, CsvHeader, FeaturesProvider, FormatSpecifics, OgrSourceDataset};
 use crate::error::{self};

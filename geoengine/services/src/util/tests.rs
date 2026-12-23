@@ -548,6 +548,7 @@ pub async fn add_file_definition_to_datasets<D: GeoEngineDb>(
         MetaDataDefinition::GdalMultiBand(meta_data) => {
             MetaDataDefinition::GdalMultiBand(meta_data)
         }
+        #[expect(clippy::todo, reason = "no test uses other types yet")]
         _ => todo!("Implement for other meta data types when used"),
     };
 
