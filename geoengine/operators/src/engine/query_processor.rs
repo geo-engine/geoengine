@@ -280,6 +280,11 @@ pub trait PlotQueryProcessor: Sync + Send {
     }
 }
 
+// The boxes only delegate: they pass the queries on as they are, without the validation and the
+// abort registration of the provided methods, which the processor inside adds itself.
+// Otherwise, a box around a processor would validate the query before the processor inside can say
+// to which operator an invalid query belongs (`ErrorContextProcessor`).
+
 #[async_trait]
 impl<T, S, U, R> QueryProcessor
     for Box<dyn QueryProcessor<Output = T, SpatialBounds = S, Selection = U, ResultDescription = R>>
@@ -296,6 +301,14 @@ where
     async fn _query<'a>(
         &'a self,
         query: QueryRectangle<S, U>, // TODO: query by reference
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+        self.as_ref().query(query, ctx).await
+    }
+
+    async fn query<'a>(
+        &'a self,
+        query: QueryRectangle<S, U>,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
         self.as_ref().query(query, ctx).await
@@ -324,6 +337,14 @@ where
         self.as_ref().raster_query(query, ctx).await
     }
 
+    async fn query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+        self.as_ref().raster_query(query, ctx).await
+    }
+
     fn result_descriptor(&self) -> &Self::ResultDescription {
         self.as_ref().raster_result_descriptor()
     }
@@ -341,7 +362,24 @@ impl<T: Pixel> RasterQueryProcessor for BoxRasterQueryProcessor<T> {
         self.as_ref().time_query(query, ctx).await
     }
 
+    async fn time_query<'a>(
+        &'a self,
+        query: TimeInterval,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+        self.as_ref().time_query(query, ctx).await
+    }
+
     async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        self.as_ref().footprint_query(query, detail, ctx).await
+    }
+
+    async fn footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
         detail: crate::engine::FootprintDetail,
@@ -364,6 +402,14 @@ where
     async fn _query<'a>(
         &'a self,
         query: VectorQueryRectangle, // TODO: query by reference
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+        self.as_ref().vector_query(query, ctx).await
+    }
+
+    async fn query<'a>(
+        &'a self,
+        query: VectorQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
         self.as_ref().vector_query(query, ctx).await
