@@ -476,7 +476,7 @@ fn main() -> ExitCode {
 
 /// Prints the report of `error` to stderr unless it was already logged, and returns a failure
 /// exit code.
-#[allow(
+#[expect(
     clippy::print_stderr,
     reason = "logging is not set up yet, so this is the only way to report the error"
 )]
