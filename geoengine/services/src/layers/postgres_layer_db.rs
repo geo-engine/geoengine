@@ -10,7 +10,7 @@ use super::listing::{
 };
 use super::storage::{
     DEFAULT_LAYER_COLLECTION_IDS, INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb,
-    LayerProviderListing, LayerProviderListingOptions,
+    LayerProviderListing, LayerProviderListingOptions, UNSORTED_COLLECTION_ID,
 };
 use crate::contexts::PostgresDb;
 use crate::error::Error::{
@@ -1128,7 +1128,7 @@ async fn _remove_collections_without_parent_collection(
     let remove_layer_collections_without_parents_stmt = transaction
         .prepare(
             "DELETE FROM layer_collections
-                 WHERE  id <> ALL($1) -- do not delete default collections
+                 WHERE  id <> $1 -- do not delete root collection
                  AND    id NOT IN (
                     SELECT child FROM collection_children
                  );",
@@ -1137,7 +1137,7 @@ async fn _remove_collections_without_parent_collection(
     while 0 < transaction
         .execute(
             &remove_layer_collections_without_parents_stmt,
-            &[&DEFAULT_LAYER_COLLECTION_IDS.as_slice()],
+            &[&INTERNAL_LAYER_DB_ROOT_COLLECTION_ID],
         )
         .await?
     {
@@ -1418,6 +1418,17 @@ pub async fn delete_layer_collection_from_parent(
         Uuid::from_str(&parent.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: parent.0.clone(),
         })?;
+
+    // layers from directories go into the unsorted collection, so it must stay reachable
+    if collection_uuid == UNSORTED_COLLECTION_ID
+        && parent_collection_uuid == INTERNAL_LAYER_DB_ROOT_COLLECTION_ID
+    {
+        return Err(LayerDbError::CannotDetachDefaultCollection {
+            collection: collection.clone(),
+            parent: parent.clone(),
+        }
+        .into());
+    }
 
     let remove_layer_collection_stmt = transaction
         .prepare(

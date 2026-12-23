@@ -4328,16 +4328,38 @@ mod tests {
             "unexpected error: {error:?}"
         );
 
-        // detaching the unsorted collection from the root collection is allowed, but keeps it
-        db.remove_layer_collection_from_parent(&unsorted_collection_id, &root_collection_id)
+        let error = db
+            .remove_layer_collection_from_parent(&unsorted_collection_id, &root_collection_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::error::Error::LayerDb {
+                    source: crate::layers::LayerDbError::CannotDetachDefaultCollection { .. }
+                }
+            ),
+            "unexpected error: {error:?}"
+        );
+
+        // it can be removed from other collections
+        let other_collection_id = db
+            .add_layer_collection(
+                AddLayerCollection {
+                    name: "other".to_string(),
+                    description: String::new(),
+                    properties: vec![],
+                },
+                &root_collection_id,
+            )
             .await
             .unwrap();
-        db.load_layer_collection(
-            &unsorted_collection_id,
-            LayerCollectionListOptions::default(),
-        )
-        .await
-        .unwrap();
+        db.add_collection_to_parent(&unsorted_collection_id, &other_collection_id)
+            .await
+            .unwrap();
+        db.remove_layer_collection_from_parent(&unsorted_collection_id, &other_collection_id)
+            .await
+            .unwrap();
 
         for collection_id in [&root_collection_id, &unsorted_collection_id] {
             let error = db
