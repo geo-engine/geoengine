@@ -34,9 +34,9 @@ pub struct ProblemDetails {
     /// The id of the request, also sent in the `x-request-id` header. Report it to the administrator to find the request in the server log.
     #[serde(rename = "requestId")]
     pub request_id: uuid::Uuid,
-    /// The path of the operator in the processing graph that failed, if the error occurred in one.
-    #[serde(rename = "operatorPath", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
-    pub operator_path: Option<Option<String>>,
+    /// The operator of the processing graph that failed, if the error occurred in one. It always refers to the submitted processing graph, so it is missing if the error occurred in an operator that the server added to it or in a graph that the server optimized.
+    #[serde(rename = "operator", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub operator: Option<Option<Box<models::FailedOperator>>>,
 }
 
 impl ProblemDetails {
@@ -50,7 +50,7 @@ impl ProblemDetails {
             causes: None,
             retryable,
             request_id,
-            operator_path: None,
+            operator: None,
         }
     }
 }

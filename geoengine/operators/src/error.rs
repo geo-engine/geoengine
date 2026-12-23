@@ -21,6 +21,28 @@ use strum::IntoStaticStr;
 #[classified_error]
 #[derive(IntoStaticStr)]
 pub enum Error {
+    /// The error of an operator of a processing graph, with the operator, its path and the
+    /// phase in which it failed: only the innermost operator in which the error occurred adds
+    /// it (see [`Error::in_operator`]).
+    ///
+    /// Its text says where the error occurred, not what happened, so it is a label: API
+    /// responses carry the operator as a member of their own (`operator`) and start with the
+    /// error itself, while the log keeps the text.
+    #[error(label, "{context}")]
+    OperatorFailed {
+        context: crate::engine::OperatorContext,
+        source: Box<Error>,
+    },
+
+    /// An error of the execution context around an operator, e.g. exhausted quota or a failure
+    /// of the cache, which is not an error of an operator: no operator adds its context to it
+    /// (see [`Error::in_execution_context`]).
+    ///
+    /// Its text only names where the error occurred, so it is a label, like
+    /// [`Error::OperatorFailed`].
+    #[error(label, "Error of the execution context outside of the operators")]
+    ExecutionContextFailed { source: Box<Error> },
+
     #[error(internal)]
     UnsupportedRasterValue,
 
@@ -268,8 +290,10 @@ pub enum Error {
     #[error(internal)]
     FilePathNotRepresentableAsString,
 
-    #[error(internal, "Error when joining task")]
-    TokioJoin { source: tokio::task::JoinError },
+    #[error(transparent)]
+    SpawnedTask {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[error(invalid_input)]
     OgrSourceColumnsSpecMissing,
@@ -721,12 +745,6 @@ impl From<serde_json::Error> for Error {
 impl From<arrow::error::ArrowError> for Error {
     fn from(source: arrow::error::ArrowError) -> Self {
         Error::Arrow { source }
-    }
-}
-
-impl From<tokio::task::JoinError> for Error {
-    fn from(source: tokio::task::JoinError) -> Self {
-        Error::TokioJoin { source }
     }
 }
 

@@ -13,6 +13,7 @@ import {PlotsService} from '../../plots/plots.service';
 import {StatisticsRow, statisticsFromPlotData} from '../../plots/statistics';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {SymbologyQueryParams} from '../../symbology/symbology.model';
+import {OperatorWrapping, WrappedProcessingGraphId} from '../../util/operator-wrapping';
 import {RgbaArrayCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {Color, RgbaTuple} from '../color';
 import {ColorBreakpoint} from '../color-breakpoint.model';
@@ -206,8 +207,14 @@ export class PercentileBreakpointSelectorComponent {
     protected async createBreakpoints(): Promise<Array<ColorBreakpoint>> {
         const {colorMap, colorMapReverseColors, percentiles} = this.form.getRawValue();
 
-        const statisticsWorkflowsId = await this.createStatisticsWorkflow(percentiles);
-        const statistics = await this.createStatistics(statisticsWorkflowsId, this.queryParams());
+        const statisticsWorkflow = await this.createStatisticsWorkflow(percentiles);
+        let statistics: StatisticsRow;
+        try {
+            statistics = await this.createStatistics(statisticsWorkflow.id, this.queryParams());
+        } catch (error) {
+            // the user knows only the processing graph of the raster, not the `Statistics` on top of it
+            throw await statisticsWorkflow.wrapping.unwrapError(error);
+        }
 
         // add min and max to percentiles
         const values = [statistics.min, ...statistics.percentiles.map((p) => p.value), statistics.max];
@@ -241,27 +248,25 @@ export class PercentileBreakpointSelectorComponent {
         }
     }
 
-    protected createStatisticsWorkflow(percentiles: number[]): Promise<UUID> {
-        return this.processingGraphsService.getProcessingGraph(this.workflowId()).then((workflow) => {
-            if (workflow.type !== 'Raster') {
-                throw new Error('Expected a raster processing graph for percentile statistics.');
-            }
+    protected async createStatisticsWorkflow(percentiles: number[]): Promise<WrappedProcessingGraphId> {
+        const workflow = await this.processingGraphsService.getProcessingGraph(this.workflowId());
+        if (workflow.type !== 'Raster') {
+            throw new Error('Expected a raster processing graph for percentile statistics.');
+        }
 
-            const sourceOperator: RasterOperator = workflow.operator;
+        const sourceOperator: RasterOperator = workflow.operator;
+        const operator: Statistics = {
+            type: 'Statistics',
+            params: {
+                attributes: {type: 'names', values: [this.band()]},
+                percentiles,
+            },
+            sources: {
+                source: sourceOperator,
+            },
+        };
 
-            return this.processingGraphsService.registerProcessingGraph({
-                type: 'Plot',
-                operator: {
-                    type: 'Statistics',
-                    params: {
-                        attributes: {type: 'names', values: [this.band()]},
-                        percentiles,
-                    },
-                    sources: {
-                        source: sourceOperator,
-                    },
-                } as Statistics,
-            });
-        });
+        const id = await this.processingGraphsService.registerProcessingGraph({type: 'Plot', operator});
+        return {id, wrapping: OperatorWrapping.NONE.wrappedIn(operator)};
     }
 }

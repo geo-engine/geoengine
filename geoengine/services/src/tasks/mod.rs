@@ -10,11 +10,12 @@ pub use users::{TypedTaskManagerBackend, UserTaskManager};
 
 use self::time_estimation::TimeEstimation;
 use crate::identifier;
+use crate::util::problem::{Problem, ReportableId};
 use crate::{config::get_config_element, error::Result};
 use futures::channel::oneshot;
 use geoengine_datatypes::primitives::DateTime;
 use geoengine_datatypes::util::AsAnyArc;
-use geoengine_error::ErrorSource;
+use geoengine_error::ClassifiedErrorSource;
 use serde::{Deserialize, Serialize, Serializer};
 use std::borrow::Cow;
 use std::{fmt, sync::Arc};
@@ -52,10 +53,10 @@ identifier!(TaskId);
 /// A task that can run asynchronously and reports its status.
 #[async_trait::async_trait]
 pub trait Task<C: TaskContext>: Send + Sync {
-    async fn run(&self, ctx: C) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ErrorSource>>;
+    async fn run(&self, ctx: C) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ClassifiedErrorSource>>;
 
     /// Clean-up the task on error or abortion
-    async fn cleanup_on_error(&self, ctx: C) -> Result<(), Box<dyn ErrorSource>>;
+    async fn cleanup_on_error(&self, ctx: C) -> Result<(), Box<dyn ClassifiedErrorSource>>;
 
     fn boxed(self) -> Box<dyn Task<C>>
     where
@@ -113,7 +114,7 @@ pub enum TaskStatus {
     #[serde(rename_all = "camelCase")]
     Failed {
         #[serde(serialize_with = "serialize_failed_task_status")]
-        error: Arc<dyn ErrorSource>,
+        error: Arc<dyn ClassifiedErrorSource>,
         clean_up: TaskCleanUpStatus,
     },
 }
@@ -236,7 +237,7 @@ pub enum TaskCleanUpStatus {
     #[serde(rename_all = "camelCase")]
     Failed {
         #[serde(serialize_with = "serialize_failed_task_status")]
-        error: Arc<dyn ErrorSource>,
+        error: Arc<dyn ClassifiedErrorSource>,
     },
 }
 
@@ -267,7 +268,7 @@ impl TaskStatus {
         Self::Aborted { clean_up }
     }
 
-    pub fn failed(error: Arc<dyn ErrorSource>, clean_up: TaskCleanUpStatus) -> Self {
+    pub fn failed(error: Arc<dyn ClassifiedErrorSource>, clean_up: TaskCleanUpStatus) -> Self {
         Self::Failed { error, clean_up }
     }
 
@@ -386,16 +387,21 @@ impl RunningTaskStatusInfo {
     }
 }
 
-#[allow(clippy::borrowed_box)]
+/// Serializes the error of a failed task as the public part of its problem in one line
+/// ([`Problem::public_message`]), with the same visibility as an error response: the messages of
+/// the public levels without labels, e.g. without the level that names the failed operator of a
+/// processing graph, but with its path, and a neutral text for an internal error, which asks to
+/// report the task id, which the user knows from the URL of the status request.
+/// The task manager logs the full chain with the task id when the task fails.
 fn serialize_failed_task_status<S>(
-    error: &dyn ErrorSource,
+    error: &Arc<dyn ClassifiedErrorSource>,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
-    let error_string = error.to_string();
-    serializer.serialize_str(error_string.as_str())
+    serializer
+        .serialize_str(&Problem::from_error(error.as_ref()).public_message(ReportableId::TaskId))
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // must adhere to serde's signature

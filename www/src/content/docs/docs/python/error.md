@@ -11,6 +11,49 @@ The base URI of the problem types of Geo Engine, `https://geoengine.io/errors/` 
 The type of a problem appends its name in kebab case as the fragment, e.g. `unknown-dataset-name`, and
 points to the page that documents the errors.
 
+#### BREADCRUMB\_SEPARATOR
+
+The separator of the operators from the root operator of a processing graph down to a failed operator.
+
+## OperatorLevel Objects
+
+```python
+@dataclass(frozen=True)
+class OperatorLevel()
+```
+
+An operator on the way from the root operator of a processing graph to the operator that failed.
+
+Attributes
+----------
+
+name : str
+The name of the operator, its `type` in the processing graph, e.g. `GdalSource`.
+input : int | None
+The 1-based number of the input of its parent at which the operator is.
+Only set if another input of the parent has an operator of the same name.
+
+#### from\_json
+
+```python
+@classmethod
+def from_json(cls, level: Any) -> OperatorLevel | None
+```
+
+Read a level of the `operator` of a problem, or `None` if it has no name.
+
+Parameters
+----------
+
+level : Any
+The JSON object of the level.
+
+Returns
+-------
+
+OperatorLevel | None
+The level.
+
 ## GeoEngineException Objects
 
 ```python
@@ -41,8 +84,13 @@ retryable : bool
 Whether retrying the same request may succeed.
 request_id : str | None
 The id of the request. Report it to the administrator to find the request in the server log.
-operator_path : str | None
-The path of the operator in the processing graph that failed, if known.
+operator_name : str | None
+The name of the operator in the processing graph that failed, e.g. `GdalSource`, if the error occurred in one.
+operator_input : int | None
+The 1-based number of the input of its parent at which the failed operator is.
+Only set if another input of the parent has an operator of the same name.
+operator_ancestors : list[OperatorLevel]
+The operators from the root operator down to the parent of the failed operator.
 
 #### from\_http\_response
 
@@ -85,6 +133,16 @@ def name() -> str | None
 The stable name of the problem type in kebab case, e.g. `unknown-dataset-name`.
 
 It is `None` if the problem type is not one of Geo Engine.
+
+#### operator\_breadcrumb
+
+```python
+@property
+def operator_breadcrumb() -> str | None
+```
+
+The operators from the root operator down to the failed operator, e.g.
+`RasterTypeConversion → Expression → GdalSource`, or `None` if the error occurred in no operator.
 
 #### is\_problem\_details
 

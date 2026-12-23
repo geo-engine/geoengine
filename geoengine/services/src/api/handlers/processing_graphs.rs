@@ -39,11 +39,13 @@ use crate::{
     },
     util::{
         extractors::{Json, Path, Query},
+        middleware::RequestId,
         parsing::{parse_band_selection, parse_spatial_partition},
         processing_graphs::validate_processing_graph,
         server::{AppState, request_timeout},
     },
 };
+use axum::Extension;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{FromRequestParts, State};
@@ -96,9 +98,12 @@ where
 fn websocket_upgrade(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
     stream_task: WebsocketStreamTask,
+    request_id: RequestId,
 ) -> Response {
     match upgrade {
-        Ok(upgrade) => upgrade.on_upgrade(move |socket| stream_to_websocket(socket, stream_task)),
+        Ok(upgrade) => {
+            upgrade.on_upgrade(move |socket| stream_to_websocket(socket, stream_task, request_id))
+        }
         Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
 }
@@ -684,6 +689,7 @@ pub enum RasterStreamWebsocketResultType {
 )]
 async fn raster_stream_websocket<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Extension(request_id): Extension<RequestId>,
     session: C::Session,
     Path(id): Path<ProcessingGraphId>,
     Query(query): Query<RasterStreamWebsocketQuery>,
@@ -710,7 +716,7 @@ async fn raster_stream_websocket<C: ApplicationContext>(
     )
     .await?;
 
-    Ok(websocket_upgrade(upgrade, stream_task))
+    Ok(websocket_upgrade(upgrade, stream_task, request_id))
 }
 
 /// The query parameters for `vector_stream_websocket`.
@@ -754,6 +760,7 @@ pub struct VectorStreamWebsocketQuery {
 )]
 async fn vector_stream_websocket<C: ApplicationContext>(
     State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Extension(request_id): Extension<RequestId>,
     session: C::Session,
     Path(id): Path<ProcessingGraphId>,
     Query(query): Query<VectorStreamWebsocketQuery>,
@@ -781,7 +788,7 @@ async fn vector_stream_websocket<C: ApplicationContext>(
     )
     .await?;
 
-    Ok(websocket_upgrade(upgrade, stream_task))
+    Ok(websocket_upgrade(upgrade, stream_task, request_id))
 }
 
 #[classified_error(module = error)]
@@ -832,7 +839,7 @@ mod tests {
                 SingleRasterOrVectorSource, SpatialBoundsDerive, Statistics, StatisticsParameters,
                 TypedOperator, VectorOperator,
             },
-            responses::ProblemDetails,
+            responses::{FailedOperator, OperatorAncestor, ProblemDetails},
         },
         contexts::{PostgresContext, Session},
         datasets::{DatasetName, RasterDatasetFromProcessingGraphResult, storage::DatasetStore},
@@ -1677,6 +1684,67 @@ mod tests {
             "Invalid operator type: expected Vector found Raster",
         )
         .await;
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_operator_whose_expression_has_an_undefined_variable(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (_, dataset_name) = add_ndvi_to_datasets(&app_ctx).await;
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let processing_graph = json!({
+          "type": "Raster",
+          "operator": {
+            "type": "RasterTypeConversion",
+            "params": {
+              "outputDataType": "F32"
+            },
+            "sources": {
+              "raster": {
+                "type": "Expression",
+                "params": {
+                  "expression": "A + B",
+                  "outputType": "F32",
+                  "outputBand": null,
+                  "mapNoData": false
+                },
+                "sources": {
+                  "raster": {
+                    "type": "GdalSource",
+                    "params": {
+                      "data": dataset_name.to_string()
+                    }
+                  }
+                }
+              }
+            }
+          }
+        });
+
+        let req = TestRequest::post()
+            .uri("/processingGraphs")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, mime::APPLICATION_JSON))
+            .set_payload(processing_graph.to_string());
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem = ProblemDetails::read(res, 400, "expression-parser-error").await;
+        assert_eq!(
+            problem.operator,
+            Some(FailedOperator {
+                name: "Expression".to_string(),
+                input: None,
+                ancestors: vec![OperatorAncestor {
+                    name: "RasterTypeConversion".to_string(),
+                    input: None,
+                }],
+            })
+        );
+        assert_eq!(
+            problem.detail,
+            "The variable `B` was not defined. Available variables: `ndvi`"
+        );
     }
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {

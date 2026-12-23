@@ -893,7 +893,7 @@ pub enum TypedCompressedRasterTile2D {
 
 impl StorageFormat for TypedCompressedRasterTile2D {
     async fn store(tile: TypedRasterTile2D) -> Result<Self> {
-        tokio::task::spawn_blocking(move || match tile {
+        crate::util::spawn_blocking(move || match tile {
             TypedRasterTile2D::I8(tile) => Ok(TypedCompressedRasterTile2D::I8(
                 CompressedRasterTile2D::compress_tile(tile),
             )),
@@ -930,7 +930,7 @@ impl StorageFormat for TypedCompressedRasterTile2D {
     }
 
     async fn load(entry: Arc<SizeTrackedEntry<Self>>) -> Result<TypedRasterTile2D> {
-        tokio::task::spawn_blocking(move || match &entry.value {
+        crate::util::spawn_blocking(move || match &entry.value {
             TypedCompressedRasterTile2D::I8(compressed) => Ok(TypedRasterTile2D::I8(
                 CompressedRasterTile2D::decompress_tile(compressed)?,
             )),
@@ -1225,11 +1225,11 @@ where
                 let time_interval = match time_interval {
                     Ok(time_interval) => time_interval,
                     Err(err) => {
-                        let message = err.to_string();
+                        let source = Arc::new(err);
 
                         return Box::pin(stream::iter(
                             iter::once(0).chain(1..work.len()).map(move |_| {
-                                Err(CacheError::TimeQueryFailed { message: message.clone() }.into())
+                                Err(CacheError::TimeQueryFailed { source: source.clone() }.into())
                             })
                         ));
                     }
@@ -1311,7 +1311,8 @@ where
         let tiling_spec = ctx.tiling_specification();
         let result_descriptor = self.result_descriptor();
 
-        let time_intervals = self.time_query(query.time_interval(), ctx).await?;
+        // the time steps of the source, so that an error of them is one of the source
+        let time_intervals = self.source.time_query(query.time_interval(), ctx).await?;
         let bands = query.attributes().clone();
 
         let tile_info_iterator = result_descriptor

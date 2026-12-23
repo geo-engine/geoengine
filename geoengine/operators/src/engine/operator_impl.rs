@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::util::input::{MultiRasterOrVectorOperator, RasterOrVectorOperator};
 
-use super::{OperatorData, TypedRasterOperator, TypedVectorOperator};
+use super::{OperatorData, OperatorInput, TypedRasterOperator, TypedVectorOperator};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +164,10 @@ where
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>) {
         self.sources.data_names_collect(data_names);
     }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        self.sources.operator_inputs()
+    }
 }
 
 impl<Params> OperatorData for SourceOperator<Params>
@@ -179,11 +183,19 @@ impl OperatorData for SingleRasterOrVectorSource {
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>) {
         self.source.data_names_collect(data_names);
     }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        self.source.operator_inputs()
+    }
 }
 
 impl OperatorData for MultipleRasterOrSingleVectorSource {
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>) {
         self.source.data_names_collect(data_names);
+    }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        self.source.operator_inputs()
     }
 }
 
@@ -191,11 +203,19 @@ impl OperatorData for SingleVectorSource {
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>) {
         self.vector.data_names_collect(data_names);
     }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        vec![OperatorInput::new(self.vector.type_name(), 0)]
+    }
 }
 
 impl OperatorData for SingleRasterSource {
     fn data_names_collect(&self, data_names: &mut Vec<NamedData>) {
         self.raster.data_names_collect(data_names);
+    }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        vec![OperatorInput::new(self.raster.type_name(), 0)]
     }
 }
 
@@ -205,6 +225,10 @@ impl OperatorData for MultipleRasterSources {
             source.data_names_collect(data_names);
         }
     }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        OperatorInput::numbered(self.rasters.iter().map(TypedRasterOperator::type_name), 0)
+    }
 }
 
 impl OperatorData for MultipleVectorSources {
@@ -212,6 +236,10 @@ impl OperatorData for MultipleVectorSources {
         for source in &self.vectors {
             source.data_names_collect(data_names);
         }
+    }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        OperatorInput::numbered(self.vectors.iter().map(TypedVectorOperator::type_name), 0)
     }
 }
 
@@ -221,5 +249,14 @@ impl OperatorData for SingleVectorMultipleRasterSources {
         for source in &self.rasters {
             source.data_names_collect(data_names);
         }
+    }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        let mut inputs = vec![OperatorInput::new(self.vector.type_name(), 0)];
+        inputs.extend(OperatorInput::numbered(
+            self.rasters.iter().map(TypedRasterOperator::type_name),
+            1,
+        ));
+        inputs
     }
 }

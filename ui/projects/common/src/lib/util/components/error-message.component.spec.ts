@@ -59,6 +59,47 @@ describe('ErrorMessageComponent', () => {
         expect(host.textContent?.trim()).toBe('Could not initialize the operator: Unknown band nir');
         expect(host.querySelector('pre')).toBeNull();
         expect(host.querySelector('button')).toBeNull();
+        expect(host.querySelector('.failed-operator')).toBeNull();
+    });
+
+    it('names the operators from the root down to a failed operator below the root in a line of its own', () => {
+        const host = render(
+            GeoEngineError.fromProblem({
+                ...problem(400, 'Unknown band nir'),
+                operator: {
+                    name: 'GdalSource',
+                    input: 2,
+                    ancestors: [{name: 'RasterTypeConversion'}, {name: 'RasterStacker'}],
+                },
+            }),
+        );
+
+        expect(host.querySelector('div')?.textContent?.trim()).toBe('Unknown band nir');
+        expect(host.querySelector('.failed-operator')?.textContent?.trim()).toBe(
+            'Failed operator: RasterTypeConversion → RasterStacker → GdalSource (input 2)',
+        );
+        expect(host.textContent).not.toContain('[0, 1]');
+    });
+
+    it('names no operator if the root operator failed', () => {
+        const host = render(
+            GeoEngineError.fromProblem({...problem(400, 'Unknown band nir'), operator: {name: 'Expression', ancestors: []}}),
+        );
+
+        expect(host.textContent?.trim()).toBe('Unknown band nir');
+        expect(host.querySelector('.failed-operator')).toBeNull();
+    });
+
+    it('names no operator if an older backend sends only the path', () => {
+        const host = render(
+            GeoEngineError.fromResponseBody(JSON.stringify({...problem(400, 'Unknown band nir'), operatorPath: '[0]'}), {
+                status: 400,
+                statusText: 'Bad Request',
+            }),
+        );
+
+        expect(host.textContent?.trim()).toBe('Unknown band nir');
+        expect(host.querySelector('.failed-operator')).toBeNull();
     });
 
     it('shows a multi-line cause as a preformatted block below the single-line detail', () => {

@@ -19,11 +19,20 @@ import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import OlPolygon from 'ol/geom/Polygon';
-import {PlotOutputFormat, RasterBandDescriptor, TypedPlotOperator, TypedRasterOperator, WrappedPlotOutput} from '@geoengine/api-client';
+import {
+    ClassHistogram,
+    Histogram,
+    PlotOutputFormat,
+    RasterBandDescriptor,
+    TypedPlotOperator,
+    TypedRasterOperator,
+    WrappedPlotOutput,
+} from '@geoengine/api-client';
 import {
     BoundingBox2D,
     LayersService,
     NotificationService,
+    OperatorWrapping,
     PlotsService,
     RasterLayerMetadata,
     SpatialReference,
@@ -279,50 +288,48 @@ export class ComputeComponent {
                 .processingGraphAPI()
                 .loadProcessingGraphHandler({id: processingGraphId})) as TypedRasterOperator;
             const measurementType = bandMeasurementType(metadata.bands, band);
-            let processingGraph: TypedPlotOperator;
-            if (measurementType === 'classification') {
-                processingGraph = {
-                    type: 'Plot',
-                    operator: {
-                        type: 'ClassHistogram',
-                        params: {},
-                        sources: {
-                            source: sourceProcessingGraph.operator,
-                        },
-                    },
-                };
-            } else {
-                processingGraph = {
-                    type: 'Plot',
-                    operator: {
-                        type: 'Histogram',
-                        params: {
-                            columnName: band,
-                            bounds: 'data',
-                            buckets: {
-                                type: 'squareRootChoiceRule',
-                                maxNumberOfBuckets: 20,
-                            },
-                        },
-                        sources: {
-                            source: sourceProcessingGraph.operator,
-                        },
-                    },
-                };
-            }
+            const histogram: ClassHistogram | Histogram =
+                measurementType === 'classification'
+                    ? {
+                          type: 'ClassHistogram',
+                          params: {},
+                          sources: {
+                              source: sourceProcessingGraph.operator,
+                          },
+                      }
+                    : {
+                          type: 'Histogram',
+                          params: {
+                              columnName: band,
+                              bounds: 'data',
+                              buckets: {
+                                  type: 'squareRootChoiceRule',
+                                  maxNumberOfBuckets: 20,
+                              },
+                          },
+                          sources: {
+                              source: sourceProcessingGraph.operator,
+                          },
+                      };
+            const processingGraph: TypedPlotOperator = {type: 'Plot', operator: histogram};
             const plotWorkflowId = (await this.userService.processingGraphAPI().registerProcessingGraphHandler({processingGraph})).id;
 
-            const plotData = await this.plotsService.getPlot(
-                plotWorkflowId,
-                bboxAndSpatialReference.bbox,
-                time,
-                undefined,
-                bboxAndSpatialReference.spatialReference,
-            );
-
-            this.plotData.set(plotData);
+            try {
+                this.plotData.set(
+                    await this.plotsService.getPlot(
+                        plotWorkflowId,
+                        bboxAndSpatialReference.bbox,
+                        time,
+                        undefined,
+                        bboxAndSpatialReference.spatialReference,
+                    ),
+                );
+            } catch (error) {
+                // the user knows only the processing graph of the layer, not the histogram on top of it
+                throw await OperatorWrapping.NONE.wrappedIn(histogram).unwrapError(error);
+            }
         } catch (error) {
-            this.notificationService.error(error instanceof Error ? error.message : String(error));
+            await this.notificationService.errorOf(error, 'Could not compute the histogram');
         } finally {
             this.isComputingHistogram.set(false);
         }

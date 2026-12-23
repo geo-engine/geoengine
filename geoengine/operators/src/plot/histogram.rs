@@ -1323,6 +1323,7 @@ mod tests {
                 &execution_context,
             )
             .await
+            .map_err(Error::without_operator_context)
         {
             assert_eq!(reason, "column `featurecla` must be numerical");
         } else {

@@ -141,6 +141,7 @@ __all__ = [
     "ExpressionParameters",
     "Extent",
     "ExternalDataId",
+    "FailedOperator",
     "FeatureAggregationMethod",
     "FeatureAttributeValuesOverTime",
     "FeatureAttributeValuesOverTimeParameters",
@@ -265,6 +266,7 @@ __all__ = [
     "OgrSourceTimeFormatUnixTimeStamp",
     "Onnx",
     "OnnxParameters",
+    "OperatorAncestor",
     "OperatorQuota",
     "OrderBy",
     "OutputColumn",
@@ -635,6 +637,7 @@ from geoengine_api_client.models.expression import Expression as Expression
 from geoengine_api_client.models.expression_parameters import ExpressionParameters as ExpressionParameters
 from geoengine_api_client.models.extent import Extent as Extent
 from geoengine_api_client.models.external_data_id import ExternalDataId as ExternalDataId
+from geoengine_api_client.models.failed_operator import FailedOperator as FailedOperator
 from geoengine_api_client.models.feature_aggregation_method import FeatureAggregationMethod as FeatureAggregationMethod
 from geoengine_api_client.models.feature_attribute_values_over_time import FeatureAttributeValuesOverTime as FeatureAttributeValuesOverTime
 from geoengine_api_client.models.feature_attribute_values_over_time_parameters import FeatureAttributeValuesOverTimeParameters as FeatureAttributeValuesOverTimeParameters
@@ -759,6 +762,7 @@ from geoengine_api_client.models.ogr_source_time_format_custom import OgrSourceT
 from geoengine_api_client.models.ogr_source_time_format_unix_time_stamp import OgrSourceTimeFormatUnixTimeStamp as OgrSourceTimeFormatUnixTimeStamp
 from geoengine_api_client.models.onnx import Onnx as Onnx
 from geoengine_api_client.models.onnx_parameters import OnnxParameters as OnnxParameters
+from geoengine_api_client.models.operator_ancestor import OperatorAncestor as OperatorAncestor
 from geoengine_api_client.models.operator_quota import OperatorQuota as OperatorQuota
 from geoengine_api_client.models.order_by import OrderBy as OrderBy
 from geoengine_api_client.models.output_column import OutputColumn as OutputColumn
