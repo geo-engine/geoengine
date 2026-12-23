@@ -525,10 +525,7 @@ pub enum Error {
         invalid_input,
         "The stacker requires all raster inputs to have the same pixel size and be aligned to one pixel grid. Input {index} is not on the grid of the first input (origin {origin}). Resample it with a Warp before stacking."
     )]
-    RasterStackerInputsNotOnOneGrid {
-        origin: Coordinate2D,
-        index: usize,
-    },
+    RasterStackerInputsNotOnOneGrid { origin: Coordinate2D, index: usize },
 
     #[error(
         internal,

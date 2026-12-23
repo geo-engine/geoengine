@@ -97,6 +97,7 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
     }
 }
 
+#[async_trait]
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTile<O> {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -127,14 +128,14 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTi
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(ReTile {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.raster_source.optimize(target_resolution)?,
+                raster: self.raster_source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -623,6 +624,7 @@ mod tests {
 
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .await
             .unwrap();
         let TypedRasterOperator::ReTile(optimized_retile) = &optimized else {
             panic!("the optimized operator should be a ReTile, was {optimized:?}");

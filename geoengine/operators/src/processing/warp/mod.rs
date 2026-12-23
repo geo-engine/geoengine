@@ -1209,6 +1209,7 @@ mod tests {
             out_grid,
             &exe_ctx,
         )
+        .await
         .unwrap();
 
         let processor = warp.query_processor().unwrap().get_u8().unwrap();
