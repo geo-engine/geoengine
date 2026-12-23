@@ -5551,8 +5551,14 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .set_json(&too_large);
         let res = send_test_request(req, app_ctx.clone()).await;
-        let ErrorResponse { message, .. } = read_body_json_as(res).await;
-        assert!(message.contains(error), "{message}");
+        ProblemDetails::assert_with_causes(
+            res,
+            400,
+            "tile-size-out-of-limits",
+            "Cannot create dataset",
+            &[error],
+        )
+        .await;
 
         let req = TestRequest::post()
             .uri("/dataset")
@@ -5568,8 +5574,7 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .set_json(&too_large.definition.meta_data);
         let res = send_test_request(req, app_ctx.clone()).await;
-        let ErrorResponse { message, .. } = read_body_json_as(res).await;
-        assert!(message.contains(error), "{message}");
+        ProblemDetails::assert(res, 400, "tile-size-out-of-limits", error).await;
     }
 
     #[ge_context::test]

@@ -1507,7 +1507,7 @@ mod tests {
 
     /// The NDVI read in tiles of 1024 and 2048 renders the same map tiles as in tiles of 512: in
     /// the `Custom` tile matrix set at its own resolution and 2× coarser, on its pixel grid, and in
-    /// `WebMercatorQuad` coarser and finer, off its grid.
+    /// `WebMercatorQuad` coarser and finer, off its grid, and in UTM 32N.
     #[ge_context::test]
     async fn it_renders_the_tiles_of_a_dataset_of_another_tile_size_like_of_the_service_tile_size(
         app_ctx: PostgresContext<NoTls>,
@@ -1593,6 +1593,8 @@ mod tests {
             let (row, col) = web_mercator_quad_tile(zoom, 10., 50.);
             tiles.push(format!("WebMercatorQuad/{zoom}/{row}/{col}"));
         }
+        // reprojected by the backend into a custom tile matrix set of another spatial reference
+        tiles.push("Custom:EPSG:32632/0/0/0".to_string());
 
         for tile in tiles {
             let mut images = vec![];
