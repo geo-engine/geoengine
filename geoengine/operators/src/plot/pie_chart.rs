@@ -15,8 +15,8 @@ use geoengine_datatypes::primitives::{
     ColumnSelection, FeatureDataRef, Measurement, PlotQueryRectangle, SpatialResolution,
     VectorQueryRectangle,
 };
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::collections::{BTreeMap, HashMap};
 
 pub const PIE_CHART_OPERATOR_NAME: &str = "PieChart";
@@ -136,6 +136,7 @@ impl<Op> InitializedCountPieChart<Op> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedCountPieChart<Box<dyn InitializedVectorOperator>> {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let processor = CountPieChartVectorQueryProcessor {
@@ -157,7 +158,7 @@ impl InitializedPlotOperator for InitializedCountPieChart<Box<dyn InitializedVec
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
@@ -167,7 +168,7 @@ impl InitializedPlotOperator for InitializedCountPieChart<Box<dyn InitializedVec
                 donut: self.donut,
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -286,17 +287,14 @@ impl CountPieChartVectorQueryProcessor {
     }
 }
 
-#[derive(Debug, Snafu, Clone, PartialEq, Eq)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)), // disables default `Snafu` suffix
-    module(error),
-)]
+#[classified_error(module = error, strict)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PieChartError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The number of slices is too high. Maximum is {}.",
         MAX_NUMBER_OF_SLICES
-    ))]
+    )]
     TooManySlices,
 }
 

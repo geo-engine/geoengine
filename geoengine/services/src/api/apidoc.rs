@@ -42,10 +42,10 @@ use crate::{
             projects::{LayerUpdate, Project, ProjectLayer, ProjectLayerUpdate, UpdateProject},
             quota::ComputationQuota,
             responses::{
-                BadRequestQueryResponse, ErrorResponse, GeoTiffResponse, IdResponse,
-                PayloadTooLargeResponse, PngResponse, UnauthorizedAdminResponse,
-                UnauthorizedUserResponse, UnsupportedMediaTypeForJsonResponse, ZipResponse,
-                datasets::DatasetNameResponse, ml_models::MlModelNameResponse,
+                BadRequestQueryResponse, GeoTiffResponse, IdResponse, PayloadTooLargeResponse,
+                PngResponse, ProblemDetails, UnauthorizedAdminResponse, UnauthorizedUserResponse,
+                UnsupportedMediaTypeForJsonResponse, ZipResponse, datasets::DatasetNameResponse,
+                ml_models::MlModelNameResponse,
             },
             services::{
                 AddDataset, AddLayer, CopernicusDataspaceDataProviderDefinition, CreateDataset,
@@ -120,7 +120,7 @@ use utoipa::{
             ZipResponse,
         ),
         schemas(
-            ErrorResponse,
+            ProblemDetails,
             UserSession,
             UserCredentials,
             UserRegistration,
@@ -381,7 +381,11 @@ pub struct ApiSpecs {
 /// Builds the OpenAPI documents from the routes of the API. This needs a concrete context, but no
 /// database: the router is only built, never served.
 pub fn api_specs() -> ApiSpecs {
-    crate::server::api::<crate::contexts::PostgresContext<tokio_postgres::NoTls>>(true).specs
+    crate::server::api::<crate::contexts::PostgresContext<tokio_postgres::NoTls>>(
+        true,
+        &crate::util::route_filter::RouteFilter::all(),
+    )
+    .specs
 }
 
 struct SecurityAddon;

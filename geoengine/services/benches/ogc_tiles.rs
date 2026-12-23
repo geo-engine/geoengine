@@ -47,7 +47,7 @@ use geoengine_operators::{
 use geoengine_services::{
     api::model::datatypes::{DataProviderId, LayerId},
     processing_graphs::processing_graph::ProcessingGraph,
-    queries::ogc_tile::{TileQuery, tile_on_grid},
+    queries::ogc_tile::{KnownTileMatrixSet, TileQuery, tile_on_grid},
 };
 use ogcapi_types::tiles::TileMatrixSetId;
 use std::{
@@ -141,7 +141,8 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
                 data_connector_id: DataProviderId::from_u128(0),
                 layer_id: LayerId("ndvi".to_owned()),
                 time_interval: time(),
-                tile_matrix_set_id: tile_matrix_set_id(tile_matrix_set),
+                tile_matrix_set: KnownTileMatrixSet::parse(&tile_matrix_set_id(tile_matrix_set))
+                    .expect("a tile matrix set of the API"),
                 tile_matrix,
                 tile_row: row,
                 tile_col: col,
@@ -153,7 +154,8 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
             let tile = tile_on_grid(graph, exec_ctx, &query, |_| Ok((WarpMethods::NEAREST, ())))
                 .instrument(tracing::debug_span!("initialize"))
                 .await
-                .unwrap();
+                .unwrap()
+                .expect("the NDVI should have data in the tile matrix set");
             (
                 tile.initialized_operator,
                 tile.grid_bounds,

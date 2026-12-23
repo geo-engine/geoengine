@@ -9,7 +9,8 @@ import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
 import {DataPath, MetaDataDefinition, Volume as VolumeDict} from '@geoengine/api-client';
-import {ConfirmationService, DatasetsService, OgrDatasetComponent, GeoEngineError, onDialogDismiss} from '@geoengine/common';
+import {ConfirmationService, DatasetsService, OgrDatasetComponent, onDialogDismiss} from '@geoengine/common';
+import {ErrorSnackBarService} from '../../util/error-snack-bar.service';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 enum DataPaths {
@@ -58,6 +59,7 @@ export interface AddDatasetForm {
     ],
 })
 export class AddDatasetComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly dialogRef = inject<MatDialogRef<AddDatasetComponent, string>>(MatDialogRef);
@@ -220,8 +222,7 @@ export class AddDatasetComponent {
             const datasetName = await this.datasetsService.createDataset(this.dataPath(), definition);
             this.dialogRef.close(datasetName);
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Creating dataset failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Creating dataset failed.');
         }
     }
 }

@@ -1,3 +1,4 @@
+use geoengine_error::classified_error;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::util::PositiveFiniteF64;
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -55,12 +56,17 @@ pub enum InterpolationMethod {
     BiLinear,
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum InterpolationError {
-    #[snafu(display("The fraction used to interpolate must be >= 1, was {f}."))]
+    #[error(
+        invalid_input,
+        "The fraction used to interpolate must be >= 1, was {f}."
+    )]
     FractionMustBeOneOrLarger { f: f64 },
-    #[snafu(display("The output resolution must be higher than the input resolution."))]
+    #[error(
+        invalid_input,
+        "The output resolution must be higher than the input resolution."
+    )]
     OutputMustBeHigherResolutionThanInput {
         input: SpatialResolution,
         output: SpatialResolution,
@@ -113,6 +119,7 @@ impl RasterOperator for Interpolation {
                     out_grid,
                     context,
                 )
+                .await
                 .map(InitializedRasterOperator::boxed)
             }
             InterpolationMethod::BiLinear => InitializedInterpolation::new_with_source_and_params(
@@ -227,6 +234,7 @@ impl<O: InitializedRasterOperator> InitializedInterpolation<O> {
     }
 }
 
+#[async_trait::async_trait]
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInterpolation<O> {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -267,7 +275,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -298,7 +306,7 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
             // special case where interpolation becomes redundant, unless it also regrids
 
             // TODO: source does not need to be optimized, but we need it as an `RasterOperator` and not `InitializedRasterOperator`
-            let optimzed_source = self.raster_source.optimize(target_resolution)?;
+            let optimzed_source = self.raster_source.optimize(target_resolution).await?;
 
             if new_origin.is_some() {
                 return Ok(Interpolation {
@@ -327,7 +335,10 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
             snapped_input_resolution = next_resolution;
         }
 
-        let optimzed_source = self.raster_source.optimize(snapped_input_resolution)?;
+        let optimzed_source = self
+            .raster_source
+            .optimize(snapped_input_resolution)
+            .await?;
 
         if snapped_input_resolution < target_resolution {
             // result must be coarser than the source, so we need to convert to Downsampling

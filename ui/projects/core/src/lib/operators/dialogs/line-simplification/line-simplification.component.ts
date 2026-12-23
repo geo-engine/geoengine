@@ -6,7 +6,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {LineSimplificationAlgorithm, VectorOperator} from '@geoengine/api-client';
-import {geoengineValidators, Layer, NotificationService, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
+import {geoengineValidators, Layer, NotificationService, ResultTypes, VectorLayer} from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
@@ -91,7 +91,7 @@ export class LineSimplificationComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+            await this.notificationService.errorOf(error, 'Could not add the layer');
         }
     }
 }

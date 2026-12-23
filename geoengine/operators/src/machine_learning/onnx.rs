@@ -134,6 +134,7 @@ pub struct InitializedOnnx {
     inference_environment: InferenceEnvironment,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedOnnx {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -175,7 +176,7 @@ impl InitializedRasterOperator for InitializedOnnx {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -184,7 +185,7 @@ impl InitializedRasterOperator for InitializedOnnx {
                 model: self.model_name.clone(),
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

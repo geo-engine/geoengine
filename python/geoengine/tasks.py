@@ -106,7 +106,7 @@ class TaskStatusInfo:  # pylint: disable=too-few-public-methods
             return AbortedTaskStatusInfo(status, time_started, inner.clean_up)
         if isinstance(inner, geoengine_api_client.TaskStatusFailed):
             return FailedTaskStatusInfo(status, time_started, inner.error, inner.clean_up)
-        raise GeoEngineException(response)
+        raise GeoEngineException({"title": "Unexpected response", "detail": f"Unknown task status: {response}"})
 
 
 class RunningTaskStatusInfo(TaskStatusInfo):

@@ -9,6 +9,7 @@ from geoengine_api_client.exceptions import (
     ApiTypeError,
     ApiValueError,
     BadRequestException,
+    ForbiddenException,
     NotFoundException,
     OpenApiException,
 )

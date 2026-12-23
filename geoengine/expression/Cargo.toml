@@ -12,6 +12,7 @@ repository.workspace = true
 bench = false
 
 [dependencies]
+geoengine-error = { path = "../error" }
 geoengine-expression-deps = { path = "deps-workspace" }
 libloading = { workspace = true }
 pest = { workspace = true }

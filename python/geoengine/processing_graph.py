@@ -41,6 +41,7 @@ from geoengine.error import (
     MethodNotCalledOnRasterException,
     MethodNotCalledOnVectorException,
     OGCXMLError,
+    check_response_for_error,
 )
 from geoengine.processing_graph_builder.operators import Operator as ProcessingGraphBuilderOperator
 from geoengine.raster import RasterTile2D
@@ -456,15 +457,26 @@ class ProcessingGraph:
         if resy is not None:
             kwargs["resy"] = str(resy)
 
-        return wcs.getCoverage(
-            identifier=f"{self.__processing_graph_id}",
-            bbox=bbox.bbox_ogc,
-            time=[bbox.time_str],
-            format=file_format,
-            crs=crs,
-            timeout=timeout,
-            **kwargs,
-        )
+        try:
+            response = wcs.getCoverage(
+                identifier=f"{self.__processing_graph_id}",
+                bbox=bbox.bbox_ogc,
+                time=[bbox.time_str],
+                format=file_format,
+                crs=crs,
+                timeout=timeout,
+                **kwargs,
+            )
+        except req.HTTPError as error:
+            # `owslib` leaves the problem details of the error response out of its error
+            if error.response is not None:
+                check_response_for_error(error.response)
+            raise
+
+        # `owslib` raises only for some error statuses and returns the response of others, e.g., 499
+        check_response_for_error(response._response)  # pylint: disable=protected-access
+
+        return response
 
     def __get_wcs_tiff_as_memory_file(
         self,
@@ -486,7 +498,7 @@ class ProcessingGraph:
 
         response = self.__request_wcs(bbox, timeout, "image/tiff", force_no_data_value, spatial_resolution).read()
 
-        # response is checked via `raise_on_error` in `getCoverage` / `openUrl`
+        # the response is checked in `__request_wcs`
 
         memory_file = rasterio.io.MemoryFile(response)
 
@@ -719,7 +731,7 @@ class ProcessingGraph:
 
                         if isinstance(data, str):
                             # the server sent an error message
-                            raise GeoEngineException({"error": data})
+                            raise GeoEngineException({"title": "Stream error", "detail": data})
 
                         return data
                     except websockets.exceptions.ConnectionClosedOK:
@@ -927,7 +939,7 @@ class ProcessingGraph:
 
                         if isinstance(data, str):
                             # the server sent an error message
-                            raise GeoEngineException({"error": data})
+                            raise GeoEngineException({"title": "Stream error", "detail": data})
 
                         return data
                     except websockets.exceptions.ConnectionClosedOK:
