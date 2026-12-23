@@ -26,7 +26,6 @@ pub const UNSORTED_COLLECTION_ID: Uuid = Uuid::from_u128(0xffb2_dd9e_f5ad_427c_b
 /// The collections that every database has from its creation on.
 ///
 /// Code and migrations rely on them, so they can neither be removed nor lose their default permissions.
-/// The table `default_layer_collections` enforces this in the database as well.
 pub const DEFAULT_LAYER_COLLECTION_IDS: [Uuid; 2] =
     [INTERNAL_LAYER_DB_ROOT_COLLECTION_ID, UNSORTED_COLLECTION_ID];
 

@@ -137,9 +137,10 @@ A new migration must:
 Tests compare the migrated schema with the current schema.
 Migrations run automatically when the server starts, so there is no manual migration step.
 
-The entries that `populate_current_schema` creates (default roles, admin user, root and unsorted layer collections and their permissions) always exist, so code and migrations may rely on them.
-The tables `default_roles`, `default_user_roles`, `default_layer_collections` and `default_permissions` reference them with `ON DELETE RESTRICT`, and the DB methods refuse to remove them with their own errors.
-A new default entry needs a row in these tables, both in `populate_current_schema` and in a migration.
+The entries that `populate_current_schema` creates (default roles, admin user, root and unsorted layer collections and their permissions) must not be removed, since code and migrations rely on them.
+The DB methods refuse to remove them, based on `Role::default_role_ids`, `DEFAULT_LAYER_COLLECTION_IDS` and `DefaultCollectionPermission`; the database itself does not protect them, so migrations and manual SQL must take care.
+Databases from before this check may lack some of them, in particular the permissions on the unsorted collection.
+A new default entry must be added to these constants, to `populate_current_schema` and in a migration.
 The full step-by-step procedure, including pitfalls, is the `new-migration` skill in `.agents/skills/new-migration/SKILL.md` at the repo root.
 
 ## SQL

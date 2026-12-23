@@ -62,7 +62,6 @@ impl Role {
     /// The roles that every database has from its creation on.
     ///
     /// Code and migrations rely on them, so they cannot be removed.
-    /// The table `default_roles` enforces this in the database as well.
     pub fn default_role_ids() -> [RoleId; 3] {
         [
             Self::admin_role_id(),
@@ -99,8 +98,6 @@ pub struct DefaultCollectionPermission {
 
 impl DefaultCollectionPermission {
     /// The admin owns the default layer collections, and registered and anonymous users can read them.
-    ///
-    /// The table `default_permissions` protects them in the database as well.
     pub fn all() -> [Self; 3] {
         [
             Self {
