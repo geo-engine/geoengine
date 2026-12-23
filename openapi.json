@@ -168,51 +168,62 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Body is invalid json": {
                     "value": {
-                      "error": "BodyDeserializeError",
-                      "message": "expected `,` or `}` at line 13 column 7"
+                      "type": "https://geoengine.io/errors/#invalid-body",
+                      "title": "Invalid body",
+                      "status": 400,
+                      "detail": "The request body is invalid",
+                      "causes": [
+                        "expected `,` or `}` at line 13 column 7"
+                      ],
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Dataset has no auto-importable layer": {
                     "value": {
-                      "error": "DatasetHasNoAutoImportableLayer",
-                      "message": "Dataset has no auto importable layer"
+                      "type": "https://geoengine.io/errors/#dataset-has-no-auto-importable-layer",
+                      "title": "Dataset has no auto importable layer",
+                      "status": 400,
+                      "detail": "Dataset has no auto importable layer",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Dataset name is empty": {
                     "value": {
-                      "error": "InvalidDatasetName",
-                      "message": "Invalid dataset name"
+                      "type": "https://geoengine.io/errors/#invalid-dataset-name",
+                      "title": "Invalid dataset name",
+                      "status": 400,
+                      "detail": "Invalid dataset name",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Failed to read body": {
                     "value": {
-                      "error": "Payload",
-                      "message": "Error that occur during reading payload: Can not decode content-encoding."
-                    }
-                  },
-                  "File does not exist": {
-                    "value": {
-                      "error": "GdalError",
-                      "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
-                    }
-                  },
-                  "Referenced an unknown upload": {
-                    "value": {
-                      "error": "UnknownUploadId",
-                      "message": "Unknown upload id"
+                      "type": "https://geoengine.io/errors/#unreadable-payload",
+                      "title": "Unreadable payload",
+                      "status": 400,
+                      "detail": "Could not read the request body",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "Upload filename is invalid": {
                     "value": {
-                      "error": "InvalidUploadFileName",
-                      "message": "Invalid upload file name"
+                      "type": "https://geoengine.io/errors/#invalid-upload-file-name",
+                      "title": "Invalid upload file name",
+                      "status": 400,
+                      "detail": "Invalid upload file name",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
@@ -221,6 +232,28 @@
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown upload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Referenced an unknown upload": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#unknown-upload-id",
+                      "title": "Unknown upload id",
+                      "status": 404,
+                      "detail": "Unknown upload id",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeResponse"
@@ -305,45 +338,32 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
-                  "Dataset has no auto-importable layer": {
+                  "Body is invalid json": {
                     "value": {
-                      "error": "DatasetHasNoAutoImportableLayer",
-                      "message": "Dataset has no auto importable layer"
-                    }
-                  },
-                  "File does not exist": {
-                    "value": {
-                      "error": "GdalError",
-                      "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
-                    }
-                  },
-                  "Missing field in query string": {
-                    "value": {
-                      "error": "UnableToParseQueryString",
-                      "message": "Unable to parse query string: missing field `offset`"
+                      "type": "https://geoengine.io/errors/#invalid-body",
+                      "title": "Invalid body",
+                      "status": 400,
+                      "detail": "The request body is invalid",
+                      "causes": [
+                        "expected `,` or `}` at line 13 column 7"
+                      ],
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   },
                   "No suitable mainfile found": {
                     "value": {
-                      "error": "NoMainFileCandidateFound",
-                      "message": "No main file candidate found"
-                    }
-                  },
-                  "Number in query string contains letters": {
-                    "value": {
-                      "error": "UnableToParseQueryString",
-                      "message": "Unable to parse query string: invalid digit found in string"
-                    }
-                  },
-                  "Referenced an unknown upload": {
-                    "value": {
-                      "error": "UnknownUploadId",
-                      "message": "Unknown upload id"
+                      "type": "https://geoengine.io/errors/#no-main-file-candidate-found",
+                      "title": "No main file candidate found",
+                      "status": 400,
+                      "detail": "No main file candidate found",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
@@ -352,6 +372,28 @@
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown upload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Referenced an unknown upload": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#unknown-upload-id",
+                      "title": "Unknown upload id",
+                      "status": 404,
+                      "detail": "Unknown upload id",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -495,26 +537,30 @@
               }
             }
           },
-          "400": {
-            "description": "Bad request",
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown dataset",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "error": "CannotLoadDataset",
-                      "message": "CannotLoadDataset: UnknownDatasetName"
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                      "title": "Unknown dataset name",
+                      "status": 404,
+                      "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedUserResponse"
           }
         },
         "security": [
@@ -554,26 +600,33 @@
           "200": {
             "description": "OK"
           },
-          "400": {
-            "description": "Bad request",
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "404": {
+            "description": "Unknown dataset",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Referenced an unknown dataset": {
                     "value": {
-                      "error": "CannotLoadDataset",
-                      "message": "CannotLoadDataset: UnknownDatasetName"
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                      "title": "Unknown dataset name",
+                      "status": 404,
+                      "detail": "Cannot load dataset for update",
+                      "causes": [
+                        "Dataset with name 'ndvi' does not exist or is not accessible"
+                      ],
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedUserResponse"
           }
         },
         "security": [
@@ -603,32 +656,52 @@
           "200": {
             "description": "OK"
           },
-          "400": {
-            "description": "Bad request",
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          },
+          "403": {
+            "description": "Permission denied",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Given dataset can only be deleted by owner": {
                     "value": {
-                      "error": "OperationRequiresOwnerPermission",
-                      "message": "Operation requires owner permission"
-                    }
-                  },
-                  "Referenced an unknown dataset": {
-                    "value": {
-                      "error": "UnknownDatasetName",
-                      "message": "Unknown dataset name"
+                      "type": "https://geoengine.io/errors/#operation-requires-owner-permission",
+                      "title": "Operation requires owner permission",
+                      "status": 403,
+                      "detail": "Operation requires owner permission",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
               }
             }
           },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedUserResponse"
+          "404": {
+            "description": "Unknown dataset",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "Referenced an unknown dataset": {
+                    "value": {
+                      "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                      "title": "Unknown dataset name",
+                      "status": 404,
+                      "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -708,9 +781,9 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -761,9 +834,9 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -814,9 +887,9 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2829,7 +2902,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -2897,7 +2970,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -2976,6 +3049,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/GeoTiffResponse"
+          },
+          "204": {
+            "description": "The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set"
           },
           "400": {
             "description": "Invalid tile coordinates, datetime or field selection"
@@ -3089,7 +3165,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3157,7 +3233,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -3210,6 +3286,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/PngResponse"
+          },
+          "204": {
+            "description": "The tile has no content, because the layer lies outside of the area of use of the spatial reference of the tile matrix set"
           },
           "400": {
             "description": "Invalid tile coordinates or datetime"
@@ -3366,7 +3445,7 @@
           {
             "name": "tileMatrixSetId",
             "in": "path",
-            "description": "Tile matrix set identifier",
+            "description": "Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
@@ -4051,15 +4130,19 @@
           "400": {
             "description": "Bad request",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 },
                 "examples": {
                   "Needs too many catalog searches, query a smaller area or time range": {
                     "value": {
-                      "error": "FootprintQueryTooLarge",
-                      "message": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range."
+                      "type": "https://geoengine.io/errors/#footprint-query-too-large",
+                      "title": "Footprint query too large",
+                      "status": 400,
+                      "detail": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range.",
+                      "retryable": false,
+                      "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }
                   }
                 }
@@ -8856,21 +8939,6 @@
           }
         }
       },
-      "ErrorResponse": {
-        "type": "object",
-        "required": [
-          "error",
-          "message"
-        ],
-        "properties": {
-          "error": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        }
-      },
       "Expression": {
         "type": "object",
         "title": "Raster Expression",
@@ -13118,6 +13186,70 @@
           "autoSimplified": {
             "type": "boolean"
           }
+        }
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "description": "An error response of the API: a problem details object of\n[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), sent with the content type\n`application/problem+json`.\n\nOnly messages that may be shown to API users reach `detail` and `causes`; the full cause\nchain of the error is in the server log, under the `requestId`.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "retryable",
+          "requestId"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "A URI that identifies the type of the problem, e.g.\n`https://geoengine.io/errors/#unknown-dataset-name`."
+          },
+          "title": {
+            "type": "string",
+            "description": "A short summary of the type of the problem."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status code of the response.",
+            "minimum": 0
+          },
+          "detail": {
+            "type": "string",
+            "description": "What went wrong in this occurrence of the problem."
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The causes of `detail`, the most direct cause first.\nOmitted if there are none that may be shown."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Whether retrying the same request may succeed, e.g. after a timeout."
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the request, also sent in the `x-request-id` header.\nReport it to the administrator to find the request in the server log."
+          },
+          "operatorPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The path of the operator in the processing graph that failed, if the error occurred in\none."
+          }
+        },
+        "example": {
+          "type": "https://geoengine.io/errors/#unknown-dataset-name",
+          "title": "Unknown dataset name",
+          "status": 404,
+          "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+          "retryable": false,
+          "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
         }
       },
       "ProcessingGraph": {
@@ -18911,21 +19043,35 @@
       "BadRequestQueryResponse": {
         "description": "Bad request",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "examples": {
               "Missing field in query string": {
                 "value": {
-                  "error": "UnableToParseQueryString",
-                  "message": "Unable to parse query string: missing field `offset`"
+                  "type": "https://geoengine.io/errors/#invalid-query",
+                  "title": "Invalid query",
+                  "status": 400,
+                  "detail": "The query string is invalid",
+                  "causes": [
+                    "missing field `offset`"
+                  ],
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Number in query string contains letters": {
                 "value": {
-                  "error": "UnableToParseQueryString",
-                  "message": "Unable to parse query string: invalid digit found in string"
+                  "type": "https://geoengine.io/errors/#invalid-query",
+                  "title": "Invalid query",
+                  "status": 400,
+                  "detail": "The query string is invalid",
+                  "causes": [
+                    "invalid digit found in string"
+                  ],
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               }
             }
@@ -18969,23 +19115,17 @@
       "PayloadTooLargeResponse": {
         "description": "Payload too large",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
-            "examples": {
-              "Known payload size": {
-                "value": {
-                  "error": "Overflow",
-                  "message": "JSON payload (XXX bytes) is larger than allowed (limit: 2097152 bytes)."
-                }
-              },
-              "Unknown payload size": {
-                "value": {
-                  "error": "Overflow",
-                  "message": "JSON payload has exceeded limit (2097152 bytes)."
-                }
-              }
+            "example": {
+              "type": "https://geoengine.io/errors/#payload-too-large",
+              "title": "Payload too large",
+              "status": 413,
+              "detail": "The request body is larger than allowed (limit: 2097152 bytes)",
+              "retryable": false,
+              "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }
           }
         }
@@ -19004,39 +19144,59 @@
       "UnauthorizedAdminResponse": {
         "description": "Authorization failed",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "examples": {
               "Auth token does not correspond to an admin": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Invalid admin token"
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Invalid admin token",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Authorization Header is missing": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Header with authorization token not provided."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Header with authorization token not provided.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Authorization Scheme other than Bearer is used": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Authentication scheme must be Bearer."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Authentication scheme must be Bearer.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Provided auth token has an invalid format": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Identifier does not have the right format."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Identifier does not have the right format.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Session id is invalid": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: The session id is invalid."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "The session id is invalid.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               }
             }
@@ -19046,33 +19206,49 @@
       "UnauthorizedUserResponse": {
         "description": "Authorization failed",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "examples": {
               "Authorization Header is missing": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Header with authorization token not provided."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Header with authorization token not provided.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Authorization Scheme other than Bearer is used": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Authentication scheme must be Bearer."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Authentication scheme must be Bearer.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Provided auth token has an invalid format": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: Identifier does not have the right format."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "Identifier does not have the right format.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               },
               "Session id is invalid": {
                 "value": {
-                  "error": "Unauthorized",
-                  "message": "Authorization error: The session id is invalid."
+                  "type": "https://geoengine.io/errors/#unauthorized",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "The session id is invalid.",
+                  "retryable": false,
+                  "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                 }
               }
             }
@@ -19082,13 +19258,17 @@
       "UnsupportedMediaTypeForJsonResponse": {
         "description": "Media type of application/json is expected",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ProblemDetails"
             },
             "example": {
-              "error": "UnsupportedMediaType",
-              "message": "Unsupported content type header."
+              "type": "https://geoengine.io/errors/#unsupported-media-type",
+              "title": "Unsupported media type",
+              "status": 415,
+              "detail": "The content type of the request body must be `application/json`",
+              "retryable": false,
+              "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }
           }
         }

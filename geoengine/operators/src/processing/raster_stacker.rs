@@ -206,6 +206,7 @@ pub struct InitializedRasterStacker {
     bands_per_source: Vec<u32>,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRasterStacker {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -273,7 +274,7 @@ impl InitializedRasterOperator for InitializedRasterStacker {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -282,11 +283,10 @@ impl InitializedRasterOperator for InitializedRasterStacker {
                 rename_bands: self.rename_bands.clone(),
             },
             sources: MultipleRasterSources {
-                rasters: self
-                    .raster_sources
-                    .iter()
-                    .map(|s| s.optimize(resolution))
-                    .collect::<Result<Vec<_>, _>>()?,
+                rasters: futures::future::try_join_all(
+                    self.raster_sources.iter().map(|s| s.optimize(resolution)),
+                )
+                .await?,
             },
         }
         .typed())

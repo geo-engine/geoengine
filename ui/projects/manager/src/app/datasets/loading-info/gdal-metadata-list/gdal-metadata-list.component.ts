@@ -34,9 +34,9 @@ import {
     BoundingBox2D,
     SpatialGridDefinition,
     SpatialGridDescriptor,
-    GeoEngineError,
     TimeIntervalInputComponent,
 } from '@geoengine/common';
+import {ErrorSnackBarService} from '../../../util/error-snack-bar.service';
 import {GdalDatasetParametersComponent, GdalDatasetParametersForm} from '../gdal-dataset-parameters/gdal-dataset-parameters.component';
 
 export interface GdalMetadataListForm {
@@ -106,6 +106,7 @@ export interface RasterResultDescriptorForm {
     ],
 })
 export class GdalMetadataListComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
@@ -331,8 +332,7 @@ export class GdalMetadataListComponent {
             }
             this.setResultDescriptor(gdalMetaDataList.resultDescriptor);
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Metadata suggestion failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Metadata suggestion failed.');
         }
     }
 

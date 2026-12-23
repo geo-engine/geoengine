@@ -10,10 +10,12 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
 use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
+use snafu::{OptionExt, ensure};
 use std::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
@@ -41,60 +43,98 @@ const DEFAULT_PAGE_LIMIT: i64 = 100;
 /// The default of the limits of parallel cell searches and asset header probes
 const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
-/// The positive number of parallel `what`, e.g. cell searches, since a limit of zero would never
-/// make progress
-fn positive_limit(limit: Option<i32>, what: &str) -> crate::error::Result<NonZeroUsize> {
+/// Why a STAC data connector definition that a user submits cannot work.
+#[classified_error(strict)]
+pub enum StacDefinitionError {
+    #[error(invalid_input, "STAC max concurrent {limit} must be positive")]
+    NonPositiveConcurrencyLimit { limit: StacConcurrencyLimit },
+    #[error(
+        invalid_input,
+        "STAC authentication password must not be the secret replacement placeholder"
+    )]
+    PasswordIsSecretPlaceholder,
+    #[error(
+        invalid_input,
+        "STAC S3 credentials must not use the secret replacement placeholder"
+    )]
+    S3CredentialsAreSecretPlaceholder,
+    #[error(
+        invalid_input,
+        "STAC coarser assets of band `{band}` in dataset `{dataset}` need factors of at least 2, finest first"
+    )]
+    InvalidCoarserAssetFactors { band: String, dataset: String },
+    #[error(invalid_input, "STAC regular time dimension step must be positive")]
+    NonPositiveTimeStep,
+    #[error(invalid_input, "STAC target number of cells must be positive")]
+    NonPositiveGridCellCount,
+}
+
+/// A limit of the parallel work of a STAC data connector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StacConcurrencyLimit {
+    CellSearches,
+    AssetProbes,
+}
+
+impl fmt::Display for StacConcurrencyLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::CellSearches => "cell searches",
+            Self::AssetProbes => "asset probes",
+        })
+    }
+}
+
+/// The positive number of parallel tasks of `kind`, e.g. cell searches, since a limit of zero
+/// would never make progress
+fn positive_limit(
+    limit: Option<i32>,
+    kind: StacConcurrencyLimit,
+) -> Result<NonZeroUsize, StacDefinitionError> {
     let Some(limit) = limit else {
         return Ok(DEFAULT_MAX_CONCURRENCY);
     };
     usize::try_from(limit)
         .ok()
         .and_then(NonZeroUsize::new)
-        .ok_or_else(|| crate::error::Error::InvalidConfig {
-            reason: format!("STAC max concurrent {what} must be positive"),
-        })
+        .context(NonPositiveConcurrencyLimit { limit: kind })
 }
 
 fn validate_authentication(
     authentication: Option<&StacProviderAuthentication>,
-) -> crate::error::Result<()> {
-    if authentication.is_some_and(|authentication| authentication.password == SECRET_REPLACEMENT) {
-        return Err(crate::error::Error::InvalidConfig {
-            reason: "STAC authentication password must not be the secret replacement placeholder"
-                .to_owned(),
-        });
-    }
+) -> Result<(), StacDefinitionError> {
+    ensure!(
+        authentication.is_none_or(|authentication| authentication.password != SECRET_REPLACEMENT),
+        PasswordIsSecretPlaceholder
+    );
     Ok(())
 }
 
-fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> crate::error::Result<()> {
-    if s3_config.is_some_and(|s3_config| {
-        s3_config.access_key.as_deref() == Some(SECRET_REPLACEMENT)
-            || s3_config.secret_key.as_deref() == Some(SECRET_REPLACEMENT)
-    }) {
-        return Err(crate::error::Error::InvalidConfig {
-            reason: "STAC S3 credentials must not use the secret replacement placeholder"
-                .to_owned(),
-        });
-    }
+fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> Result<(), StacDefinitionError> {
+    ensure!(
+        !s3_config.is_some_and(|s3_config| {
+            s3_config.access_key.as_deref() == Some(SECRET_REPLACEMENT)
+                || s3_config.secret_key.as_deref() == Some(SECRET_REPLACEMENT)
+        }),
+        S3CredentialsAreSecretPlaceholder
+    );
     Ok(())
 }
 
 /// Coarser assets need a factor of at least 2, and each band lists them finest first, so that
 /// every factor names one file.
-fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> crate::error::Result<()> {
+fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> Result<(), StacDefinitionError> {
     for dataset in datasets {
         for band in &dataset.bands {
             let mut previous = 1;
             for coarser in &band.coarser_assets {
-                if coarser.factor.get() <= previous {
-                    return Err(crate::error::Error::InvalidConfig {
-                        reason: format!(
-                            "STAC coarser assets of band `{}` in dataset `{}` need factors of at least 2, finest first",
-                            band.band_descriptor.name, dataset.name
-                        ),
-                    });
-                }
+                ensure!(
+                    coarser.factor.get() > previous,
+                    InvalidCoarserAssetFactors {
+                        band: band.band_descriptor.name.clone(),
+                        dataset: dataset.name.clone(),
+                    }
+                );
                 previous = coarser.factor.get();
             }
         }
@@ -105,9 +145,7 @@ fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> crate::error::Re
 fn validate_time_dimension(time_dimension: TimeDimension) -> crate::error::Result<()> {
     match time_dimension {
         TimeDimension::Regular(regular) if regular.step.step > 0 => Ok(()),
-        TimeDimension::Regular(_) => Err(crate::error::Error::InvalidConfig {
-            reason: "STAC regular time dimension step must be positive".to_owned(),
-        }),
+        TimeDimension::Regular(_) => Err(StacDefinitionError::NonPositiveTimeStep.into()),
         TimeDimension::Irregular => {
             Err(crate::error::Error::StacIrregularTimeDimensionNotSupported)
         }
@@ -477,8 +515,14 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 validate_authentication(new.authentication.as_ref())?;
                 validate_s3_config(new.s3_config.as_ref())?;
                 new.stac_grid.unwrap_or_default().validate()?;
-                positive_limit(new.max_concurrent_cell_searches, "cell searches")?;
-                positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
+                positive_limit(
+                    new.max_concurrent_cell_searches,
+                    StacConcurrencyLimit::CellSearches,
+                )?;
+                positive_limit(
+                    new.max_concurrent_asset_probes,
+                    StacConcurrencyLimit::AssetProbes,
+                )?;
                 validate_time_dimension(new.time_dimension)?;
                 validate_coarser_assets(&new.datasets)?;
 
@@ -548,10 +592,14 @@ impl StacDataProvider {
         validate_time_dimension(definition.time_dimension)?;
         validate_coarser_assets(&definition.datasets)?;
         let grid = definition.stac_grid.unwrap_or_default().validate()?;
-        let max_concurrent_cell_searches =
-            positive_limit(definition.max_concurrent_cell_searches, "cell searches")?;
-        let max_concurrent_asset_probes =
-            positive_limit(definition.max_concurrent_asset_probes, "asset probes")?;
+        let max_concurrent_cell_searches = positive_limit(
+            definition.max_concurrent_cell_searches,
+            StacConcurrencyLimit::CellSearches,
+        )?;
+        let max_concurrent_asset_probes = positive_limit(
+            definition.max_concurrent_asset_probes,
+            StacConcurrencyLimit::AssetProbes,
+        )?;
 
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(
@@ -605,7 +653,7 @@ impl DataProvider for StacDataProvider {
         &self,
         _id: &geoengine_datatypes::dataset::DataId,
     ) -> crate::error::Result<ProvenanceOutput> {
-        Err(crate::error::Error::NotImplemented {
+        Err(crate::error::Error::UnsupportedRequest {
             message: "STAC provenance is not yet implemented".to_owned(),
         })
     }
@@ -1198,16 +1246,23 @@ mod tests {
 
     #[test]
     fn it_validates_positive_limits() {
-        assert_eq!(positive_limit(None, "cell searches").unwrap().get(), 8);
-        assert_eq!(positive_limit(Some(4), "cell searches").unwrap().get(), 4);
-        assert!(positive_limit(Some(-1), "cell searches").is_err());
+        let cell_searches = StacConcurrencyLimit::CellSearches;
+        assert_eq!(positive_limit(None, cell_searches).unwrap().get(), 8);
+        assert_eq!(positive_limit(Some(4), cell_searches).unwrap().get(), 4);
+        assert!(positive_limit(Some(-1), cell_searches).is_err());
 
-        let Err(crate::error::Error::InvalidConfig { reason }) =
-            positive_limit(Some(0), "asset probes")
-        else {
-            panic!("a limit of zero must be invalid");
-        };
-        assert_eq!(reason, "STAC max concurrent asset probes must be positive");
+        let error = positive_limit(Some(0), StacConcurrencyLimit::AssetProbes)
+            .expect_err("a limit of zero must be invalid");
+        assert!(matches!(
+            error,
+            StacDefinitionError::NonPositiveConcurrencyLimit {
+                limit: StacConcurrencyLimit::AssetProbes
+            }
+        ));
+        assert_eq!(
+            error.to_string(),
+            "STAC max concurrent asset probes must be positive"
+        );
     }
 
     #[tokio::test]

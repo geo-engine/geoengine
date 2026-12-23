@@ -85,7 +85,7 @@ class CacheApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '204': None,
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
             '500': None,
         }
         response_data = self.api_client.call_api(
@@ -150,7 +150,7 @@ class CacheApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '204': None,
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
             '500': None,
         }
         response_data = self.api_client.call_api(
@@ -215,7 +215,7 @@ class CacheApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '204': None,
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
             '500': None,
         }
         response_data = self.api_client.call_api(
@@ -258,7 +258,7 @@ class CacheApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 

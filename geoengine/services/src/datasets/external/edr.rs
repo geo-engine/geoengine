@@ -24,6 +24,7 @@ use geoengine_datatypes::raster::{
     SpatialGridDefinition,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterBandDescriptors, RasterOperator, RasterResultDescriptor,
     SpatialGridDescriptor, StaticMetaData, TypedOperator, VectorColumnInfo, VectorOperator,
@@ -161,24 +162,24 @@ impl EdrDataProvider {
             .external()
             .ok_or(Error::InvalidDataId)
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
             .layer_id;
         let edr_id: EdrCollectionId = EdrCollectionId::from_str(&layer_id.0).map_err(|e| {
             geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })?;
         let collection_name = edr_id.get_collection_id().map_err(|e| {
             geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })?;
         let collection_meta: EdrCollectionMetaData = self
             .load_collection_by_name(collection_name)
             .await
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
         Ok((edr_id, collection_meta))
     }
@@ -429,7 +430,9 @@ impl EdrCollectionMetaData {
     fn get_time_interval(&self) -> Result<TimeInterval, geoengine_operators::error::Error> {
         let temporal_extent = self.extent.temporal.as_ref().ok_or_else(|| {
             geoengine_operators::error::Error::DatasetMetaData {
-                source: Box::new(EdrProviderError::MissingTemporalExtent),
+                source: geoengine_error::ClassifiedBox::boxed(
+                    EdrProviderError::MissingTemporalExtent,
+                ),
             }
         })?;
 
@@ -442,7 +445,9 @@ impl EdrCollectionMetaData {
     fn get_bounding_box(&self) -> Result<BoundingBox2D, geoengine_operators::error::Error> {
         let spatial_extent = self.extent.spatial.as_ref().ok_or_else(|| {
             geoengine_operators::error::Error::DatasetMetaData {
-                source: Box::new(EdrProviderError::MissingSpatialExtent),
+                source: geoengine_error::ClassifiedBox::boxed(
+                    EdrProviderError::MissingSpatialExtent,
+                ),
             }
         })?;
 
@@ -459,7 +464,9 @@ impl EdrCollectionMetaData {
             }
         }
         Err(geoengine_operators::error::Error::DatasetMetaData {
-            source: Box::new(EdrProviderError::NoSupportedOutputFormat),
+            source: geoengine_error::ClassifiedBox::boxed(
+                EdrProviderError::NoSupportedOutputFormat,
+            ),
         })
     }
 
@@ -475,12 +482,16 @@ impl EdrCollectionMetaData {
     ) -> Result<(String, String), geoengine_operators::error::Error> {
         let spatial_extent = self.extent.spatial.as_ref().ok_or_else(|| {
             geoengine_operators::error::Error::DatasetMetaData {
-                source: Box::new(EdrProviderError::MissingSpatialExtent),
+                source: geoengine_error::ClassifiedBox::boxed(
+                    EdrProviderError::MissingSpatialExtent,
+                ),
             }
         })?;
         let temporal_extent = self.extent.temporal.as_ref().ok_or_else(|| {
             geoengine_operators::error::Error::DatasetMetaData {
-                source: Box::new(EdrProviderError::MissingTemporalExtent),
+                source: geoengine_error::ClassifiedBox::boxed(
+                    EdrProviderError::MissingTemporalExtent,
+                ),
             }
         })?;
         let z = if height == "default" {
@@ -518,7 +529,9 @@ impl EdrCollectionMetaData {
     ) -> Result<String, geoengine_operators::error::Error> {
         let spatial_extent = self.extent.spatial.as_ref().ok_or_else(|| {
             geoengine_operators::error::Error::DatasetMetaData {
-                source: Box::new(EdrProviderError::MissingSpatialExtent),
+                source: geoengine_error::ClassifiedBox::boxed(
+                    EdrProviderError::MissingSpatialExtent,
+                ),
             }
         })?;
         let z = if height == "default" {
@@ -742,7 +755,7 @@ impl EdrCollectionMetaData {
                     .geo_transform()
                     .context(crate::error::Gdal)
                     .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .try_into()?,
                 width: rasterband.x_size(),
@@ -1079,7 +1092,9 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
     > {
         let vector_spec = self.vector_spec.clone().ok_or_else(|| {
             geoengine_operators::error::Error::DatasetMetaData {
-                source: Box::new(EdrProviderError::NoVectorSpecConfigured),
+                source: geoengine_error::ClassifiedBox::boxed(
+                    EdrProviderError::NoVectorSpecConfigured,
+                ),
             }
         })?;
         let (edr_id, collection) = self.load_collection_by_dataid(id).await?;
@@ -1099,7 +1114,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 &self.discrete_vrs,
             )
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
 
         Ok(Box::new(smd))
@@ -1239,19 +1254,53 @@ fn time_interval_from_strings(
     Ok(TimeInterval::new_unchecked(start, end))
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum EdrProviderError {
+    #[error(external)]
     MissingSpatialExtent,
+    #[error(external)]
     MissingTemporalExtent,
+    #[error(external)]
     NoSupportedOutputFormat,
+    #[error(internal)]
     NoVectorSpecConfigured,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
+    use geoengine_error::ErrorKind;
+
+    #[test]
+    fn it_keeps_external_edr_errors_external_below_the_meta_data_error() {
+        let collection = EdrCollectionMetaData {
+            id: "collection".to_string(),
+            title: None,
+            description: None,
+            extent: EdrExtents {
+                spatial: None,
+                vertical: None,
+                temporal: None,
+            },
+            parameter_names: BTreeMap::new(),
+            output_formats: vec!["unsupported".to_string()],
+            data_queries: EdrDataQueries { cube: None },
+        };
+
+        let error = collection.select_output_format().unwrap_err();
+
+        assert!(matches!(
+            error,
+            geoengine_operators::error::Error::DatasetMetaData { .. }
+        ));
+        assert_eq!(error.kind(), ErrorKind::External);
+        assert_eq!(
+            error.classified_source().map(ToString::to_string),
+            Some(EdrProviderError::NoSupportedOutputFormat.to_string())
+        );
+    }
+
     use crate::{
         contexts::{PostgresDb, PostgresSessionContext, SessionContext},
         ge_context,

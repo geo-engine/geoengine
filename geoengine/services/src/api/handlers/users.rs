@@ -1,3 +1,4 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::model::{
@@ -27,13 +28,14 @@ use std::num::NonZeroU64;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_user_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_user_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         register_user_handler,
         anonymous_handler,
         login_handler,
@@ -918,7 +920,7 @@ pub(crate) async fn get_role_descriptions<C: ApplicationContext<Session = UserSe
 mod tests {
     use super::*;
     use crate::api::model::datatypes::{RasterColorizer, SingleBandRasterColorizer};
-    use crate::api::model::responses::ErrorResponse;
+    use crate::api::model::responses::ProblemDetails;
     use crate::config::Oidc;
     use crate::contexts::PostgresContext;
     use crate::contexts::{Session, SessionContext};
@@ -985,7 +987,13 @@ mod tests {
     async fn register_fail(app_ctx: PostgresContext<NoTls>) {
         let res = register_test_helper(app_ctx, Method::POST, "notanemail").await;
 
-        ErrorResponse::assert(res, 400, "ValidationError", "email: invalid email\n").await;
+        ProblemDetails::assert(
+            res,
+            400,
+            "validation-failed",
+            "The request is invalid: email: invalid email",
+        )
+        .await;
     }
 
     #[ge_context::test]
@@ -995,10 +1003,10 @@ mod tests {
         // register user
         let res = register_test_helper(app_ctx, Method::POST, "foo@example.com").await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             409,
-            "Duplicate",
+            "duplicate",
             "Tried to create duplicate: E-mail already exists",
         )
         .await;
@@ -1022,11 +1030,11 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             415,
-            "UnsupportedMediaType",
-            "Unsupported content type header.",
+            "unsupported-media-type",
+            "The content type of the request body must be `application/json`",
         )
         .await;
     }
@@ -1045,11 +1053,12 @@ mod tests {
             .set_json(&user);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `email` at line 1 column 47",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `email` at line 1 column 47"],
         )
         .await;
     }
@@ -1063,11 +1072,11 @@ mod tests {
             .append_header((header::CONTENT_TYPE, "text/html"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             415,
-            "UnsupportedMediaType",
-            "Unsupported content type header.",
+            "unsupported-media-type",
+            "The content type of the request body must be `application/json`",
         )
         .await;
     }
@@ -1115,13 +1124,14 @@ mod tests {
     async fn login_fail(app_ctx: PostgresContext<NoTls>) {
         let res = login_test_helper(app_ctx, Method::POST, "wrongpassword").await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: User does not exist or password is wrong.",
+            "unauthorized",
+            "User does not exist or password is wrong.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1142,11 +1152,12 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: expected ident at line 1 column 2",
+            "invalid-body",
+            "The request body is invalid",
+            &["expected ident at line 1 column 2"],
         )
         .await;
     }
@@ -1172,11 +1183,12 @@ mod tests {
             .set_json(&credentials);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `password` at line 1 column 27",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `password` at line 1 column 27"],
         )
         .await;
     }
@@ -1219,13 +1231,14 @@ mod tests {
         let req = TestRequest::post().uri("/logout");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1236,13 +1249,9 @@ mod tests {
         ));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
-            res,
-            401,
-            "Unauthorized",
-            "Authorization error: The session id is invalid.",
-        )
-        .await;
+        let problem =
+            ProblemDetails::assert(res, 401, "unauthorized", "The session id is invalid.").await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1252,13 +1261,14 @@ mod tests {
             .append_header((header::AUTHORIZATION, "7e855f3c-b0cd-46d1-b5b3-19e6e3f9ea5"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Authentication scheme must be Bearer.",
+            "unauthorized",
+            "Authentication scheme must be Bearer.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1268,13 +1278,14 @@ mod tests {
             .append_header((header::AUTHORIZATION, format!("Bearer {}", "no uuid")));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Identifier does not have the right format.",
+            "unauthorized",
+            "Identifier does not have the right format.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1306,13 +1317,9 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
-            res,
-            401,
-            "Unauthorized",
-            "Authorization error: The session id is invalid.",
-        )
-        .await;
+        let problem =
+            ProblemDetails::assert(res, 401, "unauthorized", "The session id is invalid.").await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     async fn read_status_test_helper(
@@ -1443,6 +1450,46 @@ mod tests {
         );
     }
 
+    #[ge_context::test]
+    async fn it_answers_a_foreign_session_project_like_an_unknown_one(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (_owner_session, project) = create_project_helper2(&app_ctx).await;
+        let unknown_project = ProjectId(uuid::Uuid::new_v4());
+        let other_session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |project: ProjectId| {
+            let app_ctx = app_ctx.clone();
+            let session_id = other_session.id();
+            async move {
+                let req = TestRequest::post()
+                    .uri(&format!("/session/project/{project}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let mut problem = ProblemDetails::read(res, 404, "resource-not-found").await;
+                problem.request_id = uuid::Uuid::nil();
+                // the id is the one of the request
+                problem.detail = problem.detail.replace(&project.to_string(), "<id>");
+                problem.causes = problem
+                    .causes
+                    .iter()
+                    .map(|cause| cause.replace(&project.to_string(), "<id>"))
+                    .collect();
+                problem
+            }
+        };
+
+        assert_eq!(problem(project).await, problem(unknown_project).await);
+        assert_eq!(
+            app_ctx
+                .user_session_by_id(other_session.id())
+                .await
+                .unwrap()
+                .project,
+            None
+        );
+    }
+
     #[ge_context::test(test_execution = "serial")]
     async fn it_disables_anonymous_access(app_ctx: PostgresContext<NoTls>) {
         let req = TestRequest::post().uri("/anonymous");
@@ -1458,13 +1505,14 @@ mod tests {
         // required to not corrupt other tests
         config::set_config("session.anonymous_access", true).unwrap();
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Anonymous access is disabled, please log in",
+            "unauthorized",
+            "Anonymous access is disabled, please log in",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test(test_execution = "serial")]
@@ -1499,10 +1547,10 @@ mod tests {
 
         config::set_config("user.registration", true).unwrap();
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
-            400,
-            "UserRegistrationDisabled",
+            403,
+            "user-registration-disabled",
             "User registration is disabled",
         )
         .await;
@@ -1592,12 +1640,13 @@ mod tests {
     async fn oidc_illegal_provider(app_ctx: PostgresContext<NoTls>) {
         let res = oidc_init_test_helper(Method::POST, app_ctx).await;
 
-        ErrorResponse::assert_eq_message_starts_with(
+        ProblemDetails::assert(
             res,
-            400,
-            "Oidc",
-            "OidcError: ProviderDiscoveryError: Server returned invalid response: HTTP status code 404 Not Found",
-        ).await;
+            502,
+            "provider-discovery",
+            "An external data source or service failed.",
+        )
+        .await;
     }
 
     #[ge_context::test]
@@ -1675,7 +1724,9 @@ mod tests {
 
         let res = oidc_login_test_helper(Method::POST, app_ctx, auth_code_response).await;
 
-        ErrorResponse::assert(res, 400, "Oidc", "OidcError: Login failed: Request unknown").await;
+        let problem =
+            ProblemDetails::assert(res, 401, "login-failed", "Login failed: Request unknown").await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     fn oidc_login_fail_oidc_db() -> (Server, impl Fn() -> OidcManager) {
@@ -1721,13 +1772,14 @@ mod tests {
 
         let res = oidc_login_test_helper(Method::POST, app_ctx, auth_code_response).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
-            400,
-            "Oidc",
-            "OidcError: Verification failed: Request for code to token exchange failed",
+            401,
+            "token-exchange-error",
+            "Verification failed: Request for code to token exchange failed",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1753,11 +1805,11 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             415,
-            "UnsupportedMediaType",
-            "Unsupported content type header.",
+            "unsupported-media-type",
+            "The content type of the request body must be `application/json`",
         )
         .await;
     }
@@ -1776,11 +1828,12 @@ mod tests {
             .set_json(&auth_code_response);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `state` at line 1 column 29",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `state` at line 1 column 29"],
         )
         .await;
     }
@@ -1794,11 +1847,11 @@ mod tests {
             .append_header((header::CONTENT_TYPE, "text/html"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             415,
-            "UnsupportedMediaType",
-            "Unsupported content type header.",
+            "unsupported-media-type",
+            "The content type of the request body must be `application/json`",
         )
         .await;
     }
@@ -1967,7 +2020,7 @@ mod tests {
             .uri(&format!("/quotas/{}", uuid::Uuid::new_v4()))
             .append_header((header::AUTHORIZATION, format!("Bearer {}", session.id)));
         let res = send_test_request(req, app_ctx.clone()).await;
-        assert_eq!(res.status(), 401);
+        assert_eq!(res.status(), 403);
 
         // specific user quota as admin
         let req = TestRequest::get()
@@ -1979,6 +2032,42 @@ mod tests {
         let res = send_test_request(req, app_ctx).await;
         let quota: Quota = read_body_json_as(res).await;
         assert_eq!(quota.used, 111);
+    }
+
+    #[ge_context::test]
+    async fn it_answers_the_quota_of_an_unknown_user_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let admin_session = admin_login(&app_ctx).await;
+        let unknown_user = UserId(uuid::Uuid::new_v4());
+
+        let req = TestRequest::get()
+            .uri(&format!("/quotas/{unknown_user}"))
+            .append_header((
+                header::AUTHORIZATION,
+                format!("Bearer {}", admin_session.id),
+            ));
+        let res = send_test_request(req, app_ctx.clone()).await;
+
+        ProblemDetails::assert(
+            res,
+            404,
+            "user-does-not-exist",
+            &format!("User with id {unknown_user} does not exist."),
+        )
+        .await;
+
+        // the handler stops at the available quota, so check the used quota directly
+        let error = app_ctx
+            .session_context(admin_session)
+            .db()
+            .quota_used_by_user(&unknown_user)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, error::Error::UserDoesNotExist { user_id } if *user_id == unknown_user),
+            "{error:?}"
+        );
     }
 
     #[ge_context::test]
@@ -2095,13 +2184,16 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session.id.to_string())));
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        ErrorResponse::assert(
-            res,
-            200,
-            "CreatingProcessorFailed",
-            "CreatingProcessorFailed: QuotaExhausted",
-        )
-        .await;
+        // WMS exceptions have the status 200
+        assert_eq!(res.status(), 200);
+        let problem: ProblemDetails = read_body_json_as(res).await;
+        assert_eq!(
+            problem.r#type,
+            "https://geoengine.io/errors/#quota-exhausted"
+        );
+        assert_eq!(problem.status, 403);
+        assert_eq!(problem.detail, "Creating processor failed");
+        assert_eq!(problem.causes, vec!["The quota of the user is exhausted"]);
 
         admin_db
             .update_quota_available_by_user(&session.user.id, 9999)

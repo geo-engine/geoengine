@@ -21,7 +21,7 @@ from attr import dataclass
 
 from geoengine import api
 from geoengine.auth import get_session
-from geoengine.error import InputException, MissingFieldInResponseException
+from geoengine.error import GeoEngineException, InputException, MissingFieldInResponseException
 from geoengine.permissions import Permission, RoleId, add_permission
 from geoengine.resource_identifier import DatasetName, Resource, UploadId
 from geoengine.types import (
@@ -942,9 +942,8 @@ def dataset_info_by_name(
         res = None
         try:
             res = datasets_api.get_dataset_handler(str(dataset_name), _request_timeout=timeout)
-        except geoengine_api_client.exceptions.BadRequestException as e:
-            e_body = e.body
-            if isinstance(e_body, str) and "CannotLoadDataset" not in e_body:
+        except geoengine_api_client.exceptions.NotFoundException as e:
+            if GeoEngineException(e).name != "unknown-dataset-name":
                 raise e
         return res
 
@@ -964,8 +963,7 @@ def dataset_metadata_by_name(
         res = None
         try:
             res = datasets_api.get_loading_info_handler(str(dataset_name), _request_timeout=timeout)
-        except geoengine_api_client.exceptions.BadRequestException as e:
-            e_body = e.body
-            if isinstance(e_body, str) and "CannotLoadDataset" not in e_body:
+        except geoengine_api_client.exceptions.NotFoundException as e:
+            if GeoEngineException(e).name != "unknown-dataset-name":
                 raise e
         return res

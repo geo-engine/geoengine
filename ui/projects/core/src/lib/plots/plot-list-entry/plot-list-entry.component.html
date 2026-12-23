@@ -58,7 +58,11 @@
     }
     @if (isError()) {
         <mat-card-content>
-            <em>{{ plotError()?.message }}</em>
+            @if (plotError(); as plotError) {
+                <em><geoengine-error-message [error]="plotError" defaultMessage="The plot could not be computed" /></em>
+            } @else {
+                <em>The plot could not be computed</em>
+            }
         </mat-card-content>
     }
     @if (isError()) {

@@ -14,13 +14,13 @@ use async_trait::async_trait;
 use futures::stream::{BoxStream, FusedStream};
 use futures::{Stream, StreamExt, TryStreamExt, ready};
 use geoengine_datatypes::collections::{FeatureCollection, FeatureCollectionInfos};
-use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::primitives::{
     BandSelection, Geometry, QueryAttributeSelection, QueryRectangle, RasterQueryRectangle,
     VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
+use geoengine_error::ErrorReport;
 use pin_project::{pin_project, pinned_drop};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -37,6 +37,7 @@ impl<S> InitializedCacheOperator<S> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedRasterOperator>> {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         self.source.result_descriptor()
@@ -105,14 +106,15 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<crate::engine::TypedRasterOperator, crate::optimization::OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedCacheOperator<Box<dyn InitializedVectorOperator>> {
     fn result_descriptor(&self) -> &crate::engine::VectorResultDescriptor {
         self.source.result_descriptor()
@@ -167,11 +169,11 @@ impl InitializedVectorOperator for InitializedCacheOperator<Box<dyn InitializedV
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<crate::engine::TypedVectorOperator, crate::optimization::OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 

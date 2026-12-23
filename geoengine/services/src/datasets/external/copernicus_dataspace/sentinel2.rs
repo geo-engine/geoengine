@@ -1,3 +1,4 @@
+use geoengine_error::classified_error;
 use std::path::PathBuf;
 
 use crate::{
@@ -31,7 +32,7 @@ use geoengine_operators::{
 };
 
 use async_trait::async_trait;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use url::Url;
 
 use super::{
@@ -43,37 +44,32 @@ const CACHE_TTL_SECS: u32 = 60 * 60 * 24 * 30; // 30 days
 const FALLBACK_CACHE_TTL_SECS: u32 = 60 * 60 * 24; // 1 day, time to cache tiles that have no known successor
 const FALLBACK_TIME_SLICE_DURATION_MILLIS: i64 = 100; // validity of tiles that have no known successor
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum CopernicusSentinel2Error {
-    CannotRetrieveStacItems {
-        source: CopernicusStacError,
-    },
-    CannotParseStacUrl {
-        source: url::ParseError,
-    },
-    CannotResolveDateTimeDuplicates {
-        source: CopernicusStacError,
-    },
-    Stac {
-        source: CopernicusStacError,
-    },
+    #[error(wrapping)]
+    CannotRetrieveStacItems { source: CopernicusStacError },
+    #[error(internal)]
+    CannotParseStacUrl { source: url::ParseError },
+    #[error(wrapping)]
+    CannotResolveDateTimeDuplicates { source: CopernicusStacError },
+    #[error(label)]
+    Stac { source: CopernicusStacError },
+    #[error(external, embedding)]
     InvalidTimeInterval {
         source: geoengine_datatypes::error::Error,
     },
+    #[error(external, caused_by)]
     CouldNotOpenDataset {
         source: geoengine_operators::error::Error,
     },
+    #[error(external, caused_by)]
     CouldNotGenerateGdalParameters {
         source: geoengine_operators::error::Error,
     },
-    Join {
-        source: tokio::task::JoinError,
-    },
-    MissingAssetProductUrl {
-        source: CopernicusStacError,
-    },
+    #[error(internal)]
+    Join { source: tokio::task::JoinError },
+    #[error(wrapping)]
+    MissingAssetProductUrl { source: CopernicusStacError },
 }
 
 #[derive(Debug, Clone)]
@@ -278,7 +274,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
         self.crate_loading_info(spatial_bounds_query)
             .await
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })
     }
 

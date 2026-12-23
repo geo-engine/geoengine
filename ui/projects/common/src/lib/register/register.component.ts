@@ -8,6 +8,7 @@ import {Router, RouterLink} from '@angular/router';
 import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {UserService} from '../user/user.service';
+import {ErrorMessageComponent} from '../util/components/error-message.component';
 import {FxLayoutDirective, FxLayoutAlignDirective, FxLayoutGapDirective} from '../util/directives/flexbox-legacy.directive';
 import {GeoEngineError} from '../util/errors';
 import {geoengineValidators} from '../util/form.validators';
@@ -18,6 +19,7 @@ import {geoengineValidators} from '../util/form.validators';
     styleUrls: ['./register.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         FormRoot,
         FormField,
         FxLayoutDirective,
@@ -46,7 +48,7 @@ export class RegisterComponent {
 
     readonly loginRedirect = input('/map');
 
-    readonly registrationError = signal('');
+    readonly registrationError = signal<GeoEngineError | undefined>(undefined);
 
     readonly model = signal({name: '', email: '', password: ''});
     readonly registrationForm = form(
@@ -63,7 +65,7 @@ export class RegisterComponent {
     );
 
     async register(): Promise<void> {
-        this.registrationError.set('');
+        this.registrationError.set(undefined);
 
         const {name: realName, email: userEmail, password} = this.model();
 
@@ -77,7 +79,7 @@ export class RegisterComponent {
             this.notificationService.info('Registration successful!');
             await this.redirectToMainView();
         } catch (error) {
-            this.registrationError.set(await GeoEngineError.toText(error, 'Registration failed.'));
+            this.registrationError.set(await GeoEngineError.from(error));
         }
     }
 

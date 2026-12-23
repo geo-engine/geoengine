@@ -1,3 +1,4 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::{
@@ -50,15 +51,17 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures::future::join_all;
 use geoengine_datatypes::{
-    error::{BoxedResultExt, ErrorSource},
+    error::BoxedResultExt,
     primitives::{BoundingBox2D, ColumnSelection, SpatialPartition2D, VectorQueryRectangle},
 };
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     call_on_typed_operator,
     engine::{ExecutionContext, OperatorData, ProcessingGraphOperatorPath},
 };
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{
     collections::HashMap,
     io::{Cursor, Write},
@@ -68,13 +71,14 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-pub(crate) fn init_processing_graph_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_processing_graph_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         register_processing_graph_handler,
         load_processing_graph_handler,
         get_processing_graph_metadata_handler,
@@ -582,10 +586,14 @@ pub struct RasterFootprints {
     path = "/processingGraphs/{id}/footprints",
     responses(
         (status = 200, description = "The footprints per time step", body = RasterFootprints),
-        (status = 400, description = "Bad request", body = crate::api::model::responses::ErrorResponse, examples(
+        (status = 400, description = "Bad request", body = crate::api::model::responses::ProblemDetails, content_type = "application/problem+json", examples(
             ("Needs too many catalog searches, query a smaller area or time range" = (value = json!({
-                "error": "FootprintQueryTooLarge",
-                "message": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range."
+                "type": "https://geoengine.io/errors/#footprint-query-too-large",
+                "title": "Footprint query too large",
+                "status": 400,
+                "detail": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range.",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         ))
     ),
@@ -776,22 +784,34 @@ async fn vector_stream_websocket<C: ApplicationContext>(
     Ok(websocket_upgrade(upgrade, stream_task))
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(module(error), context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(module = error)]
 pub enum ProcessingGraphApiError {
-    #[snafu(display("Adding data to output ZIP file failed"))]
+    #[error(internal, "Adding data to output ZIP file failed")]
     CannotAddDataToZipFile {
         item: &'static str,
         source: Box<dyn ErrorSource>,
     },
-    #[snafu(display("Finishing to output ZIP file failed"))]
+    #[error(internal, "Finishing to output ZIP file failed")]
     CannotFinishZipFile { source: Box<dyn ErrorSource> },
-    #[snafu(display("You can only query a raster stream for a raster processing graph"))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_operators::error::Error),
+        "You can only query a raster stream for a raster processing graph"
+    )]
     ProcessingGraphMustBeOfTypeRaster { source: Box<dyn ErrorSource> },
-    #[snafu(display("You can only query a vector stream for a vector processing graph"))]
+    #[error(
+        invalid_input,
+        caused_by,
+        recover(geoengine_operators::error::Error),
+        "You can only query a vector stream for a vector processing graph"
+    )]
     ProcessingGraphMustBeOfTypeVector { source: Box<dyn ErrorSource> },
-    #[snafu(display("Unsupported operator type in processing graph: {source}"))]
+    #[error(
+        invalid_input,
+        internal_message,
+        "Unsupported operator type in processing graph: {source}"
+    )]
     EngineTypeConversion { source: anyhow::Error },
 }
 
@@ -812,7 +832,7 @@ mod tests {
                 SingleRasterOrVectorSource, SpatialBoundsDerive, Statistics, StatisticsParameters,
                 TypedOperator, VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
         },
         contexts::{PostgresContext, Session},
         datasets::{DatasetName, RasterDatasetFromProcessingGraphResult, storage::DatasetStore},
@@ -936,13 +956,14 @@ mod tests {
             .set_json(&processing_graph);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -960,11 +981,12 @@ mod tests {
             .set_payload("no json");
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: expected ident at line 1 column 2",
+            "invalid-body",
+            "The request body is invalid",
+            &["expected ident at line 1 column 2"],
         )
         .await;
     }
@@ -985,11 +1007,12 @@ mod tests {
             .set_json(&processing_graph);
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "BodyDeserializeError",
-            "Error in user input: missing field `type` at line 1 column 2",
+            "invalid-body",
+            "The request body is invalid",
+            &["missing field `type` at line 1 column 2"],
         )
         .await;
     }
@@ -1054,13 +1077,14 @@ mod tests {
         let req = TestRequest::get().uri(&format!("/processingGraphs/{id}"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1072,9 +1096,29 @@ mod tests {
         let req = TestRequest::get()
             .uri("/processingGraphs/1")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let res = send_test_request(req, app_ctx.clone()).await;
+
+        ProblemDetails::assert_with_causes(
+            res,
+            400,
+            "invalid-path",
+            "The path is invalid",
+            &["Cannot parse `id` with value `1`: UUID parsing failed: invalid length: found 1"],
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri("/processingGraphs/1bbc5d75-5bd0-49d4-8b3d-7fd2bbb4fca5")
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(res, 404, "NotFound", "Not Found").await;
+        ProblemDetails::assert(
+            res,
+            404,
+            "no-processing-graph-for-given-id",
+            "No processing graph for given id",
+        )
+        .await;
     }
 
     async fn vector_metadata_test_helper(
@@ -1403,13 +1447,14 @@ mod tests {
         ));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
@@ -1425,10 +1470,10 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             res,
             400,
-            "FootprintBandOutOfRange",
+            "footprint-band-out-of-range",
             "Band 7 does not exist, the processing graph has 1 bands",
         )
         .await;
@@ -1471,13 +1516,14 @@ mod tests {
         let req = TestRequest::get().uri(&format!("/processingGraphs/{id}/metadata"));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        let problem = ProblemDetails::assert(
             res,
             401,
-            "Unauthorized",
-            "Authorization error: Header with authorization token not provided.",
+            "unauthorized",
+            "Header with authorization token not provided.",
         )
         .await;
+        assert_eq!(problem.causes, Vec::<String>::new());
     }
 
     #[ge_context::test]
@@ -1624,13 +1670,13 @@ mod tests {
             .set_payload(processing_graph.to_string());
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400);
-
-        let res_body = read_body_string(res).await;
-        assert_eq!(
-            res_body,
-            json!({"error": "InvalidOperatorType", "message": "Invalid operator type: expected Vector found Raster"}).to_string()
-        );
+        ProblemDetails::assert(
+            res,
+            400,
+            "invalid-operator-type",
+            "Invalid operator type: expected Vector found Raster",
+        )
+        .await;
     }
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {
