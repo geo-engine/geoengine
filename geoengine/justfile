@@ -124,7 +124,6 @@ test-parallel:
     service postgresql start
     GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY=4 cargo llvm-cov \
     	--no-report \
-    	--no-clean \
     	--locked \
     	--all-features \
     	--profile ci \
