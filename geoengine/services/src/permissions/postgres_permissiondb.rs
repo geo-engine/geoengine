@@ -1,15 +1,15 @@
 use super::{
-    Bb8PermissionDbError, Permission, PermissionDb, PermissionDbError, PermissionListing,
-    PostgresPermissionDbError, ResourceId, RoleId,
+    Bb8, Permission, PermissionDb, PermissionDbError, PermissionListing, Postgres, ResourceId,
+    RoleId,
 };
 use crate::contexts::PostgresDb;
 use crate::error::Result;
 use crate::permissions::{
-    CannotGrantOwnerPermissionPermissionDbError, CannotRevokeDefaultPermissionPermissionDbError,
-    CannotRevokeDefaultPermissionsPermissionDbError, CannotRevokeOwnPermissionPermissionDbError,
-    MustBeAdminPermissionDbError, PermissionDeniedPermissionDbError, Role,
+    CannotGrantOwnerPermission, CannotRevokeDefaultPermission, CannotRevokeDefaultPermissions,
+    CannotRevokeOwnPermission, MustBeAdmin, PermissionDenied, ResourceNotFound, Role,
     is_default_layer_collection, is_default_permission,
 };
+use crate::util::postgres::postgres_error_is_foreign_key_violation;
 use async_trait::async_trait;
 use snafu::{ResultExt, ensure};
 use tokio_postgres::{
@@ -130,6 +130,26 @@ pub trait TxPermissionDb {
     ) -> Result<Vec<PermissionListing>, PermissionDbError>;
 }
 
+/// Whether `resource` exists: every resource has at least the permission of its owner.
+async fn resource_exists_in_tx(
+    resource: &ResourceId,
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<bool, PermissionDbError> {
+    let stmt = tx
+        .prepare(&format!(
+            "SELECT EXISTS(SELECT 1 FROM permissions WHERE {resource_type} = $1);",
+            resource_type = resource.resource_type_name()
+        ))
+        .await
+        .context(Postgres)?;
+    let exists = tx
+        .query_one(&stmt, &[&resource.uuid()?])
+        .await
+        .context(Postgres)?
+        .get(0);
+    Ok(exists)
+}
+
 #[async_trait]
 impl<Tls> TxPermissionDb for PostgresDb<Tls>
 where
@@ -153,7 +173,7 @@ where
                 resource_type = resource.resource_type_name()
             ))
             .await
-            .context(PostgresPermissionDbError)?;
+            .context(Postgres)?;
 
         tx.execute(
             &stmt,
@@ -164,7 +184,7 @@ where
             ],
         )
         .await
-        .context(PostgresPermissionDbError)?;
+        .context(Postgres)?;
 
         Ok(())
     }
@@ -184,7 +204,7 @@ where
             SELECT COUNT(*) FROM permissions WHERE role_id = ANY($1) AND permission = ANY($2) AND {resource_type} = $3;",
                 resource_type = resource.resource_type_name()
             ))
-            .await.context(PostgresPermissionDbError)?;
+            .await.context(Postgres)?;
 
         let row = tx
             .query_opt(
@@ -196,7 +216,7 @@ where
                 ],
             )
             .await
-            .context(PostgresPermissionDbError)?
+            .context(Postgres)?
             .ok_or(PermissionDbError::PermissionNotFound {
                 permission,
                 resource_id: resource,
@@ -216,22 +236,47 @@ where
             .has_permission_in_tx(resource.clone(), permission.clone(), tx)
             .await?;
 
-        ensure!(
-            has_permission,
-            PermissionDeniedPermissionDbError {
+        if has_permission {
+            return Ok(());
+        }
+
+        // Someone who may read the resource knows that it exists, so only the missing permission
+        // is denied.
+        let has_any_permission = permission != Permission::Read
+            && self
+                .has_permission_in_tx(resource.clone(), Permission::Read, tx)
+                .await?;
+        if has_any_permission {
+            return PermissionDenied {
                 permission,
                 resource_id: resource,
             }
-        );
+            .fail();
+        }
 
-        Ok(())
+        // Without any permission, a resource that exists is answered like one that does not, so
+        // that the answer does not reveal its existence.
+        // Admins may know of every resource, so they learn whether it exists: every resource has
+        // at least the permission of its owner, so a resource without any permission does not.
+        if self.session.is_admin() && resource_exists_in_tx(&resource, tx).await? {
+            return PermissionDenied {
+                permission,
+                resource_id: resource,
+            }
+            .fail();
+        }
+
+        ResourceNotFound {
+            resource_id: resource,
+        }
+        .fail()
     }
 
     async fn ensure_admin_in_tx(
         &self,
         _tx: &tokio_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
-        ensure!(self.session.is_admin(), MustBeAdminPermissionDbError);
+        ensure!(self.session.is_admin(), MustBeAdmin);
 
         Ok(())
     }
@@ -256,11 +301,17 @@ where
                 resource_type = resource.resource_type_name()
             ))
             .await
-            .context(PostgresPermissionDbError)?;
+            .context(Postgres)?;
 
         tx.execute(&stmt, &[&role, &permission, &resource.uuid()?])
             .await
-            .context(PostgresPermissionDbError)?;
+            .map_err(|source| {
+                if postgres_error_is_foreign_key_violation(&source, "permissions", "role_id") {
+                    PermissionDbError::RoleIdDoesNotExist { role_id: role }
+                } else {
+                    PermissionDbError::Postgres { source }
+                }
+            })?;
 
         Ok(())
     }
@@ -279,12 +330,12 @@ where
 
         ensure!(
             role != RoleId::from(self.session.user.id),
-            CannotRevokeOwnPermissionPermissionDbError,
+            CannotRevokeOwnPermission,
         );
 
         ensure!(
             !is_default_permission(role, &resource, &permission),
-            CannotRevokeDefaultPermissionPermissionDbError {
+            CannotRevokeDefaultPermission {
                 role_id: role,
                 resource_id: resource.clone(),
                 permission,
@@ -297,11 +348,11 @@ where
             DELETE FROM permissions WHERE role_id = $1 AND permission = $2 AND {resource_type} = $3;",
                 resource_type = resource.resource_type_name()
             ))
-            .await.context(PostgresPermissionDbError)?;
+            .await.context(Postgres)?;
 
         tx.execute(&stmt, &[&role, &permission, &resource.uuid()?])
             .await
-            .context(PostgresPermissionDbError)?;
+            .context(Postgres)?;
 
         Ok(())
     }
@@ -318,7 +369,7 @@ where
 
         ensure!(
             !is_default_layer_collection(&resource),
-            CannotRevokeDefaultPermissionsPermissionDbError {
+            CannotRevokeDefaultPermissions {
                 resource_id: resource.clone(),
             }
         );
@@ -330,11 +381,11 @@ where
                 resource_type = resource.resource_type_name()
             ))
             .await
-            .context(PostgresPermissionDbError)?;
+            .context(Postgres)?;
 
         tx.execute(&stmt, &[&resource.uuid()?])
             .await
-            .context(PostgresPermissionDbError)?;
+            .context(Postgres)?;
 
         Ok(())
     }
@@ -380,7 +431,7 @@ where
                 }
             ))
             .await
-            .context(PostgresPermissionDbError)?;
+            .context(Postgres)?;
 
         let rows = if is_owner {
             tx.query(
@@ -388,7 +439,7 @@ where
                 &[&resource.uuid()?, &(i64::from(offset)), &(i64::from(limit))],
             )
             .await
-            .context(PostgresPermissionDbError)?
+            .context(Postgres)?
         } else {
             tx.query(
                 &stmt,
@@ -400,7 +451,7 @@ where
                 ],
             )
             .await
-            .context(PostgresPermissionDbError)?
+            .context(Postgres)?
         };
 
         let permissions = rows
@@ -431,17 +482,13 @@ where
         &self,
         resource: R,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.create_resource_in_tx(resource, &tx).await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
@@ -451,16 +498,12 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<bool, PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         let result = self.has_permission_in_tx(resource, permission, &tx).await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(result)
     }
@@ -470,17 +513,13 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(resource.into(), permission, &tx)
             .await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
@@ -488,16 +527,12 @@ where
     async fn ensure_admin<R: Into<ResourceId> + Send + Sync>(
         &self,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_admin_in_tx(&tx).await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
@@ -508,22 +543,15 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<(), PermissionDbError> {
-        ensure!(
-            permission != Permission::Owner,
-            CannotGrantOwnerPermissionPermissionDbError
-        );
+        ensure!(permission != Permission::Owner, CannotGrantOwnerPermission);
 
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.add_permission_in_tx(role, resource, permission, &tx)
             .await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
@@ -534,17 +562,13 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.remove_permission_in_tx(role, resource, permission, &tx)
             .await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
@@ -553,16 +577,12 @@ where
         &self,
         resource: R,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.remove_permissions_in_tx(resource, &tx).await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
@@ -573,18 +593,14 @@ where
         offset: u32,
         limit: u32,
     ) -> Result<Vec<PermissionListing>, PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8PermissionDbError)?;
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresPermissionDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         let permissions = self
             .list_permissions_in_tx(resource, offset, limit, &tx)
             .await?;
 
-        tx.commit().await.context(PostgresPermissionDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(permissions)
     }

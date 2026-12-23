@@ -9,23 +9,21 @@ use crate::{
     users::UserSession,
     util::{
         apidoc::{CollapseInlinedFieldDescriptions, DeriveDiscriminatorMapping},
-        middleware::{finish_write_requests, output_request_id, reject_head_requests},
+        middleware::{error_boundary, finish_write_requests, reject_head_requests},
         postgres::DatabaseConnectionConfig,
         route_filter::RouteFilter,
-        server::{
-            AppState, ServerInfo, log_server_info, not_found_handler, render_framework_errors,
-            request_span, routes,
-        },
+        server::{AppState, ServerInfo, log_server_info, not_found_handler, request_span, routes},
     },
 };
 use bb8_postgres::tokio_postgres::NoTls;
 use futures::StreamExt;
 use geoengine_datatypes::raster::TilingSpecification;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::inference::InferenceEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
 use utoipa::{Modify, OpenApi};
@@ -43,25 +41,24 @@ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Errors of the web server.
-#[derive(Debug, Snafu)]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
 pub enum WebServerError {
     /// The web server could not bind to its configured address, e.g. because it is in use.
-    #[snafu(display("Could not bind to address {address}"))]
+    #[error(internal, "Could not bind to address {address}")]
     BindAddress {
         address: SocketAddr,
         source: std::io::Error,
     },
     /// The handlers of SIGINT and SIGTERM could not be installed.
-    #[snafu(display("Could not install the signal handlers"))]
+    #[error(internal, "Could not install the signal handlers")]
     SignalHandlers { source: std::io::Error },
     /// The configured `[web.routes]` do not fit the routes of the API.
-    #[snafu(display("Invalid configuration of the API routes"))]
+    #[error(wrapping, "Invalid configuration of the API routes")]
     Routes {
         source: crate::util::route_filter::RouteFilterError,
     },
     /// The task that serves the requests on the HTTP runtime panicked or was cancelled.
-    #[snafu(display("The web server stopped unexpectedly"))]
+    #[error(internal, "The web server stopped unexpectedly")]
     ServerTask { source: tokio::task::JoinError },
 }
 
@@ -393,7 +390,6 @@ where
         .layer(axum::middleware::from_fn(finish_write_requests))
         // accepts request bodies with `gzip`, `deflate`, `br` or `zstd` encoding
         .layer(tower_http::decompression::RequestDecompressionLayer::new())
-        .layer(axum::middleware::map_response(render_framework_errors))
         .layer(
             // only the span with the request log of `request_span`; the default events would log
             // every 5xx response a second time, at ERROR level
@@ -405,7 +401,7 @@ where
                 .on_eos(())
                 .on_failure(()),
         )
-        .layer(axum::middleware::from_fn(output_request_id))
+        .layer(axum::middleware::from_fn(error_boundary))
 }
 
 ///
@@ -557,7 +553,7 @@ mod tests {
         use crate::util::tests::TEST_SERVER_INFO;
         use axum::http::Method;
 
-        const NOT_FOUND: &str = r#"{"error":"NotFound","message":"Not Found"}"#;
+        const ROUTE_NOT_FOUND: &str = "https://geoengine.io/errors/#route-not-found";
         const OGC_LAYER: &str =
             "/ogc/ce5e84db-cbf9-48a2-9a32-d4b7cc56ea74/cd1e7d80-dd84-488c-9440-cf7bac70a143";
 
@@ -596,7 +592,8 @@ mod tests {
                     send(&app, method.clone(), &format!("{prefix}{path}"), &session).await;
                 assert_eq!(status, 404, "{method} {prefix}{path}");
                 if method != Method::HEAD {
-                    assert_eq!(body, NOT_FOUND, "{method} {prefix}{path}");
+                    let problem: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(problem["type"], ROUTE_NOT_FOUND, "{method} {prefix}{path}");
                 }
             }
 
@@ -632,12 +629,14 @@ mod tests {
         name: &'static str,
         request: TestRequest,
         status: u16,
+        /// The problem details without the `requestId`, which differs in each response.
         body: &'static str,
     }
 
-    /// Status and body of error responses are part of the API: clients rely on the `error` codes
-    /// and messages, so they must not change by accident.
+    /// Status and body of error responses are part of the API: clients rely on the problem types
+    /// and details, so they must not change by accident.
     #[ge_context::test]
+    #[allow(clippy::too_many_lines)] // one table of all cases
     async fn it_keeps_the_error_responses_stable(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let auth = (header::AUTHORIZATION, Bearer::new(session.id().to_string()));
@@ -647,7 +646,7 @@ mod tests {
                 name: "unknown route",
                 request: TestRequest::get().uri("/doesNotExist"),
                 status: 404,
-                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#route-not-found","title":"Route not found","status":404,"detail":"The requested route does not exist","retryable":false}"#,
             },
             ErrorCase {
                 name: "wrong method",
@@ -655,29 +654,29 @@ mod tests {
                     .uri("/tasks/list")
                     .append_header(auth.clone()),
                 status: 405,
-                body: r#"{"error":"MethodNotAllowed","message":"HTTP method not allowed."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#method-not-allowed","title":"Method not allowed","status":405,"detail":"The HTTP method is not allowed for this route","retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid path parameter",
                 request: TestRequest::get()
                     .uri("/tasks/no-uuid/status")
                     .append_header(auth.clone()),
-                status: 404,
-                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+                status: 400,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-path","title":"Invalid path","status":400,"detail":"The path is invalid","causes":["Cannot parse `id` with value `no-uuid`: UUID parsing failed: invalid character: found `n` at 0"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid path parameter before missing session",
                 request: TestRequest::get().uri("/wms/no-uuid?request=GetMap"),
-                status: 404,
-                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+                status: 400,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-path","title":"Invalid path","status":400,"detail":"The path is invalid","causes":["Cannot parse `processingGraph` with value `no-uuid`: UUID parsing failed: invalid character: found `n` at 0"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "unknown task",
                 request: TestRequest::get()
                     .uri("/tasks/4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11/status")
                     .append_header(auth.clone()),
-                status: 400,
-                body: r#"{"error":"Task","message":"TaskError: Task not found with id: 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11"}"#,
+                status: 404,
+                body: r#"{"type":"https://geoengine.io/errors/#task-not-found","title":"Task not found","status":404,"detail":"Task 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11 does not exist or is not accessible","retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid query",
@@ -685,7 +684,7 @@ mod tests {
                     .uri("/tasks/list?limit=abc")
                     .append_header(auth.clone()),
                 status: 400,
-                body: r#"{"error":"UnableToParseQueryString","message":"Unable to parse query string: invalid digit found in string"}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-query","title":"Invalid query","status":400,"detail":"The query string is invalid","causes":["invalid digit found in string"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid query values",
@@ -693,13 +692,13 @@ mod tests {
                     .uri("/tasks/list?offset=0&limit=100000")
                     .append_header(auth.clone()),
                 status: 400,
-                body: r#"{"error":"ValidationError","message":"limit: invalid limit (too large)\n"}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#validation-failed","title":"Validation failed","status":400,"detail":"The request is invalid: limit: invalid limit (too large)","retryable":false}"#,
             },
             ErrorCase {
                 name: "missing session",
                 request: TestRequest::get().uri("/tasks/list"),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: Header with authorization token not provided."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"Header with authorization token not provided.","retryable":false}"#,
             },
             ErrorCase {
                 name: "wrong auth scheme",
@@ -707,7 +706,7 @@ mod tests {
                     .uri("/tasks/list")
                     .append_header((header::AUTHORIZATION, "Basic abc")),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: Authentication scheme must be Bearer."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"Authentication scheme must be Bearer.","retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid session token",
@@ -715,7 +714,7 @@ mod tests {
                     .uri("/tasks/list")
                     .append_header((header::AUTHORIZATION, "Bearer abc")),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: Identifier does not have the right format."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"Identifier does not have the right format.","retryable":false}"#,
             },
             ErrorCase {
                 name: "unknown session",
@@ -724,20 +723,24 @@ mod tests {
                     "Bearer 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11",
                 )),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: The session id is invalid."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"The session id is invalid.","retryable":false}"#,
             },
         ];
 
         for case in cases {
             let response = send_test_request(case.request, app_ctx.clone()).await;
             let status = response.status().as_u16();
-            let body = read_body_string(response).await;
-            assert_eq!(
-                (status, body.as_str()),
-                (case.status, case.body),
-                "{}",
-                case.name
-            );
+            let mut body: serde_json::Value =
+                serde_json::from_str(&read_body_string(response).await)
+                    .expect("the body should be JSON");
+            // the request id differs in each response
+            let request_id = body
+                .as_object_mut()
+                .and_then(|body| body.remove("requestId"));
+            assert!(request_id.is_some(), "{}: {body}", case.name);
+            let expected: serde_json::Value =
+                serde_json::from_str(case.body).expect("the expected body should be JSON");
+            assert_eq!((status, body), (case.status, expected), "{}", case.name);
         }
     }
 
@@ -856,13 +859,13 @@ mod tests {
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), 415);
         let body = crate::util::tests::read_body(response).await;
+        let problem: crate::api::model::responses::ProblemDetails =
+            serde_json::from_slice(&body).unwrap();
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({
-                "error": "UnsupportedMediaType",
-                "message": "Unsupported content encoding of the request body.",
-            })
+            problem.r#type,
+            "https://geoengine.io/errors/#unsupported-media-type"
         );
+        assert_eq!(problem.detail, "The request is invalid.");
     }
 
     /// Waits until the server closes `client` and returns how long that took.

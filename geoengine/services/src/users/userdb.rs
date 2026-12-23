@@ -12,9 +12,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::primitives::DateTime;
+use geoengine_error::classified_error;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
-use snafu::Snafu;
 use tokio_postgres::Transaction;
 
 #[async_trait]
@@ -196,30 +196,35 @@ pub trait UserDb: Send + Sync {
     ) -> Result<()>;
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(RoleDbError)))]
+#[classified_error]
 pub enum RoleDbError {
-    #[snafu(display("Permission error: {source}"))]
+    #[error(label, "Permission error: {source}")]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
     },
-    #[snafu(display("Role with id {role_id} does not exist."))]
+    #[error(not_found, "Role with id {role_id} does not exist.")]
     RoleIdDoesNotExist { role_id: RoleId },
-    #[snafu(display("Role with name {role_name} does not exist."))]
+    #[error(not_found, "User with id {user_id} does not exist.")]
+    UserIdDoesNotExist { user_id: UserId },
+    #[error(not_found, "Role with name {role_name} does not exist.")]
     RoleNameDoesNotExist { role_name: String },
-    #[snafu(display("Role with name {role_name} already exists."))]
+    #[error(conflict, "Role with name {role_name} already exists.")]
     RoleAlreadyExists { role_name: String },
-    #[snafu(display("Cannot revoke role {role_id} because it is not assigned."))]
+    #[error(conflict, "Cannot revoke role {role_id} because it is not assigned.")]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
-    #[snafu(display("Cannot remove role {role_id}, because it is a default role."))]
+    #[error(
+        invalid_input,
+        "Cannot remove role {role_id}, because it is a default role."
+    )]
     CannotRemoveDefaultRole { role_id: RoleId },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Cannot revoke role {role_id} from user {user_id}, because it is a default role assignment."
-    ))]
+    )]
     CannotRevokeDefaultRole { role_id: RoleId, user_id: UserId },
-    #[snafu(display("An unexpected database error occurred."))]
+    #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
-    #[snafu(display("An unexpected database error occurred."))]
+    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
     Bb8 {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },

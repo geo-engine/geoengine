@@ -564,20 +564,16 @@ impl GfbioCollectionsDataProvider {
             ))
             .send()
             .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?
+            .map_err(crate::datasets::external::pangaea::reqwest_loading_info_error)?
             .json()
             .await
-            .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
-            })?;
+            .map_err(crate::datasets::external::pangaea::reqwest_loading_info_error)?;
 
         let smd = pmd
             .get_ogr_metadata(&client, self.cache_ttl)
             .await
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
 
         Ok(Box::new(smd))
@@ -805,7 +801,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 .create_gfbio_loading_info(&dataset, unit.as_deref())
                 .await
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 }),
             GfBioCollectionId::PangaeaLayer {
                 collection: _,
@@ -814,7 +810,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
                 .create_pangaea_loading_info(&dataset)
                 .await
                 .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                    source: Box::new(e),
+                    source: geoengine_error::ClassifiedBox::boxed(e),
                 }),
             _ => Err(geoengine_operators::error::Error::InvalidDataId),
         }

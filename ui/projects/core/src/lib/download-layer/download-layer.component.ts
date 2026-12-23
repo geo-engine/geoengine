@@ -27,7 +27,6 @@ import {
     FxFlexDirective,
     FxLayoutGapDirective,
     unixTimestampToIsoString,
-    GeoEngineError,
     TimeIntervalInputComponent,
 } from '@geoengine/common';
 import {CoreConfig} from '../config.service';
@@ -198,7 +197,7 @@ export class DownloadLayerComponent implements OnInit {
                     : await this.vectorFile(layer, sref, resultDescriptor);
             downloadFile(file);
         } catch (error) {
-            this.notificationService.error(`File download failed: ${await GeoEngineError.toText(error, 'Unknown error')}`);
+            await this.notificationService.errorOf(error, 'Unknown error', 'File download failed');
         } finally {
             this.isDownloading.set(false);
         }

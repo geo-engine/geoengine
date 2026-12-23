@@ -1,14 +1,10 @@
 use crate::util::route_filter::{RouteFilter, routes_of};
-use crate::{
-    api::model::responses::ErrorResponse, config::get_config_element, error::Result,
-    util::middleware::RequestId,
-};
-use axum::{extract::State, http::StatusCode};
+use crate::{config::get_config_element, error::Result};
+use axum::extract::State;
 use futures::future::BoxFuture;
-use geoengine_datatypes::{error::ErrorReport, primitives::CacheHint};
-use serde::Serialize;
+use geoengine_datatypes::primitives::CacheHint;
 use std::{fmt::Write, time::Duration};
-use tracing::{Level, Span, info};
+use tracing::{Span, info};
 use url::Url;
 use utoipa::ToSchema;
 
@@ -17,76 +13,6 @@ use utoipa::ToSchema;
 pub struct AppState<C> {
     pub app_ctx: C,
     pub server_info: ServerInfo,
-}
-
-/// The report of the error behind a failed response, which [`error_response`] attaches to the
-/// response and [`output_request_id`](crate::util::middleware::output_request_id) logs.
-#[derive(Clone, Debug)]
-pub struct RequestErrorReport(ErrorReport);
-
-/// A JSON error response with `status` and `body`, which carries the report of `error` for the
-/// request log.
-/// The report is only built if its log event is enabled, see [`log_request_error`].
-pub fn error_response(
-    status: StatusCode,
-    body: &impl Serialize,
-    error: &dyn std::error::Error,
-) -> axum::response::Response {
-    let mut response = axum::response::IntoResponse::into_response((status, axum::Json(body)));
-    let logged = if status.is_server_error() {
-        tracing::enabled!(Level::ERROR)
-    } else {
-        tracing::enabled!(Level::WARN)
-    };
-    if logged {
-        response
-            .extensions_mut()
-            .insert(RequestErrorReport(ErrorReport::new(error)));
-    }
-    response
-}
-
-/// An error of only a message, for error responses that are no [`std::error::Error`], e.g.
-/// extractor rejections.
-pub struct MessageError<'m>(pub &'m dyn std::fmt::Display);
-
-impl std::fmt::Debug for MessageError<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "MessageError({})", self.0)
-    }
-}
-
-impl std::fmt::Display for MessageError<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::error::Error for MessageError<'_> {}
-
-/// Logs a failed request with its status and the full cause chain of its error:
-/// server errors at `ERROR` and all other statuses at `WARN` level.
-///
-/// The `request_id` is a field of the event itself, since the request span may be disabled
-/// at the event's level.
-pub fn log_request_error(report: &RequestErrorReport, status: StatusCode, request_id: RequestId) {
-    let status_code = status.as_u16();
-    let report = &report.0;
-    if status.is_server_error() {
-        tracing::error!(
-            status = status_code,
-            %request_id,
-            "Request failed: {report}"
-        );
-    } else {
-        // TODO: log client errors at `DEBUG` once errors are classified, because today many
-        // server-side faults are still reported as `400 Bad Request`
-        tracing::warn!(
-            status = status_code,
-            %request_id,
-            "Request failed: {report}"
-        );
-    }
 }
 
 /// Registers handlers with their route and OpenAPI path, both taken from their `#[utoipa::path]`
@@ -301,47 +227,10 @@ pub fn request_span(request: &axum::extract::Request) -> Span {
     span
 }
 
-/// The fallback for unknown routes. Its body is replaced by [`render_framework_errors`] anyway.
+/// The fallback for unknown routes. The [`error_boundary`](crate::util::middleware::error_boundary)
+/// renders its problem.
 pub async fn not_found_handler() -> axum::http::StatusCode {
     axum::http::StatusCode::NOT_FOUND
-}
-
-/// JSON bodies for the error responses of the router and the decompression layer, which have none.
-/// They replace the body of **every** 404/405 response, including ones a handler created itself,
-/// so clients always get the same JSON, and the body of empty 415 responses for an unsupported
-/// `Content-Encoding`.
-pub async fn render_framework_errors(
-    response: axum::response::Response,
-) -> axum::response::Response {
-    use axum::body::HttpBody;
-    use axum::http::{StatusCode, header};
-    use axum::response::IntoResponse;
-
-    let (error, message) = match response.status() {
-        StatusCode::NOT_FOUND => ("NotFound", "Not Found"),
-        StatusCode::METHOD_NOT_ALLOWED => ("MethodNotAllowed", "HTTP method not allowed."),
-        // only the empty ones of the decompression layer; the extractors answer with a JSON body
-        StatusCode::UNSUPPORTED_MEDIA_TYPE if response.body().size_hint().exact() == Some(0) => (
-            "UnsupportedMediaType",
-            "Unsupported content encoding of the request body.",
-        ),
-        _ => return response,
-    };
-
-    let (mut parts, _body) = response.into_parts();
-    parts.headers.remove(header::CONTENT_LENGTH);
-    parts.headers.insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static("application/json"),
-    );
-    let body = axum::Json(ErrorResponse {
-        error: error.to_string(),
-        message: message.to_string(),
-    })
-    .into_response()
-    .into_body();
-
-    axum::response::Response::from_parts(parts, body)
 }
 
 // passed in by the binary, so build info changing on every commit does not recompile this library
@@ -476,17 +365,8 @@ fn cache_control_value(cache_hint: &CacheHint) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::problem::Problem;
     use indoc::indoc;
-
-    /// The report that [`error_response`] attached to `response`.
-    fn attached_report(response: &axum::response::Response) -> String {
-        response
-            .extensions()
-            .get::<RequestErrorReport>()
-            .expect("the response should carry the report of its error")
-            .0
-            .to_string()
-    }
 
     #[test]
     fn it_reports_the_cause_chain_of_request_errors() {
@@ -500,57 +380,19 @@ mod tests {
             },
         };
 
-        let response = {
-            let _subscriber = tracing::subscriber::set_default(
-                tracing_subscriber::fmt()
-                    .with_max_level(Level::WARN)
-                    .finish(),
-            );
-            axum::response::IntoResponse::into_response(error)
-        };
+        let response = axum::response::IntoResponse::into_response(error);
+        let problem = response
+            .extensions()
+            .get::<Problem>()
+            .expect("the response should carry the problem of its error");
 
         assert_eq!(
-            attached_report(&response),
+            problem.report().to_string(),
             indoc! {"
                 The web server failed
                   1: Could not bind to address 127.0.0.1:3030
                   2: Address already in use"}
         );
-    }
-
-    #[test]
-    fn it_reports_the_display_text_of_errors_without_a_cause_chain() {
-        let response = {
-            let _subscriber = tracing::subscriber::set_default(
-                tracing_subscriber::fmt()
-                    .with_max_level(Level::WARN)
-                    .finish(),
-            );
-            axum::response::IntoResponse::into_response(ErrorResponse {
-                error: "InvalidInput".to_string(),
-                message: "Invalid input".to_string(),
-            })
-        };
-
-        assert_eq!(attached_report(&response), "InvalidInput: Invalid input");
-    }
-
-    #[test]
-    fn it_skips_the_report_if_failed_requests_are_not_logged() {
-        let response = {
-            let _subscriber = tracing::subscriber::set_default(
-                tracing_subscriber::fmt()
-                    .with_max_level(Level::ERROR)
-                    .finish(),
-            );
-            error_response(
-                StatusCode::BAD_REQUEST,
-                &serde_json::json!({}),
-                &MessageError(&"ignored"),
-            )
-        };
-
-        assert!(response.extensions().get::<RequestErrorReport>().is_none());
     }
 
     #[tokio::test]

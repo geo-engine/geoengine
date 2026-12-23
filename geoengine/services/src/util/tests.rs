@@ -3,7 +3,7 @@
 use geoengine_datatypes::util::NonZeroFiniteF64;
 
 use crate::{
-    api::model::responses::ErrorResponse,
+    api::model::responses::ProblemDetails,
     config::{Postgres, Quota, get_config_element},
     contexts::{
         ApplicationContext, ContextSpec, GeoEngineDb, PostgresContext, SessionContext, SessionId,
@@ -707,7 +707,13 @@ pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
             // the server drops the body of `HEAD` responses
             assert_eq!(res.status(), 405);
         } else {
-            ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
+            ProblemDetails::assert(
+                res,
+                405,
+                "method-not-allowed",
+                "The HTTP method is not allowed for this route",
+            )
+            .await;
         }
     }
 }

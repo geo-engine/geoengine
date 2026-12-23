@@ -1,5 +1,5 @@
 use super::layer::{Layer, LayerCollection, LayerCollectionListOptions};
-use crate::error::Error::NotImplemented;
+use crate::error::Error::UnsupportedRequest;
 use crate::error::Result;
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::LayerId;
@@ -107,7 +107,7 @@ pub trait LayerCollectionProvider {
         collection_id: &LayerCollectionId,
         search: SearchParameters,
     ) -> Result<LayerCollection> {
-        Err(NotImplemented {
+        Err(UnsupportedRequest {
             message: "Layer search is not supported".to_string(),
         })
     }
@@ -119,7 +119,7 @@ pub trait LayerCollectionProvider {
         collection_id: &LayerCollectionId,
         search: SearchParameters,
     ) -> Result<Vec<String>> {
-        Err(NotImplemented {
+        Err(UnsupportedRequest {
             message: "Layer autocomplete is not supported".to_string(),
         })
     }

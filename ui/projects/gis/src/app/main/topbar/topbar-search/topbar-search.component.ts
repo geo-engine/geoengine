@@ -28,7 +28,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {getHeight, getWidth} from 'ol/extent';
 import {toLonLat} from 'ol/proj';
-import {NotificationService, assertNever, errorMessage, olExtentToTuple} from '@geoengine/common';
+import {NotificationService, assertNever, olExtentToTuple} from '@geoengine/common';
 import {LayoutService, MapService, OperatorListButtonGroups, ProjectService} from '@geoengine/core';
 import {AppConfig} from '../../../app-config.service';
 import {OperatorSearchResult} from '../../../search/operator-search';
@@ -189,7 +189,7 @@ export class TopbarSearchComponent {
         try {
             await this.projectService.addLayerbyId(layer.id);
         } catch (error) {
-            this.notificationService.error(`Could not add layer “${layer.name}”: ${errorMessage(error)}`);
+            await this.notificationService.errorOf(error, 'Unknown error', `Could not add layer “${layer.name}”`);
         }
     }
 

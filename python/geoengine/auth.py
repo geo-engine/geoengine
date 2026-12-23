@@ -60,10 +60,12 @@ class Session:
          - `GEOENGINE_TOKEN`
         """
 
-        session = None
+        response: urllib3.BaseHTTPResponse
 
         if credentials is not None and token is not None:
-            raise GeoEngineException({"message": "Cannot provide both credentials and token"})
+            raise GeoEngineException(
+                {"title": "Invalid arguments", "detail": "Cannot provide both credentials and token"}
+            )
 
         # Auto-generated SessionApi cannot handle dynamically differing return types (SimpleSession or UserSession).
         # Because of that requests must be send manually.
@@ -71,42 +73,46 @@ class Session:
         user_agent = f"geoengine-python/{geoengine_api_client.__version__}"
 
         if credentials is not None:
-            session = http.request(
+            response = http.request(
                 "POST",
                 f"{server_url}/login",
                 headers={"User-Agent": user_agent},
                 json={"email": credentials[0], "password": credentials[1]},
                 timeout=self.__timeout,
-            ).json()
+            )
         elif "GEOENGINE_EMAIL" in os.environ and "GEOENGINE_PASSWORD" in os.environ:
-            session = http.request(
+            response = http.request(
                 "POST",
                 f"{server_url}/login",
                 headers={"User-Agent": user_agent},
                 json={"email": os.environ.get("GEOENGINE_EMAIL"), "password": os.environ.get("GEOENGINE_PASSWORD")},
                 timeout=self.__timeout,
-            ).json()
+            )
         elif token is not None:
-            session = http.request(
+            response = http.request(
                 "GET",
                 f"{server_url}/session",
                 headers={"User-Agent": user_agent, "Authorization": f"Bearer {token}"},
                 timeout=self.__timeout,
-            ).json()
+            )
         elif "GEOENGINE_TOKEN" in os.environ:
-            session = http.request(
+            response = http.request(
                 "GET",
                 f"{server_url}/session",
                 headers={"User-Agent": user_agent, "Authorization": f"Bearer {os.environ.get('GEOENGINE_TOKEN')}"},
                 timeout=self.__timeout,
-            ).json()
+            )
         else:
-            session = http.request(
+            response = http.request(
                 "POST", f"{server_url}/anonymous", headers={"User-Agent": user_agent}, timeout=self.__timeout
-            ).json()
+            )
 
-        if "error" in session:
-            raise GeoEngineException(session)
+        if response.status >= 400:
+            raise GeoEngineException.from_http_response(
+                response.status, response.data, response.headers, response.reason
+            )
+
+        session = response.json()
 
         self.__id = session["id"]
 

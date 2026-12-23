@@ -23,7 +23,7 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
     Allow a new license or git source only if it is compatible, and ignore an advisory only with a `reason`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
-  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only).
+  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only), `test-error` (`error` with the compile-fail tests of the derive, plus the lib tests of `macros`).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
@@ -60,7 +60,7 @@ If port 3030 is taken, also set `GEOENGINE__WEB__BIND_ADDRESS=127.0.0.1:3031` (t
 
 Core layering: `server` depends on `services`, which depends on `operators`, which depends on `datatypes`; lower crates never depend on higher ones.
 `server` only holds the `geoengine-server` and `geoengine-cli` binaries, their integration tests and the build-info `build.rs`, so a new commit does not recompile `services`.
-Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services`) and `crs-constants` (used by `datatypes`).
+Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services` and `error`), `crs-constants` (used by `datatypes`) and `error` (used by `datatypes`, `expression`, `operators`, `services` and `server`).
 
 - **`datatypes`**: primitives (time intervals, bounding boxes, spatial references), feature collections (Arrow-backed), raster tiles/grids, plots.
 - **`operators`**: the processing engine.
@@ -91,11 +91,13 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   - `contexts/`: `PostgresContext`/session handling and `migrations/`.
   - `datasets/` (internal datasets, uploads, `external/` data providers), `layers/` (layer collections, provider registry), `processing_graphs/`, `projects/`, `permissions/`, `users/` (incl. OIDC), `quota/`, `tasks/`, `machine_learning/`.
 - **`macros`** (`geoengine-macros`): `#[ge_context::test]` spins up a DB-backed app/context for service tests, with options like `user = "admin"`, `test_execution = "serial"`, `tiling_spec = …`.
-  Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types.
+  Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types, and the derive of `ClassifiedError` (`classified_error/`), which is used through `error`.
 - **`inference-worker`** (`geoengine-inference-worker`): a separate binary that loads and runs the ONNX models with `ort`.
   The server pushes models to it and sends tiles over a subset of the KServe v2 REST protocol (`[inference_worker]` settings).
   It depends on no other Geo Engine crate; `operators` and `services` use it only in tests (`test_worker`, feature `test-util`).
 - **`crs-constants`**: zero-dependency static CRS metadata (area of use, unit, axis order) for EPSG and ESRI codes, generated from PROJ's database by `scripts/generate_registry.py`.
+- **`error`** (`geoengine-error`): the lowest crate, depending only on `macros` among the Geo Engine crates.
+  It holds the classification of errors (`ClassifiedError`, `ErrorKind`, …), `ErrorReport` and `ErrorSource`, and re-exports the derive of `ClassifiedError` from `macros`.
 
 ## Processing internals
 
@@ -152,7 +154,7 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 
 - Workspace clippy is `pedantic` plus `unwrap_used`, `print_stdout`/`print_stderr` and `dbg_macro` warnings.
   No `unwrap()`/`expect()` in production code: functions that can fail return `Result` and propagate with `?`.
-  Errors use `snafu`.
+  Errors use `snafu` underneath `#[classified_error]` (see "Errors").
 - `expect` is for tests, or where an error is truly impossible.
   Its message says why the value should be Ok, e.g. `.expect("env variable IMPORTANT_PATH should be set by wrapper_script.sh")`.
 - Test function names start with `it_`.
@@ -166,7 +168,7 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 
 These rules apply to new code; existing errors are migrated step by step.
 
-- Add no `From` impl and no `#[snafu(context(false))]` for errors from foreign crates.
+- Add no `From` impl and no `no_context` variant for errors from foreign crates.
   Add context with `.context(...)` at the call site, naming the action and the affected values (path, address, id).
 - Every variant has a `display` text that describes only its own level.
   It must not embed `{source}`, since the report assembles the chain.
@@ -175,5 +177,35 @@ These rules apply to new code; existing errors are migrated step by step.
 - Log errors at the boundary (request, task, startup), not additionally along the way.
 - Every error is an enum variant, also in API handlers.
   `anyhow` is only for the CLI, `build.rs` and tests.
-- Render errors for logs and humans with `ErrorReport` from `geoengine_datatypes::error`.
+- Render errors for logs and humans with `ErrorReport` from `geoengine_error`.
   It walks the `source()` chain and prints one level per line, or all levels in one line with `single_line()`.
+- Every error type is declared with `#[classified_error]` from `geoengine_error`, which derives `Debug`, `Snafu` and `ClassifiedError`.
+  Every variant has an `#[error(...)]` attribute with its classification (kind, transience and the visibility of its message), then its display text and the format arguments; a variant without one does not compile:
+
+  ```rust
+  #[classified_error]
+  pub enum DatasetError {
+      #[error(not_found, "Dataset with name '{name}' does not exist or is not accessible")]
+      UnknownDatasetName { name: String },
+
+      #[error(wrapping, "Cannot load the dataset")]
+      Load { #[source(from(GdalError, Box::new))] source: Box<GdalError> },
+
+      #[error(transparent)]
+      Db { source: DbError },
+  }
+  ```
+
+  Context selectors are `pub(crate)` and named like their variant, without a suffix (`UnknownDatasetName { name }.fail()`); `#[classified_error(visibility = pub, module = name, debug = false)]` change that.
+  The selector of a struct error has the suffix `Context` (`ParseError` has `ParseContext`, `Canceled` has `CanceledContext`), since without a suffix it could be named like the struct.
+  Write no `#[derive(Snafu)]`, `#[snafu(...)]` or `#[classify(...)]` in application code: `#[error(transparent)]`, `no_context` in `#[error(...)]` and `#[source]`, `#[source(false)]`, `#[source(from(T, f))]` on fields replace the `snafu` attributes.
+  Only a type that implements `Display` and `Error` by hand, without `snafu`, derives `ClassifiedError` directly with `#[classify(...)]`.
+  The forms of the classification are a kind (`invalid_input`, `not_found`, `unauthenticated`, `permission_denied`, `conflict`, `external`, `internal`, `cancelled`) with modifiers (`transient`, `internal_message`, `public_message`, `transience = path`), `wrapping` for variants that delegate to their source (`label` if their display text only names the category of the source, e.g. `Expression error` or `Cannot parse expression`, so that API responses leave it out and only the log shows it), `caused_by` and `embedding` for variants with a kind of their own over a classified source, `recover(Type, …)` or `recover_with = path` for boxed sources (with `fallback(...)` for `wrapping` and `label`), and the escape hatch `with = path` for a classification that depends on the source at run time.
+  The rules and an example of each form are in the crate docs of `error/src/lib.rs`.
+  `#[classified_error(strict)]` checks the display rules above at compile time; enable it on enums that follow them.
+  Startup errors that live only in a binary and never reach an API response or a retry decision (`ServerError` and `LoggingError` of `geoengine-server`) are exempt.
+
+- API error responses are RFC 9457 problem details (`ProblemDetails`), built in one place from the classification (`services/src/util/problem.rs`): the status from the kind, the type from the name of the variant that decides the classification, `detail` and `causes` from the public levels.
+  An error type of a handler implements axum's `IntoResponse` with `problem_response_error!(MyError);` and never builds a response or a status itself.
+  The middleware `error_boundary` adds the request id, renders the problem details and logs the error with its full chain.
+- A resource on which the user has no permission at all is answered exactly like one that does not exist (`404`, same type and text: "does not exist or is not accessible"), so that a response never reveals whether it exists; `403` only tells someone who may read a resource that the operation needs more permission.

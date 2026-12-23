@@ -1,31 +1,33 @@
 use super::listing::LayerCollectionId;
 use geoengine_datatypes::dataset::LayerId;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)) /* disables default `Snafu` suffix */,
-)]
+#[classified_error(strict)]
 pub enum LayerDbError {
-    #[snafu(display("There is no layer with the given id {id}"))]
+    #[error(not_found, "There is no layer with the given id {id}")]
     NoLayerForGivenId { id: LayerId },
 
-    #[snafu(display("There is no layer collection with the given id {id}"))]
+    #[error(not_found, "There is no layer collection with the given id {id}")]
     NoLayerCollectionForGivenId { id: LayerCollectionId },
 
-    #[snafu(display("There is no layer {layer} in collection {collection}"))]
+    #[error(not_found, "There is no layer {layer} in collection {collection}")]
     NoLayerForGivenIdInCollection {
         collection: LayerCollectionId,
         layer: LayerId,
     },
 
-    #[snafu(display("There is no collection {collection} in collection {parent}"))]
+    #[error(
+        not_found,
+        "There is no collection {collection} in collection {parent}"
+    )]
     NoCollectionForGivenIdInCollection {
         collection: LayerCollectionId,
         parent: LayerCollectionId,
     },
 
-    #[snafu(display("Cannot remove collection {collection}, because it is a default collection."))]
+    #[error(
+        invalid_input,
+        "Cannot remove collection {collection}, because it is a default collection."
+    )]
     CannotRemoveDefaultCollection { collection: LayerCollectionId },
 }

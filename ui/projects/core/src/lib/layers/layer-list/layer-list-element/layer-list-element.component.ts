@@ -28,7 +28,6 @@ import {
     PolygonIconComponent,
     RasterIconComponent,
     FxFlexDirective,
-    GeoEngineError,
     RasterLayer,
     RasterLayerMetadata,
     VectorLayer,
@@ -138,7 +137,7 @@ export class LayerListElementComponent {
         try {
             lineageGraph = await import('../../../provenance/lineage-graph/lineage-graph.component');
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'The lineage graph could not be loaded.'));
+            await this.notificationService.errorOf(error, 'The lineage graph could not be loaded.');
             return;
         }
         this.dialog.open(lineageGraph.LineageGraphComponent, {data: {layer: this.layer()}, maxWidth: '80vw'});
