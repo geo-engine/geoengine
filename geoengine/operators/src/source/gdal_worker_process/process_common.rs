@@ -26,7 +26,6 @@ use crate::util::retry::RetryProgress;
 /// 3. The `bounds_of_target` is the area in the target pixel space where the data should be placed.
 ///    3.1 The `read_window_bounds` might be offset from the `bounds_of_target` or might have a different size.
 ///    Then, the data needs to be placed in the target pixel space accordingly. Other parts of the target pixel space should be filled with nodata.
-#[allow(dead_code)]
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize, Hash)]
 pub struct GdalReadAdvise {
     pub gdal_read_widow: GdalReadWindow,
@@ -695,7 +694,7 @@ impl std::fmt::Debug for IpcProcessGdalErrorKind {
 
 /// A GDAL error is classified by its kind; its details are internal, since they contain paths
 /// and URLs.
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "`with = ...` in `#[error(...)]` passes the fields of a variant by reference"
 )]
