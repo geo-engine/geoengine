@@ -6,6 +6,8 @@ use super::shared_cache::{
     VectorLandingQueryEntry,
 };
 use crate::util::Result;
+use arrow::array::{Array, ArrayRef, MutableArrayData, make_array};
+use arrow::error::ArrowError;
 use arrow::ipc::reader::FileReader;
 use arrow::ipc::writer::{FileWriter, IpcWriteOptions};
 use arrow::record_batch::RecordBatch;
@@ -428,7 +430,8 @@ pub trait ChunkCompression {
         let mut file_writer = FileWriter::try_new_with_options(
             Vec::new(),
             table.schema_ref(),
-            IpcWriteOptions::default(), // TODO: Add ".try_with_compression(COMPRESSION)?," once arrow provides a way to ensure that the decompressed data has the same size as the original data.
+            // no IPC compression, since the implementations compress the file as a whole
+            IpcWriteOptions::default(),
         )
         .map_err(|source| CacheError::CouldNotWriteElementToBytes { source })?;
         file_writer
@@ -449,8 +452,31 @@ pub trait ChunkCompression {
         reader
             .next()
             .expect("We only call next once so there must be a record batch")
+            .and_then(|table| with_own_buffers(&table))
             .map_err(|source| CacheError::CouldNotReadElementFromBytes { source })
     }
+}
+
+/// Copies the data of each array into buffers of its own.
+///
+/// The arrays that are read from an IPC file share one buffer with the whole file, and each array counts it as its
+/// own memory. The byte size of the collection, which determines the chunk sizes, would be a multiple of its data.
+fn with_own_buffers(table: &RecordBatch) -> Result<RecordBatch, ArrowError> {
+    let columns = table
+        .columns()
+        .iter()
+        .map(|column| {
+            let data = column.to_data();
+            let mut copy = MutableArrayData::new(vec![&data], false, data.len());
+            copy.try_extend(0, 0, data.len())?;
+
+            let mut column: ArrayRef = make_array(copy.freeze());
+            column.shrink_to_fit();
+            Ok(column)
+        })
+        .collect::<Result<Vec<_>, ArrowError>>()?;
+
+    RecordBatch::try_new(table.schema(), columns)
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -486,13 +512,17 @@ mod tests {
         },
     };
 
-    use super::CompressedFeatureCollection;
+    use super::{CacheElementSpatialBounds, CompressedFeatureCollection};
     use geoengine_datatypes::{
-        collections::MultiPointCollection,
-        primitives::{
-            BoundingBox2D, CacheHint, ColumnSelection, FeatureData, MultiPoint, TimeInterval,
-            VectorQueryRectangle,
+        collections::{
+            ChunksEqualIgnoringCacheHint, FeatureCollection, FeatureCollectionInfos,
+            FeatureCollectionModifications, MultiPointCollection, MultiPolygonCollection,
         },
+        primitives::{
+            BoundingBox2D, CacheHint, ColumnSelection, FeatureData, Geometry, MultiPoint,
+            MultiPolygon, TimeInterval, VectorQueryRectangle,
+        },
+        util::arrow::ArrowTyped,
     };
     use std::{collections::HashMap, sync::Arc};
 
@@ -524,6 +554,84 @@ mod tests {
             data.push(compressed_collection);
         }
         data
+    }
+
+    fn assert_same_after_decompression<G: Geometry + ArrowTyped>(collection: &FeatureCollection<G>)
+    where
+        FeatureCollection<G>: FeatureCollectionInfos + CacheElementSpatialBounds,
+    {
+        let decompressed = CompressedFeatureCollection::from_collection(collection.clone())
+            .unwrap()
+            .to_collection()
+            .unwrap();
+
+        assert!(decompressed.chunks_equal_ignoring_cache_hint(collection));
+
+        // buffers may be padded, but must not count the memory of the other buffers
+        let (size, expected) = (decompressed.byte_size(), collection.byte_size());
+        assert!(
+            size.abs_diff(expected) <= expected / 10,
+            "{size} instead of about {expected} bytes"
+        );
+    }
+
+    #[test]
+    fn it_keeps_the_byte_size_of_collections() {
+        const LENGTH: usize = 1000;
+
+        let time = vec![TimeInterval::default(); LENGTH];
+        let data = || {
+            HashMap::from([
+                (
+                    "strings".to_owned(),
+                    FeatureData::Text((0..LENGTH).map(|i| format!("test {i}")).collect()),
+                ),
+                (
+                    "nullable".to_owned(),
+                    FeatureData::NullableInt(
+                        (0..LENGTH as i64)
+                            .map(|i| (i % 3 == 0).then_some(i))
+                            .collect(),
+                    ),
+                ),
+            ])
+        };
+        let ring = |i: usize| {
+            let x = i as f64;
+            vec![
+                (x, 0.).into(),
+                (x + 1., 0.).into(),
+                (x, 1.).into(),
+                (x, 0.).into(),
+            ]
+        };
+
+        assert_same_after_decompression(
+            &MultiPointCollection::from_data(
+                (0..LENGTH)
+                    .map(|i| MultiPoint::new(ring(i)).unwrap())
+                    .collect(),
+                time.clone(),
+                data(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+            .filter(vec![true; LENGTH]) // removes spare memory
+            .unwrap(),
+        );
+        assert_same_after_decompression(
+            &MultiPolygonCollection::from_data(
+                (0..LENGTH)
+                    .map(|i| MultiPolygon::new(vec![vec![ring(i), ring(i)]]).unwrap())
+                    .collect(),
+                time,
+                data(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+            .filter(vec![true; LENGTH])
+            .unwrap(),
+        );
     }
 
     #[test]
