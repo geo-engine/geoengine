@@ -101,7 +101,7 @@ impl RasterOperator for Onnx {
             data_type: model_loading_info.metadata.output_type,
             spatial_reference: in_descriptor.spatial_reference,
             time: in_descriptor.time,
-            spatial_grid: in_descriptor.spatial_grid,
+            spatial_grid: in_descriptor.spatial_grid.with_tile_size(tile_size),
             bands: vec![RasterBandDescriptor::new(
                 // without the namespace, which is a user id for private models
                 self.params.model.name.clone(),
