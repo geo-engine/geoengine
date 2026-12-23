@@ -15,6 +15,8 @@ interface Delays extends CommonDelays {
     readonly PANEL_ENTER: number;
     /** How long a panel over the map takes to disappear, in milliseconds */
     readonly PANEL_EXIT: number;
+    /** How long a basemap may take to load its style or its first tile before the map shows another one, in milliseconds */
+    readonly BASEMAP_TIMEOUT: number;
     /** When to ask the backend whether a loading layer waits for rate limited reads, see `ReadStatusService`. */
     readonly READ_STATUS: {
         /** How long a layer must load before the first request, in milliseconds. */
@@ -137,12 +139,13 @@ export interface FlatGeobuf extends Basemap {
     readonly TYPE: 'FGB';
 }
 
-/** The name under which {@link FALLBACK_BASEMAP} is offered if the default basemap needs an API key that is not configured. */
+/** The name of {@link FALLBACK_BASEMAP}, under which it is offered if the default basemap needs an API key that is not configured. */
 export const FALLBACK_BASEMAP_NAME = 'Natural Earth Land (local)';
 
 /**
  * The land of Natural Earth, which comes with the UI.
- * It is shown if the selected basemap is not available for the projection, and instead of a default basemap that needs a missing API key.
+ * It is shown if the selected basemap is not available for the projection, instead of a default basemap that needs a missing API key,
+ * and if neither the selected basemap nor any other configured one can be reached.
  */
 export const FALLBACK_BASEMAP: FlatGeobuf = {
     TYPE: 'FGB',
@@ -200,6 +203,7 @@ export const DEFAULT_CORE_CONFIG: CoreConfigStructure = {
         ZOOM_ANIMATION: 1000,
         PANEL_ENTER: 300,
         PANEL_EXIT: 200,
+        BASEMAP_TIMEOUT: 10000,
         READ_STATUS: {
             AFTER_LOADING: 3000,
             POLL_INTERVAL: 3000,

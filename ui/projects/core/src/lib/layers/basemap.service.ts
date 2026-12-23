@@ -25,6 +25,10 @@ export class BasemapService {
     /** The name of the selected basemap */
     readonly selectedBasemapName: Signal<string> = computed(() => this.selectedBasemap().name);
 
+    private readonly unreachable = signal<ReadonlySet<string>>(new Set());
+    /** The names of the basemaps that could not be reached since the last selection of a basemap */
+    readonly unreachableBasemaps: Signal<ReadonlySet<string>> = this.unreachable.asReadonly();
+
     public readonly basemapProjections: Signal<Array<string>> = computed(() => {
         const currentBasemap = this.selectedBasemap();
         return allowedBasemapProjections(currentBasemap, this.config.MAP.VALID_CRS);
@@ -79,12 +83,41 @@ export class BasemapService {
         return defaultBasemapName(this.config.MAP.BASEMAPS, this.config.MAP.DEFAULT_BASEMAP);
     }
 
+    /** The basemap that the map shows in `srsString`, which is another one if the selected one is not available */
+    shownBasemap(srsString: string): ShownBasemap {
+        return shownBasemap(
+            {
+                selectedName: this.selectedBasemapName(),
+                basemaps: this.basemaps,
+                unreachable: this.unreachable(),
+                validCrs: this.config.MAP.VALID_CRS,
+            },
+            srsString,
+        );
+    }
+
+    /**
+     * Makes the map show another basemap instead of `name`, until the user selects a basemap or reloads the app.
+     * The selection of the user stays as it is.
+     */
+    reportUnreachable(name: string): void {
+        // the local basemap is the last resort, so there is nothing to replace it with
+        if (name === FALLBACK_BASEMAP_NAME || this.unreachable().has(name)) {
+            return;
+        }
+
+        console.warn(`The basemap "${name}" could not be reached, so the map shows another one instead`);
+        this.unreachable.update((names) => new Set([...names, name]));
+    }
+
+    /** Selects the basemap `name`. All basemaps get another chance to load, so selecting the same one again retries it. */
     selectBasemap(name: string): void {
         const basemap = this.basemaps[name];
         if (!basemap) {
             throw new Error(`Basemap ${name} is not defined in the configuration`);
         }
 
+        this.unreachable.set(new Set());
         this.selectedBasemap.set({
             name,
             ...basemap,
@@ -158,19 +191,62 @@ export function allowedBasemapProjections(basemap: Basemap, validCrs: Array<stri
     }
 }
 
-/** The basemap that the map shows: the selected one, or the fallback if the selected one is not available in the projection. */
+/** Why the map does not show the selected basemap */
+export type BasemapUnavailableReason = 'projection' | 'unreachable';
+
+/** A selected basemap that the map cannot show */
+export interface UnavailableBasemap {
+    readonly name: string;
+    readonly reason: BasemapUnavailableReason;
+}
+
+/** The basemap that the map shows: the selected one, or another one if the selected one is not available. */
 export interface ShownBasemap {
     readonly name: string;
     readonly basemap: Basemap;
-    /** The name of the selected basemap if the map shows the fallback instead */
-    readonly unavailableName?: string;
+    /** The selected basemap if the map shows another one instead */
+    readonly unavailable?: UnavailableBasemap;
 }
 
-/** The basemap that the map shows in `srsString` for the selected `basemap`, see `ShownBasemap`. */
-export function shownBasemap(name: string, basemap: Basemap, srsString: string, validCrs: Array<string>): ShownBasemap {
-    if (allowedBasemapProjections(basemap, validCrs).includes(srsString)) {
-        return {name, basemap};
+/** What decides which basemap the map shows, see `shownBasemap` */
+export interface BasemapChoice {
+    /** The name of the selected basemap, which is one of `basemaps` */
+    readonly selectedName: string;
+    readonly basemaps: Basemaps;
+    /** The names of the basemaps that could not be reached */
+    readonly unreachable: ReadonlySet<string>;
+    readonly validCrs: Array<string>;
+}
+
+/**
+ * The basemap that the map shows in `srsString`.
+ *
+ * If the selected one is not available in the projection, this is the local {@link FALLBACK_BASEMAP}.
+ * If the selected one could not be reached, this is the next one of the list that is available, and the local one if there is none.
+ */
+export function shownBasemap(choice: BasemapChoice, srsString: string): ShownBasemap {
+    const {selectedName, basemaps, unreachable, validCrs} = choice;
+    const isInProjection = (name: string): boolean => allowedBasemapProjections(basemaps[name], validCrs).includes(srsString);
+
+    const localBasemap = {name: FALLBACK_BASEMAP_NAME, basemap: FALLBACK_BASEMAP};
+
+    if (unreachable.has(selectedName)) {
+        const nextName = namesAfter(selectedName, Object.keys(basemaps)).find(
+            (name) => name !== FALLBACK_BASEMAP_NAME && !unreachable.has(name) && isInProjection(name),
+        );
+        const nextBasemap = nextName === undefined ? localBasemap : {name: nextName, basemap: basemaps[nextName]};
+        return {...nextBasemap, unavailable: {name: selectedName, reason: 'unreachable'}};
     }
 
-    return {name: FALLBACK_BASEMAP_NAME, basemap: FALLBACK_BASEMAP, unavailableName: name};
+    if (!isInProjection(selectedName)) {
+        return {...localBasemap, unavailable: {name: selectedName, reason: 'projection'}};
+    }
+
+    return {name: selectedName, basemap: basemaps[selectedName]};
+}
+
+/** The other `names`, starting after `name` and continuing with those before it */
+function namesAfter(name: string, names: Array<string>): Array<string> {
+    const index = names.indexOf(name);
+    return [...names.slice(index + 1), ...names.slice(0, index)];
 }

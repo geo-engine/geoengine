@@ -153,6 +153,13 @@ Set the keys per deployment in `assets/config.json`; the other basemap settings 
 The key is visible to the users of the UI, e.g. in the network requests of the browser.
 It only identifies the deployment to the tile server, so never commit a real key.
 
+### Unreachable basemaps
+
+If the server of the selected basemap cannot be reached, the map shows the next basemap of `MAP.BASEMAPS` that is available in the projection, starting again from the top at the end of the list.
+If none can be reached, it shows the local `Natural Earth Land (local)`.
+A basemap counts as unreachable if its style or all of its first tiles fail to load, or take longer than `DELAYS.BASEMAP_TIMEOUT` milliseconds (10000 by default).
+The selection of the user is kept: the map tries it again after a reload, or with "Try again" in the basemap selection.
+
 ## Code-Style and CI
 
 We format our code with [prettier](https://prettier.io/) and lint our code with [ESLint](https://eslint.org/).
