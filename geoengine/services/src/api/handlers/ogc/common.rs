@@ -223,7 +223,7 @@ pub struct CollectionsQueryParams {
     )]
     #[serde(default)]
     #[serde(deserialize_with = "parse_datetime_option")]
-    #[allow(unused, reason = "TODO: incorporate if it makes sense")]
+    #[expect(unused, reason = "TODO: incorporate if it makes sense")]
     pub datetime: Option<OgcDatetime>,
 
     /// Only features with geometries intersecting the bounding box are selected. Provide four or six comma-separated numbers in CRS84 order: minLon,minLat,maxLon,maxLat (optionally with vertical min/max).
@@ -233,17 +233,17 @@ pub struct CollectionsQueryParams {
     )]
     #[serde(default)]
     #[serde(deserialize_with = "parse_bbox_option")]
-    #[allow(unused, reason = "TODO: incorporate if it makes sense")]
+    #[expect(unused, reason = "TODO: incorporate if it makes sense")]
     pub bbox: Option<OgcBbox>,
 
     /// Optional limit for the number of first-level collections returned (minimum: 1, maximum: 10000, default: 10).
     #[param(example = 10)]
-    #[allow(unused, reason = "TODO: incorporate if it makes sense")]
+    #[expect(unused, reason = "TODO: incorporate if it makes sense")]
     pub limit: Option<u32>,
 
     /// Response format. If omitted, the `Accept` header is used.
     #[param(example = "json")]
-    #[allow(unused, reason = "TODO: incorporate if it makes sense")]
+    #[expect(unused, reason = "TODO: incorporate if it makes sense")]
     pub f: Option<CollectionsResponseFormat>,
 }
 
@@ -330,7 +330,7 @@ pub async fn collections<C: ApplicationContext>(
 pub struct CollectionQueryParams {
     /// Response format. If omitted, the `Accept` header is used.
     #[param(example = "json")]
-    #[allow(unused, reason = "TODO: incorporate if it makes sense")]
+    #[expect(unused, reason = "TODO: incorporate if it makes sense")]
     pub f: Option<CollectionsResponseFormat>,
 }
 

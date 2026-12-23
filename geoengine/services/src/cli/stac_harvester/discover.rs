@@ -36,7 +36,10 @@ use geoengine_operators::source::gdal_worker_process::{
 
 /// Probe a STAC collection and sample items to auto-discover the dataset mapping.
 #[derive(Debug, Parser)]
-#[allow(clippy::struct_excessive_bools)] // independent command line flags, no state-machine
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent command line flags, no state machine"
+)]
 pub struct StacDiscoverMapping {
     /// STAC API URL
     #[arg(long)]
