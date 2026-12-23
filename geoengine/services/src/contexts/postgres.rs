@@ -841,12 +841,15 @@ mod tests {
             },
             listing::{LayerCollectionId, LayerCollectionProvider, SearchParameters, SearchType},
             storage::{
-                INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb, LayerProviderListing,
-                LayerProviderListingOptions, UNSORTED_COLLECTION_ID,
+                DEFAULT_LAYER_COLLECTION_IDS, INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb,
+                LayerProviderListing, LayerProviderListingOptions, UNSORTED_COLLECTION_ID,
             },
         },
         machine_learning::{MlModel, MlModelDb, MlModelIdAndName},
-        permissions::{Permission, PermissionDb, PermissionDbError, Role, RoleDescription, RoleId},
+        permissions::{
+            DefaultCollectionPermission, Permission, PermissionDb, PermissionDbError, Role,
+            RoleDescription, RoleId,
+        },
         processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
         projects::{
             CreateProject, LayerUpdate, LoadVersion, OrderBy, PlotUpdate, PointSymbology,
@@ -902,7 +905,9 @@ mod tests {
     use oauth2::{AccessToken, RefreshToken};
     use openidconnect::SubjectIdentifier;
     use serde_json::json;
+    use std::collections::HashSet;
     use std::str::FromStr;
+    use uuid::Uuid;
 
     #[ge_context::test]
     async fn it_clears_operator_cache_even_if_gdal_clearance_fails(
@@ -4264,6 +4269,54 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    /// The checks use the constants, so an entry that is only added to the schema would not be protected.
+    #[ge_context::test]
+    async fn it_populates_exactly_the_default_entries(app_ctx: PostgresContext<NoTls>) {
+        async fn ids(conn: &tokio_postgres::Client, query: &str) -> HashSet<Uuid> {
+            let rows = conn.query(query, &[]).await.unwrap();
+            rows.iter().map(|row| row.get(0)).collect()
+        }
+
+        let conn = app_ctx.pool.get().await.unwrap();
+
+        assert_eq!(
+            ids(&conn, "SELECT id FROM roles").await,
+            HashSet::from(Role::default_role_ids().map(|role_id| role_id.0))
+        );
+        assert_eq!(
+            ids(&conn, "SELECT id FROM layer_collections").await,
+            HashSet::from(DEFAULT_LAYER_COLLECTION_IDS)
+        );
+
+        let user_roles: Vec<(RoleId, RoleId)> = conn
+            .query("SELECT user_id, role_id FROM user_roles", &[])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        assert_eq!(user_roles, [(Role::admin_role_id(), Role::admin_role_id())]);
+
+        let permissions: HashSet<(RoleId, Permission, Option<Uuid>)> = conn
+            .query(
+                "SELECT role_id, permission, layer_collection_id FROM permissions",
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.get(0), row.get(1), row.get(2)))
+            .collect();
+        let default_permissions = DEFAULT_LAYER_COLLECTION_IDS
+            .into_iter()
+            .flat_map(|collection_id| {
+                DefaultCollectionPermission::all()
+                    .map(|default| (default.role_id, default.permission, Some(collection_id)))
+            })
+            .collect();
+        assert_eq!(permissions, default_permissions);
     }
 
     #[ge_context::test]
