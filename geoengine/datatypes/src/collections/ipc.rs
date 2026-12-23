@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use super::{FeatureCollection, IntoGeometryOptionsIterator};
 use crate::{spatial_reference::SpatialReferenceOption, util::Result};
 use arrow::{
-    array::{Array, ArrayRef},
+    array::ArrayRef,
     datatypes::{Field, Schema},
     ipc::writer::{FileWriter, IpcWriteOptions},
     record_batch::RecordBatch,
@@ -25,9 +25,9 @@ where
     fn to_arrow_record_batch(&'g self) -> Result<arrow::record_batch::RecordBatch> {
         // Currently, PyArrow does not support our storage of geometries
         // Thus, we will transform them to WKTs.
-        // TODO: use `let record_batch: RecordBatch = struct_ref.into();` instead
+        // TODO: use the table directly instead
 
-        let mut wkts = Vec::with_capacity(self.table.len());
+        let mut wkts = Vec::with_capacity(self.table.num_rows());
         for geometry_option in self.geometry_options() {
             if let Some(geometry) = geometry_option {
                 wkts.push(geometry.wkt_string());
@@ -37,17 +37,16 @@ where
         }
         let wkt_array = Arc::new(arrow::array::StringArray::from(wkts));
 
-        let arrow::datatypes::DataType::Struct(fields) = self.table.data_type() else {
-            unreachable!(
-                "it must be a struct because the data type of a struct is `DataType::Struct`"
-            )
-        };
+        let mut record_batch_fields = Vec::with_capacity(self.table.num_columns());
+        let mut record_batch_columns: Vec<ArrayRef> = Vec::with_capacity(self.table.num_columns());
 
-        let mut record_batch_fields = Vec::with_capacity(fields.len());
-        let mut record_batch_columns: Vec<ArrayRef> =
-            Vec::with_capacity(self.table.columns().len());
-
-        for (field, column) in fields.iter().zip(self.table.columns()) {
+        for (field, column) in self
+            .table
+            .schema_ref()
+            .fields()
+            .iter()
+            .zip(self.table.columns())
+        {
             if field.name() == Self::GEOMETRY_COLUMN_NAME {
                 record_batch_fields.push(Arc::new(Field::new(
                     Self::GEOMETRY_COLUMN_NAME,

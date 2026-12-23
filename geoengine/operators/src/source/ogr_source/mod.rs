@@ -4546,7 +4546,7 @@ mod tests {
         assert!(!result.last().unwrap().is_empty());
 
         // LARGER CHUNK
-        let context = exe_ctx.mock_query_context((1_650).into());
+        let context = exe_ctx.mock_query_context((1_586).into());
         let query = query_processor
             .query(
                 VectorQueryRectangle::new(query_bbox, Default::default(), ColumnSelection::all()),

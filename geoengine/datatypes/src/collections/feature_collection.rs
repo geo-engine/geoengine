@@ -1,9 +1,10 @@
-use arrow::datatypes::{DataType, Date64Type, Field, Float64Type, Int64Type};
+use arrow::datatypes::{DataType, Date64Type, Field, Float64Type, Int64Type, Schema};
 use arrow::error::ArrowError;
+use arrow::record_batch::RecordBatch;
 use arrow::{
     array::{
-        Array, ArrayRef, BooleanArray, ListArray, StructArray, as_boolean_array,
-        as_primitive_array, as_string_array,
+        Array, ArrayRef, BooleanArray, ListArray, as_boolean_array, as_primitive_array,
+        as_string_array,
     },
     buffer::Buffer,
 };
@@ -52,7 +53,7 @@ use super::{GeometryCollection, geo_feature_collection::ReplaceRawArrayCoords};
 )]
 pub struct FeatureCollection<CollectionType> {
     #[serde(serialize_with = "table_serde::serialize")]
-    pub(super) table: StructArray,
+    pub(super) table: RecordBatch,
 
     // TODO: make it a `CoW`?
     pub(super) types: HashMap<String, FeatureDataType>,
@@ -73,7 +74,7 @@ impl<CollectionType> FeatureCollection<CollectionType> {
     /// Create a `FeatureCollection` by populating its internal fields
     /// This provides no checks for validity.
     pub(super) fn new_from_internals(
-        table: StructArray,
+        table: RecordBatch,
         types: HashMap<String, FeatureDataType>,
         cache_hint: CacheHint,
     ) -> Self {
@@ -84,6 +85,48 @@ impl<CollectionType> FeatureCollection<CollectionType> {
             cache_hint,
         }
     }
+
+    /// Returns the table with new `values` for the geometry or time column.
+    ///
+    /// Adds the column in front if the table does not have it, e.g., when adding geometries to a data collection.
+    pub(super) fn table_with_column(
+        &self,
+        column_name: &str,
+        data_type: DataType,
+        values: ArrayRef,
+    ) -> Result<RecordBatch> {
+        let mut fields = self.table.schema_ref().fields().to_vec();
+        let mut columns = self.table.columns().to_vec();
+
+        let field = Arc::new(Field::new(column_name, data_type, false));
+
+        if let Some((index, _)) = self.table.schema_ref().column_with_name(column_name) {
+            fields[index] = field;
+            columns[index] = values;
+        } else {
+            fields.insert(0, field);
+            columns.insert(0, values);
+        }
+
+        Ok(RecordBatch::try_new(
+            Arc::new(Schema::new(fields)),
+            columns,
+        )?)
+    }
+}
+
+/// Frees the memory that the `arrow` kernels allocated in excess.
+///
+/// Otherwise, the byte size of a collection, which determines the chunk sizes, is larger than its data.
+/// Buffers that are shared with other tables stay as they are.
+fn shrink_to_fit(table: RecordBatch) -> Result<RecordBatch, ArrowError> {
+    let (schema, mut columns, _) = table.into_parts();
+
+    for column in &mut columns {
+        column.shrink_to_fit();
+    }
+
+    RecordBatch::try_new(schema, columns)
 }
 
 impl<CollectionType> AsRef<FeatureCollection<CollectionType>>
@@ -96,7 +139,7 @@ impl<CollectionType> AsRef<FeatureCollection<CollectionType>>
 
 #[derive(Debug, Clone)]
 pub struct FeatureCollectionInternals<G> {
-    pub table: StructArray,
+    pub table: RecordBatch,
     pub types: HashMap<String, FeatureDataType>,
     pub collection_type: PhantomData<G>,
     pub cache_hint: CacheHint,
@@ -222,38 +265,20 @@ where
         M: FilterArray,
     {
         ensure!(
-            mask.len() == self.table.len(),
+            mask.len() == self.table.num_rows(),
             error::UnmatchedLength {
                 a: mask.len(),
-                b: self.table.len(),
+                b: self.table.num_rows(),
             }
         );
 
         let filter_array: arrow::array::BooleanArray = mask.into();
 
-        // TODO: use filter directly on struct array when it is implemented
-
-        let arrow::datatypes::DataType::Struct(columns) = self.table.data_type() else {
-            unreachable!("`table` field must be a struct")
-        };
-
-        let mut filtered_data = Vec::<ArrayRef>::with_capacity(columns.len());
-
-        for (column, array) in columns.iter().zip(self.table.columns()) {
-            filtered_data.push(match column.name().as_str() {
-                Self::GEOMETRY_COLUMN_NAME => Arc::new(CollectionType::filter(
-                    downcast_array(array),
-                    &filter_array,
-                )?),
-                Self::TIME_COLUMN_NAME => {
-                    Arc::new(TimeInterval::filter(downcast_array(array), &filter_array)?)
-                }
-                _ => arrow::compute::filter(array.as_ref(), &filter_array)?,
-            });
-        }
-
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.clone(), filtered_data, None)?,
+            shrink_to_fit(arrow::compute::filter_record_batch(
+                &self.table,
+                &filter_array,
+            )?)?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -270,87 +295,30 @@ where
             );
 
             ensure!(
-                data.len() == self.table.len(),
+                data.len() == self.table.num_rows(),
                 error::UnmatchedLength {
-                    a: self.table.len(),
+                    a: self.table.num_rows(),
                     b: data.len(),
                 }
             );
         }
 
-        let number_of_old_columns = self.table.num_columns();
-        let number_of_new_columns = new_columns.len();
-
-        let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(
-            number_of_old_columns + number_of_new_columns,
-        );
-        let mut column_values = Vec::<arrow::array::ArrayRef>::with_capacity(
-            number_of_old_columns + number_of_new_columns,
-        );
-
-        // copy geometry data if feature collection is geo collection
-        if CollectionType::IS_GEOMETRY {
-            columns.push(arrow::datatypes::Field::new(
-                Self::GEOMETRY_COLUMN_NAME,
-                CollectionType::arrow_data_type(),
-                false,
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(Self::GEOMETRY_COLUMN_NAME)
-                    .expect("The geometry column should have been added during creation of the collection")
-                    .clone(),
-            );
-        }
-
-        // copy time data
-        columns.push(arrow::datatypes::Field::new(
-            Self::TIME_COLUMN_NAME,
-            TimeInterval::arrow_data_type(),
-            false,
-        ));
-        column_values.push(
-            self.table
-                .column_by_name(Self::TIME_COLUMN_NAME)
-                .expect("The time column should have been added during creation of the collection")
-                .clone(),
-        );
-
-        // copy attribute data
-        for (column_name, column_type) in &self.types {
-            columns.push(arrow::datatypes::Field::new(
-                column_name,
-                column_type.arrow_data_type(),
-                column_type.nullable(),
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(column_name)
-                    .expect("The attribute column should exist because the `types` are kept in sync with the `table`")
-                    .clone(),
-            );
-        }
-
-        // create new type map
+        let mut fields = self.table.schema_ref().fields().to_vec();
+        let mut columns = self.table.columns().to_vec();
         let mut types = self.types.clone();
 
-        // append new columns
         for &(new_column_name, ref data) in new_columns {
-            columns.push(arrow::datatypes::Field::new(
+            fields.push(Arc::new(Field::new(
                 new_column_name,
                 data.arrow_data_type(),
                 data.nullable(),
-            ));
-            column_values.push(data.arrow_builder().finish());
-
-            types.insert(
-                new_column_name.to_string(),
-                crate::primitives::FeatureDataType::from(data),
-            );
+            )));
+            columns.push(data.arrow_builder().finish());
+            types.insert(new_column_name.to_string(), FeatureDataType::from(data));
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)?,
             types,
             self.cache_hint,
         ))
@@ -372,71 +340,23 @@ where
             );
         }
 
-        let number_of_old_columns = self.table.num_columns();
-        let number_of_removed_columns = 1;
+        let is_kept = |column_name: &str| !removed_column_names.contains(&column_name);
 
-        let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(
-            number_of_old_columns - number_of_removed_columns,
-        );
-        let mut column_values = Vec::<arrow::array::ArrayRef>::with_capacity(
-            number_of_old_columns - number_of_removed_columns,
-        );
-        let mut types = HashMap::<String, FeatureDataType>::with_capacity(
-            number_of_old_columns - number_of_removed_columns,
-        );
+        let kept_column_indices: Vec<usize> = self
+            .table
+            .schema_ref()
+            .fields()
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| is_kept(field.name()))
+            .map(|(index, _)| index)
+            .collect();
 
-        // copy geometry data if feature collection is geo collection
-        if CollectionType::IS_GEOMETRY {
-            columns.push(arrow::datatypes::Field::new(
-                Self::GEOMETRY_COLUMN_NAME,
-                CollectionType::arrow_data_type(),
-                false,
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(Self::GEOMETRY_COLUMN_NAME)
-                    .expect("The geometry column should have been added during creation of the collection")
-                    .clone(),
-            );
-        }
-
-        // copy time data
-        columns.push(arrow::datatypes::Field::new(
-            Self::TIME_COLUMN_NAME,
-            TimeInterval::arrow_data_type(),
-            false,
-        ));
-        column_values.push(
-            self.table
-                .column_by_name(Self::TIME_COLUMN_NAME)
-                .expect("The time column should have been added during creation of the collection")
-                .clone(),
-        );
-
-        // copy remaining attribute data
-        let removed_name_set: HashSet<&str> = removed_column_names.iter().copied().collect();
-        for (column_name, column_type) in &self.types {
-            if removed_name_set.contains(column_name.as_str()) {
-                continue;
-            }
-
-            columns.push(arrow::datatypes::Field::new(
-                column_name,
-                column_type.arrow_data_type(),
-                column_type.nullable(),
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(column_name)
-                    .expect("The attribute column should exist because the `types` are kept in sync with the `table`")
-                    .clone(),
-            );
-
-            types.insert(column_name.clone(), self.types[column_name]);
-        }
+        let mut types = self.types.clone();
+        types.retain(|column_name, _| is_kept(column_name));
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            self.table.project(&kept_column_indices)?,
             types,
             self.cache_hint,
         ))
@@ -528,34 +448,25 @@ where
             }
         );
 
-        let DataType::Struct(columns) = self.table.data_type() else {
-            unreachable!("`tables` field must be a struct")
-        };
+        let schema = self.table.schema();
 
-        let mut new_data = Vec::<ArrayRef>::with_capacity(columns.len());
+        // the columns can have a different order in the other collection, so we match them by name
+        let columns = schema
+            .fields()
+            .iter()
+            .zip(self.table.columns())
+            .map(|(field, column)| {
+                let other_column = other
+                    .table
+                    .column_by_name(field.name())
+                    .expect("column must occur in both collections");
 
-        // concat data column by column
-        for (column, array_a) in columns.iter().zip(self.table.columns()) {
-            let array_b = other
-                .table
-                .column_by_name(column.name())
-                .expect("column must occur in both collections");
-
-            new_data.push(match column.name().as_str() {
-                Self::GEOMETRY_COLUMN_NAME => Arc::new(CollectionType::concat(
-                    downcast_array(array_a),
-                    downcast_array(array_b),
-                )?),
-                Self::TIME_COLUMN_NAME => Arc::new(TimeInterval::concat(
-                    downcast_array(array_a),
-                    downcast_array(array_b),
-                )?),
-                _ => arrow::compute::concat(&[array_a.as_ref(), array_b.as_ref()])?,
-            });
-        }
+                arrow::compute::concat(&[column.as_ref(), other_column.as_ref()])
+            })
+            .collect::<Result<Vec<ArrayRef>, ArrowError>>()?;
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.clone(), new_data, None)?,
+            shrink_to_fit(RecordBatch::try_new(schema, columns)?)?,
             self.types.clone(),
             self.cache_hint.merged(&other.cache_hint),
         ))
@@ -573,12 +484,14 @@ where
             let old_column_name = old_column_name.as_ref();
             let new_column_name = new_column_name.as_ref();
 
-            ensure!(
-                !Self::is_reserved_name(new_column_name),
-                error::CannotAccessReservedColumn {
-                    name: new_column_name.to_string(),
-                }
-            );
+            for column_name in [old_column_name, new_column_name] {
+                ensure!(
+                    !Self::is_reserved_name(column_name),
+                    error::CannotAccessReservedColumn {
+                        name: column_name.to_string(),
+                    }
+                );
+            }
             ensure!(
                 self.table.column_by_name(old_column_name).is_some(),
                 error::ColumnDoesNotExist {
@@ -607,68 +520,33 @@ where
             }
         }
 
-        let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(self.table.num_columns());
-        let mut column_values =
-            Vec::<arrow::array::ArrayRef>::with_capacity(self.table.num_columns());
-        let mut types = HashMap::<String, FeatureDataType>::with_capacity(self.table.num_columns());
+        let renamed = |column_name: &String| {
+            rename_map
+                .get(column_name.as_str())
+                .map_or_else(|| column_name.clone(), ToString::to_string)
+        };
 
-        // copy geometry data if feature collection is geo collection
-        if CollectionType::IS_GEOMETRY {
-            columns.push(arrow::datatypes::Field::new(
-                Self::GEOMETRY_COLUMN_NAME,
-                CollectionType::arrow_data_type(),
-                false,
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(Self::GEOMETRY_COLUMN_NAME)
-                    .expect("The geometry column should have been added during creation of the collection")
-                    .clone(),
-            );
-        }
+        let fields: Vec<Field> = self
+            .table
+            .schema_ref()
+            .fields()
+            .iter()
+            .map(|field| field.as_ref().clone().with_name(renamed(field.name())))
+            .collect();
 
-        // copy time data
-        columns.push(arrow::datatypes::Field::new(
-            Self::TIME_COLUMN_NAME,
-            TimeInterval::arrow_data_type(),
-            false,
-        ));
-        column_values.push(
-            self.table
-                .column_by_name(Self::TIME_COLUMN_NAME)
-                .expect("The time column should have been added during creation of the collection")
-                .clone(),
-        );
-
-        // copy remaining attribute data
-        for (old_column_name, column_type) in &self.types {
-            let new_column_name: &str = rename_map
-                .get(&old_column_name.as_str())
-                .unwrap_or(&old_column_name.as_str());
-
-            columns.push(arrow::datatypes::Field::new(
-                new_column_name,
-                column_type.arrow_data_type(),
-                column_type.nullable(),
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(old_column_name)
-                    .expect("The attribute column should exist because the `types` are kept in sync with the `table`")
-                    .clone(),
-            );
-
-            types.insert(new_column_name.to_string(), self.types[old_column_name]);
-        }
+        let types = self
+            .types
+            .iter()
+            .map(|(column_name, column_type)| (renamed(column_name), *column_type))
+            .collect();
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            RecordBatch::try_new(Arc::new(Schema::new(fields)), self.table.columns().to_vec())?,
             types,
             self.cache_hint,
         ))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn sort_by_time_asc(&self) -> Result<Self::Output> {
         let time_column = self
             .table
@@ -682,9 +560,7 @@ where
 
         let sort_indices = arrow::compute::sort_to_indices(time_column, sort_options, None)?;
 
-        let table_ref = arrow::compute::take(&self.table, &sort_indices, None)?;
-
-        let table = StructArray::from(table_ref.into_data());
+        let table = arrow::compute::take_record_batch(&self.table, &sort_indices)?;
 
         Ok(Self::new_from_internals(
             table,
@@ -705,50 +581,12 @@ where
 
         let time_intervals = time_intervals_builder.finish();
 
-        let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(self.table.num_columns());
-        let mut column_values =
-            Vec::<arrow::array::ArrayRef>::with_capacity(self.table.num_columns());
-
-        // copy geometry data if feature collection is geo collection
-        if CollectionType::IS_GEOMETRY {
-            columns.push(arrow::datatypes::Field::new(
-                Self::GEOMETRY_COLUMN_NAME,
-                CollectionType::arrow_data_type(),
-                false,
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(Self::GEOMETRY_COLUMN_NAME)
-                    .expect("There should exist a geometry column")
-                    .clone(),
-            );
-        }
-
-        // copy time data
-        columns.push(arrow::datatypes::Field::new(
-            Self::TIME_COLUMN_NAME,
-            TimeInterval::arrow_data_type(),
-            false,
-        ));
-        column_values.push(Arc::new(time_intervals));
-
-        // copy remaining attribute data
-        for (column_name, column_type) in &self.types {
-            columns.push(arrow::datatypes::Field::new(
-                column_name,
-                column_type.arrow_data_type(),
-                column_type.nullable(),
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(column_name)
-                    .expect("The attribute column should exist")
-                    .clone(),
-            );
-        }
-
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            self.table_with_column(
+                Self::TIME_COLUMN_NAME,
+                TimeInterval::arrow_data_type(),
+                Arc::new(time_intervals),
+            )?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -967,7 +805,7 @@ where
     CollectionType: Geometry + ArrowTyped,
 {
     fn len(&self) -> usize {
-        self.table.len()
+        self.table.num_rows()
     }
 
     fn is_simple(&self) -> bool {
@@ -1089,9 +927,9 @@ where
     }
 
     fn byte_size(&self) -> usize {
-        let table_size = self.table.get_array_memory_size();
+        // unlike the arrays, a `RecordBatch` does not count its own stack size
+        let table_size = mem::size_of::<RecordBatch>() + self.table.get_array_memory_size();
 
-        // TODO: store information? avoid re-calculation?
         let map_size = mem::size_of_val(&self.types)
             + self
                 .types
@@ -1247,7 +1085,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), arrays, None)?,
+            RecordBatch::try_new(Arc::new(Schema::new(columns)), arrays)?,
             types,
             cache_hint,
         ))
@@ -1526,12 +1364,11 @@ where
 /// and parses them correctly rounded (feature `float_roundtrip`).
 mod table_serde {
     use super::*;
-    use arrow::datatypes::{FieldRef, Schema};
+    use arrow::datatypes::FieldRef;
     use arrow::json::writer::{
         Encoder, EncoderFactory, EncoderOptions, JsonArray, NullableEncoder,
     };
     use arrow::json::{ReaderBuilder, WriterBuilder};
-    use arrow::record_batch::RecordBatch;
     use arrow_array::cast::AsArray;
     use serde::Serializer;
     use serde::ser::Error as _;
@@ -1547,7 +1384,7 @@ mod table_serde {
         cache_hint: CacheHint,
     }
 
-    pub fn serialize<S>(table: &StructArray, serializer: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S>(table: &RecordBatch, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -1555,9 +1392,7 @@ mod table_serde {
             .with_explicit_nulls(true)
             .with_encoder_factory(Arc::new(TableEncoderFactory))
             .build::<_, JsonArray>(Vec::new());
-        writer
-            .write(&RecordBatch::from(table))
-            .map_err(S::Error::custom)?;
+        writer.write(table).map_err(S::Error::custom)?;
         writer.finish().map_err(S::Error::custom)?;
 
         let mut rows: Vec<Row> =
@@ -1673,12 +1508,12 @@ mod table_serde {
                 .with_strict_mode(true)
                 .build(json_lines.as_slice())?;
 
-            let batch = match reader.next() {
-                Some(batch) => batch?,
+            let table = match reader.next() {
+                Some(table) => table?,
                 None => RecordBatch::new_empty(schema),
             };
 
-            Ok(Self::new_from_internals(batch.into(), types, cache_hint))
+            Ok(Self::new_from_internals(table, types, cache_hint))
         }
     }
 }
@@ -1714,50 +1549,12 @@ where
 
         let feature_array = Self::replace_raw_coords(geometries_ref, coords_buffer)?;
 
-        let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(self.table.num_columns());
-        let mut column_values =
-            Vec::<arrow::array::ArrayRef>::with_capacity(self.table.num_columns());
-
-        // copy geometry data if feature collection is geo collection
-        // if CollectionType::IS_GEOMETRY {
-        columns.push(arrow::datatypes::Field::new(
-            Self::GEOMETRY_COLUMN_NAME,
-            G::arrow_data_type(),
-            false,
-        ));
-        column_values.push(Arc::new(ListArray::from(feature_array)));
-        // }
-
-        // copy time data
-        columns.push(arrow::datatypes::Field::new(
-            Self::TIME_COLUMN_NAME,
-            TimeInterval::arrow_data_type(),
-            false,
-        ));
-        column_values.push(
-            self.table
-                .column_by_name(Self::TIME_COLUMN_NAME)
-                .expect("The time column should exist because it was added to the collection during construction.")
-                .clone(),
-        );
-
-        // copy remaining attribute data
-        for (column_name, column_type) in &self.types {
-            columns.push(arrow::datatypes::Field::new(
-                column_name,
-                column_type.arrow_data_type(),
-                column_type.nullable(),
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(column_name)
-                    .expect("The attribute column should exist becasue `types` and `table` are in sync.")
-                    .clone(),
-            );
-        }
-
         Ok(Self::new_from_internals(
-            StructArray::try_new(columns.into(), column_values, None)?,
+            self.table_with_column(
+                Self::GEOMETRY_COLUMN_NAME,
+                G::arrow_data_type(),
+                Arc::new(ListArray::from(feature_array)),
+            )?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -1768,7 +1565,9 @@ where
 mod tests {
     use super::*;
 
-    use crate::collections::DataCollection;
+    use crate::collections::{
+        DataCollection, GeoFeatureCollectionModifications, GeometryCollection,
+    };
     use crate::primitives::{MultiLineString, MultiPoint, MultiPolygon, NoGeometry};
 
     #[test]
@@ -1812,15 +1611,15 @@ mod tests {
             empty_hash_map_size
         );
 
-        let struct_stack_size = 104;
-        assert_eq!(mem::size_of::<StructArray>(), struct_stack_size);
+        let table_stack_size = 40;
+        assert_eq!(mem::size_of::<RecordBatch>(), table_stack_size);
 
         let arrow_overhead_bytes = 96;
 
         for i in 0..10 {
             let computed_size = gen_collection(i).byte_size();
             let expected_size = empty_hash_map_size
-                + struct_stack_size
+                + table_stack_size
                 + arrow_overhead_bytes
                 + time_interval_size(i);
             assert_eq!(computed_size, expected_size, "failed for i={i}");
@@ -1848,6 +1647,126 @@ mod tests {
                 .rename_columns(&[("foo", "baz"), ("bar", "baz")])
                 .is_err()
         );
+
+        let time_column = FeatureCollection::<NoGeometry>::TIME_COLUMN_NAME;
+        assert!(collection.rename_column(time_column, "baz").is_err());
+        assert!(collection.rename_column("foo", time_column).is_err());
+    }
+
+    #[test]
+    fn it_keeps_the_other_columns_when_modifying_columns() {
+        let time_intervals = vec![
+            TimeInterval::new(0, 1).unwrap(),
+            TimeInterval::new(1, 2).unwrap(),
+        ];
+        let points = MultiPoint::many(vec![vec![(0.0, 0.1)], vec![(1.0, 1.1)]]).unwrap();
+        let foo = FeatureData::NullableInt(vec![Some(1), None]);
+        let bar = FeatureData::Text(vec!["a".to_string(), "b".to_string()]);
+
+        let expected = |time_intervals: &[TimeInterval], attributes: &[(&str, &FeatureData)]| {
+            FeatureCollection::<MultiPoint>::from_data(
+                points.clone(),
+                time_intervals.to_vec(),
+                attributes
+                    .iter()
+                    .map(|&(name, data)| (name.to_string(), data.clone()))
+                    .collect(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+        };
+
+        let data_collection = DataCollection::from_data(
+            vec![],
+            time_intervals.clone(),
+            [("foo".to_string(), foo.clone())].into(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+
+        let collection = data_collection.replace_geometries(points.clone()).unwrap();
+        assert!(
+            collection.equals_ignoring_cache_hint(&expected(&time_intervals, &[("foo", &foo)]))
+        );
+
+        let collection = collection.add_column("bar", bar.clone()).unwrap();
+        assert!(collection.equals_ignoring_cache_hint(&expected(
+            &time_intervals,
+            &[("foo", &foo), ("bar", &bar)]
+        )));
+
+        let collection = collection.rename_column("bar", "baz").unwrap();
+        assert!(collection.equals_ignoring_cache_hint(&expected(
+            &time_intervals,
+            &[("foo", &foo), ("baz", &bar)]
+        )));
+
+        let collection = collection.remove_column("foo").unwrap();
+        assert!(
+            collection.equals_ignoring_cache_hint(&expected(&time_intervals, &[("baz", &bar)]))
+        );
+        assert!(collection.data("foo").is_err());
+
+        let new_time_intervals = [TimeInterval::new(5, 6).unwrap(); 2];
+        let collection = collection.replace_time(&new_time_intervals).unwrap();
+        assert!(
+            collection.equals_ignoring_cache_hint(&expected(&new_time_intervals, &[("baz", &bar)]))
+        );
+    }
+
+    /// The collections access the coordinates and time intervals as slices of the underlying buffers.
+    /// Thus, these must neither have gaps nor start with an offset after a modification.
+    #[test]
+    fn it_has_contiguous_buffers_after_filter_and_append() {
+        fn collection(rows: &[usize]) -> FeatureCollection<MultiPolygon> {
+            let polygon = |row: usize| {
+                let x = row as f64;
+                let ring: Vec<Coordinate2D> = vec![
+                    (x, 0.0).into(),
+                    (x + 1.0, 0.0).into(),
+                    (x + 1.0, 1.0).into(),
+                    (x, 0.0).into(),
+                ];
+                MultiPolygon::new(vec![vec![ring; row % 3 + 1]]).unwrap()
+            };
+            let time_interval = |row: usize| TimeInterval::new(row as i64, row as i64 + 1).unwrap();
+            let foo = rows
+                .iter()
+                .map(|&row| (row % 2 == 0).then_some(row as i64))
+                .collect();
+
+            FeatureCollection::<MultiPolygon>::from_data(
+                rows.iter().copied().map(polygon).collect(),
+                rows.iter().copied().map(time_interval).collect(),
+                [("foo".to_string(), FeatureData::NullableInt(foo))].into(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+        }
+
+        fn assert_same(
+            actual: &FeatureCollection<MultiPolygon>,
+            expected: &FeatureCollection<MultiPolygon>,
+        ) {
+            assert!(actual.equals_ignoring_cache_hint(expected));
+            assert_eq!(actual.coordinates(), expected.coordinates());
+            assert_eq!(actual.feature_offsets(), expected.feature_offsets());
+            assert_eq!(actual.time_intervals(), expected.time_intervals());
+            assert!(actual.byte_size() <= expected.byte_size());
+        }
+
+        let all_rows = [0, 1, 2, 3, 4, 5];
+        let all = collection(&all_rows);
+
+        for kept_rows in [&[][..], &[0, 1, 2], &[3, 4, 5], &[1, 3, 4], &all_rows] {
+            let mask: Vec<bool> = all_rows.iter().map(|row| kept_rows.contains(row)).collect();
+
+            let filtered = all.filter(mask).unwrap();
+            assert_same(&filtered, &collection(kept_rows));
+
+            let appended = filtered.append(&all).unwrap();
+            assert_same(&appended, &collection(&[kept_rows, &all_rows].concat()));
+        }
     }
 
     fn collection_with_all_types() -> FeatureCollection<MultiPoint> {

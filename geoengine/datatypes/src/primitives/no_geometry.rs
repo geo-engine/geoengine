@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::convert::TryFrom;
 
-use arrow::array::{Array, ArrayBuilder, ArrayData, ArrayRef, BooleanArray};
+use arrow::array::{Array, ArrayBuilder, ArrayData, ArrayRef};
 use arrow::datatypes::DataType;
 use arrow::error::ArrowError;
 use serde::{Deserialize, Serialize};
@@ -64,20 +64,6 @@ impl ArrowTyped for NoGeometry {
 
     fn arrow_builder(_capacity: usize) -> Self::ArrowBuilder {
         NoArrowArray
-    }
-
-    fn concat(
-        _a: &Self::ArrowArray,
-        _b: &Self::ArrowArray,
-    ) -> Result<Self::ArrowArray, ArrowError> {
-        unreachable!("There is no concat since there is no geometry")
-    }
-
-    fn filter(
-        _data_array: &Self::ArrowArray,
-        _filter_array: &BooleanArray,
-    ) -> Result<Self::ArrowArray, ArrowError> {
-        unreachable!("There is no filter since there is no geometry")
     }
 
     fn from_vec(_data: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

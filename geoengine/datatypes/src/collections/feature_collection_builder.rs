@@ -7,16 +7,19 @@ use crate::util::arrow::{
     ArrowTyped, downcast_dyn_array_builder, downcast_mut_array, padded_buffer_size,
 };
 use arrow::array::{
-    ArrayBuilder, BooleanArray, BooleanBuilder, Date64Builder, Float64Builder, Int64Builder,
-    PrimitiveArray, PrimitiveBuilder, StringArray, StringBuilder, StructArray, StructBuilder,
-    UInt8Builder,
+    ArrayBuilder, ArrayRef, BooleanArray, BooleanBuilder, Date64Builder, Float64Builder,
+    Int64Builder, PrimitiveArray, PrimitiveBuilder, StringArray, StringBuilder, UInt8Builder,
 };
-use arrow::datatypes::{ArrowPrimitiveType, Date64Type, Field, Float64Type, Int64Type, UInt8Type};
+use arrow::datatypes::{
+    ArrowPrimitiveType, Date64Type, Field, Float64Type, Int64Type, Schema, UInt8Type,
+};
+use arrow::record_batch::RecordBatch;
 use snafu::ensure;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::iter;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 pub trait BuilderProvider {
     type CollectionType: Geometry + ArrowTyped;
@@ -86,6 +89,13 @@ where
 
     /// Stop finishing the header, i.e., the columns of the feature collection to build and return a row builder
     pub fn finish_header(self) -> FeatureCollectionRowBuilder<CollectionType> {
+        let types_size = std::mem::size_of_val(&self.types)
+            + self
+                .types
+                .iter()
+                .map(|(k, v)| std::mem::size_of_val(k) + k.len() + std::mem::size_of_val(v))
+                .sum::<usize>();
+
         FeatureCollectionRowBuilder {
             geometries_builder: CollectionType::arrow_builder(0),
             time_intervals_builder: TimeInterval::arrow_builder(0),
@@ -95,6 +105,7 @@ where
                 .map(|(key, value)| (key.clone(), value.arrow_builder(0)))
                 .collect(),
             types: self.types,
+            types_size,
             rows: 0,
             _collection_type: PhantomData,
             cache_hint: self.cache_hint.clone_with_current_datetime(),
@@ -128,6 +139,8 @@ where
     time_intervals_builder: <TimeInterval as ArrowTyped>::ArrowBuilder,
     builders: HashMap<String, Box<dyn ArrayBuilder>>,
     types: HashMap<String, FeatureDataType>,
+    /// The memory size of `types` in bytes, which is fixed after finishing the header
+    types_size: usize,
     rows: usize,
     // bool builder have no access to nulls, so we have to store it externally
     cache_hint: CacheHint,
@@ -291,14 +304,6 @@ where
     /// * if the data type is unknown or unexpected which must not be the case
     ///
     pub fn estimate_memory_size(&mut self) -> usize {
-        // TODO: store information? avoid re-calculation?
-        let map_size = std::mem::size_of_val(&self.types)
-            + self
-                .types
-                .iter()
-                .map(|(k, v)| std::mem::size_of_val(k) + k.len() + std::mem::size_of_val(v))
-                .sum::<usize>();
-
         let geometry_size =
             CollectionType::estimate_array_memory_size(&mut self.geometries_builder);
 
@@ -355,12 +360,12 @@ where
             })
             .sum::<usize>();
 
-        let arrow_struct_size = std::mem::size_of::<StructArray>()
+        let table_size = std::mem::size_of::<RecordBatch>()
             + geometry_size
             + time_intervals_size
             + attributes_size;
 
-        map_size + arrow_struct_size
+        self.types_size + table_size
     }
 
     /// Build the feature collection
@@ -394,7 +399,9 @@ where
         }
 
         let mut columns = Vec::with_capacity(self.types.len() + 2);
-        let mut builders: Vec<Box<dyn ArrayBuilder>> = Vec::with_capacity(self.types.len() + 2);
+        let mut arrays: Vec<ArrayRef> = Vec::with_capacity(self.types.len() + 2);
+
+        // we use `finish_cloned` here instead of `finish`, because we want to shrink the memory to fit
 
         if CollectionType::IS_GEOMETRY {
             columns.push(Field::new(
@@ -402,7 +409,7 @@ where
                 CollectionType::arrow_data_type(),
                 false,
             ));
-            builders.push(Box::new(self.geometries_builder));
+            arrays.push(ArrayBuilder::finish_cloned(&self.geometries_builder));
         }
 
         columns.push(Field::new(
@@ -410,7 +417,7 @@ where
             TimeInterval::arrow_data_type(),
             false,
         ));
-        builders.push(Box::new(self.time_intervals_builder));
+        arrays.push(ArrayBuilder::finish_cloned(&self.time_intervals_builder));
 
         for (column_name, builder) in self.builders.drain() {
             let column_type = self.types.get(&column_name).expect("column should exist, because the corresponding builder exists and the `types` are in sync with the builders");
@@ -419,22 +426,11 @@ where
                 column_type.arrow_data_type(),
                 column_type.nullable(),
             ));
-            builders.push(builder);
+            arrays.push(builder.finish_cloned());
         }
 
-        let table = {
-            let mut struct_builder = StructBuilder::new(columns, builders);
-
-            for _ in 0..self.rows {
-                struct_builder.append(true);
-            }
-
-            // we use `finish_cloned` here instead of `finish`, because we want to shrink the memory to fit
-            struct_builder.finish_cloned()
-        };
-
         Ok(FeatureCollection::<CollectionType>::new_from_internals(
-            table,
+            RecordBatch::try_new(Arc::new(Schema::new(columns)), arrays)?,
             self.types,
             self.cache_hint,
         ))
