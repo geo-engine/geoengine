@@ -20,10 +20,11 @@ use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, Spati
 use geoengine_datatypes::raster::{
     Grid2D, GridBoundingBox2D, GridShape2D, GridSize, Pixel, RasterTile2D,
 };
+use geoengine_error::classified_error;
 use num::Integer;
 use num_traits::AsPrimitive;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::marker::PhantomData;
 
 /// A neighborhood aggregate operator applies an aggregate function to each raster pixel and its surrounding.
@@ -99,31 +100,36 @@ impl TryFrom<NeighborhoodParams> for Neighborhood {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum NeighborhoodAggregateError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The maximum kernel size is {}x{}, but the kernel has size {}x{}",
-        limit.axis_size_x(), limit.axis_size_y(), actual.axis_size_x(), actual.axis_size_y()
-    ))]
+        limit.axis_size_x(),
+        limit.axis_size_y(),
+        actual.axis_size_x(),
+        actual.axis_size_y()
+    )]
     NeighborhoodTooLarge {
         limit: GridShape2D,
         actual: GridShape2D,
     },
 
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The kernel must have an odd number of rows and columns, but the kernel has size {}x{}",
-        actual.axis_size_x(), actual.axis_size_y()
-    ))]
+        actual.axis_size_x(),
+        actual.axis_size_y()
+    )]
     DimensionsNotOdd { actual: GridShape2D },
 
-    #[snafu(display("The input matrix has irregular dimensions"))]
+    #[error(invalid_input, "The input matrix has irregular dimensions")]
     IrregularDimensions,
 
-    #[snafu(display("The kernel matrix dimensions must not be 0"))]
+    #[error(invalid_input, "The kernel matrix dimensions must not be 0")]
     DimensionsZero,
 
-    #[snafu(display("The kernel matrix must be rectangular"))]
+    #[error(invalid_input, "The kernel matrix must be rectangular")]
     MatrixNotRectangular,
 }
 
@@ -142,8 +148,8 @@ impl RasterOperator for NeighborhoodAggregate {
             .await?;
         let raster_source = initialized_source.raster;
 
-        // dimensions must not be larger as the neighboring tiles
-        let tile_size = raster_source.result_descriptor().spatial_grid.tile_size();
+        // the same limit for all sources, whatever their tile size
+        let tile_size = context.tiling_specification().tile_size;
         let dimensions = self.params.neighborhood.dimensions();
         ensure!(
             dimensions.axis_size_x() <= tile_size.axis_size_x()
@@ -178,6 +184,7 @@ pub struct InitializedNeighborhoodAggregate {
     neighborhood: Neighborhood,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -216,14 +223,14 @@ impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(NeighborhoodAggregate {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.raster_source.optimize(target_resolution)?,
+                raster: self.raster_source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -373,7 +380,10 @@ mod tests {
         primitives::{
             DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInstance, TimeInterval,
         },
-        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileSize},
+        raster::{
+            EmptyGrid, Grid2D, GridBlit, GridBoundingBox2D, GridOrEmpty, RasterTile2D, RenameBands,
+            TileIdx, TileSize,
+        },
         test_data,
         util::{
             assert_image_equals,
@@ -543,6 +553,75 @@ mod tests {
             )
             .tile_origin([-1, 0]),
         );
+    }
+
+    /// The limit is the configured tile size, so a neighborhood can reach across several tiles of a
+    /// source with smaller ones.
+    #[tokio::test]
+    async fn it_gives_the_same_pixels_for_tiles_smaller_than_the_neighborhood() {
+        use crate::processing::{ReTile, ReTileParams};
+        use futures::TryStreamExt as _;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-512, 0], [-1, 511]).unwrap(),
+            TimeInterval::new_instant(TimeInstance::from_millis(1_388_534_400_000).unwrap())
+                .unwrap(),
+            BandSelection::first(),
+        );
+
+        let pixels = async |source: TypedRasterOperator| {
+            let processor = NeighborhoodAggregate {
+                params: NeighborhoodAggregateParams {
+                    neighborhood: NeighborhoodParams::Rectangle {
+                        dimensions: [131, 3],
+                    },
+                    aggregate_function: AggregateFunctionParams::StandardDeviation,
+                },
+                sources: source.into(),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
+            let tiles = processor
+                .raster_query(query.clone(), &query_ctx)
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            let mut all = GridOrEmpty::<_, u8>::from(EmptyGrid::new(query.spatial_bounds()));
+            for tile in &tiles {
+                all.grid_blit_from(&tile.clone().into_inner_positioned_grid());
+            }
+            (tiles.len(), all)
+        };
+
+        let (large_tiles, large) = pixels(ndvi.clone()).await;
+        let (small_tiles, small) = pixels(
+            ReTile {
+                params: ReTileParams {
+                    tile_size: TileSize::new_unchecked(64, 64),
+                },
+                sources: ndvi.into(),
+            }
+            .typed(),
+        )
+        .await;
+
+        assert_eq!((large_tiles, small_tiles), (1, 64));
+        assert!(!large.is_empty());
+        assert_eq!(small, large);
     }
 
     #[tokio::test]

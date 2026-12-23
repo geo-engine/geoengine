@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import onnx
 from geoengine_api_client.models import (
+    Measurement,
+    MlModelInputDimOrder,
     MlModelInputNoDataHandling,
     MlModelInputNoDataHandlingVariant,
     MlModelMetadata,
@@ -13,13 +15,14 @@ from geoengine_api_client.models import (
     MlModelOutputNoDataHandlingVariant,
     MlTensorShape3D,
     RasterDataType,
+    UnitlessMeasurement,
 )
 from onnx import TensorShapeProto as TSP
 from skl2onnx import to_onnx
 from sklearn.ensemble import RandomForestClassifier
 
 import geoengine as ge
-from geoengine.ml import model_dim_to_tensorshape
+from geoengine.ml import model_dim_to_tensorshape, model_dims_fit
 from geoengine.processing_graph_builder.operators import GdalSource, OnnxObjectDetection, RasterTypeConversion
 from tests.ge_test import GeoEngineTestInstance
 
@@ -74,6 +77,37 @@ class MlModelTests(unittest.TestCase):
         mts_4d_v = MlTensorShape3D(bands=4, y=512, x=512)
         self.assertEqual(model_dim_to_tensorshape(dim_4d_v), mts_4d_v)
 
+    def test_model_dims_fit(self) -> None:
+        """Test model_dims_fit"""
+
+        def dims(*sizes: int | None) -> list[TSP.Dimension]:
+            return [TSP.Dimension(dim_value=size) if size else TSP.Dimension(dim_param="n") for size in sizes]
+
+        pixel = MlTensorShape3D(y=1, x=1, bands=4)
+        tile = MlTensorShape3D(y=512, x=256, bands=3)
+        tile_single_band = MlTensorShape3D(y=512, x=256, bands=1)
+
+        self.assertTrue(model_dims_fit(dims(None, 4), pixel))
+        self.assertTrue(model_dims_fit(dims(4), pixel, bands_first=True))
+        self.assertFalse(model_dims_fit(dims(None, 3), pixel))
+
+        self.assertTrue(model_dims_fit(dims(1, 512, 256, 3), tile))
+        self.assertFalse(model_dims_fit(dims(1, 256, 512, 3), tile))
+        self.assertFalse(model_dims_fit(dims(1, 3, 512, 256), tile))
+        self.assertTrue(model_dims_fit(dims(1, 3, 512, 256), tile, bands_first=True))
+
+        # dynamic sizes
+        self.assertTrue(model_dims_fit(dims(None, None, None, 3), tile))
+        self.assertTrue(model_dims_fit(dims(None, 3, None, None), tile, bands_first=True))
+        self.assertFalse(model_dims_fit(dims(None, 2, None, None), tile, bands_first=True))
+
+        # a single band may be left out
+        self.assertTrue(model_dims_fit(dims(None, 512, 256), tile_single_band))
+        self.assertTrue(model_dims_fit(dims(None, 1, None, None), tile_single_band, bands_first=True))
+
+        # a batch of several tiles is not supported
+        self.assertFalse(model_dims_fit(dims(2, 512, 256, 3), tile))
+
     def test_uploading_onnx_model(self) -> None:
         clf = RandomForestClassifier(random_state=42)
         training_x = np.array([[1, 2], [3, 4]], dtype=np.float32)
@@ -107,6 +141,8 @@ class MlModelTests(unittest.TestCase):
                         output_no_data_handling=MlModelOutputNoDataHandling(
                             variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                         ),
+                        output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                        input_dim_order=MlModelInputDimOrder.BANDSLAST,
                     ),
                     display_name="Decision Tree",
                     description="A simple decision tree model",
@@ -149,13 +185,15 @@ class MlModelTests(unittest.TestCase):
                             output_no_data_handling=MlModelOutputNoDataHandling(
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
+                            output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                            input_dim_order=MlModelInputDimOrder.BANDSLAST,
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
                     ),
                 )
             self.assertEqual(
-                str(exception.exception), "Input shape y=1 x=1 bands=2 and metadata y=1 x=1 bands=4 not equal!"
+                str(exception.exception), "Input dimensions [-1, 2] do not fit the metadata y=1 x=1 bands=4!"
             )
 
             with self.assertRaises(ge.InputException) as exception:
@@ -175,6 +213,8 @@ class MlModelTests(unittest.TestCase):
                             output_no_data_handling=MlModelOutputNoDataHandling(
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
+                            output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                            input_dim_order=MlModelInputDimOrder.BANDSLAST,
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
@@ -202,6 +242,8 @@ class MlModelTests(unittest.TestCase):
                             output_no_data_handling=MlModelOutputNoDataHandling(
                                 variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                             ),
+                            output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                            input_dim_order=MlModelInputDimOrder.BANDSLAST,
                         ),
                         display_name="Decision Tree",
                         description="A simple decision tree model",
@@ -240,6 +282,8 @@ class MlModelTests(unittest.TestCase):
                         output_no_data_handling=MlModelOutputNoDataHandling(
                             variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                         ),
+                        output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                        input_dim_order=MlModelInputDimOrder.BANDSLAST,
                     ),
                     display_name="Test Detection",
                     description="An 8 × 8 window to 64 boxes of 2 classes",

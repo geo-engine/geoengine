@@ -51,6 +51,8 @@ class TestMlModelMetadata(unittest.TestCase):
                 output_no_data_handling = geoengine_api_client.models.ml_model_output_no_data_handling.MlModelOutputNoDataHandling(
                     variant = 'encodedNoData', 
                     no_data_value = 1.337, ),
+                output_measurement = None,
+                input_dim_order = 'bandsLast',
                 resolution_independent = True
             )
         else:
@@ -71,6 +73,8 @@ class TestMlModelMetadata(unittest.TestCase):
                 output_no_data_handling = geoengine_api_client.models.ml_model_output_no_data_handling.MlModelOutputNoDataHandling(
                     variant = 'encodedNoData', 
                     no_data_value = 1.337, ),
+                output_measurement = None,
+                input_dim_order = 'bandsLast',
         )
         """
 

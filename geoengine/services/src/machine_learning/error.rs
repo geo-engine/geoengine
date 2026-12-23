@@ -1,32 +1,25 @@
 use geoengine_datatypes::machine_learning::MlModelName;
-use snafu::Snafu;
+use geoengine_error::classified_error;
 use strum::IntoStaticStr;
 
-#[derive(Debug, Snafu, IntoStaticStr)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(MachineLearningError)), module(error))] // disables default `Snafu` suffix
+#[classified_error(module = error)]
+#[derive(IntoStaticStr)]
 pub enum MachineLearningError {
-    CouldNotFindMlModelFile {
-        source: Box<crate::error::Error>,
-    },
-    ModelNotFound {
-        name: MlModelName,
-    },
-    DuplicateMlModelName {
-        name: MlModelName,
-    },
-    InvalidModelNamespace {
-        name: MlModelName,
-    },
-    #[snafu(display("An unexpected database error occurred."))]
-    Postgres {
-        source: tokio_postgres::Error,
-    },
-    #[snafu(display("An unexpected database error occurred."))]
+    #[error(internal, caused_by)]
+    CouldNotFindMlModelFile { source: Box<crate::error::Error> },
+    #[error(not_found, "Model '{name}' does not exist or is not accessible")]
+    ModelNotFound { name: MlModelName },
+    #[error(conflict)]
+    DuplicateMlModelName { name: MlModelName },
+    #[error(invalid_input)]
+    InvalidModelNamespace { name: MlModelName },
+    #[error(internal, "An unexpected database error occurred.")]
+    Postgres { source: tokio_postgres::Error },
+    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
     Bb8 {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },
-    #[snafu(display("An underlying MachineLearningError occured: {source}"))]
+    #[error(label, "An underlying MachineLearningError occured: {source}")]
     MachineLearning {
         source: Box<geoengine_operators::machine_learning::MachineLearningError>,
     },

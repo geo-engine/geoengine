@@ -1,4 +1,4 @@
-use geoengine_datatypes::error::ErrorReport;
+use geoengine_error::ErrorReport;
 use geoengine_services::{
     config::{self, ConfigElement, get_config_element},
     error::Result,

@@ -12,6 +12,13 @@
  */
 
 import { mapValues } from '../runtime';
+import type { Measurement } from './Measurement';
+import {
+    MeasurementFromJSON,
+    MeasurementFromJSONTyped,
+    MeasurementToJSON,
+    MeasurementToJSONTyped,
+} from './Measurement';
 import type { MlModelOutputNoDataHandling } from './MlModelOutputNoDataHandling';
 import {
     MlModelOutputNoDataHandlingFromJSON,
@@ -19,6 +26,13 @@ import {
     MlModelOutputNoDataHandlingToJSON,
     MlModelOutputNoDataHandlingToJSONTyped,
 } from './MlModelOutputNoDataHandling';
+import type { MlModelInputDimOrder } from './MlModelInputDimOrder';
+import {
+    MlModelInputDimOrderFromJSON,
+    MlModelInputDimOrderFromJSONTyped,
+    MlModelInputDimOrderToJSON,
+    MlModelInputDimOrderToJSONTyped,
+} from './MlModelInputDimOrder';
 import type { MlModelInputNoDataHandling } from './MlModelInputNoDataHandling';
 import {
     MlModelInputNoDataHandlingFromJSON,
@@ -72,6 +86,14 @@ export interface MlModelMetadata {
      */
     outputNoDataHandling: MlModelOutputNoDataHandling;
     /**
+     * The measurement of the output band, e.g. the class names of a classification
+     */
+    outputMeasurement: Measurement;
+    /**
+     * The order of the model's tensor dimensions
+     */
+    inputDimOrder: MlModelInputDimOrder;
+    /**
      * The model also gives meaningful results on coarser pixels than its training data, so it
      * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
      */
@@ -90,6 +112,8 @@ export function instanceOfMlModelMetadata(value: object): value is MlModelMetada
     if (!('outputShape' in value) || value['outputShape'] === undefined) return false;
     if (!('inputNoDataHandling' in value) || value['inputNoDataHandling'] === undefined) return false;
     if (!('outputNoDataHandling' in value) || value['outputNoDataHandling'] === undefined) return false;
+    if (!('outputMeasurement' in value) || value['outputMeasurement'] === undefined) return false;
+    if (!('inputDimOrder' in value) || value['inputDimOrder'] === undefined) return false;
     return true;
 }
 
@@ -109,6 +133,8 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
+        'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
+        'inputDimOrder': MlModelInputDimOrderFromJSON(json['inputDimOrder']),
         'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
     };
 }
@@ -130,6 +156,8 @@ export function MlModelMetadataToJSONTyped(value?: MlModelMetadata | null, ignor
         'outputShape': MlTensorShape3DToJSON(value['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingToJSON(value['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
+        'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
+        'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
         'resolutionIndependent': value['resolutionIndependent'],
     };
 }

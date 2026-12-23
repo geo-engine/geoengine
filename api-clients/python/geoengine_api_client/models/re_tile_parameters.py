@@ -18,7 +18,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List
 from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
@@ -28,7 +28,7 @@ class ReTileParameters(BaseModel):
     """
     Parameters for the `ReTile` operator.
     """ # noqa: E501
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Override the output tile size. If `None`, the configured default tile size is used. A size smaller than the input's reads each input tile once per output tile that overlaps it.", alias="tileSize")
+    tile_size: Annotated[List[Annotated[int, Field(strict=True, ge=1)]], Field(min_length=2, max_length=2)] = Field(description="The output tile size. A size that is not a multiple of the input's reads input tiles once per output tile that overlaps them.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["tileSize"]
 
     model_config = ConfigDict(
@@ -70,11 +70,6 @@ class ReTileParameters(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # set to None if tile_size (nullable) is None
-        # and model_fields_set contains the field
-        if self.tile_size is None and "tile_size" in self.model_fields_set:
-            _dict['tileSize'] = None
-
         return _dict
 
     @classmethod

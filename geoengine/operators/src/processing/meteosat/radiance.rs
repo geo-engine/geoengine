@@ -141,6 +141,7 @@ impl RasterOperator for Radiance {
     span_fn!(Radiance);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRadiance {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -195,14 +196,14 @@ impl InitializedRasterOperator for InitializedRadiance {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(Radiance {
             params: RadianceParams {},
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -351,7 +352,7 @@ mod tests {
     #[tokio::test]
     async fn test_ok() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -387,7 +388,7 @@ mod tests {
     #[tokio::test]
     async fn test_empty_raster() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -420,7 +421,7 @@ mod tests {
     #[tokio::test]
     async fn test_missing_offset() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
         let result = test_util::process(
@@ -445,7 +446,7 @@ mod tests {
     #[tokio::test]
     async fn test_missing_slope() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -471,7 +472,7 @@ mod tests {
     #[tokio::test]
     async fn test_invalid_measurement_unitless() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -498,7 +499,7 @@ mod tests {
     #[tokio::test]
     async fn test_invalid_measurement_continuous() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -532,7 +533,7 @@ mod tests {
     #[tokio::test]
     async fn test_invalid_measurement_classification() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 

@@ -1097,7 +1097,8 @@ where
     }
 }
 
-/// Tiles a query looks up or computes at the same time, like the read-ahead of the GDAL sources.
+/// Tiles of the configured size that a query looks up or computes at the same time, like the
+/// read-ahead of the GDAL sources.
 const TILE_READ_AHEAD: usize = 16;
 
 pub struct RasterCacheOperator<Source>
@@ -1121,6 +1122,7 @@ struct WorkItem {
     tile_info: TileInformation,
 }
 
+#[async_trait::async_trait]
 impl<Source> InitializedRasterOperator for RasterCacheOperator<Source>
 where
     Source: InitializedRasterOperator,
@@ -1138,35 +1140,35 @@ where
 
         Ok(match source_qp {
             TypedRasterQueryProcessor::U8(s) => {
-                TypedRasterQueryProcessor::U8(RasterCacheQueryProcessor::boxed_new(s, name.clone()))
+                TypedRasterQueryProcessor::U8(RasterCacheQueryProcessor::boxed_new(s, name))
             }
-            TypedRasterQueryProcessor::U16(s) => TypedRasterQueryProcessor::U16(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::U32(s) => TypedRasterQueryProcessor::U32(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::U64(s) => TypedRasterQueryProcessor::U64(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
+            TypedRasterQueryProcessor::U16(s) => {
+                TypedRasterQueryProcessor::U16(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::U32(s) => {
+                TypedRasterQueryProcessor::U32(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::U64(s) => {
+                TypedRasterQueryProcessor::U64(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
             TypedRasterQueryProcessor::I8(s) => {
-                TypedRasterQueryProcessor::I8(RasterCacheQueryProcessor::boxed_new(s, name.clone()))
+                TypedRasterQueryProcessor::I8(RasterCacheQueryProcessor::boxed_new(s, name))
             }
-            TypedRasterQueryProcessor::I16(s) => TypedRasterQueryProcessor::I16(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::I32(s) => TypedRasterQueryProcessor::I32(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::I64(s) => TypedRasterQueryProcessor::I64(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::F32(s) => TypedRasterQueryProcessor::F32(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
-            TypedRasterQueryProcessor::F64(s) => TypedRasterQueryProcessor::F64(
-                RasterCacheQueryProcessor::boxed_new(s, name.clone()),
-            ),
+            TypedRasterQueryProcessor::I16(s) => {
+                TypedRasterQueryProcessor::I16(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::I32(s) => {
+                TypedRasterQueryProcessor::I32(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::I64(s) => {
+                TypedRasterQueryProcessor::I64(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::F32(s) => {
+                TypedRasterQueryProcessor::F32(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
+            TypedRasterQueryProcessor::F64(s) => {
+                TypedRasterQueryProcessor::F64(RasterCacheQueryProcessor::boxed_new(s, name))
+            }
         })
     }
 
@@ -1182,11 +1184,11 @@ where
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 
@@ -1218,6 +1220,10 @@ where
         ctx: &'a dyn QueryContext,
     ) -> Pin<Box<dyn Stream<Item = Result<RasterTile2D<T>>> + Send + 'a>> {
         let work = Arc::new(work);
+        let read_ahead = ctx.tiling_specification().read_ahead(
+            TILE_READ_AHEAD,
+            self.source.result_descriptor().spatial_grid.tile_size(),
+        );
 
         Box::pin(time_intervals.flat_map(
             move |time_interval| -> Pin<
@@ -1244,7 +1250,7 @@ where
                             let work = work.clone();
                             async move { self.cached_tile(&work[idx], time_interval, ctx).await }
                         })
-                        .buffered(TILE_READ_AHEAD),
+                        .buffered(read_ahead),
                 )
             },
         ))

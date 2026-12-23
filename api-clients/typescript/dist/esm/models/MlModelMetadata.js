@@ -10,7 +10,9 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { MeasurementFromJSON, MeasurementToJSON, } from './Measurement';
 import { MlModelOutputNoDataHandlingFromJSON, MlModelOutputNoDataHandlingToJSON, } from './MlModelOutputNoDataHandling';
+import { MlModelInputDimOrderFromJSON, MlModelInputDimOrderToJSON, } from './MlModelInputDimOrder';
 import { MlModelInputNoDataHandlingFromJSON, MlModelInputNoDataHandlingToJSON, } from './MlModelInputNoDataHandling';
 import { MlTensorShape3DFromJSON, MlTensorShape3DToJSON, } from './MlTensorShape3D';
 import { RasterDataTypeFromJSON, RasterDataTypeToJSON, } from './RasterDataType';
@@ -30,6 +32,10 @@ export function instanceOfMlModelMetadata(value) {
         return false;
     if (!('outputNoDataHandling' in value) || value['outputNoDataHandling'] === undefined)
         return false;
+    if (!('outputMeasurement' in value) || value['outputMeasurement'] === undefined)
+        return false;
+    if (!('inputDimOrder' in value) || value['inputDimOrder'] === undefined)
+        return false;
     return true;
 }
 export function MlModelMetadataFromJSON(json) {
@@ -46,6 +52,8 @@ export function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
+        'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
+        'inputDimOrder': MlModelInputDimOrderFromJSON(json['inputDimOrder']),
         'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
     };
 }
@@ -63,6 +71,8 @@ export function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputShape': MlTensorShape3DToJSON(value['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingToJSON(value['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
+        'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
+        'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
         'resolutionIndependent': value['resolutionIndependent'],
     };
 }

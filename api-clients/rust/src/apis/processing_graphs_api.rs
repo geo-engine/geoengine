@@ -32,7 +32,7 @@ pub enum GetProcessingGraphAllMetadataZipHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum GetProcessingGraphFootprintsHandlerError {
-    Status400(models::ErrorResponse),
+    Status400(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -68,6 +68,13 @@ pub enum RasterStreamWebsocketError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RegisterProcessingGraphHandlerError {
+    UnknownValue(serde_json::Value),
+}
+
+/// struct for typed errors of method [`vector_stream_websocket`]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum VectorStreamWebsocketError {
     UnknownValue(serde_json::Value),
 }
 
@@ -383,6 +390,40 @@ pub async fn register_processing_graph_handler(configuration: &configuration::Co
     } else {
         let content = resp.text().await?;
         let entity: Option<RegisterProcessingGraphHandlerError> = serde_json::from_str(&content).ok();
+        Err(Error::ResponseError(ResponseContent { status, content, entity }))
+    }
+}
+
+pub async fn vector_stream_websocket(configuration: &configuration::Configuration, id: &str, spatial_bounds: &str, time_interval: &str, result_type: models::RasterStreamWebsocketResultType) -> Result<(), Error<VectorStreamWebsocketError>> {
+    // add a prefix to parameters to efficiently prevent name collisions
+    let p_path_id = id;
+    let p_query_spatial_bounds = spatial_bounds;
+    let p_query_time_interval = time_interval;
+    let p_query_result_type = result_type;
+
+    let uri_str = format!("{}/processingGraphs/{id}/vectorStream", configuration.base_path, id=crate::apis::urlencode(p_path_id));
+    let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+
+    req_builder = req_builder.query(&[("spatialBounds", &p_query_spatial_bounds.to_string())]);
+    req_builder = req_builder.query(&[("timeInterval", &p_query_time_interval.to_string())]);
+    req_builder = req_builder.query(&[("resultType", &p_query_result_type.to_string())]);
+    if let Some(ref user_agent) = configuration.user_agent {
+        req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+    }
+    if let Some(ref token) = configuration.bearer_access_token {
+        req_builder = req_builder.bearer_auth(token.to_owned());
+    };
+
+    let req = req_builder.build()?;
+    let resp = configuration.client.execute(req).await?;
+
+    let status = resp.status();
+
+    if !status.is_client_error() && !status.is_server_error() {
+        Ok(())
+    } else {
+        let content = resp.text().await?;
+        let entity: Option<VectorStreamWebsocketError> = serde_json::from_str(&content).ok();
         Err(Error::ResponseError(ResponseContent { status, content, entity }))
     }
 }

@@ -19,6 +19,8 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Any, ClassVar, Dict, List, Optional
+from geoengine_api_client.models.measurement import Measurement
+from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling
 from geoengine_api_client.models.ml_model_output_no_data_handling import MlModelOutputNoDataHandling
 from geoengine_api_client.models.ml_tensor_shape3_d import MlTensorShape3D
@@ -37,8 +39,10 @@ class MlModelMetadata(BaseModel):
     output_shape: MlTensorShape3D = Field(alias="outputShape")
     input_no_data_handling: MlModelInputNoDataHandling = Field(alias="inputNoDataHandling")
     output_no_data_handling: MlModelOutputNoDataHandling = Field(alias="outputNoDataHandling")
+    output_measurement: Measurement = Field(description="The measurement of the output band, e.g. the class names of a classification", alias="outputMeasurement")
+    input_dim_order: MlModelInputDimOrder = Field(description="The order of the model's tensor dimensions", alias="inputDimOrder")
     resolution_independent: Optional[StrictBool] = Field(default=None, description="The model also gives meaningful results on coarser pixels than its training data, so it may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.", alias="resolutionIndependent")
-    __properties: ClassVar[List[str]] = ["inputType", "outputType", "inputShape", "outputShape", "inputNoDataHandling", "outputNoDataHandling", "resolutionIndependent"]
+    __properties: ClassVar[List[str]] = ["inputType", "outputType", "inputShape", "outputShape", "inputNoDataHandling", "outputNoDataHandling", "outputMeasurement", "inputDimOrder", "resolutionIndependent"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -91,6 +95,9 @@ class MlModelMetadata(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of output_no_data_handling
         if self.output_no_data_handling:
             _dict['outputNoDataHandling'] = self.output_no_data_handling.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of output_measurement
+        if self.output_measurement:
+            _dict['outputMeasurement'] = self.output_measurement.to_dict()
         return _dict
 
     @classmethod
@@ -109,6 +116,8 @@ class MlModelMetadata(BaseModel):
             "outputShape": MlTensorShape3D.from_dict(obj["outputShape"]) if obj.get("outputShape") is not None else None,
             "inputNoDataHandling": MlModelInputNoDataHandling.from_dict(obj["inputNoDataHandling"]) if obj.get("inputNoDataHandling") is not None else None,
             "outputNoDataHandling": MlModelOutputNoDataHandling.from_dict(obj["outputNoDataHandling"]) if obj.get("outputNoDataHandling") is not None else None,
+            "outputMeasurement": Measurement.from_dict(obj["outputMeasurement"]) if obj.get("outputMeasurement") is not None else None,
+            "inputDimOrder": obj.get("inputDimOrder"),
             "resolutionIndependent": obj.get("resolutionIndependent")
         })
         return _obj

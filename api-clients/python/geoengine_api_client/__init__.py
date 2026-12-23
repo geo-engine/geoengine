@@ -137,7 +137,6 @@ __all__ = [
     "EbvPortalDataProviderDefinition",
     "EdrDataProviderDefinition",
     "EdrVectorSpec",
-    "ErrorResponse",
     "Expression",
     "ExpressionParameters",
     "Extent",
@@ -214,6 +213,7 @@ __all__ = [
     "MetaDataDefinition",
     "MetaDataSuggestion",
     "MlModel",
+    "MlModelInputDimOrder",
     "MlModelInputNoDataHandling",
     "MlModelInputNoDataHandlingVariant",
     "MlModelMetadata",
@@ -296,6 +296,7 @@ __all__ = [
     "PolygonRasterizationValueConstant",
     "PolygonRasterizationValueCount",
     "PolygonSymbology",
+    "ProblemDetails",
     "ProcessingGraph",
     "ProcessingGraphReadStatus",
     "Project",
@@ -634,7 +635,6 @@ from geoengine_api_client.models.downsampling_resolution_resolution import Downs
 from geoengine_api_client.models.ebv_portal_data_provider_definition import EbvPortalDataProviderDefinition as EbvPortalDataProviderDefinition
 from geoengine_api_client.models.edr_data_provider_definition import EdrDataProviderDefinition as EdrDataProviderDefinition
 from geoengine_api_client.models.edr_vector_spec import EdrVectorSpec as EdrVectorSpec
-from geoengine_api_client.models.error_response import ErrorResponse as ErrorResponse
 from geoengine_api_client.models.expression import Expression as Expression
 from geoengine_api_client.models.expression_parameters import ExpressionParameters as ExpressionParameters
 from geoengine_api_client.models.extent import Extent as Extent
@@ -711,6 +711,7 @@ from geoengine_api_client.models.measurement import Measurement as Measurement
 from geoengine_api_client.models.meta_data_definition import MetaDataDefinition as MetaDataDefinition
 from geoengine_api_client.models.meta_data_suggestion import MetaDataSuggestion as MetaDataSuggestion
 from geoengine_api_client.models.ml_model import MlModel as MlModel
+from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder as MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling as MlModelInputNoDataHandling
 from geoengine_api_client.models.ml_model_input_no_data_handling_variant import MlModelInputNoDataHandlingVariant as MlModelInputNoDataHandlingVariant
 from geoengine_api_client.models.ml_model_metadata import MlModelMetadata as MlModelMetadata
@@ -793,6 +794,7 @@ from geoengine_api_client.models.polygon_rasterization_value_attribute import Po
 from geoengine_api_client.models.polygon_rasterization_value_constant import PolygonRasterizationValueConstant as PolygonRasterizationValueConstant
 from geoengine_api_client.models.polygon_rasterization_value_count import PolygonRasterizationValueCount as PolygonRasterizationValueCount
 from geoengine_api_client.models.polygon_symbology import PolygonSymbology as PolygonSymbology
+from geoengine_api_client.models.problem_details import ProblemDetails as ProblemDetails
 from geoengine_api_client.models.processing_graph import ProcessingGraph as ProcessingGraph
 from geoengine_api_client.models.processing_graph_read_status import ProcessingGraphReadStatus as ProcessingGraphReadStatus
 from geoengine_api_client.models.project import Project as Project

@@ -36,11 +36,14 @@ class TestReTileParameters(unittest.TestCase):
         if include_optional:
             return ReTileParameters(
                 tile_size = [
-                    64
+                    1
                     ]
             )
         else:
             return ReTileParameters(
+                tile_size = [
+                    1
+                    ],
         )
         """
 

@@ -733,11 +733,10 @@ pub struct ReTile {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReTileParameters {
-    /// Override the output tile size.
-    /// If `None`, the configured default tile size is used.
-    /// A size smaller than the input's reads each input tile once per output tile that overlaps it.
+    /// The output tile size.
+    /// A size that is not a multiple of the input's reads input tiles once per output tile that overlaps them.
     #[schema(examples(json!([1024, 1024])))]
-    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
+    pub tile_size: crate::api::model::datatypes::TileSize,
 }
 
 impl TryFrom<ReTile> for OperatorsReTile {
@@ -746,7 +745,7 @@ impl TryFrom<ReTile> for OperatorsReTile {
     fn try_from(value: ReTile) -> Result<Self, Self::Error> {
         Ok(OperatorsReTile {
             params: OperatorsReTileParameters {
-                tile_size: value.params.tile_size.map(Into::into),
+                tile_size: value.params.tile_size.into(),
             },
             sources: (*value.sources).try_into()?,
         })
@@ -1970,11 +1969,12 @@ impl TryFrom<NeighborhoodAggregate> for OperatorsNeighborhoodAggregate {
 
 /// The `Onnx` operator applies a machine learning model to a raster stack.
 ///
-/// The model gets all bands of its input as one NHWC tensor `[1, rows, columns, bands]` of its input
-/// data type, which must be the data type of the input raster. A model with a 1×1 input and
-/// output is applied to every pixel. Any other model is applied to each output tile: it reads the
-/// tile's pixels and a halo of neighbouring pixels around them, and its output becomes the tile.
-/// Model inputs and outputs may have at most 4096 rows and columns.
+/// The model gets all bands of its input as one tensor of its input data type, which must be the
+/// data type of the input raster, in the dimension order of its metadata. A model with a 1×1 input
+/// and output is applied to every pixel. Any other model is applied to each output tile: it reads
+/// the tile's pixels and a halo of neighbouring pixels around them, and its output becomes the
+/// tile. Model inputs and outputs may have at most as many rows and columns as the largest tile
+/// size of the server (`max_tile_size_pixels`, 2048 by default).
 ///
 /// ## Tiles and halo
 ///
@@ -3786,7 +3786,7 @@ mod tests {
         let api = ReTile {
             r#type: Default::default(),
             params: ReTileParameters {
-                tile_size: Some(TileSize::new_unchecked(4, 8).into()),
+                tile_size: TileSize::new_unchecked(4, 8).into(),
             },
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::GdalSource(GdalSource {
@@ -3800,10 +3800,7 @@ mod tests {
 
         let operators = OperatorsReTile::try_from(api).expect("conversion failed");
 
-        assert_eq!(
-            operators.params.tile_size,
-            Some(TileSize::new_unchecked(4, 8))
-        );
+        assert_eq!(operators.params.tile_size, TileSize::new_unchecked(4, 8));
     }
 
     #[test]

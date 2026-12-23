@@ -19,17 +19,17 @@ import { mapValues } from '../runtime';
  */
 export interface ReTileParameters {
     /**
-     * Override the output tile size.
-     * If `None`, the configured default tile size is used.
-     * A size smaller than the input's reads each input tile once per output tile that overlaps it.
+     * The output tile size.
+     * A size that is not a multiple of the input's reads input tiles once per output tile that overlaps them.
      */
-    tileSize?: Array<number> | null;
+    tileSize: Array<number>;
 }
 
 /**
  * Check if a given object implements the ReTileParameters interface.
  */
 export function instanceOfReTileParameters(value: object): value is ReTileParameters {
+    if (!('tileSize' in value) || value['tileSize'] === undefined) return false;
     return true;
 }
 
@@ -43,7 +43,7 @@ export function ReTileParametersFromJSONTyped(json: any, ignoreDiscriminator: bo
     }
     return {
         
-        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileSize': json['tileSize'],
     };
 }
 

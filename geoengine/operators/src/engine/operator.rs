@@ -163,7 +163,7 @@ pub trait InitializedRasterOperator: Send + Sync {
     }
 
     /// Optimize the operator graph for a given resolution
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError>;
@@ -176,6 +176,7 @@ pub trait InitializedRasterOperator: Send + Sync {
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let optimized = self
             .optimize(resolution)
+            .await
             .context(crate::error::Optimization)?;
         optimized
             .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
@@ -183,6 +184,7 @@ pub trait InitializedRasterOperator: Send + Sync {
     }
 }
 
+#[async_trait::async_trait]
 pub trait InitializedVectorOperator: Send + Sync {
     /// Get the result descriptor of the `Operator`
     fn result_descriptor(&self) -> &VectorResultDescriptor;
@@ -214,7 +216,7 @@ pub trait InitializedVectorOperator: Send + Sync {
     }
 
     /// Optimize the operator graph for a given resolution
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError>;
@@ -223,11 +225,18 @@ pub trait InitializedVectorOperator: Send + Sync {
 /// A canonic name for an operator and its sources
 /// We use a byte representation of the operator json
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CanonicOperatorName(Vec<u8>);
+pub struct CanonicOperatorName {
+    json: Vec<u8>,
+    /// see [`Self::with_tile_size`]
+    tile_size: Option<TileSize>,
+}
 
 impl CanonicOperatorName {
     pub fn new<T: Serialize>(value: &T) -> Result<Self> {
-        Ok(CanonicOperatorName(serde_json::to_vec(&value)?))
+        Ok(CanonicOperatorName {
+            json: serde_json::to_vec(&value)?,
+            tile_size: None,
+        })
     }
 
     ///
@@ -236,21 +245,22 @@ impl CanonicOperatorName {
     /// if the value cannot be serialized as json
     ///
     pub fn new_unchecked<T: Serialize>(value: &T) -> Self {
-        CanonicOperatorName(serde_json::to_vec(&value).expect("it should be checked by the caller"))
+        Self::new(value).expect("it should be checked by the caller")
     }
 
     /// This name for the tiles of `tile_size`, for caches that must keep tiles of other sizes apart
     #[must_use]
-    pub fn with_tile_size(mut self, tile_size: TileSize) -> Self {
-        let [y, x] = tile_size.into_inner();
-        self.0.extend_from_slice(format!("@{y}x{x}").as_bytes());
-        self
+    pub fn with_tile_size(self, tile_size: TileSize) -> Self {
+        Self {
+            tile_size: Some(tile_size),
+            ..self
+        }
     }
 }
 
 impl ByteSize for CanonicOperatorName {
     fn heap_byte_size(&self) -> usize {
-        self.0.heap_byte_size()
+        self.json.heap_byte_size()
     }
 }
 
@@ -265,11 +275,15 @@ where
 
 impl std::fmt::Display for CanonicOperatorName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = String::from_utf8_lossy(&self.0);
-        write!(f, "{s}")
+        write!(f, "{}", String::from_utf8_lossy(&self.json))?;
+        if let Some(tile_size) = self.tile_size {
+            write!(f, " in tiles of {tile_size}")?;
+        }
+        Ok(())
     }
 }
 
+#[async_trait::async_trait]
 pub trait InitializedPlotOperator: Send + Sync {
     /// Get the result descriptor of the `Operator`
     fn result_descriptor(&self) -> &PlotResultDescriptor;
@@ -289,12 +303,13 @@ pub trait InitializedPlotOperator: Send + Sync {
     fn canonic_name(&self) -> CanonicOperatorName;
 
     /// Optimize the operator graph for a given resolution
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError>;
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for Box<dyn InitializedRasterOperator> {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         self.as_ref().result_descriptor()
@@ -320,14 +335,15 @@ impl InitializedRasterOperator for Box<dyn InitializedRasterOperator> {
         self.as_ref().data()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.as_ref().optimize(resolution)
+        self.as_ref().optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for Box<dyn InitializedVectorOperator> {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         self.as_ref().result_descriptor()
@@ -353,14 +369,15 @@ impl InitializedVectorOperator for Box<dyn InitializedVectorOperator> {
         self.as_ref().data()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
-        self.as_ref().optimize(resolution)
+        self.as_ref().optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for Box<dyn InitializedPlotOperator> {
     fn result_descriptor(&self) -> &PlotResultDescriptor {
         self.as_ref().result_descriptor()
@@ -374,11 +391,11 @@ impl InitializedPlotOperator for Box<dyn InitializedPlotOperator> {
         self.as_ref().canonic_name()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
-        self.as_ref().optimize(resolution)
+        self.as_ref().optimize(resolution).await
     }
 }
 
@@ -483,10 +500,10 @@ mod tests {
     #[test]
     fn op_name_byte_size() {
         let op = CanonicOperatorName::new_unchecked(&json!({"foo": "bar"}));
-        assert_eq!(op.byte_size(), 37);
+        assert_eq!(op.byte_size(), 53);
 
         let op = CanonicOperatorName::new_unchecked(&json!({"foo": {"bar": [1,2,3]}}));
-        assert_eq!(op.byte_size(), 47);
+        assert_eq!(op.byte_size(), 63);
     }
 
     /// The serialized form is persisted and hashed for processing graph ids, so it must stay stable.

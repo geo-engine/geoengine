@@ -1,7 +1,7 @@
 use super::Result;
 use crate::{
     engine::{ExecutionContext, ProcessingGraphOperatorPath, QueryContext, TypedRasterOperator},
-    machine_learning::onnx_util::{OrtEnvironment, create_ort_environment},
+    machine_learning::inference::{InferenceConfig, InferenceEnvironment},
     processing::{ExpressionCacheConfig, ExpressionEnvironment},
     util::gdal::gdal_open_dataset,
 };
@@ -25,17 +25,27 @@ mod ascii_raster;
 
 pub use ascii_raster::AsciiRasterTilesExt;
 
-/// ONNX Runtime allows only one environment per process, but tests create many contexts.
-/// Only for tests: the server creates one [`OrtEnvironment`] per application and passes it on.
-static TEST_ORT_ENVIRONMENT: LazyLock<OrtEnvironment> = LazyLock::new(|| {
-    create_ort_environment()
-        .expect("ONNX Runtime environment should be creatable in tests")
-        .into()
-});
+/// Only for tests: an inference environment whose worker nobody runs, so that running a model fails.
+/// Tests that run models start a worker with `geoengine_inference_worker::test_worker` and use it instead.
+///
+/// # Panics
+/// Never: the endpoint is a valid URL.
+pub fn test_inference_environment() -> InferenceEnvironment {
+    InferenceEnvironment::new(test_inference_config("http://127.0.0.1:9", None))
+        .expect("the test inference environment should be valid")
+}
 
-/// Returns the ONNX Runtime environment shared by all tests of this process.
-pub fn test_ort_environment() -> OrtEnvironment {
-    TEST_ORT_ENVIRONMENT.clone()
+/// Only for tests: the settings for a worker at `endpoint` that expects `api_key`.
+pub fn test_inference_config(endpoint: &str, api_key: Option<&str>) -> InferenceConfig {
+    InferenceConfig {
+        endpoint: endpoint.to_string(),
+        authorization: api_key.map(|key| ("Authorization".to_string(), format!("Bearer {key}"))),
+        requests_per_query: const { std::num::NonZeroUsize::new(4).expect("4 is not zero") },
+        request_timeout: std::time::Duration::from_secs(60),
+        load_timeout: std::time::Duration::from_secs(60),
+        busy_retry_delay: std::time::Duration::from_millis(50),
+        max_known_models: 100,
+    }
 }
 
 /// Tests create many contexts, but they can share the compiled expressions.

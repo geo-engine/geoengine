@@ -58,7 +58,9 @@ impl TryFrom<TileSizeDbType> for TileSize {
     type Error = crate::error::Error;
 
     fn try_from(value: TileSizeDbType) -> Result<Self, Self::Error> {
-        TileSize::new(value.y as usize, value.x as usize)
+        // a negative axis is as invalid as zero
+        let axis = |size: i64| usize::try_from(size).unwrap_or(0);
+        TileSize::new(axis(value.y), axis(value.x))
     }
 }
 

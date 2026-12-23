@@ -23,6 +23,7 @@ import {
     vegaDataValues,
     VegaChartData,
     VegaViewerComponent,
+    ErrorMessageComponent,
 } from '@geoengine/common';
 import {LoadingState} from '../../project/loading-state.model';
 import {ProjectService} from '../../project/project.service';
@@ -34,6 +35,7 @@ import {PlotDetailViewComponent} from '../plot-detail-view/plot-detail-view.comp
     styleUrls: ['./plot-list-entry.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         MatCard,
         MatCardHeader,
         MatCardAvatar,

@@ -457,12 +457,12 @@ class ReTile(RasterOperator):
     """Moves raster tiles onto another tile size without resampling."""
 
     source: RasterOperator
-    tile_size: tuple[int, int] | None
+    tile_size: tuple[int, int]
 
     def __init__(
         self,
         source_operator: RasterOperator,
-        tile_size: tuple[int, int] | None = None,
+        tile_size: tuple[int, int],
     ):
         """Creates a new ReTile operator.
 
@@ -475,13 +475,9 @@ class ReTile(RasterOperator):
         return "ReTile"
 
     def to_dict(self) -> dict[str, Any]:
-        params: dict[str, Any] = {}
-        if self.tile_size is not None:
-            params["tileSize"] = [self.tile_size[0], self.tile_size[1]]
-
         return {
             "type": self.name(),
-            "params": params,
+            "params": {"tileSize": list(self.tile_size)},
             "sources": {"raster": self.source.to_dict()},
         }
 
@@ -493,12 +489,9 @@ class ReTile(RasterOperator):
 
         source = RasterOperator.from_operator_dict(cast(dict[str, Any], operator_dict["sources"]["raster"]))
 
-        params = operator_dict["params"]
-        tile_size = None
-        if params.get("tileSize") is not None:
-            tile_size = (int(params["tileSize"][0]), int(params["tileSize"][1]))
+        rows, columns = operator_dict["params"]["tileSize"]
 
-        return ReTile(source_operator=source, tile_size=tile_size)
+        return ReTile(source_operator=source, tile_size=(int(rows), int(columns)))
 
 
 class ColumnNames:

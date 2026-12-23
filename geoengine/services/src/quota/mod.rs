@@ -8,17 +8,16 @@ use geoengine_datatypes::{
     primitives::DateTime,
     util::{Identifier, test::TestDefault},
 };
+use geoengine_error::classified_error;
 use geoengine_operators::meta::quota::{ComputationUnit, QuotaMessage, QuotaTracking};
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use utoipa::ToSchema;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))]
+#[classified_error]
 pub enum QuotaError {
+    #[error(permission_denied, "The quota of the user is exhausted")]
     QuotaExhausted,
 }
 
@@ -113,11 +112,11 @@ impl<U: UserDb + 'static> QuotaManager<U> {
 
                         let user = UserId(computation.user);
 
-                        *self.increment_quota_buffer.entry(user).or_default() += computation.count;
-
-                        self.buffer_used += computation.count as usize;
+                        *self.increment_quota_buffer.entry(user).or_default() += 1;
 
                         self.quota_log_buffer.push(computation);
+
+                        self.buffer_used += 1;
 
                         self.buffer_used >= self.buffer_size
                     }
@@ -228,7 +227,6 @@ mod tests {
         users::{UserAuth, UserCredentials, UserRegistration},
         util::tests::{MockQuotaTracking, admin_login},
     };
-    use geoengine_operators::engine::ProcessingGraphOperatorPath;
     use tokio_postgres::NoTls;
 
     #[ge_context::test]
@@ -371,12 +369,8 @@ mod tests {
         let tracking =
             quota.create_quota_tracking(&session, ProcessingGraphId::new(), ComputationId::new());
 
-        tracking.work_unit_done(
-            "test",
-            ProcessingGraphOperatorPath::initialize_root(),
-            None,
-            2,
-        );
+        tracking.mock_work_unit_done();
+        tracking.mock_work_unit_done();
 
         let db = app_ctx.session_context(session).db();
 
@@ -387,9 +381,5 @@ mod tests {
 
         assert_eq!(used, 2);
         assert_eq!(available, 9997);
-
-        let computations = db.quota_used_by_computations(0, 10).await.unwrap();
-        assert_eq!(computations.len(), 1);
-        assert_eq!(computations[0].count, 2);
     }
 }

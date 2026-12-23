@@ -3,7 +3,7 @@
 use geoengine_datatypes::util::NonZeroFiniteF64;
 
 use crate::{
-    api::model::responses::ErrorResponse,
+    api::model::responses::ProblemDetails,
     config::{Postgres, Quota, get_config_element},
     contexts::{
         ApplicationContext, ContextSpec, GeoEngineDb, PostgresContext, SessionContext, SessionId,
@@ -74,7 +74,7 @@ use geoengine_operators::{
             create_ndvi_meta_data, create_ndvi_meta_data_with_cache_ttl, create_ports_meta_data,
         },
         input::RasterOrVectorOperator,
-        test::{test_expression_environment, test_ort_environment},
+        test::{test_expression_environment, test_inference_environment},
     },
 };
 use rand::Rng;
@@ -745,7 +745,13 @@ pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
             // the server drops the body of `HEAD` responses
             assert_eq!(res.status(), 405);
         } else {
-            ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
+            ProblemDetails::assert(
+                res,
+                405,
+                "method-not-allowed",
+                "The HTTP method is not allowed for this route",
+            )
+            .await;
         }
     }
 }
@@ -766,7 +772,7 @@ where
 pub fn create_test_app(app_ctx: PostgresContext<NoTls>) -> axum::Router {
     crate::server::app(
         "",
-        crate::server::api_routes(true),
+        crate::server::api(true, &crate::util::route_filter::RouteFilter::all()).router,
         AppState {
             app_ctx,
             server_info: TEST_SERVER_INFO,
@@ -1700,6 +1706,15 @@ pub fn ndvi_255_colorizer() -> Colorizer {
 pub async fn add_ndvi_3857_to_layers<C: ApplicationContext<Session = UserSession>>(
     app_ctx: &C,
 ) -> (DataProviderId, LayerId) {
+    add_ndvi_reprojected_to_layers(app_ctx, SpatialReference::web_mercator()).await
+}
+
+/// Adds a layer of the Modis NDVI dataset, reprojected to `target_spatial_reference`.
+#[allow(clippy::missing_panics_doc)]
+pub async fn add_ndvi_reprojected_to_layers<C: ApplicationContext<Session = UserSession>>(
+    app_ctx: &C,
+    target_spatial_reference: SpatialReference,
+) -> (DataProviderId, LayerId) {
     let (dataset_id, named_data) = add_ndvi_to_datasets2(app_ctx, true, true).await;
     let layer_id = LayerId(dataset_id.to_string());
 
@@ -1717,7 +1732,7 @@ pub async fn add_ndvi_3857_to_layers<C: ApplicationContext<Session = UserSession
                 operator: TypedOperator::Raster(
                     Reprojection {
                         params: ReprojectionParams {
-                            target_spatial_reference: SpatialReference::web_mercator(),
+                            target_spatial_reference,
                             derive_out_spec: DeriveOutRasterSpecsSource::DataBounds,
                         },
                         sources: SingleRasterOrVectorSource {
@@ -1896,7 +1911,7 @@ where
                         quota_config,
                         oidc_manager: oidc_db(),
                         gdal_process_pool_config,
-                        ort_environment: test_ort_environment(),
+                        inference_environment: test_inference_environment(),
                         expression_environment: test_expression_environment(),
                     })
                     .await
@@ -1921,12 +1936,7 @@ pub trait MockQuotaTracking {
 
 impl MockQuotaTracking for QuotaTracking {
     fn mock_work_unit_done(&self) {
-        self.work_unit_done(
-            "test",
-            ProcessingGraphOperatorPath::initialize_root(),
-            None,
-            1,
-        );
+        self.work_unit_done("test", ProcessingGraphOperatorPath::initialize_root(), None);
     }
 }
 

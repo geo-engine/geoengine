@@ -96,7 +96,6 @@ docs/DownsamplingResolutionResolution.md
 docs/EbvPortalDataProviderDefinition.md
 docs/EdrDataProviderDefinition.md
 docs/EdrVectorSpec.md
-docs/ErrorResponse.md
 docs/Expression.md
 docs/ExpressionParameters.md
 docs/Extent.md
@@ -176,6 +175,7 @@ docs/MetaDataDefinition.md
 docs/MetaDataSuggestion.md
 docs/MlApi.md
 docs/MlModel.md
+docs/MlModelInputDimOrder.md
 docs/MlModelInputNoDataHandling.md
 docs/MlModelInputNoDataHandlingVariant.md
 docs/MlModelMetadata.md
@@ -264,6 +264,7 @@ docs/PolygonRasterizationValueAttribute.md
 docs/PolygonRasterizationValueConstant.md
 docs/PolygonRasterizationValueCount.md
 docs/PolygonSymbology.md
+docs/ProblemDetails.md
 docs/ProcessingGraph.md
 docs/ProcessingGraphReadStatus.md
 docs/ProcessingGraphsApi.md
@@ -597,7 +598,6 @@ src/models/downsampling_resolution_resolution.rs
 src/models/ebv_portal_data_provider_definition.rs
 src/models/edr_data_provider_definition.rs
 src/models/edr_vector_spec.rs
-src/models/error_response.rs
 src/models/expression.rs
 src/models/expression_parameters.rs
 src/models/extent.rs
@@ -674,6 +674,7 @@ src/models/measurement.rs
 src/models/meta_data_definition.rs
 src/models/meta_data_suggestion.rs
 src/models/ml_model.rs
+src/models/ml_model_input_dim_order.rs
 src/models/ml_model_input_no_data_handling.rs
 src/models/ml_model_input_no_data_handling_variant.rs
 src/models/ml_model_metadata.rs
@@ -757,6 +758,7 @@ src/models/polygon_rasterization_value_attribute.rs
 src/models/polygon_rasterization_value_constant.rs
 src/models/polygon_rasterization_value_count.rs
 src/models/polygon_symbology.rs
+src/models/problem_details.rs
 src/models/processing_graph.rs
 src/models/processing_graph_read_status.rs
 src/models/project.rs

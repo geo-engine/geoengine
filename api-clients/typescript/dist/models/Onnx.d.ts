@@ -13,11 +13,12 @@ import type { OnnxParameters } from './OnnxParameters';
 /**
  * The `Onnx` operator applies a machine learning model to a raster stack.
  *
- * The model gets all bands of its input as one NHWC tensor `[1, rows, columns, bands]` of its input
- * data type, which must be the data type of the input raster. A model with a 1×1 input and
- * output is applied to every pixel. Any other model is applied to each output tile: it reads the
- * tile's pixels and a halo of neighbouring pixels around them, and its output becomes the tile.
- * Model inputs and outputs may have at most 4096 rows and columns.
+ * The model gets all bands of its input as one tensor of its input data type, which must be the
+ * data type of the input raster, in the dimension order of its metadata. A model with a 1×1 input
+ * and output is applied to every pixel. Any other model is applied to each output tile: it reads
+ * the tile's pixels and a halo of neighbouring pixels around them, and its output becomes the
+ * tile. Model inputs and outputs may have at most as many rows and columns as the largest tile
+ * size of the server (`max_tile_size_pixels`, 2048 by default).
  *
  * ## Tiles and halo
  *

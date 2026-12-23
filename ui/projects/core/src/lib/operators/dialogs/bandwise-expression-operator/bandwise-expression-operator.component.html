@@ -16,7 +16,7 @@
                 <p>Use <i>x</i> to refer to the current value of the pixel.</p>
                 <geoengine-code-editor [formField]="form.expression" language="Rust" header="fn(x):" />
                 @if (lastError(); as lastError) {
-                    <p class="error">{{ lastError }}</p>
+                    <geoengine-error-message class="error" [error]="lastError" defaultMessage="Could not add the layer" />
                 }
                 <mat-checkbox [formField]="form.mapNoData">Map No-Data with expression</mat-checkbox>
                 <mat-form-field>

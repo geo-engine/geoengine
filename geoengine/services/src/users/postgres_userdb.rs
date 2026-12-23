@@ -2,7 +2,7 @@ use crate::{
     api::handlers::users::UsageSummaryGranularity,
     contexts::{ApplicationContext, PostgresContext, PostgresDb, SessionId},
     error::{self, Error, Result},
-    permissions::{Role, RoleDescription, RoleId, TxPermissionDb},
+    permissions::{Permission, Role, RoleDescription, RoleId, TxPermissionDb},
     projects::{ProjectId, STRectangle},
     quota::{ComputationId, ComputationQuota, DataUsage, DataUsageSummary, OperatorQuota},
     users::{
@@ -10,17 +10,22 @@ use crate::{
         UserRegistration, UserSession,
         oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
-            Bb8RoleDbError, CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
-            PostgresRoleDbError, RoleDb, RoleDbError, RoleIdDoesNotExistRoleDbError, UserAuth,
+            Bb8, CannotRevokeRoleThatIsNotAssigned, PermissionDb, Postgres, RoleDb, RoleDbError,
+            RoleIdDoesNotExist, UserAuth,
         },
     },
-    util::{Identifier, encryption::MaybeEncryptedBytes, postgres::PostgresErrorExt},
+    util::{
+        Identifier,
+        encryption::MaybeEncryptedBytes,
+        postgres::{PostgresErrorExt, postgres_error_is_foreign_key_violation},
+    },
 };
 use async_trait::async_trait;
 use bb8_postgres::{
     PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
     tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
 };
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use pwhash::bcrypt;
@@ -694,14 +699,20 @@ where
     }
 
     async fn set_session_project(&self, project: ProjectId) -> Result<()> {
-        // TODO: check permission
+        let mut conn = self.conn_pool.get().await?;
+        let tx = conn.build_transaction().start().await?;
 
-        let conn = self.conn_pool.get().await?;
-        let stmt = conn
-            .prepare("UPDATE sessions SET project_id = $1 WHERE id = $2;")
-            .await?;
+        self.ensure_permission_in_tx(project.into(), Permission::Read, &tx)
+            .await
+            .boxed_context(error::PermissionDb)?;
 
-        conn.execute(&stmt, &[&project, &self.session.id]).await?;
+        tx.execute(
+            "UPDATE sessions SET project_id = $1 WHERE id = $2;",
+            &[&project, &self.session.id],
+        )
+        .await?;
+
+        tx.commit().await?;
 
         Ok(())
     }
@@ -790,9 +801,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0) as u64)
     }
@@ -823,9 +834,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&user])
-            .await
-            .map_err(|_error| error::Error::InvalidSession)?;
+            .query_opt(&stmt, &[&user])
+            .await?
+            .ok_or(error::Error::UserDoesNotExist { user_id: *user })?;
 
         Ok(row.get::<usize, i64>(0))
     }
@@ -845,7 +856,6 @@ where
         let mut operators_names = Vec::new();
         let mut operator_paths = Vec::new();
         let mut datas = Vec::new();
-        let mut counts = Vec::new();
 
         for unit in log {
             users.push(unit.user);
@@ -854,16 +864,11 @@ where
             operators_names.push(unit.operator_name);
             operator_paths.push(unit.operator_path.to_string());
             datas.push(unit.data);
-            counts.push(unit.count as i64);
         }
 
         let query = "
             INSERT INTO quota_log (user_id, processing_graph_id, computation_id, operator_name, operator_path, data)
-                SELECT unit.user_id, unit.processing_graph_id, unit.computation_id, unit.operator_name, unit.operator_path, unit.data
-                FROM
-                    UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::bigint[])
-                        AS unit(user_id, processing_graph_id, computation_id, operator_name, operator_path, data, count),
-                    GENERATE_SERIES(1, unit.count)
+                (SELECT * FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[]))
         ";
 
         conn.execute(
@@ -875,7 +880,6 @@ where
                 &operators_names,
                 &operator_paths,
                 &datas,
-                &counts,
             ],
         )
         .await?;
@@ -1122,17 +1126,11 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     async fn add_role(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         let id = RoleId::new();
 
@@ -1151,18 +1149,18 @@ where
             });
         }
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(id)
     }
 
     async fn load_role_by_name(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let row = conn
             .query_opt("SELECT id FROM roles WHERE name = $1;", &[&role_name])
             .await
-            .context(PostgresRoleDbError)?
+            .context(Postgres)?
             .ok_or(RoleDbError::RoleNameDoesNotExist {
                 role_name: role_name.to_string(),
             })?;
@@ -1171,70 +1169,57 @@ where
     }
 
     async fn remove_role(&self, role_id: &RoleId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         let deleted = tx
             .execute("DELETE FROM roles WHERE id = $1;", &[&role_id])
             .await
-            .context(PostgresRoleDbError)?;
+            .context(Postgres)?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
-        ensure!(
-            deleted > 0,
-            RoleIdDoesNotExistRoleDbError { role_id: *role_id }
-        );
+        ensure!(deleted > 0, RoleIdDoesNotExist { role_id: *role_id });
 
         Ok(())
     }
 
     async fn assign_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         tx.execute(
             "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;",
             &[&user_id, &role_id],
         )
         .await
-        .context(PostgresRoleDbError)?;
+        .map_err(|source| {
+            if postgres_error_is_foreign_key_violation(&source, "user_roles", "role_id") {
+                RoleDbError::RoleIdDoesNotExist { role_id: *role_id }
+            } else if postgres_error_is_foreign_key_violation(&source, "user_roles", "user_id") {
+                RoleDbError::UserIdDoesNotExist { user_id: *user_id }
+            } else {
+                RoleDbError::Postgres { source }
+            }
+        })?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         Ok(())
     }
 
     async fn revoke_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let tx = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresRoleDbError)?;
+        let tx = conn.build_transaction().start().await.context(Postgres)?;
 
-        self.ensure_admin_in_tx(&tx)
-            .await
-            .context(PermissionDbRoleDbError)?;
+        self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
         let deleted = tx
             .execute(
@@ -1242,13 +1227,13 @@ where
                 &[&user_id, &role_id],
             )
             .await
-            .context(PostgresRoleDbError)?;
+            .context(Postgres)?;
 
-        tx.commit().await.context(PostgresRoleDbError)?;
+        tx.commit().await.context(Postgres)?;
 
         ensure!(
             deleted > 0,
-            CannotRevokeRoleThatIsNotAssignedRoleDbError { role_id: *role_id }
+            CannotRevokeRoleThatIsNotAssigned { role_id: *role_id }
         );
 
         Ok(())
@@ -1258,7 +1243,7 @@ where
         &self,
         user_id: &UserId,
     ) -> Result<Vec<RoleDescription>, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8RoleDbError)?;
+        let conn = self.conn_pool.get().await.context(Bb8)?;
 
         let stmt = conn
             .prepare(
@@ -1268,12 +1253,9 @@ where
                 ORDER BY roles.name;",
             )
             .await
-            .context(PostgresRoleDbError)?;
+            .context(Postgres)?;
 
-        let results = conn
-            .query(&stmt, &[&user_id])
-            .await
-            .context(PostgresRoleDbError)?;
+        let results = conn.query(&stmt, &[&user_id]).await.context(Postgres)?;
 
         let mut result_vec = Vec::new();
 

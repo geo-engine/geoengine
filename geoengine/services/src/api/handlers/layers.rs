@@ -1,6 +1,7 @@
 use crate::layers::dispatch::{layer_collection_provider, load_layer};
 use crate::layers::storage::PROJECTS_PROVIDER_ID;
 use crate::projects::layer_provider::ProjectsLayerProvider;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::{
@@ -19,7 +20,7 @@ use crate::{
     datasets::{
         RasterDatasetFromProcessingGraphParams, schedule_raster_dataset_from_processing_graph_task,
     },
-    error::{Error::NotImplemented, Result},
+    error::{Error::UnsupportedRequest, Result},
     layers::{
         layer::{
             AddLayer as ServicesAddLayer, AddLayerCollection, CollectionItem, LayerCollection,
@@ -38,12 +39,12 @@ use crate::{
         server::AppState,
     },
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use geoengine_datatypes::dataset::DataProviderId;
 use std::sync::Arc;
+use utoipa_axum::router::OpenApiRouter;
 
 use serde::{Deserialize, Serialize};
 use utoipa::IntoParams;
@@ -54,35 +55,37 @@ pub const ROOT_PROVIDER_ID: DataProviderId =
 pub const ROOT_COLLECTION_ID: DataProviderId =
     DataProviderId::from_u128(0xf242_4474_ef24_4c18_ab84_6859_2e12_ce48);
 
-pub(crate) fn init_layer_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_layer_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/layers/collections/search/autocomplete/{provider}/{collection}" -> autocomplete_handler::<C>,
-        GET "/layers/collections/search/{provider}/{collection}" -> search_handler::<C>,
-        GET "/layers/collections" -> list_root_collections_handler::<C>,
-        GET "/layers/collections/{provider}/{collection}" -> list_collection_handler::<C>,
-        GET "/layers/{provider}/capabilities" -> provider_capabilities_handler::<C>,
-        POST "/layers/{provider}/{layer}/processingGraphId" -> layer_to_processing_graph_id_handler::<C>,
-        POST "/layers/{provider}/{layer}/dataset" -> layer_to_dataset::<C>,
-        GET "/layers/{provider}/{layer}" -> layer_handler::<C>,
-        PUT "/layerDb/layers/{layer}" -> update_layer::<C>,
-        DELETE "/layerDb/layers/{layer}" -> remove_layer::<C>,
-        POST "/layerDb/collections/{collection}/layers" -> add_layer::<C>,
-        POST "/layerDb/collections/{collection}/layers/{layer}" -> add_existing_layer_to_collection::<C>,
-        DELETE "/layerDb/collections/{collection}/layers/{layer}" -> remove_layer_from_collection::<C>,
-        POST "/layerDb/collections/{collection}/collections" -> add_collection::<C>,
-        POST "/layerDb/collections/{collection}/collections/{sub_collection}" -> add_existing_collection_to_collection::<C>,
-        DELETE "/layerDb/collections/{collection}/collections/{sub_collection}" -> remove_collection_from_collection::<C>,
-        PUT "/layerDb/collections/{collection}" -> update_collection::<C>,
-        DELETE "/layerDb/collections/{collection}" -> remove_collection::<C>,
-        POST "/layerDb/providers" -> add_provider::<C>,
-        GET "/layerDb/providers" -> list_providers::<C>,
-        GET "/layerDb/providers/{provider}" -> get_provider_definition::<C>,
-        PUT "/layerDb/providers/{provider}" -> update_provider_definition::<C>,
-        DELETE "/layerDb/providers/{provider}" -> delete_provider::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        autocomplete_handler,
+        search_handler,
+        list_root_collections_handler,
+        list_collection_handler,
+        provider_capabilities_handler,
+        layer_to_processing_graph_id_handler,
+        layer_to_dataset,
+        layer_handler,
+        update_layer,
+        remove_layer,
+        add_layer,
+        add_existing_layer_to_collection,
+        remove_layer_from_collection,
+        add_collection,
+        add_existing_collection_to_collection,
+        remove_collection_from_collection,
+        update_collection,
+        remove_collection,
+        add_provider,
+        list_providers,
+        get_provider_definition,
+        update_provider_definition,
+        delete_provider,
     )
 }
 
@@ -345,7 +348,7 @@ async fn provider_capabilities_handler<C: ApplicationContext>(
     session: C::Session,
 ) -> Result<axum::Json<ProviderCapabilities>> {
     if provider == ROOT_PROVIDER_ID {
-        return Err(NotImplemented {
+        return Err(UnsupportedRequest {
             message: "Global search is not supported".to_string(),
         });
     }
@@ -416,7 +419,7 @@ async fn search_handler<C: ApplicationContext>(
     ValidatedQuery(options): ValidatedQuery<SearchParameters>,
 ) -> Result<axum::Json<LayerCollection>> {
     if provider == ROOT_PROVIDER_ID {
-        return Err(NotImplemented {
+        return Err(UnsupportedRequest {
             message: "Global search is not supported".to_string(),
         });
     }
@@ -457,7 +460,7 @@ async fn autocomplete_handler<C: ApplicationContext>(
     ValidatedQuery(options): ValidatedQuery<SearchParameters>,
 ) -> Result<axum::Json<Vec<String>>> {
     if provider == ROOT_PROVIDER_ID {
-        return Err(NotImplemented {
+        return Err(UnsupportedRequest {
             message: "Global search is not supported".to_string(),
         });
     }
@@ -1010,10 +1013,10 @@ struct CollectionAndSubCollectionParams {
 #[utoipa::path(
     tag = "Layers",
     post,
-    path = "/layerDb/collections/{parent}/collections/{collection}",
+    path = "/layerDb/collections/{collection}/collections/{sub_collection}",
     params(
-        ("parent" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
-        ("collection" = LayerId, description = "Layer collection id"),
+        ("collection" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
+        ("sub_collection" = LayerId, description = "Layer collection id"),
     ),
     responses(
         (status = 200, description = "OK")
@@ -1040,10 +1043,10 @@ async fn add_existing_collection_to_collection<C: ApplicationContext>(
 #[utoipa::path(
     tag = "Layers",
     delete,
-    path = "/layerDb/collections/{parent}/collections/{collection}",
+    path = "/layerDb/collections/{collection}/collections/{sub_collection}",
     params(
-        ("parent" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
-        ("collection" = LayerId, description = "Layer collection id"),
+        ("collection" = LayerCollectionId, description = "Parent layer collection id", example = "05102bb3-a855-4a37-8a8a-30026a91fef1"),
+        ("sub_collection" = LayerId, description = "Layer collection id"),
     ),
     responses(
         (status = 200, description = "OK")
@@ -1231,7 +1234,7 @@ mod tests {
                 GdalSource, GdalSourceParameters, MockPointSource, MockPointSourceParameters,
                 SpatialBoundsDerive, TypedOperator, VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
             services::CopernicusDataspaceDataProviderDefinition,
         },
         contexts::{PostgresContext, Session, SessionId},
@@ -1579,11 +1582,11 @@ mod tests {
 
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             response,
-            400,
-            "UnknownDatasetName",
-            "Dataset name 'example' does not exist",
+            404,
+            "unknown-dataset-name",
+            "Dataset with name 'example' does not exist or is not accessible",
         )
         .await;
 
@@ -1621,11 +1624,11 @@ mod tests {
             .set_json(invalid_processing_graph_layer);
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             response,
-            400,
-            "UnknownDatasetName",
-            "Dataset name 'example' does not exist",
+            404,
+            "unknown-dataset-name",
+            "Dataset with name 'example' does not exist or is not accessible",
         )
         .await;
     }
@@ -2342,7 +2345,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse>(response).await.message,
+            read_body_json_as::<ProblemDetails>(response).await.detail,
             crate::error::Error::ProviderIdAlreadyExists {
                 provider_id: DataProviderId::from_u128(0xcbb2_1ee3_d15d_45c5_a175_6696_4adf_4e85)
             }
@@ -2389,7 +2392,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse>(response).await.message,
+            read_body_json_as::<ProblemDetails>(response).await.detail,
             crate::error::Error::ProviderIdUnmodifiable.to_string()
         );
     }
@@ -2438,7 +2441,7 @@ mod tests {
         assert!(response.status().is_client_error(), "{response:?}");
 
         assert_eq!(
-            read_body_json_as::<ErrorResponse>(response).await.message,
+            read_body_json_as::<ProblemDetails>(response).await.detail,
             crate::error::Error::ProviderTypeUnmodifiable.to_string()
         );
     }
@@ -2462,11 +2465,75 @@ mod tests {
 
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        assert!(response.status().is_client_error(), "{response:?}");
+        ProblemDetails::assert(
+            response,
+            404,
+            "resource-not-found",
+            "Resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 does not exist or is not accessible.",
+        )
+        .await;
+    }
 
+    #[ge_context::test]
+    async fn it_answers_inaccessible_providers_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+        let admin_session = admin_login(&app_ctx).await;
+        let provider = default_dataset_layer_listing_provider_definition();
+        let provider_id = provider.id;
+        app_ctx
+            .session_context(admin_session)
+            .db()
+            .add_layer_provider(
+                crate::layers::external::TypedDataProviderDefinition::DatasetLayerListingProviderDefinition(
+                    provider,
+                ),
+            )
+            .await
+            .unwrap();
+        let unknown_provider_id =
+            DataProviderId::from_u128(0x0e8c_2f6e_5d3b_4f0a_9b1c_7a2d_3e4f_5a6b);
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |request: TestRequest,
+                       id: DataProviderId,
+                       status: u16,
+                       problem_type: &'static str| {
+            let app_ctx = app_ctx.clone();
+            let session_id = session.id();
+            async move {
+                let req = request
+                    .uri(&format!("/layerDb/providers/{id}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let problem = ProblemDetails::read(res, status, problem_type).await;
+                ProblemDetails {
+                    request_id: uuid::Uuid::nil(),
+                    detail: problem.detail.replace(&id.to_string(), "<id>"),
+                    causes: problem
+                        .causes
+                        .iter()
+                        .map(|cause| cause.replace(&id.to_string(), "<id>"))
+                        .collect(),
+                    ..problem
+                }
+            }
+        };
+
+        let get = || TestRequest::get();
         assert_eq!(
-            read_body_json_as::<ErrorResponse>(response).await.message,
-            "A permission error occurred: Permission Owner for resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 denied..".to_string()
+            problem(get(), provider_id, 404, "unknown-provider-id").await,
+            problem(get(), unknown_provider_id, 404, "unknown-provider-id").await
+        );
+
+        let delete = || TestRequest::delete();
+        let inaccessible = problem(delete(), provider_id, 404, "resource-not-found").await;
+        assert_eq!(
+            inaccessible.detail,
+            "Resource provider:<id> does not exist or is not accessible."
+        );
+        assert_eq!(
+            inaccessible,
+            problem(delete(), unknown_provider_id, 404, "resource-not-found").await
         );
     }
 
@@ -2482,12 +2549,105 @@ mod tests {
 
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        assert!(response.status().is_client_error(), "{response:?}");
+        ProblemDetails::assert(
+            response,
+            404,
+            "unknown-provider-id",
+            "The data connector does not exist or is not accessible",
+        )
+        .await;
+    }
 
-        assert_eq!(
-            read_body_json_as::<ErrorResponse>(response).await.message,
-            "Tokio postgres".to_string()
-        );
+    #[ge_context::test]
+    async fn it_rejects_invalid_stac_definitions_with_their_reason(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let session_id = session.id();
+
+        let mut definition: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../test_data/provider_defs_api/stac_sentinel2.json"
+        ))
+        .unwrap();
+        definition["s3Config"] = serde_json::Value::Null;
+        let provider_id = definition["id"].as_str().unwrap().to_owned();
+
+        let mut zero_cell_searches = definition.clone();
+        zero_cell_searches["maxConcurrentCellSearches"] = serde_json::json!(0);
+        let req = TestRequest::post()
+            .uri("/layerDb/providers")
+            .set_json(zero_cell_searches)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        ProblemDetails::assert_with_causes(
+            response,
+            400,
+            "invalid-data-connector-definition",
+            "The data connector definition is invalid",
+            &["STAC max concurrent cell searches must be positive"],
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/layerDb/providers")
+            .set_json(definition.clone())
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        assert!(response.status().is_success(), "{response:?}");
+
+        let mut placeholder_password = definition;
+        placeholder_password["authentication"] = serde_json::json!({
+            "endpoint": "https://identity.example/token",
+            "clientId": "client",
+            "username": "user",
+            "password": crate::api::model::services::SECRET_REPLACEMENT,
+        });
+        let req = TestRequest::put()
+            .uri(&format!("/layerDb/providers/{provider_id}"))
+            .set_json(placeholder_password)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        ProblemDetails::assert_with_causes(
+            response,
+            400,
+            "invalid-data-connector-definition",
+            "The data connector definition is invalid",
+            &["STAC authentication password must not be the secret replacement placeholder"],
+        )
+        .await;
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_unsupported_search_types(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let provider = default_dataset_layer_listing_provider_definition();
+        let provider_id = provider.id;
+        app_ctx
+            .session_context(session.clone())
+            .db()
+            .add_layer_provider(
+                crate::layers::external::TypedDataProviderDefinition::DatasetLayerListingProviderDefinition(
+                    provider,
+                ),
+            )
+            .await
+            .unwrap();
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/layers/collections/search/{provider_id}/root?limit=5&offset=0&searchType=prefix&searchString=x"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+
+        ProblemDetails::assert_with_causes(
+            response,
+            400,
+            "unsupported-request",
+            "Only fulltext search is supported",
+            &[],
+        )
+        .await;
     }
 
     struct MockRasterProcessingGraphLayerDescription {
@@ -2569,9 +2729,7 @@ mod tests {
                 }
             };
 
-            let tiling_specification = TilingSpecification {
-                tile_size: TileSize::new_unchecked(2, 2),
-            };
+            let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(2, 2));
 
             let query_rectangle = RasterQueryRectangle::new(
                 GridBoundingBox2D::new_min_max(-2, -1, 0, 1).unwrap(),

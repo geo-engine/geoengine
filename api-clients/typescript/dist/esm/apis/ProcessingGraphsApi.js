@@ -452,4 +452,67 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
             return yield response.value();
         });
     }
+    /**
+     * Creates request options for vectorStreamWebsocket without sending the request
+     */
+    vectorStreamWebsocketRequestOpts(requestParameters) {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (requestParameters['id'] == null) {
+                throw new runtime.RequiredError('id', 'Required parameter "id" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            if (requestParameters['spatialBounds'] == null) {
+                throw new runtime.RequiredError('spatialBounds', 'Required parameter "spatialBounds" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            if (requestParameters['timeInterval'] == null) {
+                throw new runtime.RequiredError('timeInterval', 'Required parameter "timeInterval" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            if (requestParameters['resultType'] == null) {
+                throw new runtime.RequiredError('resultType', 'Required parameter "resultType" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            const queryParameters = {};
+            if (requestParameters['spatialBounds'] != null) {
+                queryParameters['spatialBounds'] = requestParameters['spatialBounds'];
+            }
+            if (requestParameters['timeInterval'] != null) {
+                queryParameters['timeInterval'] = requestParameters['timeInterval'];
+            }
+            if (requestParameters['resultType'] != null) {
+                queryParameters['resultType'] = requestParameters['resultType'];
+            }
+            const headerParameters = {};
+            if (this.configuration && this.configuration.accessToken) {
+                const token = this.configuration.accessToken;
+                const tokenString = yield token("session_token", []);
+                if (tokenString) {
+                    headerParameters["Authorization"] = `Bearer ${tokenString}`;
+                }
+            }
+            let urlPath = `/processingGraphs/{id}/vectorStream`;
+            urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+            return {
+                path: urlPath,
+                method: 'GET',
+                headers: headerParameters,
+                query: queryParameters,
+            };
+        });
+    }
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocketRaw(requestParameters, initOverrides) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const requestOptions = yield this.vectorStreamWebsocketRequestOpts(requestParameters);
+            const response = yield this.request(requestOptions, initOverrides);
+            return new runtime.VoidApiResponse(response);
+        });
+    }
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocket(requestParameters, initOverrides) {
+        return __awaiter(this, void 0, void 0, function* () {
+            yield this.vectorStreamWebsocketRaw(requestParameters, initOverrides);
+        });
+    }
 }

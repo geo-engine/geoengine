@@ -1,96 +1,86 @@
+use geoengine_error::classified_error;
 use geoengine_expression::error::{ExpressionExecutionError, ExpressionParserError};
-use snafu::Snafu;
 use std::sync::Arc;
 
-#[derive(Debug, Snafu)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)), // disables default `Snafu` suffix
-    module(raster))
-]
+#[classified_error(module = raster)]
 #[allow(clippy::large_enum_variant)]
 pub enum RasterExpressionError {
-    #[snafu(display("{}", source), context(false))]
+    #[error(label, no_context, "Cannot parse expression")]
     Parser { source: ExpressionParserError },
 
-    #[snafu(display("Could not execute parsing task"), context(false))]
+    #[error(internal, no_context, "Could not execute parsing task")]
     ParserTask { source: tokio::task::JoinError },
 
-    #[snafu(display("{}", source), context(false))]
+    #[error(wrapping, no_context, "{}", source)]
     Link { source: Arc<LinkExpressionError> },
 
-    #[snafu(display("{}", source), context(false))]
+    #[error(wrapping, no_context, "{}", source)]
     Execution { source: ExpressionExecutionError },
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(
-    visibility(pub(crate)),
-    context(suffix(false)), // disables default `Snafu` suffix
-    module(vector))
-]
+#[classified_error(module = vector)]
 pub enum VectorExpressionError {
-    #[snafu(display("Input column `{name}` does not exist."))]
+    #[error(invalid_input, "Input column `{name}` does not exist.")]
     InputColumnNotExisting { name: String },
 
-    #[snafu(display("Input column `{name}` is not numeric."))]
+    #[error(invalid_input, "Input column `{name}` is not numeric.")]
     InputColumnNotNumeric { name: String },
 
-    #[snafu(display("Found {found} columns, but only up to {max} are allowed."))]
+    #[error(
+        invalid_input,
+        "Found {found} columns, but only up to {max} are allowed."
+    )]
     TooManyInputColumns { max: usize, found: usize },
 
-    #[snafu(display("The column `{name}` contains special characters."))]
+    #[error(invalid_input, "The column `{name}` contains special characters.")]
     ColumnNameContainsSpecialCharacters { name: String },
 
-    #[snafu(display("Output column `{name}` already exists."))]
+    #[error(invalid_input, "Output column `{name}` already exists.")]
     OutputColumnCollision { name: String },
 
-    #[snafu(display("Cannot create `DataCollection`."))]
+    #[error(internal, "Cannot create `DataCollection`.")]
     CannotGenerateDataOutput,
 
-    #[snafu(display("Cannot parse expression: {source}"), context(false))]
-    Parsing {
-        source: geoengine_expression::error::ExpressionParserError,
-    },
+    #[error(label, no_context, "Cannot parse expression")]
+    Parsing { source: ExpressionParserError },
 
-    #[snafu(display("Could not execute parsing task"), context(false))]
+    #[error(internal, no_context, "Could not execute parsing task")]
     ParsingTask { source: tokio::task::JoinError },
 
-    #[snafu(display("{}", source), context(false))]
+    #[error(wrapping, no_context, "{}", source)]
     Link { source: Arc<LinkExpressionError> },
 
-    #[snafu(display("Cannot call expression function: {source}."), context(false))]
+    #[error(wrapping, no_context, "Cannot call expression function")]
     Executing {
         source: geoengine_expression::error::ExpressionExecutionError,
     },
 
-    #[snafu(display("Cannot add column {name}."))]
+    #[error(wrapping, "Cannot add column {name}.")]
     AddColumn {
         name: String,
         source: geoengine_datatypes::error::Error,
     },
 
-    #[snafu(display("Could not replace geometries."))]
+    #[error(wrapping, "Could not replace geometries.")]
     ReplaceGeometries {
         source: geoengine_datatypes::error::Error,
     },
 
-    #[snafu(display("Cannot filter collection for empty output geometries."))]
+    #[error(wrapping, "Cannot filter collection for empty output geometries.")]
     FilterEmptyGeometries {
         source: geoengine_datatypes::error::Error,
     },
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub), context(suffix(false)))]
+#[classified_error(visibility = pub)]
 pub enum LinkExpressionError {
-    #[snafu(display("Could not compile expression: {source}"), context(false))]
+    #[error(wrapping, no_context, "Could not compile expression: {source}")]
     Compilation { source: ExpressionExecutionError },
 
-    #[snafu(display("Could not execute compilation task"), context(false))]
+    #[error(internal, no_context, "Could not execute compilation task")]
     Task { source: tokio::task::JoinError },
 
-    #[snafu(display("Could not wait for a free compilation slot"), context(false))]
+    #[error(internal, no_context, "Could not wait for a free compilation slot")]
     CompilationSlot { source: tokio::sync::AcquireError },
 }
 

@@ -1171,6 +1171,11 @@ CREATE TYPE "MlModelOutputNoDataHandling" AS (
     no_data_value real
 );
 
+CREATE TYPE "MlModelInputDimOrder" AS ENUM (
+    'BandsLast',
+    'BandsFirst'
+);
+
 CREATE TYPE "MlModelMetadata" AS (
     input_type "RasterDataType",
     output_type "RasterDataType",
@@ -1178,6 +1183,8 @@ CREATE TYPE "MlModelMetadata" AS (
     output_shape "MlTensorShape3D",
     input_no_data_handling "MlModelInputNoDataHandling",
     output_no_data_handling "MlModelOutputNoDataHandling",
+    output_measurement "Measurement",
+    input_dim_order "MlModelInputDimOrder",
     resolution_independent boolean
 );
 

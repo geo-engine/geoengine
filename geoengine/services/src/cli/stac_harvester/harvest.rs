@@ -350,9 +350,8 @@ async fn dataset_exists_api(
     api_config: &ApiConfig,
     dataset_name: &str,
 ) -> Result<bool, anyhow::Error> {
-    // A missing dataset is signalled with HTTP 400 (`CannotLoadDataset`) and
-    // conventionally 404 — a definitive "doesn't exist" answer. Configure the
-    // retry policy to stop on those codes so they are not retried.
+    // A missing dataset is answered with 404, a definitive "doesn't exist". A 400 will
+    // not change on a retry either, but it is an error, not a missing dataset.
     let policy = RetryPolicy::new().stop_on_status(&[400, 404]);
 
     let result = retry_http(
@@ -366,8 +365,7 @@ async fn dataset_exists_api(
     match result {
         Ok(_) => Ok(true),
         Err(geoengine_api_client::apis::Error::ResponseError(resp))
-            if resp.status == reqwest::StatusCode::BAD_REQUEST
-                || resp.status == reqwest::StatusCode::NOT_FOUND =>
+            if resp.status == reqwest::StatusCode::NOT_FOUND =>
         {
             Ok(false)
         }
@@ -1386,6 +1384,40 @@ mod tests {
         ))
         .expect("valid items fixture");
         items.items[0].clone()
+    }
+
+    #[tokio::test]
+    async fn it_takes_only_404_as_a_missing_dataset() {
+        use httptest::{Expectation, Server, matchers::request, responders};
+
+        for (status, missing) in [(404, true), (400, false)] {
+            let server = Server::run();
+            let body = serde_json::json!({
+                "type": "https://geoengine.io/errors/#some-error",
+                "title": "Some error",
+                "status": status,
+                "detail": "Some error",
+                "retryable": false,
+                "requestId": "00000000-0000-0000-0000-000000000000",
+            })
+            .to_string();
+            server.expect(
+                Expectation::matching(request::method_path("GET", "/dataset/my_dataset"))
+                    .respond_with(responders::status_code(status).body(body)),
+            );
+            let api_config = ApiConfig {
+                base_path: server.url_str("").trim_end_matches('/').to_string(),
+                ..ApiConfig::default()
+            };
+
+            let result = dataset_exists_api(&api_config, "my_dataset").await;
+
+            if missing {
+                assert!(!result.unwrap(), "status {status}");
+            } else {
+                assert!(result.is_err(), "status {status}: {result:?}");
+            }
+        }
     }
 
     #[tokio::test]

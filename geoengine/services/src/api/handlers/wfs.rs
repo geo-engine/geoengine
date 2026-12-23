@@ -1,5 +1,6 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -20,7 +21,6 @@ use crate::{
     },
     util::server::{CacheControlHeader, request_timeout},
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
@@ -38,15 +38,14 @@ use utoipa::{
     IntoParams, ToSchema,
     openapi::{Ref, Required},
 };
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wfs_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_wfs_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/wfs/{processingGraph}" -> wfs_handler::<C>,
-    )
+    routes!(OpenApiRouter::new(), filter, wfs_handler,)
 }
 
 #[derive(Debug, Deserialize)]
@@ -592,7 +591,7 @@ mod tests {
                 MockPointSource, MockPointSourceParameters, SpatialBoundsDerive, TypedOperator,
                 VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
         },
         contexts::{PostgresContext, Session},
         datasets::DatasetIdAndName,
@@ -889,11 +888,12 @@ x;y
         ).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }
@@ -1042,20 +1042,19 @@ x;y
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }
 
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn raster_vector_join_tiling_spec() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test(tiling_spec = "raster_vector_join_tiling_spec")]

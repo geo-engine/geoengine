@@ -1,4 +1,5 @@
 use crate::util::extractors::{Json, Path, Query};
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -14,7 +15,6 @@ use crate::{
     },
     projects::ProjectId,
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use geoengine_datatypes::error::BoxedResultExt;
@@ -24,18 +24,21 @@ use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 use std::str::FromStr;
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
-pub(crate) fn init_permissions_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_permissions_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
     <<C as ApplicationContext>::SessionContext as SessionContext>::GeoEngineDB: GeoEngineDb,
 {
-    routes!(Router::new(),
-        PUT "/permissions" -> add_permission_handler::<C>,
-        DELETE "/permissions" -> remove_permission_handler::<C>,
-        GET "/permissions/resources/{resource_type}/{resource_id}" -> get_resource_permissions_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        add_permission_handler,
+        remove_permission_handler,
+        get_resource_permissions_handler,
     )
 }
 
@@ -552,6 +555,9 @@ mod tests {
                 output_type: RasterDataType::F64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order:
+                    geoengine_operators::machine_learning::MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
             },
             name: MlModelName::new_unchecked(None, "myUnrealModel"),

@@ -147,6 +147,7 @@ impl RasterOperator for Reflectance {
     span_fn!(Reflectance);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedReflectance {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -179,14 +180,14 @@ impl InitializedRasterOperator for InitializedReflectance {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(Reflectance {
             params: self.params,
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -382,7 +383,7 @@ mod tests {
         measurement: Option<Measurement>,
     ) -> Result<RasterTile2D<f32>> {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
