@@ -104,16 +104,38 @@ fn join_error(error: JoinError) -> error::Error {
     error.into()
 }
 
-/// The result of a blocking task's closure with its type erased, so that tokio's task code exists only once.
+/// The result of a blocking task's closure with its type erased.
 type AnyResult = Box<dyn Any + Send>;
 
 type ErasedClosure = Box<dyn FnOnce() -> AnyResult + Send>;
 
 /// The handle of a blocking task. Awaiting it gives the closure's result, or a `JoinError` if the closure panicked,
 /// as tokio's `JoinHandle` does; dropping it detaches the task.
+///
+/// Why not tokio's `JoinHandle<R>` itself: tokio and rayon compile their task code (task cell, harness, wakers,
+/// `install` job) once for every closure and result type they are given. Our closures sit in code that is generic
+/// over the pixel type, so that code was compiled for each call site and pixel type, and it was a quarter of all
+/// code generated for this crate. Here, tokio and rayon only ever see one closure type and one result type, so
+/// their task code exists once. The price is two small allocations per task, next to the one tokio makes anyway.
 pub struct BlockingHandle<R> {
     handle: JoinHandle<AnyResult>,
     _result: PhantomData<fn() -> R>,
+}
+
+impl<R: Send + 'static> BlockingHandle<R> {
+    /// Erases the types of `f` and starts it with `spawn`.
+    ///
+    /// This is the only place that creates a handle. It boxes a value of type `R` and names the handle after the
+    /// same `R`, so the downcast in `poll` cannot meet another type.
+    fn new<F>(f: F, spawn: impl FnOnce(ErasedClosure) -> JoinHandle<AnyResult>) -> Self
+    where
+        F: FnOnce() -> R + Send + 'static,
+    {
+        Self {
+            handle: spawn(Box::new(move || Box::new(f()) as AnyResult)),
+            _result: PhantomData,
+        }
+    }
 }
 
 impl<R: 'static> Future for BlockingHandle<R> {
@@ -124,25 +146,9 @@ impl<R: 'static> Future for BlockingHandle<R> {
             result.map(|value| {
                 *value
                     .downcast::<R>()
-                    .expect("the closure of a `BlockingHandle<R>` returns `R`")
+                    .expect("`BlockingHandle::new` boxed a value of the handle's own type")
             })
         })
-    }
-}
-
-/// Boxes `f` and its result, so that only this small closure is compiled per call site.
-fn erase<F, R>(f: F) -> ErasedClosure
-where
-    F: FnOnce() -> R + Send + 'static,
-    R: Send + 'static,
-{
-    Box::new(move || Box::new(f()) as AnyResult)
-}
-
-fn handle<R>(handle: JoinHandle<AnyResult>) -> BlockingHandle<R> {
-    BlockingHandle {
-        handle,
-        _result: PhantomData,
     }
 }
 
@@ -154,7 +160,7 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    handle(spawn_blocking_erased(erase(f)))
+    BlockingHandle::new(f, spawn_blocking_erased)
 }
 
 fn spawn_blocking_erased(f: ErasedClosure) -> JoinHandle<AnyResult> {
@@ -180,10 +186,9 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    handle(spawn_blocking_with_thread_pool_erased(
-        thread_pool,
-        erase(f),
-    ))
+    BlockingHandle::new(f, |f| {
+        spawn_blocking_with_thread_pool_erased(thread_pool, f)
+    })
 }
 
 fn spawn_blocking_with_thread_pool_erased(
@@ -253,6 +258,29 @@ mod tests {
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn it_returns_the_result_of_a_blocking_task() {
+        assert_eq!(spawn_blocking(|| 42_u8).await.unwrap(), 42);
+
+        let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+        let tile = spawn_blocking_with_thread_pool(pool, || vec![1.5_f32; 3]);
+        assert_eq!(tile.await.unwrap(), vec![1.5; 3]);
+    }
+
+    #[tokio::test]
+    async fn it_reports_a_panic_of_a_blocking_task() {
+        let error = spawn_blocking(|| -> u8 { panic!("oops") })
+            .await
+            .unwrap_err();
+        assert!(error.is_panic());
+
+        let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+        let error = spawn_blocking_with_thread_pool(pool, || -> u8 { panic!("oops") })
+            .await
+            .unwrap_err();
+        assert!(error.is_panic());
+    }
 
     /// Produces 0, 1, 2, … forever and counts what it produced.
     struct Counting {
