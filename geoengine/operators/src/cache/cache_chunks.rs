@@ -635,6 +635,18 @@ mod tests {
     }
 
     #[test]
+    fn it_decompresses_empty_collections() {
+        let collection = MultiPolygonCollection::empty();
+
+        let decompressed = CompressedFeatureCollection::from_collection(collection.clone())
+            .unwrap()
+            .to_collection()
+            .unwrap();
+
+        assert!(decompressed.chunks_equal_ignoring_cache_hint(&collection));
+    }
+
+    #[test]
     fn create_empty_landing_zone() {
         let landing_zone = CompressedFeatureCollection::<MultiPoint>::create_empty_landing_zone();
         assert!(landing_zone.is_empty());

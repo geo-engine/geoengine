@@ -1,8 +1,14 @@
 use super::{FeatureCollection, VectorDataType};
-use crate::{primitives::Geometry, spatial_reference::SpatialReferenceOption, util::Result};
+use crate::{
+    primitives::Geometry,
+    spatial_reference::SpatialReferenceOption,
+    util::{
+        Result,
+        arrow::{IpcCompression, record_batch_to_arrow_ipc_file},
+    },
+};
 use arrow::{
     datatypes::{Field, Schema},
-    ipc::writer::{FileWriter, IpcWriteOptions},
     record_batch::RecordBatch,
 };
 use arrow_schema::extension::{EXTENSION_TYPE_METADATA_KEY, EXTENSION_TYPE_NAME_KEY};
@@ -24,8 +30,11 @@ pub trait FeatureCollectionIpc {
     ) -> Result<RecordBatch>;
 
     /// Returns an Arrow IPC file with [`Self::to_arrow_record_batch`] as its only record batch.
-    fn to_arrow_ipc_file_bytes(&self, spatial_reference: SpatialReferenceOption)
-    -> Result<Vec<u8>>;
+    fn to_arrow_ipc_file_bytes(
+        &self,
+        spatial_reference: SpatialReferenceOption,
+        compression: IpcCompression,
+    ) -> Result<Vec<u8>>;
 }
 
 impl<G: Geometry> FeatureCollectionIpc for FeatureCollection<G> {
@@ -61,20 +70,11 @@ impl<G: Geometry> FeatureCollectionIpc for FeatureCollection<G> {
     fn to_arrow_ipc_file_bytes(
         &self,
         spatial_reference: SpatialReferenceOption,
+        compression: IpcCompression,
     ) -> Result<Vec<u8>> {
         let record_batch = self.to_arrow_record_batch(spatial_reference)?;
 
-        let mut file_writer = FileWriter::try_new_with_options(
-            Vec::new(),
-            record_batch.schema_ref(),
-            // TODO: find out why this does not work in Python for strings or differntly sized arrays
-            // IpcWriteOptions::default().try_with_compression(Some(CompressionType::LZ4_FRAME))?,
-            IpcWriteOptions::default(),
-        )?;
-        file_writer.write(&record_batch)?;
-        file_writer.finish()?;
-
-        Ok(file_writer.into_inner()?)
+        Ok(record_batch_to_arrow_ipc_file(&record_batch, compression)?)
     }
 }
 
@@ -308,51 +308,57 @@ mod tests {
         )
         .unwrap();
 
-        let bytes = collection
-            .to_arrow_ipc_file_bytes(SpatialReference::epsg_4326().into())
-            .unwrap();
+        for compression in [
+            IpcCompression::None,
+            IpcCompression::Lz4,
+            IpcCompression::Zstd,
+        ] {
+            let bytes = collection
+                .to_arrow_ipc_file_bytes(SpatialReference::epsg_4326().into(), compression)
+                .unwrap();
 
-        // read bytes
+            // read bytes
 
-        let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
-        let data = reader.next().unwrap().unwrap();
+            let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
+            let data = reader.next().unwrap().unwrap();
 
-        assert_eq!(
-            data,
-            collection
-                .to_arrow_record_batch(SpatialReference::epsg_4326().into())
+            assert_eq!(
+                data,
+                collection
+                    .to_arrow_record_batch(SpatialReference::epsg_4326().into())
+                    .unwrap()
+            );
+
+            assert_eq!(
+                data.num_columns(),
+                4 /* geo + time + A column + B column */
+            );
+            assert_eq!(data.num_rows(), 2);
+
+            let values = data
+                .column_by_name("A")
                 .unwrap()
-        );
+                .as_any()
+                .downcast_ref::<arrow::array::Int64Array>()
+                .unwrap()
+                .values()
+                .to_vec();
 
-        assert_eq!(
-            data.num_columns(),
-            4 /* geo + time + A column + B column */
-        );
-        assert_eq!(data.num_rows(), 2);
+            assert_eq!(values, vec![1, 2]);
 
-        let values = data
-            .column_by_name("A")
-            .unwrap()
-            .as_any()
-            .downcast_ref::<arrow::array::Int64Array>()
-            .unwrap()
-            .values()
-            .to_vec();
+            let string_values = data
+                .column_by_name("B")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .unwrap();
 
-        assert_eq!(values, vec![1, 2]);
+            assert_eq!(
+                [string_values.value(0), string_values.value(1)],
+                ["One", "Two"]
+            );
 
-        let string_values = data
-            .column_by_name("B")
-            .unwrap()
-            .as_any()
-            .downcast_ref::<arrow::array::StringArray>()
-            .unwrap();
-
-        assert_eq!(
-            [string_values.value(0), string_values.value(1)],
-            ["One", "Two"]
-        );
-
-        assert!(reader.next().is_none()); // only one batch
+            assert!(reader.next().is_none()); // only one batch
+        }
     }
 }
