@@ -299,7 +299,10 @@ where
         }
 
         let gdal_worker = ctx.get_gdal_worker();
-        let read_ahead = ctx.gdal_read_ahead().multi_band_gdal_source;
+        let read_ahead = ctx.tiling_specification().read_ahead(
+            ctx.gdal_read_ahead().multi_band_gdal_source,
+            tiling_strategy.tile_size,
+        );
         let blocks = BlockIo::from_query_context(ctx);
         let bands = query.attributes().clone().as_vec();
         let spatial_tiles = tiling_strategy
@@ -571,6 +574,7 @@ impl InitializedGdalSourceOperator {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
@@ -625,7 +629,7 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         Some(self.data_name.to_string())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -2948,6 +2952,7 @@ mod tests {
         // the full resolution is 0.2, so 0.8 is level 4
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.8, 0.8))
+            .await
             .unwrap();
 
         let TypedRasterOperator::MultiBandGdalSource(optimized) = optimized else {

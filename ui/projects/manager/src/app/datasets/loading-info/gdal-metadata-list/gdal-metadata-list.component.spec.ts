@@ -2,11 +2,17 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {FileNotFoundHandling, GdalMetaDataList, RasterDataType} from '@geoengine/api-client';
 import {DatasetsService} from '@geoengine/common';
+import {ErrorSnackBarService} from '../../../util/error-snack-bar.service';
 import {GdalMetadataListComponent} from './gdal-metadata-list.component';
 
 describe('GdalMetadataListComponent', () => {
     beforeEach(() => {
-        TestBed.configureTestingModule({providers: [{provide: DatasetsService, useValue: {}}]});
+        TestBed.configureTestingModule({
+            providers: [
+                {provide: DatasetsService, useValue: {}},
+                {provide: ErrorSnackBarService, useValue: {}},
+            ],
+        });
     });
 
     function metaData(tileSize: number[] | null): GdalMetaDataList {
@@ -75,10 +81,9 @@ describe('GdalMetadataListComponent', () => {
         expect(rendered(1024, 2048)).toEqual({invalid: false, errors: []});
     });
 
-    it('accepts only whole pixels within the bounds of the API as tile size', () => {
+    it('accepts only whole pixels as tile size', () => {
         expect(rendered(1024.5, 1024).invalid).toBe(true);
         expect(rendered(1024, 1024.5).invalid).toBe(true);
-        expect(rendered(32, 1024).invalid).toBe(true);
-        expect(rendered(1024, 8192).invalid).toBe(true);
+        expect(rendered(0, 1024).invalid).toBe(true);
     });
 });

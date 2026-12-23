@@ -22,9 +22,11 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, GridIdx2D};
 use geoengine_datatypes::spatial_reference::{
-    CoordinateProjection, DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
+    CoordinateProjection, CrsMetadataLookup, DefaultCoordinateProjector, MixedCrsMetadataProvider,
+    SpatialReference, SpatialReferenceAuthority,
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
+use geoengine_error::ClassifiedBox;
 use geoengine_operators::engine::{
     FootprintDetail, MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor,
     TimeDescriptor, VectorResultDescriptor,
@@ -112,7 +114,7 @@ async fn query_stac_item_collection(
                 .await
                 .map_err(
                     |e| geoengine_operators::error::Error::QueryingProcessorFailed {
-                        source: Box::new(e),
+                        source: ClassifiedBox::boxed(e),
                     },
                 )?;
 
@@ -143,7 +145,7 @@ async fn query_stac_item_collection(
                 .await
                 .map_err(
                     |e| geoengine_operators::error::Error::QueryingProcessorFailed {
-                        source: Box::new(e),
+                        source: ClassifiedBox::boxed(e),
                     },
                 )?;
 
@@ -628,10 +630,11 @@ impl StacMultiBandMetaData {
         &self,
         spatial_bounds: SpatialPartition2D,
     ) -> geoengine_operators::util::Result<(ProjectedStacGrid, StacGridCells)> {
-        let projected_extent = self
-            .dataset
-            .projection
-            .area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+        let projected_extent = MixedCrsMetadataProvider::default()
+            .lookup(self.dataset.projection)
+            .and_then(|metadata| {
+                metadata.area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+            })
             .map_err(
                 |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
                     reason: format!("could not get STAC CRS projected area of use: {e}"),
@@ -1093,7 +1096,7 @@ impl StacMultiBandMetaData {
                 )
                 .map_err(|error| {
                     geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(error),
+                        source: geoengine_error::ClassifiedBox::boxed(error),
                     }
                 })?;
             }
@@ -1458,7 +1461,7 @@ impl StacMultiBandMetaData {
             .try_collect::<std::collections::HashMap<_, _>>()
             .await
             .map_err(|error| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(error),
+                source: geoengine_error::ClassifiedBox::boxed(error),
             })?;
 
         for unprobed in unprobed_assets {
@@ -1499,7 +1502,7 @@ impl StacMultiBandMetaData {
                 &mut asset_files,
             )
             .map_err(|error| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(error),
+                source: geoengine_error::ClassifiedBox::boxed(error),
             })?;
             for (_, file) in &asset_files {
                 self.asset_prober.cache_header_for_tile(
@@ -1848,11 +1851,13 @@ fn stac_query_bbox(
         },
     )?;
 
-    bounds.reproject_clipped(&projector).map_err(|e| {
-        geoengine_operators::error::Error::InvalidDataProviderConfig {
-            reason: format!("could not reproject query bounds to STAC coordinates: {e}"),
-        }
-    })
+    bounds
+        .reproject_clipped(&projector, &MixedCrsMetadataProvider::default())
+        .map_err(
+            |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
+                reason: format!("could not reproject query bounds to STAC coordinates: {e}"),
+            },
+        )
 }
 
 /// Lazily converts the datatype time-step iterator into STAC query intervals.
@@ -3096,27 +3101,33 @@ mod tests {
         meta.cache_ttl_secs = Some(CacheTtlSeconds::new(60));
         let items_url = Url::parse(&server.url_str("/collections/sentinel-2-l2a/items")).unwrap();
         let bbox = BoundingBox2D::new((-11.0, 74.9).into(), (-10.8, 75.0).into()).unwrap();
-        let files = match meta
-            .search_bbox(items_url, bbox, day(1), &noop_read_status_listener())
-            .await
-        {
-            Ok(files) => files,
-            Err(geoengine_operators::error::Error::LoadingInfo { source })
-                if source
-                    .downcast_ref::<asset_probe::AssetProbeError>()
-                    .is_some_and(asset_probe::AssetProbeError::is_userfaultfd_unavailable) =>
+        let files =
+            match meta
+                .search_bbox(items_url, bbox, day(1), &noop_read_status_listener())
+                .await
             {
-                // e.g. in a container with the default seccomp profile, but CI runs with
-                // `seccomp=unconfined`, so this test of the probed assets must not pass there
-                assert!(
-                    std::env::var_os("CI").is_none(),
-                    "userfaultfd must be available in CI: {source}"
-                );
-                tracing::warn!("skipping the header assertions: {source}");
-                return;
-            }
-            Err(error) => panic!("the search should succeed: {error}"),
-        };
+                Ok(files) => files,
+                Err(geoengine_operators::error::Error::LoadingInfo { source })
+                    if source
+                        .downcast_ref::<geoengine_error::ClassifiedBox>()
+                        .and_then(
+                            geoengine_error::ClassifiedBox::downcast_ref::<
+                                asset_probe::AssetProbeError,
+                            >,
+                        )
+                        .is_some_and(asset_probe::AssetProbeError::is_userfaultfd_unavailable) =>
+                {
+                    // e.g. in a container with the default seccomp profile, but CI runs with
+                    // `seccomp=unconfined`, so this test of the probed assets must not pass there
+                    assert!(
+                        std::env::var_os("CI").is_none(),
+                        "userfaultfd must be available in CI: {source}"
+                    );
+                    tracing::warn!("skipping the header assertions: {source}");
+                    return;
+                }
+                Err(error) => panic!("the search should succeed: {error}"),
+            };
 
         assert_eq!(files.len(), 1, "only the NDVI asset yields a file");
         assert_eq!(files[0].factor.get(), 1);
@@ -3844,6 +3855,7 @@ mod grid_request_tests {
     use super::{FirstPart as _, StacMultiBandMetaData, stac_query_bbox};
     use futures::{StreamExt as _, TryStreamExt as _};
     use geoengine_datatypes::primitives::QueryRectangle;
+    use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
     use geoengine_datatypes::{
         dataset::{DataId, DataProviderId, ExternalDataId, LayerId},
         primitives::{
@@ -5829,8 +5841,11 @@ mod grid_request_tests {
             GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([9, 19])).unwrap(),
         );
         let projection = provider.datasets[0].projection;
-        let projected_extent = projection
-            .area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+        let projected_extent = MixedCrsMetadataProvider::default()
+            .lookup(projection)
+            .and_then(|metadata| {
+                metadata.area_of_use_projected::<geoengine_datatypes::primitives::BoundingBox2D>()
+            })
             .unwrap();
         let grid = StacGrid::default().for_extent(projected_extent).unwrap();
         let area =

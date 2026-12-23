@@ -8,7 +8,7 @@ import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatSelect} from '@angular/material/select';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import {Type as OlGeometryType} from 'ol/geom/Geometry';
-import {DatasetsService, NotificationService, ResultType, ResultTypes, UploadsService, GeoEngineError} from '@geoengine/common';
+import {DatasetsService, NotificationService, ResultType, ResultTypes, UploadsService} from '@geoengine/common';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
 import {MapState} from '../../map/map-state';
 import {MapService} from '../../map/map.service';
@@ -166,7 +166,7 @@ export class DrawFeaturesComponent implements OnDestroy {
             await this.datasetService.addDatasetToMap(dataset);
             this.isFinished.set(true);
         } catch (error) {
-            this.notificationService.error('Create dataset failed: ' + (await GeoEngineError.toText(error, 'Unknown error')));
+            await this.notificationService.errorOf(error, 'Unknown error', 'Create dataset failed');
         }
     }
 }

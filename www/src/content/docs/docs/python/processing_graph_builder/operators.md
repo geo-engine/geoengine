@@ -262,8 +262,7 @@ Moves raster tiles onto another tile size without resampling.
 #### \_\_init\_\_
 
 ```python
-def __init__(source_operator: RasterOperator,
-             tile_size: tuple[int, int] | None = None)
+def __init__(source_operator: RasterOperator, tile_size: tuple[int, int])
 ```
 
 Creates a new ReTile operator.

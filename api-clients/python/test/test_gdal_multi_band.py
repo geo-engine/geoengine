@@ -66,7 +66,7 @@ class TestGdalMultiBand(unittest.TestCase):
                         ], ),
                 cache_ttl = 0,
                 tile_size = [
-                    64
+                    1
                     ]
             )
         else:

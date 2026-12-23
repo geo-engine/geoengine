@@ -303,6 +303,7 @@ macro_rules! generate_match_cases {
     };
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedExpression {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let output_type = self.result_descriptor().data_type;
@@ -345,7 +346,7 @@ impl InitializedRasterOperator for InitializedExpression {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -359,7 +360,7 @@ impl InitializedRasterOperator for InitializedExpression {
                 map_no_data: self.map_no_data,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(resolution)?,
+                raster: self.source.optimize(resolution).await?,
             },
         }
         .typed())
@@ -436,7 +437,7 @@ mod tests {
     #[tokio::test]
     async fn basic_unary() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -490,7 +491,7 @@ mod tests {
     #[tokio::test]
     async fn unary_map_no_data() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -544,7 +545,7 @@ mod tests {
     #[tokio::test]
     async fn basic_binary() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -605,7 +606,7 @@ mod tests {
     #[tokio::test]
     async fn basic_coalesce() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -680,7 +681,7 @@ mod tests {
         let no_data_value_option = Some(no_data_value);
 
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -754,7 +755,7 @@ mod tests {
         let no_data_value_option = Some(no_data_value);
 
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -824,7 +825,7 @@ mod tests {
     #[tokio::test]
     async fn it_classifies() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -901,7 +902,7 @@ mod tests {
     async fn test_functions() {
         let no_data_value = 0;
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ectx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -1018,7 +1019,7 @@ mod tests {
     async fn it_attaches_cache_hint_1() {
         let no_data_value = 0;
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ectx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -1079,7 +1080,7 @@ mod tests {
     async fn it_attaches_cache_hint_2() {
         let no_data_value = 0;
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ectx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -1142,7 +1143,7 @@ mod tests {
     async fn it_attaches_cache_hint_3() {
         let no_data_value = 0;
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ectx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -1436,8 +1437,8 @@ mod tests {
     async fn it_reports_unknown_band_names() {
         let error = compute_on_two_bands(["red", "nir"], "nri - red")
             .await
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        let error = geoengine_error::ErrorReport::new(&error).to_string();
 
         assert!(
             error.contains("The variable `nri` was not defined. Available variables: `nir`, `red`"),

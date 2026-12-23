@@ -9,7 +9,7 @@ from vega import VegaLite
 
 import geoengine as ge
 from tests.ge_test import GeoEngineTestInstance
-from tests.util import NOT_FOUND_UUID
+from tests.util import NOT_FOUND_UUID, REQUEST_ID, problem_details
 
 from . import UrllibMocker
 
@@ -73,10 +73,12 @@ class PlotTests(unittest.TestCase):
             m.get(
                 f"http://mock-instance/processingGraphs/{NOT_FOUND_UUID}/metadata",
                 status_code=404,
-                json={
-                    "error": "NotFound",
-                    "message": "Not Found",
-                },
+                json=problem_details(
+                    404,
+                    "unknown-processing-graph-id",
+                    "Unknown processing graph id",
+                    f"Processing graph id '{NOT_FOUND_UUID}' does not exist",
+                ),
                 request_headers={"Authorization": "Bearer c4983c3e-9b53-47ae-bda9-382223bd5081"},
             )
 
@@ -95,7 +97,11 @@ class PlotTests(unittest.TestCase):
 
                 result_descriptor = processing_graph.get_result_descriptor()
 
-            self.assertEqual(str(exception.exception), "NotFound: Not Found")
+            self.assertEqual(
+                str(exception.exception),
+                f"Processing graph id '{NOT_FOUND_UUID}' does not exist (Unknown processing graph id)\n"
+                f"Request id: {REQUEST_ID}",
+            )
 
     def test_wrong_request(self):
         # pylint: disable=duplicate-code
@@ -117,10 +123,12 @@ class PlotTests(unittest.TestCase):
 
             m.get(
                 "http://mock-instance/processingGraphs/foo/metadata",
-                json={
-                    "error": "NotFound",
-                    "message": "Not Found",
-                },
+                json=problem_details(
+                    404,
+                    "unknown-processing-graph-id",
+                    "Unknown processing graph id",
+                    f"Processing graph id '{NOT_FOUND_UUID}' does not exist",
+                ),
                 request_headers={"Authorization": "Bearer c4983c3e-9b53-47ae-bda9-382223bd5081"},
             )
 
@@ -164,11 +172,13 @@ class PlotTests(unittest.TestCase):
                 # pylint: disable=line-too-long
                 "http://mock-instance/plot/5b9508a8-bd34-5a1c-acd6-75bb832d2d38?bbox=-180.0%2C-90.0%2C180.0%2C90.0&crs=EPSG%3A4326&time=2004-04-01T12%3A00%3A00.000%2B00%3A00&spatialResolution=0.1%2C0.1",
                 status_code=400,
-                json={
-                    "error": "Operator",
-                    "message": "Operator: Could not open gdal dataset for file path "
-                    '"test_data/raster/modis_ndvi/MOD13A2_M_NDVI_2004-04-01.TIFF"',
-                },
+                json=problem_details(
+                    400,
+                    "unknown-band",
+                    "Unknown band",
+                    "Operator error",
+                    ["Unknown band 'nir'"],
+                ),
                 request_headers={"Authorization": "Bearer c4983c3e-9b53-47ae-bda9-382223bd5081"},
             )
 
@@ -203,8 +213,7 @@ class PlotTests(unittest.TestCase):
 
             self.assertEqual(
                 str(ctx.exception),
-                "Operator: Operator: Could not open gdal dataset for file path "
-                '"test_data/raster/modis_ndvi/MOD13A2_M_NDVI_2004-04-01.TIFF"',
+                f"Operator error (Unknown band)\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}",
             )
 
 

@@ -39,7 +39,7 @@ class StacProviderDataset(BaseModel):
     projection: StrictStr
     spatial_grid: SpatialGridDescriptor = Field(alias="spatialGrid")
     bands: List[StacProviderDatasetBand]
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The size of the tiles the dataset is read in. If absent, the configured default tile size is used.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(strict=True, ge=1)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The size of the tiles the dataset is read in. If absent, the configured default tile size is used.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["name", "description", "dataType", "resolution", "projection", "spatialGrid", "bands", "tileSize"]
 
     model_config = ConfigDict(

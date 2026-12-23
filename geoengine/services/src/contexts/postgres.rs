@@ -38,7 +38,7 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
     engine::{ChunkByteSize, GdalReadAhead},
-    machine_learning::onnx_util::OrtEnvironment,
+    machine_learning::inference::InferenceEnvironment,
     meta::quota::QuotaChecker,
     processing::ExpressionEnvironment,
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
@@ -80,7 +80,7 @@ where
     gdal_process_pool: Arc<GdalProcessPool>,
     /// the rate limited reads of the queries of all sessions, see [`ReadStatusRegistry`]
     read_status_registry: Arc<ReadStatusRegistry>,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
     expression_environment: ExpressionEnvironment,
     gdal_read_ahead: GdalReadAhead,
     /// see [`geoengine_operators::engine::ExecutionContext::warp_mode_max_memory_per_tile`]
@@ -89,7 +89,8 @@ where
     reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
     /// runs query tasks, so they leave the single-threaded HTTP workers
     processing_runtime: tokio::runtime::Handle,
-    spatial_reference_cache: SpatialReferenceCache,
+    /// shared with the execution contexts as their [`CrsMetadataLookup`](geoengine_datatypes::spatial_reference::CrsMetadataLookup)
+    spatial_reference_cache: Arc<SpatialReferenceCache>,
 }
 
 /// Specification of a [`PostgresContext`] created by [`PostgresContext::new_with_context_spec`].
@@ -101,7 +102,7 @@ pub struct ContextSpec<Tls> {
     pub quota_config: Quota,
     pub oidc_manager: OidcManager,
     pub gdal_process_pool_config: crate::config::GdalProcessPool,
-    pub ort_environment: OrtEnvironment,
+    pub inference_environment: InferenceEnvironment,
     pub expression_environment: ExpressionEnvironment,
 }
 
@@ -112,6 +113,17 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    /// Uses another inference worker, e.g. a test worker for tests that run models.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_inference_environment(
+        mut self,
+        inference_environment: InferenceEnvironment,
+    ) -> Self {
+        self.inference_environment = inference_environment;
+        self
+    }
+
     /// The most boxes a footprint keeps for one time step, from `[query_context]`.
     fn footprint_boxes_per_step_limit() -> Result<usize> {
         Ok(get_config_element::<crate::config::QueryContext>()?.footprint_boxes_per_step_limit)
@@ -138,7 +150,7 @@ where
             quota_config,
             oidc_manager,
             gdal_process_pool_config,
-            ort_environment,
+            inference_environment,
             expression_environment,
         }: ContextSpec<Tls>,
     ) -> Result<Self> {
@@ -200,7 +212,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -208,7 +220,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -220,7 +234,7 @@ where
         cache_config: Cache,
         quota_config: Quota,
         gdal_process_pool_config: crate::config::GdalProcessPool,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
@@ -285,7 +299,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -293,7 +307,9 @@ where
             reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
                 .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         })
     }
 
@@ -314,7 +330,7 @@ where
         cache_config: Cache,
         quota_config: Quota,
         gdal_process_pool_config: crate::config::GdalProcessPool,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
@@ -379,7 +395,7 @@ where
             read_status_registry: Arc::new(ReadStatusRegistry::new(
                 gdal_process_pool_config.throttling.status_expiry,
             )),
-            ort_environment,
+            inference_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
             warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
@@ -388,7 +404,9 @@ where
                 .reprojection_approximation_error_px,
             // the server builds its context on the main runtime, which then runs all queries
             processing_runtime: tokio::runtime::Handle::current(),
-            spatial_reference_cache: SpatialReferenceCache::default(),
+            spatial_reference_cache: Arc::new(SpatialReferenceCache::new(get_config_element::<
+                crate::config::SpatialReferenceCache,
+            >()?)),
         };
 
         info!(
@@ -662,10 +680,11 @@ where
             self.context.gdal_process_pool.clone(),
             self.context.new_raster_cache.clone(),
             self.context.default_cache_ttl,
-            self.context.ort_environment.clone(),
+            self.context.inference_environment.clone(),
             self.context.expression_environment.clone(),
             self.context.warp_mode_max_memory_per_tile,
             self.context.reprojection_approximation_error,
+            self.context.spatial_reference_cache.clone(),
         ))
     }
 
@@ -828,7 +847,7 @@ mod tests {
             },
         },
         machine_learning::{MlModel, MlModelDb, MlModelIdAndName},
-        permissions::{Permission, PermissionDb, Role, RoleDescription, RoleId},
+        permissions::{Permission, PermissionDb, PermissionDbError, Role, RoleDescription, RoleId},
         processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
         projects::{
             CreateProject, LayerUpdate, LoadVersion, OrderBy, PlotUpdate, PointSymbology,
@@ -836,8 +855,8 @@ mod tests {
             STRectangle, UpdateProject,
         },
         users::{
-            OidcTokens, RoleDb, SessionTokenStore, UserClaims, UserCredentials, UserDb, UserId,
-            UserRegistration,
+            OidcTokens, RoleDb, RoleDbError, SessionTokenStore, UserClaims, UserCredentials,
+            UserDb, UserId, UserRegistration,
         },
         util::tests::{
             MockQuotaTracking, admin_login,
@@ -862,6 +881,7 @@ mod tests {
         test_data,
         util::Identifier,
     };
+    use geoengine_error::{ClassifiedError, ErrorKind};
     use geoengine_operators::{
         engine::{
             MetaData, MetaDataProvider, PlotOperator, RasterBandDescriptors,
@@ -2445,6 +2465,47 @@ mod tests {
                 properties: vec![],
             }
         );
+    }
+
+    /// The order follows the collation of the database.
+    #[ge_context::test]
+    async fn it_lists_collections_in_en_us_order(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let layer_db = app_ctx.session_context(session).db();
+        let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
+
+        for name in ["Natural", "NDVI"] {
+            layer_db
+                .add_layer_collection(
+                    AddLayerCollection {
+                        name: name.to_string(),
+                        description: String::new(),
+                        properties: Default::default(),
+                    },
+                    &root_collection_id,
+                )
+                .await
+                .unwrap();
+        }
+
+        let names = layer_db
+            .load_layer_collection(
+                &root_collection_id,
+                LayerCollectionListOptions {
+                    offset: 0,
+                    limit: 20,
+                },
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| match item {
+                CollectionItem::Collection(c) => c.name,
+                CollectionItem::Layer(l) => l.name,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Natural", "NDVI", "Unsorted"]);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -4605,6 +4666,50 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_answers_adding_an_unknown_layer_to_a_collection_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+
+        let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let unknown_layer = LayerId(uuid::Uuid::new_v4().to_string());
+
+        let error = db
+            .add_layer_to_collection(&unknown_layer, &root_collection_id)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, crate::error::Error::UnknownLayerId { id } if *id == unknown_layer),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[ge_context::test]
+    async fn it_answers_adding_an_unknown_collection_to_a_parent_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+
+        let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let unknown_collection = LayerCollectionId(uuid::Uuid::new_v4().to_string());
+
+        let error = db
+            .add_collection_to_parent(&unknown_collection, &root_collection_id)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, crate::error::Error::UnknownLayerCollectionId { id } if *id == unknown_collection),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[ge_context::test]
     async fn test_missing_layer_dataset_in_collection_listing(app_ctx: PostgresContext<NoTls>) {
         let session = admin_login(&app_ctx).await;
         let db = app_ctx.session_context(session).db();
@@ -4725,6 +4830,77 @@ mod tests {
             CollectionItem::Collection(c) => c.id.collection_id == new_collection_id,
             CollectionItem::Layer(_) => false,
         }));
+    }
+
+    #[ge_context::test]
+    async fn it_answers_assigning_an_unknown_role_or_user_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let admin_session = admin_login(&app_ctx).await;
+        let admin_db = app_ctx.session_context(admin_session.clone()).db();
+
+        let role_id = admin_db.add_role("foo").await.unwrap();
+        let unknown_role_id = RoleId::new();
+        let unknown_user_id = UserId::new();
+
+        let error = admin_db
+            .assign_role(&unknown_role_id, &admin_session.user.id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, RoleDbError::RoleIdDoesNotExist { role_id } if *role_id == unknown_role_id),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+
+        let error = admin_db
+            .assign_role(&role_id, &unknown_user_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, RoleDbError::UserIdDoesNotExist { user_id } if *user_id == unknown_user_id),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[ge_context::test]
+    async fn it_answers_a_permission_for_an_unknown_role_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let db = app_ctx.session_context(session).db();
+
+        let project_id = db
+            .create_project(CreateProject {
+                name: "project".to_string(),
+                description: "description".to_string(),
+                bounds: STRectangle::new(
+                    SpatialReferenceOption::Unreferenced,
+                    0.,
+                    0.,
+                    1.,
+                    1.,
+                    0,
+                    1,
+                )
+                .unwrap(),
+                time_step: None,
+            })
+            .await
+            .unwrap();
+        let unknown_role_id = RoleId::new();
+
+        let error = db
+            .add_permission(unknown_role_id, project_id, Permission::Read)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, PermissionDbError::RoleIdDoesNotExist { role_id } if *role_id == unknown_role_id),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -5513,7 +5689,12 @@ mod tests {
                     geoengine_operators::machine_learning::MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling:
                     geoengine_operators::machine_learning::MlModelOutputNoDataHandling::NanIsNoData,
-                resolution_independent: true,
+                output_measurement: geoengine_datatypes::primitives::Measurement::classification(
+                    "land cover".to_owned(),
+                    [(0, "water".to_owned()), (1, "forest".to_owned())].into(),
+                ),
+                input_dim_order:
+                    geoengine_operators::machine_learning::MlModelInputDimOrder::BandsFirst,
             },
             name: MlModelName::try_new(None::<&str>, "myUnrealModel").unwrap(),
             upload: upload_id,
@@ -5522,7 +5703,12 @@ mod tests {
         let MlModelIdAndName {
             id: model_id,
             name: model_name,
-        } = db.add_model(model).await.unwrap();
+        } = db.add_model(model.clone()).await.unwrap();
+
+        assert_eq!(
+            db.load_model(&model_name).await.unwrap().metadata,
+            model.metadata
+        );
 
         assert_eq!(
             db.resolve_model_name_to_id(&model_name)
@@ -5531,5 +5717,43 @@ mod tests {
                 .unwrap(),
             model_id
         );
+    }
+
+    #[ge_context::test]
+    async fn it_keeps_the_classified_error_of_an_unknown_data_connector_below_the_meta_data_error(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use geoengine_error::{ClassifiedError, ErrorKind};
+
+        let session = admin_login(&app_ctx).await;
+        let exe_ctx = app_ctx
+            .session_context(session)
+            .execution_context()
+            .unwrap();
+        let data_id = geoengine_datatypes::dataset::DataId::External(
+            geoengine_datatypes::dataset::ExternalDataId {
+                provider_id: DataProviderId::from_u128(0x1c3b_8042_300b_485c_95b5_0147_d9dc_068d),
+                layer_id: LayerId("unknown".to_string()),
+            },
+        );
+
+        let error = MetaDataProvider::<
+            OgrSourceDataset,
+            VectorResultDescriptor,
+            VectorQueryRectangle,
+        >::meta_data(&exe_ctx, &data_id)
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            geoengine_operators::error::Error::DatasetMetaData { .. }
+        ));
+        let source = error
+            .classified_source()
+            .expect("the error of the data connector should be recovered");
+        assert_eq!(error.kind(), source.kind());
+        // an unknown data connector is not found, which the recovered source keeps
+        assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 }

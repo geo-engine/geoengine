@@ -13,7 +13,7 @@ use geoengine_datatypes::raster::{
     GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridShape2D, GridShapeAccess,
     SpatialGridDefinition, TileSize, TilingSpatialGridDefinition, TilingSpecification,
 };
-use geoengine_datatypes::spatial_reference::CoordinateProjection;
+use geoengine_datatypes::spatial_reference::{CoordinateProjection, CrsMetadataLookup};
 use geoengine_datatypes::util::ByteSize;
 use geoengine_datatypes::{
     collections::VectorDataType, raster::RasterDataType, spatial_reference::SpatialReferenceOption,
@@ -74,11 +74,6 @@ pub trait ResultDescriptor: Clone + Serialize {
     fn map_time<F>(&self, f: F) -> Self
     where
         F: Fn(&Option<TimeInterval>) -> Option<TimeInterval>;
-
-    /// The quota units that one element of the result costs
-    fn quota_units(&self, _service_tile_size: TileSize) -> u64 {
-        1
-    }
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq)]
@@ -267,8 +262,9 @@ impl SpatialGridDescriptor {
     pub fn reproject_clipped<P: CoordinateProjection>(
         &self,
         projector: &P,
+        metadata: &dyn CrsMetadataLookup,
     ) -> Result<Option<Self>> {
-        let projected = self.spatial_grid.reproject_clipped(projector)?;
+        let projected = self.spatial_grid.reproject_clipped(projector, metadata)?;
         match projected {
             Some(p) => Ok(Some(Self {
                 spatial_grid: p,
@@ -425,12 +421,6 @@ impl ResultDescriptor for RasterResultDescriptor {
     type DataType = RasterDataType;
     type QueryRectangleSpatialBounds = GridBoundingBox2D;
     type QueryRectangleAttributeSelection = BandSelection;
-
-    /// One unit per service tile of pixels, so that larger tiles cost no less
-    fn quota_units(&self, service_tile_size: TileSize) -> u64 {
-        let pixels = |size: TileSize| size.axis_size_y() * size.axis_size_x();
-        pixels(self.spatial_grid.tile_size()).div_ceil(pixels(service_tile_size)) as u64
-    }
 
     fn data_type(&self) -> Self::DataType {
         self.data_type

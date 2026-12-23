@@ -4,7 +4,6 @@ use crate::engine::{
     TypedRasterOperator,
 };
 use crate::error;
-use crate::optimization::OptimizationError;
 use crate::processing::{
     InitializedWarp, Warp, WarpDownsampling, WarpOrigin, WarpParams, WarpUpsampling,
     source_at_overview_level, warped_spatial_grid,
@@ -129,7 +128,15 @@ impl AdaptToGrid {
             ..WarpParams::default()
         };
 
-        let target_spatial_grid = warped_spatial_grid(&self.result_descriptor, &params)?;
+        let target_spatial_grid = {
+            let result_descriptor = self.result_descriptor.clone();
+            let crs_metadata = exe_ctx.crs_metadata().clone();
+            // PROJ work, which does not run on the async runtime
+            crate::util::spawn_blocking(move || {
+                warped_spatial_grid(&result_descriptor, &params, crs_metadata.as_ref())
+            })
+            .await??
+        };
         if target_sref == result_sref
             && self
                 .result_descriptor
@@ -148,7 +155,7 @@ impl AdaptToGrid {
         );
 
         // compute on an overview level if the output is coarser
-        let source = match Self::initialized_at_overview_level(
+        let (source, out_grid) = match Self::initialized_at_overview_level(
             self.initialized_operator.as_ref(),
             &params,
             exe_ctx,
@@ -168,14 +175,20 @@ impl AdaptToGrid {
                 {
                     return Ok(optimized);
                 }
-                optimized
+                // the overview level has a grid of its own, so the warp's output grid follows from it
+                let result_descriptor = optimized.result_descriptor.clone();
+                let crs_metadata = exe_ctx.crs_metadata().clone();
+                // PROJ work, which does not run on the async runtime
+                let out_grid = crate::util::spawn_blocking(move || {
+                    warped_spatial_grid(&result_descriptor, &params, crs_metadata.as_ref())
+                })
+                .await??;
+                (optimized, out_grid)
             }
-            None => self,
+            None => (self, target_spatial_grid),
         };
 
         // the source is initialized already, so the `Warp` is built around it instead of initializing the graph again
-        let out_grid =
-            warped_spatial_grid(source.initialized_operator.result_descriptor(), &params)?;
         let warp = Warp {
             params,
             sources: source.operator.into(),
@@ -196,7 +209,8 @@ impl AdaptToGrid {
                 params,
                 out_grid.with_tile_size(tile_size),
                 exe_ctx,
-            )?
+            )
+            .await?
             .boxed(),
             span,
         );
@@ -207,12 +221,11 @@ impl AdaptToGrid {
     /// The operator optimized to the overview level of `params`, initialized.
     /// If its inputs are not pixel-aligned at that level, or the level does not exist, the next
     /// finer level is tried.
-    /// `None` if there is no coarser overview level, an operator in the graph does not support
-    /// one, or no level initializes: the unoptimized operator is valid and produces the same
-    /// output grid, only at a higher cost.
+    /// `None` if there is no coarser overview level or no level initializes: the unoptimized
+    /// operator is valid and produces the same output grid, only at a higher cost.
     ///
     /// # Errors
-    /// Any other error of optimizing, or any other error of initializing the optimized operator, e.g.
+    /// An error of optimizing, or any other error of initializing the optimized operator, e.g.
     /// missing data.
     async fn initialized_at_overview_level(
         operator: &dyn InitializedRasterOperator,
@@ -221,13 +234,10 @@ impl AdaptToGrid {
     ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
         let mut params = *params;
         loop {
-            let optimized = match source_at_overview_level(operator, &params) {
-                Ok(Some(optimized)) => optimized,
-                Ok(None)
-                | Err(error::Error::Optimization {
-                    source: OptimizationError::OptimizationNotSupported { .. },
-                }) => return Ok(None),
-                Err(error) => return Err(error),
+            let Some(optimized) =
+                source_at_overview_level(operator, &params, exe_ctx.crs_metadata().clone()).await?
+            else {
+                return Ok(None);
             };
             match optimized
                 .clone()
@@ -339,10 +349,10 @@ mod tests {
         // the mock source always has the service tile size
         let source = ReTile {
             params: ReTileParams {
-                tile_size: Some(TileSize::new_unchecked(
+                tile_size: TileSize::new_unchecked(
                     2 * service_tile_size.axis_size_y(),
                     2 * service_tile_size.axis_size_x(),
-                )),
+                ),
             },
             sources: SingleRasterSource { raster: source },
         }

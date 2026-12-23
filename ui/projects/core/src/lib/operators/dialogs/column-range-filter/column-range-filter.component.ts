@@ -23,7 +23,6 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
-    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {MapService} from '../../../map/map.service';
@@ -286,7 +285,7 @@ export class ColumnRangeFilterComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+            await this.notificationService.errorOf(error, 'Could not add the layer');
         }
     }
 

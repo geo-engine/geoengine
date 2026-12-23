@@ -1,13 +1,11 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
     api::{
-        model::{
-            datatypes::{RasterColorizer, SpatialReference, SpatialReferenceOption},
-            responses::ErrorResponse,
-        },
+        model::datatypes::{RasterColorizer, SpatialReference, SpatialReferenceOption},
         ogc::{
             util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url, typed_response},
             wms::request::{
@@ -28,11 +26,15 @@ use crate::{
         run_query,
     },
     quota::ComputationId,
-    util::server::{CacheControlHeader, request_timeout},
+    util::{
+        middleware::{REQUEST_ID_HEADER, RequestId},
+        problem::{PROBLEM_JSON, Problem, log_request_error},
+        server::{CacheControlHeader, request_timeout},
+    },
 };
-use axum::Router;
+use axum::Extension;
 use axum::extract::{FromRequestParts, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
@@ -46,15 +48,14 @@ use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wms_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_wms_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/wms/{processingGraph}" -> wms_handler::<C>,
-    )
+    routes!(OpenApiRouter::new(), filter, wms_handler,)
 }
 
 #[derive(Debug, Deserialize)]
@@ -189,6 +190,7 @@ impl IntoParams for WmsQueryParams {
 )]
 async fn wms_handler<C>(
     State(state): State<AppState<C>>,
+    Extension(request_id): Extension<RequestId>,
     Path(processing_graph): Path<ProcessingGraphId>,
     OgcQueryExtractor(request): OgcQueryExtractor<WmsQueryParams>,
     session: C::Session,
@@ -204,7 +206,7 @@ where
             wms_get_capabilities(processing_graph, app_ctx, session).await
         }
         WmsQueryParams::GetMap(get_map) => {
-            wms_get_map(processing_graph, get_map, app_ctx, session).await
+            wms_get_map(processing_graph, get_map, app_ctx, session, request_id).await
         }
         WmsQueryParams::GetFeatureInfo(_)
         | WmsQueryParams::GetStyles(_)
@@ -311,6 +313,7 @@ async fn wms_get_map<C: ApplicationContext>(
     request: GetMap,
     app_ctx: C,
     session: C::Session,
+    request_id: RequestId,
 ) -> Result<Response> {
     async fn compute_result<C: ApplicationContext>(
         processing_graph: ServicesProcessingGraphId,
@@ -401,31 +404,76 @@ async fn wms_get_map<C: ApplicationContext>(
             &mime::IMAGE_PNG,
             ([cache_hint.cache_control()], computation_id, image_bytes),
         )),
-        Err(error) => Ok(handle_wms_error(request.exceptions, &error)),
+        Err(error) => Ok(handle_wms_error(request.exceptions, &error, request_id)),
     }
 }
 
-fn handle_wms_error(exception_format: Option<GetMapExceptionFormat>, error: &Error) -> Response {
-    let exception_format = exception_format.unwrap_or(GetMapExceptionFormat::Xml);
+/// Answers a failed `GetMap` request with an exception in the requested format, with status
+/// `200` as WMS prescribes: a `ServiceExceptionReport` of WMS 1.3.0 or the problem details of
+/// the REST API.
+///
+/// Like every error response, it only shows the public messages of the error and logs the full
+/// cause chain under the request id.
+/// A `ServiceExceptionReport` has only a message, so it names the request id itself if the user
+/// is asked to report it.
+fn handle_wms_error(
+    exception_format: Option<GetMapExceptionFormat>,
+    error: &Error,
+    request_id: RequestId,
+) -> Response {
+    let problem = Problem::from_error(error);
+    log_request_error(&problem, request_id.uuid());
+    let details = problem.details(request_id.uuid());
+    let request_id_header = (REQUEST_ID_HEADER, request_id.to_string());
 
-    match exception_format {
+    match exception_format.unwrap_or(GetMapExceptionFormat::Xml) {
         GetMapExceptionFormat::Xml => {
+            let message = std::iter::once(&details.detail)
+                .chain(&details.causes)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(": ");
+            let message = if problem.asks_to_report_request_id() {
+                format!("{message} (request id: {request_id})")
+            } else {
+                message
+            };
+            let message = escape_xml(&message);
             let body = format!(
                 r#"
 <?xml version="1.0" encoding="UTF-8"?>
     <ServiceExceptionReport version="1.3.0" xmlns="http://www.opengis.net/ogc" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/ogc https://cdc.dwd.de/geoserver/schemas/wms/1.3.0/exceptions_1_3_0.xsd">
     <ServiceException>
-        {error}
+        {message}
     </ServiceException>
 </ServiceExceptionReport>"#
             );
 
-            typed_response(&mime::TEXT_XML, body)
+            ([request_id_header], typed_response(&mime::TEXT_XML, body)).into_response()
         }
-        GetMapExceptionFormat::Json => {
-            axum::Json(ErrorResponse::from_service_error(error)).into_response()
+        GetMapExceptionFormat::Json => (
+            [
+                request_id_header,
+                (header::CONTENT_TYPE.as_str(), PROBLEM_JSON.to_string()),
+            ],
+            axum::Json(details),
+        )
+            .into_response(),
+    }
+}
+
+/// Escapes the characters of `text` that would end or break the XML element it is written into.
+fn escape_xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            c => escaped.push(c),
         }
     }
+    escaped
 }
 
 fn raster_colorizer_from_style(styles: &str) -> Result<Option<RasterColorizer>> {
@@ -446,7 +494,7 @@ mod tests {
     use super::*;
     use crate::api::model::datatypes::MultiBandRasterColorizer;
     use crate::api::model::datatypes::SingleBandRasterColorizer;
-    use crate::api::model::responses::ErrorResponse;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::datasets::DatasetName;
@@ -456,7 +504,7 @@ mod tests {
     use crate::processing_graphs::processing_graph::ProcessingGraph;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::users::UserAuth;
-    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body, read_body_json_as};
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body};
     use crate::util::tests::{
         add_land_cover_to_datasets, admin_login, check_allowed_http_methods, read_body_string,
         register_ndvi_processing_graph_helper,
@@ -513,11 +561,12 @@ mod tests {
             Some("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?service=WMS&request=GetMap&version=1.3.0&bbox=1,2,3,4&width=100&height=100&crs=EPSG:4326&styles=ssss&format=image/png"),
         ).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `layers`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `layers`"],
         )
         .await;
     }
@@ -530,11 +579,12 @@ mod tests {
             Some("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?request=GetMap&service=WMS&version=1.3.0&layers=df756642-c5a3-4d72-8ad7-629d312ae993&bbox=1,2,3,4&width=XYZ&height=100&crs=EPSG:4326&styles=ssss&format=image/png"),
         ).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: could not parse string",
+            "invalid-query",
+            "The query string is invalid",
+            &["could not parse string"],
         )
         .await;
     }
@@ -638,9 +688,7 @@ mod tests {
 
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn get_map_test_helper_tiling_spec() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     async fn get_map_test_helper(
@@ -747,11 +795,12 @@ mod tests {
             Some("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?request=GetMap&service=WMS&version=1.3.0&bbox=20,-10,80,50&width=600&height=600&crs=EPSG:4326&styles=ssss&format=image/png&time=2014-01-01T00:00:00.0Z"),
         ).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `layers`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `layers`"],
         )
         .await;
     }
@@ -769,7 +818,38 @@ mod tests {
         assert_eq!(res.status(), 200);
         let body = read_body_string(res).await;
         assert!(body.contains("<ServiceException>"), "{body}");
-        assert!(body.contains("MissingSpatialReference"), "{body}");
+        assert!(body.contains("Missing spatial reference"), "{body}");
+        assert!(!body.contains("request id"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn it_names_the_request_id_in_xml_exceptions_of_internal_errors() {
+        let request_id = RequestId::new();
+
+        let res = handle_wms_error(None, &error::Error::TokioChannelSend, request_id);
+
+        assert_eq!(res.status(), 200);
+        assert_eq!(
+            res.headers()
+                .get(crate::util::middleware::REQUEST_ID_HEADER)
+                .and_then(|value| value.to_str().ok()),
+            Some(request_id.to_string().as_str())
+        );
+        let body = read_body_string(res).await;
+        let expected = indoc::formatdoc! {"
+            <ServiceException>
+                    An internal error occurred. Please report the request id to the administrator. (request id: {request_id})
+                </ServiceException>"};
+        assert!(body.contains(&expected), "{body}");
+        assert!(!body.contains("TokioChannelSend"), "{body}");
+    }
+
+    #[test]
+    fn it_escapes_the_message_of_xml_exceptions() {
+        assert_eq!(
+            escape_xml("Unknown band <nir> & 'red'"),
+            "Unknown band &lt;nir&gt; &amp; 'red'"
+        );
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
@@ -1199,170 +1279,6 @@ mod tests {
         }
     }
 
-    /// A model with a halo over the NDVI in tiles of 1024 renders as over the NDVI in tiles of 512,
-    /// on the NDVI's pixel grid and half a pixel off.
-    #[ge_context::test]
-    #[allow(clippy::too_many_lines)]
-    async fn it_renders_a_model_with_a_halo_over_a_dataset_of_another_tile_size(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
-        use crate::api::model::responses::IdResponse;
-        use crate::datasets::upload::UploadId;
-        use crate::machine_learning::{MlModel, MlModelDb};
-        use crate::util::tests::{
-            SetMultipartBody, TestDataUploads, add_ndvi_to_datasets_with_tile_size,
-        };
-        use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
-        use geoengine_datatypes::raster::RasterDataType;
-        use geoengine_operators::engine::{SingleRasterSource, TypedOperator};
-        use geoengine_operators::machine_learning::onnx::{Onnx, OnnxParams};
-        use geoengine_operators::machine_learning::{
-            MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
-        };
-        use geoengine_operators::processing::{RasterTypeConversion, RasterTypeConversionParams};
-        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
-
-        let mut uploads = TestDataUploads::default();
-        let session = admin_login(&app_ctx).await;
-        let ctx = app_ctx.session_context(session.clone());
-
-        let req = TestRequest::post()
-            .uri("/upload")
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .set_multipart(vec![(
-                "model.onnx",
-                include_bytes!("../../../../test_data/ml/onnx/test_conv_overlap.onnx").as_slice(),
-            )]);
-        let res = send_test_request(req, app_ctx.clone()).await;
-        assert_eq!(res.status(), 200);
-        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
-        uploads.uploads.push(upload.id);
-        // `test_conv_overlap.onnx`: a 4×4 window (a 2×2 tile and a halo of 1) to 2×2, the sums of
-        // the window's rows, up to 1020
-        let model = ctx
-            .db()
-            .add_model(MlModel {
-                name: MlModelName::new_unchecked(None, "test_conv_overlap"),
-                display_name: "test_conv_overlap".to_string(),
-                description: String::new(),
-                upload: upload.id,
-                file_name: "model.onnx".to_string(),
-                metadata: MlModelMetadata {
-                    input_type: RasterDataType::F32,
-                    output_type: RasterDataType::F32,
-                    input_shape: MlTensorShape3D::new_y_x_bands(4, 4, 1),
-                    output_shape: MlTensorShape3D::new_y_x_bands(2, 2, 1),
-                    input_no_data_handling: MlModelInputNoDataHandling::EncodedNoData {
-                        no_data_value: 0.,
-                    },
-                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
-                    resolution_independent: false,
-                },
-            })
-            .await
-            .unwrap()
-            .name;
-
-        let mut ids = vec![];
-        for source_size in [512, 1024] {
-            let (_, data) = add_ndvi_to_datasets_with_tile_size(
-                &app_ctx,
-                TileSize::new_unchecked(source_size, source_size),
-            )
-            .await;
-            let onnx = Onnx {
-                params: OnnxParams::new(model.clone()),
-                sources: SingleRasterSource {
-                    raster: RasterTypeConversion {
-                        params: RasterTypeConversionParams {
-                            output_data_type: RasterDataType::F32,
-                        },
-                        sources: SingleRasterSource {
-                            raster: GdalSource {
-                                params: GdalSourceParameters::new(data),
-                            }
-                            .typed(),
-                        },
-                    }
-                    .typed(),
-                },
-            };
-            let id = ctx
-                .db()
-                .register_processing_graph(ProcessingGraph {
-                    operator: TypedOperator::Raster(onnx.typed()),
-                })
-                .await
-                .unwrap();
-            ids.push((source_size, id));
-        }
-
-        let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
-            r#type: Default::default(),
-            band: 0,
-            band_colorizer: Colorizer::linear_gradient(
-                vec![
-                    (0.0, RgbaColor::white()).try_into().unwrap(),
-                    (1020.0, RgbaColor::black()).try_into().unwrap(),
-                ],
-                RgbaColor::transparent(),
-                RgbaColor::white(),
-                RgbaColor::black(),
-            )
-            .unwrap()
-            .into(),
-        });
-        let style = format!(
-            "custom:{}",
-            serde_json::to_string(&raster_colorizer).unwrap()
-        );
-
-        // 32 × 32 pixels of the NDVI (0.1°) from (10°, 52.8°), across the border of the tiles of
-        // 512 at 51.2°, which is no border of the tiles of 1024; on the pixel grid and half a pixel
-        // to the south-east
-        for offset in [0., 0.05] {
-            let (west, north) = (10. + offset, 52.8 - offset);
-            let bbox = format!("{},{west},{north},{}", north - 3.2, west + 3.2);
-            let mut images = vec![];
-            for (source_size, id) in &ids {
-                let params = &[
-                    ("request", "GetMap"),
-                    ("service", "WMS"),
-                    ("version", "1.3.0"),
-                    ("layers", &id.to_string()),
-                    ("bbox", &bbox),
-                    ("width", "32"),
-                    ("height", "32"),
-                    ("crs", "EPSG:4326"),
-                    ("styles", &style),
-                    ("format", "image/png"),
-                    ("time", "2014-04-01T12:00:00.0Z"),
-                ];
-                let req = TestRequest::get()
-                    .uri(&format!(
-                        "/wms/{id}?{}",
-                        serde_urlencoded::to_string(params).unwrap()
-                    ))
-                    .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
-                let res = send_test_request(req, app_ctx.clone()).await;
-                assert_eq!(res.status(), 200, "{source_size}");
-                assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
-                images.push(read_body(res).await);
-            }
-            assert!(
-                geoengine_datatypes::util::image_has_data(
-                    &images[0],
-                    geoengine_datatypes::util::ImageFormat::Png
-                ),
-                "offset {offset}: the image over 512 has no data"
-            );
-            assert!(
-                images[1] == images[0],
-                "offset {offset}: the image over 1024 differs"
-            );
-        }
-    }
-
     #[ge_context::test]
     async fn it_zoomes_very_far(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -1554,13 +1470,30 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
-            res,
-            200,
-            "UnknownSrsString",
-            "Spatial reference system 'EPSG:432' is unknown",
-        )
-        .await;
+        // WMS exceptions have the status 200
+        assert_eq!(res.status(), 200);
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some(crate::util::problem::PROBLEM_JSON)
+        );
+        let header_request_id = res
+            .headers()
+            .get(crate::util::middleware::REQUEST_ID_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(ToString::to_string);
+        let problem: ProblemDetails = crate::util::tests::read_body_json_as(res).await;
+        assert_eq!(
+            problem.r#type,
+            "https://geoengine.io/errors/#unknown-srs-string"
+        );
+        assert_eq!(problem.status, 400);
+        assert_eq!(
+            problem.detail,
+            "Spatial reference system 'EPSG:432' is unknown"
+        );
+        assert_eq!(Some(problem.request_id.to_string()), header_request_id);
     }
 
     #[ge_context::test]

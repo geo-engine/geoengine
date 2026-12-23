@@ -14,16 +14,17 @@ use geoengine_datatypes::{
     collections::{
         FeatureCollection, GeoFeatureCollectionModifications, IntoGeometryIterator, VectorDataType,
     },
-    error::{BoxedResultExt, ErrorSource},
+    error::BoxedResultExt,
     primitives::{
         BoundingBox2D, ColumnSelection, Geometry, MultiLineString, MultiLineStringRef,
         MultiPolygon, MultiPolygonRef, SpatialResolution, VectorQueryRectangle,
     },
     util::arrow::ArrowTyped,
 };
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 
 /// A `LineSimplification` operator simplifies the geometry of a `Vector` by removing vertices.
 ///
@@ -100,6 +101,7 @@ pub struct InitializedLineSimplification {
     epsilon: f64,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedLineSimplification {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -170,7 +172,7 @@ impl InitializedVectorOperator for InitializedLineSimplification {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
@@ -180,7 +182,7 @@ impl InitializedVectorOperator for InitializedLineSimplification {
                 epsilon: self.epsilon,
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -325,16 +327,24 @@ where
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error)]
 pub enum LineSimplificationError {
-    #[snafu(display("`epsilon` parameter must be greater than 0"))]
+    #[error(invalid_input, "`epsilon` parameter must be greater than 0")]
     InvalidEpsilon,
-    #[snafu(display("Geometry must be of type `MultiLineString` or `MultiPolygon`"))]
+    #[error(
+        invalid_input,
+        "Geometry must be of type `MultiLineString` or `MultiPolygon`"
+    )]
     InvalidGeometryType,
-    #[snafu(display("Error during simplification of geometry: {}", source))]
+    #[error(
+        internal,
+        embedding,
+        recover(geoengine_datatypes::error::Error),
+        "Error during simplification of geometry: {}",
+        source
+    )]
     ErrorDuringSimplification { source: Box<dyn ErrorSource> },
-    #[snafu(display("Unexpected internal error: {}", source))]
+    #[error(internal, "Unexpected internal error: {}", source)]
     UnexpectedInternal { source: Box<dyn ErrorSource> },
 }
 

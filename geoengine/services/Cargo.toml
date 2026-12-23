@@ -57,6 +57,7 @@ gdal = { workspace = true }
 geo = { workspace = true }
 geoengine-api-client = { path = "../../api-clients/rust" }
 geoengine-datatypes = { path = "../datatypes" }
+geoengine-error = { path = "../error" }
 geoengine-expression = { path = "../expression" }
 geoengine-macros = { path = "../macros" }
 geoengine-operators = { path = "../operators" }
@@ -71,8 +72,6 @@ oauth2 = { workspace = true }
 ogcapi-types = { workspace = true }
 openidconnect = { workspace = true }
 opentelemetry-otlp = { workspace = true }
-ort = { workspace = true }
-paste = { workspace = true }
 pbkdf2 = { workspace = true }
 postgres-protocol = { workspace = true }
 postgres-types = { workspace = true }
@@ -104,6 +103,7 @@ tracing-subscriber = { workspace = true }
 typed_floats = { workspace = true }
 url = { workspace = true }
 utoipa = { workspace = true }
+utoipa-axum = { workspace = true }
 utoipa-swagger-ui = { workspace = true }
 uuid = { workspace = true }
 validator = { workspace = true }
@@ -115,6 +115,7 @@ zip = { workspace = true }
 criterion = { workspace = true }
 csv = { workspace = true }
 flate2 = { workspace = true }
+geoengine-inference-worker = { path = "../inference-worker", features = ["test-util"] }
 httptest = { workspace = true }
 indoc = { workspace = true }
 pretty_assertions = { workspace = true }

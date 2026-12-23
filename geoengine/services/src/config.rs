@@ -10,6 +10,7 @@ use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
+use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -206,6 +207,8 @@ pub struct Web {
     pub workers: usize,
     /// Max. threads of the blocking pool of that runtime, e.g. for file uploads and GDAL calls of handlers
     pub max_blocking_threads: NonZeroUsize,
+    /// The routes of the API this deployment serves
+    pub routes: crate::util::route_filter::RouteFilter,
 }
 
 impl Web {
@@ -251,18 +254,34 @@ impl ConfigElement for ProjectService {
 pub struct TilingSpecification {
     pub tile_shape_pixels_x: NonZeroUsize,
     pub tile_shape_pixels_y: NonZeroUsize,
+    /// The smallest tile size per axis a user may set
+    pub min_tile_size_pixels: NonZeroUsize,
+    /// The largest tile size per axis a user may set
+    pub max_tile_size_pixels: NonZeroUsize,
 }
 
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
     fn from(ts: TilingSpecification) -> geoengine_datatypes::raster::TilingSpecification {
         geoengine_datatypes::raster::TilingSpecification {
             tile_size: TileSize::new_typed(ts.tile_shape_pixels_y, ts.tile_shape_pixels_x),
+            min_tile_size_pixels: ts.min_tile_size_pixels,
+            max_tile_size_pixels: ts.max_tile_size_pixels,
         }
     }
 }
 
 impl ConfigElement for TilingSpecification {
     const KEY: &'static str = "raster.tiling_specification";
+}
+
+/// Checks tile sizes that a user set for a dataset against the limits of the settings.
+pub fn check_tile_size_limits(tile_sizes: impl IntoIterator<Item = TileSize>) -> Result<()> {
+    let tiling_specification: geoengine_datatypes::raster::TilingSpecification =
+        get_config_element::<TilingSpecification>()?.into();
+    for tile_size in tile_sizes {
+        tiling_specification.check_limits(tile_size)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -803,6 +822,68 @@ impl ConfigElement for MachineLearning {
     const KEY: &'static str = "machine_learning";
 }
 
+/// The inference worker that runs and checks all ONNX models.
+/// No `Debug`, so that the key is never logged.
+#[serde_with::serde_as]
+#[derive(Deserialize)]
+pub struct InferenceWorker {
+    pub endpoint: String,
+    /// The header that carries the API key
+    pub auth_header: String,
+    /// The value of `auth_header`, e.g. `Bearer <key>`; empty sends no header
+    pub auth_value: String,
+    /// Tiles of one query at the worker at the same time
+    pub requests_per_query: NonZeroUsize,
+    /// Timeout of one request, and how long a busy worker is asked again
+    #[serde(rename = "request_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub request_timeout: Duration,
+    /// Timeout of pushing a model to the worker
+    #[serde(rename = "load_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub load_timeout: Duration,
+    /// The first pause before a busy worker is asked again
+    #[serde(rename = "busy_retry_delay_ms")]
+    #[serde_as(as = "serde_with::DurationMilliSeconds<u64>")]
+    pub busy_retry_delay: Duration,
+    /// Models the server remembers as pushed to the worker
+    pub max_known_models: NonZeroU64,
+}
+
+impl InferenceWorker {
+    /// Rejects durations of 0: no request could finish, or a busy worker would be asked again without a pause.
+    pub fn validate(&self) -> Result<()> {
+        if self.request_timeout.is_zero()
+            || self.load_timeout.is_zero()
+            || self.busy_retry_delay.is_zero()
+        {
+            return Err(crate::error::Error::InvalidConfig {
+                reason: "inference_worker durations must be greater than 0: request_timeout_seconds, load_timeout_seconds, busy_retry_delay_ms".to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl From<InferenceWorker> for InferenceConfig {
+    fn from(config: InferenceWorker) -> Self {
+        Self {
+            endpoint: config.endpoint,
+            authorization: (!config.auth_value.is_empty())
+                .then_some((config.auth_header, config.auth_value)),
+            requests_per_query: config.requests_per_query,
+            request_timeout: config.request_timeout,
+            load_timeout: config.load_timeout,
+            busy_retry_delay: config.busy_retry_delay,
+            max_known_models: config.max_known_models.get(),
+        }
+    }
+}
+
+impl ConfigElement for InferenceWorker {
+    const KEY: &'static str = "inference_worker";
+}
+
 #[derive(Debug, Deserialize)]
 pub struct User {
     pub registration: bool,
@@ -1033,6 +1114,24 @@ impl ConfigElement for ProviderCache {
     const KEY: &'static str = "provider_cache";
 }
 
+/// The sizes of the [`crate::api::handlers::spatial_references::SpatialReferenceCache`]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(clippy::struct_field_names)] // all are sizes
+pub struct SpatialReferenceCache {
+    /// Memory for the metadata that PROJ resolved for spatial references outside the static
+    /// registry, about 370 bytes per spatial reference
+    pub crs_metadata_size_in_mb: u64,
+    /// Memory for the definitions (PROJJSON, PROJ string) that PROJ resolved, about 3 to 6 KB per
+    /// spatial reference
+    pub proj_definitions_size_in_mb: u64,
+    /// Memory for the extents of data bounds in CRS84, about 340 bytes per bounds
+    pub crs84_bounds_size_in_mb: u64,
+}
+
+impl ConfigElement for SpatialReferenceCache {
+    const KEY: &'static str = "spatial_reference_cache";
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Wildlive {
     pub api_endpoint: Url,
@@ -1090,6 +1189,25 @@ mod tests {
             )))
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn it_rejects_inference_worker_durations_of_zero() {
+        let worker = |busy_retry_delay_ms| {
+            config::Config::builder()
+                .add_source(config::File::from_str(
+                    include_str!("../../Settings-default.toml"),
+                    config::FileFormat::Toml,
+                ))
+                .set_override("inference_worker.busy_retry_delay_ms", busy_retry_delay_ms)
+                .unwrap()
+                .build()
+                .unwrap()
+                .get::<InferenceWorker>(InferenceWorker::KEY)
+                .unwrap()
+        };
+        assert!(worker(50).validate().is_ok());
+        assert!(worker(0).validate().is_err());
     }
 
     #[test]

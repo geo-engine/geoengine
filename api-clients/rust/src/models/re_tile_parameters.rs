@@ -13,16 +13,16 @@ use serde::{Deserialize, Serialize};
 /// ReTileParameters : Parameters for the `ReTile` operator.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReTileParameters {
-    /// Override the output tile size. If `None`, the configured default tile size is used. A size smaller than the input's reads each input tile once per output tile that overlaps it.
-    #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
-    pub tile_size: Option<Option<Vec<i32>>>,
+    /// The output tile size. A size that is not a multiple of the input's reads input tiles once per output tile that overlaps them.
+    #[serde(rename = "tileSize")]
+    pub tile_size: Vec<i32>,
 }
 
 impl ReTileParameters {
     /// Parameters for the `ReTile` operator.
-    pub fn new() -> ReTileParameters {
+    pub fn new(tile_size: Vec<i32>) -> ReTileParameters {
         ReTileParameters {
-            tile_size: None,
+            tile_size,
         }
     }
 }

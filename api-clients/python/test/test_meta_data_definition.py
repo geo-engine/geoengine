@@ -97,7 +97,7 @@ class TestMetaDataDefinition(unittest.TestCase):
                     step = 0, ),
                 cache_ttl = 0,
                 tile_size = [
-                    64
+                    1
                     ],
                 time = geoengine_api_client.models.time_interval.TimeInterval(
                     start = 56, 

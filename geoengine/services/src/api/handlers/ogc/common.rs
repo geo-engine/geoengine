@@ -13,6 +13,7 @@ use crate::{
                 },
             },
             processing_graphs::{ProvenanceEntry, processing_graph_provenance},
+            spatial_references::SpatialReferenceCache,
         },
         model::datatypes::{DataProviderId, LayerId},
     },
@@ -29,6 +30,7 @@ use futures::{Stream, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
     error::BoxedResultExt,
     primitives::{TimeInstance, TimeInterval},
+    spatial_reference::{SpatialReferenceAuthority, SpatialReferenceOption},
     util::Identifier,
 };
 use geoengine_operators::{
@@ -292,6 +294,7 @@ pub async fn collections<C: ApplicationContext>(
         build_collection(
             layer_id,
             &create_link,
+            app_ctx.spatial_reference_cache(),
             raster_processing_graph_metadata::<C::SessionContext>(
                 layer.processing_graph.clone(),
                 ctx.execution_context()?,
@@ -337,13 +340,14 @@ pub struct CollectionQueryParams {
 #[utoipa::path(
     tag = "OGC API",
     get,
-    path = "/{dataConnectorId}/{layerId}/collections/{layerId}",
+    path = "/{dataConnectorId}/{layerId}/collections/{collectionId}",
     responses(
         (status = 200, description = "OK", body = Collection)
     ),
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
     ),
     security(
         ("session_token" = [])
@@ -383,6 +387,7 @@ pub async fn collection<C: ApplicationContext>(
     let collection = build_collection(
         layer_id,
         &create_link,
+        app_ctx.spatial_reference_cache(),
         futures::future::ready(Ok(descriptor.clone())),
         processing_graph_provenance(&layer.processing_graph, &ctx).map_err(Into::into),
         Some(
@@ -419,10 +424,10 @@ async fn time_stream<'a, C: SessionContext>(
     let time_stream = call_on_generic_raster_processor!(
         processor, p => p.time_query(query_interval, query_context).await
     )
-    .map_err(|source| OgcApiError::Internal {
+    .map_err(|source| OgcApiError::Service {
         source: source.into(),
     })?
-    .map_err(|source| OgcApiError::Internal {
+    .map_err(|source| OgcApiError::Service {
         source: source.into(),
     });
 
@@ -455,6 +460,7 @@ fn no_timestamps() -> Option<impl Stream<Item = OgcApiResult<TimeInterval>>> {
 async fn build_collection(
     collection_id: LayerId,
     create_link: &LinkCreator,
+    spatial_reference_cache: &SpatialReferenceCache,
     descriptor: impl Future<Output = OgcApiResult<RasterResultDescriptor>>,
     provenance: impl Future<Output = OgcApiResult<Vec<ProvenanceEntry>>>,
     timestamps: Option<impl Stream<Item = OgcApiResult<TimeInterval>> + Unpin>,
@@ -465,13 +471,7 @@ async fn build_collection(
         futures::try_join!(descriptor, provenance, futures::future::ok(None))?
     };
 
-    let crs = if descriptor.spatial_reference.is_unreferenced() {
-        None
-    } else {
-        Some(crs_from_spatial_reference_option(
-            descriptor.spatial_reference,
-        )?)
-    };
+    let collection_crs = CollectionCrs::new(&descriptor, spatial_reference_cache)?;
 
     Ok(Collection {
         title: Some(format!("Raster Layer [{collection_id}]")),
@@ -493,19 +493,77 @@ async fn build_collection(
             )?,
         ],
         extent: Some(Extent {
-            spatial: Some(SpatialExtent {
-                bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
-                crs: crs.clone(),
-            }),
+            spatial: collection_crs.spatial_extent,
             temporal: timestamps.map(|timestamps| TemporalExtent {
                 interval: timestamps,
                 ..TemporalExtent::default()
             }),
         }),
-        crs: crs.into_iter().collect(),
+        crs: collection_crs.crs,
         attribution: attribution_from_provenance(&provenance),
         ..Collection::new(collection_id.to_string())
     })
+}
+
+/// The CRS of a collection and the spatial extent of its data
+struct CollectionCrs {
+    /// The CRS of the collection, empty if it has none that a URI of the OGC CRS register names
+    crs: Vec<Crs>,
+    /// The spatial extent, unless it cannot be given in a CRS that the collection can name
+    spatial_extent: Option<SpatialExtent>,
+}
+
+impl CollectionCrs {
+    /// For an EPSG code, the CRS and the extent are in the CRS of the data. Without a spatial
+    /// reference, the extent is in the coordinates of the data, without a CRS. The OGC CRS register
+    /// has no URI for other authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and
+    /// gives its extent in WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its
+    /// tilesets and tile matrix sets define the CRS of the data as PROJJSON, see
+    /// `tiles_crs_from_spatial_reference_option`. If the extent cannot be reprojected to CRS84,
+    /// e.g., because it lies outside the area of use of its CRS, the collection has no spatial
+    /// extent, since clients would read one in the CRS of the data as longitude/latitude. The cache
+    /// reprojects each extent only once.
+    fn new(
+        descriptor: &RasterResultDescriptor,
+        spatial_reference_cache: &SpatialReferenceCache,
+    ) -> OgcApiResult<Self> {
+        let spatial_reference = match descriptor.spatial_reference {
+            SpatialReferenceOption::Unreferenced => {
+                return Ok(Self {
+                    crs: Vec::new(),
+                    spatial_extent: Some(SpatialExtent {
+                        bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
+                        crs: None,
+                    }),
+                });
+            }
+            SpatialReferenceOption::SpatialReference(spatial_reference)
+                if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg =>
+            {
+                let crs = crs_from_spatial_reference_option(descriptor.spatial_reference)?;
+                return Ok(Self {
+                    crs: vec![crs.clone()],
+                    spatial_extent: Some(SpatialExtent {
+                        bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
+                        crs: Some(crs),
+                    }),
+                });
+            }
+            SpatialReferenceOption::SpatialReference(spatial_reference) => spatial_reference,
+        };
+
+        let spatial_extent = spatial_reference_cache
+            .crs84_bounds(spatial_reference, descriptor.spatial_bounds())
+            .map(|bounds| SpatialExtent {
+                bbox: vec![to_ogc_bbox(bounds)],
+                crs: Some(Crs::default2d()),
+            });
+
+        Ok(Self {
+            crs: Vec::new(),
+            spatial_extent,
+        })
+    }
 }
 
 fn attribution_from_provenance(provenance: &[ProvenanceEntry]) -> Option<String> {
@@ -542,14 +600,97 @@ mod tests {
     use super::*;
     use crate::util::tests::{Bearer, TestRequest};
     use crate::{
-        api::handlers::ogc::test_util::session_and_4326_layer_id,
+        api::handlers::ogc::test_util::{
+            session_and_4326_layer_id, session_and_esri_102033_layer_id,
+        },
         contexts::PostgresContext,
         ge_context,
         util::tests::{read_body_json, send_test_request},
     };
     use axum::http::header;
+    use geoengine_datatypes::spatial_reference::SpatialReference;
     use pretty_assertions::assert_eq;
     use tokio_postgres::NoTls;
+
+    #[test]
+    fn it_derives_the_crs_and_spatial_extent_of_a_collection() {
+        use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType};
+        use geoengine_operators::engine::TimeDescriptor;
+
+        // a 10 x 10 km raster, around the origin unless the upper left corner is given
+        let descriptor_at = |spatial_reference: SpatialReferenceOption, upper_left: (f64, f64)| {
+            RasterResultDescriptor {
+                spatial_reference,
+                ..RasterResultDescriptor::with_datatype_and_num_bands(
+                    RasterDataType::U8,
+                    1,
+                    GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+                    GeoTransform::new_unchecked(upper_left.into(), 1_000., -1_000.),
+                    TimeDescriptor::new_irregular(None),
+                )
+            }
+        };
+        let descriptor = |spatial_reference: SpatialReferenceOption| {
+            descriptor_at(spatial_reference, (-5_000., 5_000.))
+        };
+        let esri_102033: SpatialReferenceOption =
+            SpatialReference::new(SpatialReferenceAuthority::Esri, 102_033).into();
+        let native_bbox = OgcBbox::Bbox2D([-5_000., -5_000., 5_000., 5_000.]);
+        let cache = SpatialReferenceCache::default();
+
+        // without a spatial reference: no CRS, the extent in the coordinates of the data
+        let unreferenced =
+            CollectionCrs::new(&descriptor(SpatialReferenceOption::Unreferenced), &cache).unwrap();
+        assert_eq!(unreferenced.crs, Vec::<Crs>::new());
+        let unreferenced_extent = unreferenced.spatial_extent.unwrap();
+        assert_eq!(unreferenced_extent.bbox, vec![native_bbox.clone()]);
+        assert_eq!(unreferenced_extent.crs, None);
+
+        // an EPSG code: the CRS and the extent in the CRS of the data
+        let epsg = CollectionCrs::new(
+            &descriptor(SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857).into()),
+            &cache,
+        )
+        .unwrap();
+        assert_eq!(epsg.crs, vec![Crs::from_epsg(3857)]);
+        let epsg_extent = epsg.spatial_extent.unwrap();
+        assert_eq!(epsg_extent.bbox, vec![native_bbox]);
+        assert_eq!(epsg_extent.crs, Some(Crs::from_epsg(3857)));
+
+        // no URI in the OGC CRS register: no CRS, the extent in CRS84
+        let esri = CollectionCrs::new(&descriptor(esri_102033), &cache).unwrap();
+        assert_eq!(esri.crs, Vec::<Crs>::new());
+        let esri_extent = esri.spatial_extent.unwrap();
+        assert_eq!(esri_extent.crs, Some(Crs::default2d()));
+        // the origin of ESRI:102033 is at 60° W, 32° S
+        let [OgcBbox::Bbox2D([west, south, east, north])] = esri_extent.bbox[..] else {
+            panic!("extent should be one 2D bbox: {:?}", esri_extent.bbox);
+        };
+        assert!(
+            west < -60. && -60. < east && south < -32. && -32. < north,
+            "{:?}",
+            esri_extent.bbox
+        );
+        assert!(
+            east - west < 0.5 && north - south < 0.5,
+            "{:?}",
+            esri_extent.bbox
+        );
+
+        // outside the area of use of ESRI:102033 (South America), there is no extent in CRS84,
+        // and one in meters would be read as longitude/latitude
+        let outside = CollectionCrs::new(
+            &descriptor_at(esri_102033, (15_000_000., 15_000_000.)),
+            &cache,
+        )
+        .unwrap();
+        assert_eq!(outside.crs, Vec::<Crs>::new());
+        assert!(
+            outside.spatial_extent.is_none(),
+            "{:?}",
+            outside.spatial_extent
+        );
+    }
 
     #[ge_context::test]
     async fn it_returns_ogc_landing_page(app_ctx: PostgresContext<NoTls>) {
@@ -690,6 +831,51 @@ mod tests {
                 }],
                 "crs": ["http://www.opengis.net/def/crs/EPSG/0/4326"]
             })
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_returns_ogc_collection_metadata_in_a_non_epsg_crs(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        // the OGC CRS register has no URI for ESRI:102033, the tilesets define it as PROJJSON
+        assert_eq!(body["id"], serde_json::json!(layer_id));
+        assert_eq!(body["crs"], serde_json::json!([]));
+
+        // the extent is in WGS 84 longitude/latitude, and covers South America
+        let spatial = &body["extent"]["spatial"];
+        assert_eq!(
+            spatial["crs"], "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+            "{body}"
+        );
+        let bbox: Vec<f64> = serde_json::from_value(spatial["bbox"][0].clone()).unwrap();
+        let [west, south, east, north] = bbox[..] else {
+            panic!("bbox should have four values: {bbox:?}");
+        };
+        assert!(
+            (-180. ..=180.).contains(&west) && (-180. ..=180.).contains(&east),
+            "{bbox:?}"
+        );
+        assert!(
+            (-90. ..=90.).contains(&south) && (-90. ..=90.).contains(&north),
+            "{bbox:?}"
+        );
+        assert!(
+            west < -60. && east > -60. && south < -15. && north > -15.,
+            "{bbox:?}"
         );
     }
 

@@ -43,6 +43,7 @@ use geoengine_datatypes::raster::{
     RasterDataType, RasterTile2D, TileIdx, TileInformation, TileSize, TilingStrategy,
     pixel_from_f64_rounded,
 };
+use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
 };
@@ -339,7 +340,7 @@ impl TileSpans {
 
 /// How the output pixels of a [`WarpKernelProcessor`] with another spatial reference relate to
 /// the input pixels
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct KernelProjection {
     pub in_srs: SpatialReference,
     pub out_srs: SpatialReference,
@@ -348,6 +349,8 @@ pub struct KernelProjection {
     /// the largest error in input pixels of the approximate projection, 0 to project exactly (see
     /// [`ApproxProjection`])
     pub approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// the metadata of the spatial references, e.g., their areas of use
+    pub crs_metadata: Arc<dyn CrsMetadataLookup>,
 }
 
 impl KernelProjection {
@@ -424,19 +427,23 @@ impl KernelProjection {
             .out_spatial_grid
             .geo_transform()
             .grid_to_spatial_bounds(&out_bounds);
-        Ok(
-            reproject_tile_bounds(out_partition, self.out_srs, self.in_srs, &self.grids.poles)?
-                .map(|in_partition| {
-                    let bounds = self
-                        .grids
-                        .in_spatial_grid
-                        .geo_transform()
-                        .spatial_to_grid_bounds(&in_partition);
-                    let [min_y, min_x] = bounds.min_index().0;
-                    let [max_y, max_x] = bounds.max_index().0;
-                    GridBoundingBox2D::new_unchecked([min_y - 1, min_x - 1], [max_y + 1, max_x + 1])
-                }),
-        )
+        Ok(reproject_tile_bounds(
+            out_partition,
+            self.out_srs,
+            self.in_srs,
+            &self.grids.poles,
+            self.crs_metadata.as_ref(),
+        )?
+        .map(|in_partition| {
+            let bounds = self
+                .grids
+                .in_spatial_grid
+                .geo_transform()
+                .spatial_to_grid_bounds(&in_partition);
+            let [min_y, min_x] = bounds.min_index().0;
+            let [max_y, max_x] = bounds.max_index().0;
+            GridBoundingBox2D::new_unchecked([min_y - 1, min_x - 1], [max_y + 1, max_x + 1])
+        }))
     }
 }
 
@@ -918,7 +925,7 @@ where
 
         let sub_query = WarpKernelSubQuery::<P> {
             kernel: self.kernel,
-            projection: self.projection,
+            projection: self.projection.clone(),
             input_geo_transform: in_spatial_grid
                 .tiling_grid_definition()
                 .tiling_geo_transform(),
@@ -960,7 +967,7 @@ where
             [1, 1],
             sub_query.input_geo_transform,
             sub_query.output_geo_transform,
-            self.projection.map(|projection| {
+            self.projection.as_ref().map(|projection| {
                 (
                     projection.in_srs,
                     projection.out_srs,
@@ -1046,7 +1053,7 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
         let kernel = self.kernel;
-        let projection = self.projection;
+        let projection = self.projection.clone();
         let (output_geo_transform, input_geo_transform) =
             (self.output_geo_transform, self.input_geo_transform);
         let (mode_memory_budget, tile_shape) = (self.mode_memory_budget, self.tile_shape);

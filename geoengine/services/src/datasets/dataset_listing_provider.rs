@@ -354,7 +354,7 @@ where
 {
     async fn provenance(&self, _id: &DataId) -> Result<ProvenanceOutput> {
         // never called but handled by the dataset provider
-        Err(crate::error::Error::NotImplemented {
+        Err(crate::error::Error::UnsupportedRequest {
             message: "provenance output is available via the Dataset DB".to_string(),
         })
     }
@@ -447,7 +447,7 @@ fn tags_from_collection_id(collection_id: &LayerCollectionId) -> Result<Option<V
 
 fn capabilities_check(search_params: &SearchParameters) -> Result<()> {
     if search_params.search_type != SearchType::Fulltext {
-        return Err(crate::error::Error::NotImplemented {
+        return Err(crate::error::Error::UnsupportedRequest {
             message: "Only fulltext search is supported".to_string(),
         });
     }

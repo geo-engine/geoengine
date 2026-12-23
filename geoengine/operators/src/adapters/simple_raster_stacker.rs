@@ -6,40 +6,40 @@ use futures::stream::{BoxStream, Stream};
 use futures::{TryFutureExt, ready};
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeInterval};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
+use geoengine_error::classified_error;
 use pin_project::pin_project;
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use strum::IntoStaticStr;
 
-#[derive(Debug, Snafu, IntoStaticStr)]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
+#[derive(IntoStaticStr)]
 pub enum SimpleRasterStackerError {
-    #[snafu(display(
+    #[error(
+        internal,
         "BandSelection count exceeds band input count:  {} > {}",
         selection_bands,
         source_bands
-    ))]
+    )]
     BandInputAndSelectionMissmatch {
         source_bands: usize,
         selection_bands: usize,
     },
+    #[error(internal)]
     AtLeastOneStreamRequired,
 
+    #[error(internal)]
     InputsNotTemporalAligned,
 
-    CreateSourceStreams {
-        source: Box<Error>,
-    },
+    #[error(wrapping)]
+    CreateSourceStreams { source: Box<Error> },
 
-    CreateSingleBandStream {
-        source: Box<Error>,
-    },
+    #[error(wrapping)]
+    CreateSingleBandStream { source: Box<Error> },
 
-    UnAlignedElements {
-        t1: TimeInterval,
-        t2: TimeInterval,
-    },
+    #[error(internal)]
+    UnAlignedElements { t1: TimeInterval, t2: TimeInterval },
 }
 
 /// Stacks the bands of the input raster streams to create a single raster stream with all the combined bands.

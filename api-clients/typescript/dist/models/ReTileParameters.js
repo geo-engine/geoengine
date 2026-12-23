@@ -21,6 +21,8 @@ exports.ReTileParametersToJSONTyped = ReTileParametersToJSONTyped;
  * Check if a given object implements the ReTileParameters interface.
  */
 function instanceOfReTileParameters(value) {
+    if (!('tileSize' in value) || value['tileSize'] === undefined)
+        return false;
     return true;
 }
 function ReTileParametersFromJSON(json) {
@@ -31,7 +33,7 @@ function ReTileParametersFromJSONTyped(json, ignoreDiscriminator) {
         return json;
     }
     return {
-        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileSize': json['tileSize'],
     };
 }
 function ReTileParametersToJSON(json) {

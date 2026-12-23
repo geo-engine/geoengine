@@ -69,7 +69,7 @@ Top-level `just install|build|lint|test|run` fan out to all modules.
 
 The Rust server is the single source of truth for the API:
 
-1. Rust handlers/types annotated with `utoipa` → `just backend generate-openapi-spec` writes `/openapi.json` (via `geoengine-cli openapi`).
+1. Rust handlers/types annotated with `utoipa` → `just backend generate-openapi-spec` writes `/openapi.json` (via `geoengine-cli openapi`) and `/api-routes.txt`, an overview of all routes (via `geoengine-cli routes`).
 2. `just api-clients build` regenerates `api-clients/{python,rust,typescript}` from it with openapi-generator, plus post-processing scripts in `api-clients/.generation/`.
 3. `python/` installs `api-clients/python` in editable mode.
    `ui/` npm-links `api-clients/typescript` as `@geoengine/api-client` (`just ui install` sets this up).

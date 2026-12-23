@@ -14,13 +14,13 @@ use async_trait::async_trait;
 use futures::stream::{BoxStream, FusedStream};
 use futures::{Stream, StreamExt, TryStreamExt, ready};
 use geoengine_datatypes::collections::{FeatureCollection, FeatureCollectionInfos};
-use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::primitives::{
     BandSelection, Geometry, QueryAttributeSelection, QueryRectangle, RasterQueryRectangle,
     VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
+use geoengine_error::ErrorReport;
 use pin_project::{pin_project, pinned_drop};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -37,6 +37,7 @@ impl<S> InitializedCacheOperator<S> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedRasterOperator>> {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         self.source.result_descriptor()
@@ -53,34 +54,34 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
             Ok(p) => {
                 let res_processor = match p {
                     TypedRasterQueryProcessor::U8(p) => TypedRasterQueryProcessor::U8(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::U16(p) => TypedRasterQueryProcessor::U16(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::U32(p) => TypedRasterQueryProcessor::U32(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::U64(p) => TypedRasterQueryProcessor::U64(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I8(p) => TypedRasterQueryProcessor::I8(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I16(p) => TypedRasterQueryProcessor::I16(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I32(p) => TypedRasterQueryProcessor::I32(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::I64(p) => TypedRasterQueryProcessor::I64(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::F32(p) => TypedRasterQueryProcessor::F32(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                     TypedRasterQueryProcessor::F64(p) => TypedRasterQueryProcessor::F64(Box::new(
-                        CacheQueryProcessor::new(p, cache_key.clone()),
+                        CacheQueryProcessor::new(p, cache_key),
                     )),
                 };
                 tracing::debug!(event = "query processor created");
@@ -105,14 +106,15 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<crate::engine::TypedRasterOperator, crate::optimization::OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedCacheOperator<Box<dyn InitializedVectorOperator>> {
     fn result_descriptor(&self) -> &crate::engine::VectorResultDescriptor {
         self.source.result_descriptor()
@@ -167,11 +169,11 @@ impl InitializedVectorOperator for InitializedCacheOperator<Box<dyn InitializedV
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> Result<crate::engine::TypedVectorOperator, crate::optimization::OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 
@@ -492,21 +494,59 @@ mod tests {
         },
         processing::{Expression, ExpressionParams, RasterStacker, RasterStackerParams},
         source::{GdalSource, GdalSourceParameters},
-        util::gdal::add_ndvi_dataset,
+        util::gdal::create_ndvi_meta_data_with_cache_ttl,
     };
     use futures::{StreamExt, TryStreamExt};
     use geoengine_datatypes::{
-        primitives::{BandSelection, RasterQueryRectangle, TimeInterval},
-        raster::{GridBoundingBox2D, RasterDataType, RenameBands, TilesEqualIgnoringCacheHint},
-        util::test::TestDefault,
+        dataset::{DatasetId, NamedData},
+        primitives::{BandSelection, CacheTtlSeconds, RasterQueryRectangle, TimeInterval},
+        raster::{
+            GridBoundingBox2D, RasterDataType, RasterTile2D, RenameBands,
+            TilesEqualIgnoringCacheHint,
+        },
+        util::{Identifier, test::TestDefault},
     };
     use std::sync::Arc;
+
+    /// Tiles are only cached with a cache TTL, which the NDVI test dataset has not
+    fn add_cached_ndvi_dataset(exe_ctx: &mut MockExecutionContext) -> NamedData {
+        let name = NamedData::with_system_name("ndvi");
+        exe_ctx.add_meta_data(
+            DatasetId::new().into(),
+            name.clone(),
+            Box::new(create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(
+                60,
+            ))),
+        );
+        name
+    }
+
+    /// Fails unless the cache answers `query` on its own, without the source
+    async fn assert_cached(
+        query_ctx: &dyn QueryContext,
+        operator: &InitializedCacheOperator<Box<dyn InitializedRasterOperator>>,
+        query: RasterQueryRectangle,
+    ) {
+        let cache = query_ctx.cache().expect("the test sets a cache");
+        let hit = AsyncCache::<RasterTile2D<u8>>::query_cache(
+            cache.as_ref(),
+            &operator
+                .canonic_name()
+                .with_tile_size(operator.result_descriptor().spatial_grid.tile_size()),
+            &query,
+        )
+        .await;
+        assert!(
+            matches!(hit, Ok(Some(_))),
+            "the cache should answer {query:?}"
+        );
+    }
 
     #[tokio::test]
     async fn it_caches() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let operator = GdalSource {
             params: GdalSourceParameters::new(ndvi_id.clone()),
@@ -547,8 +587,17 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::first(),
+            ),
+        )
+        .await;
 
         let stream_from_cache = processor
             .query(
@@ -644,7 +693,7 @@ mod tests {
     async fn it_reuses_bands_from_cache_entries() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let operator = RasterStacker {
             params: RasterStackerParams {
@@ -729,8 +778,17 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::new_single(1),
+            ),
+        )
+        .await;
 
         // now query only the second band
         let stream_from_cache = processor
@@ -758,7 +816,7 @@ mod tests {
     async fn it_serves_bands_in_ascending_order_from_cache() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let stacked_operator = RasterStacker {
             params: RasterStackerParams {
@@ -816,8 +874,17 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::new(vec![0, 1]).unwrap(),
+            ),
+        )
+        .await;
 
         let bands_from_cache = processor
             .query(query(vec![0, 1]), &query_ctx)
@@ -841,7 +908,7 @@ mod tests {
     async fn it_reuses_multi_band_subset() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let source_operator_a = GdalSource {
             params: GdalSourceParameters::new(ndvi_id.clone()),
@@ -923,8 +990,27 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::first_n(1),
+            ),
+        )
+        .await;
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::new_single(1),
+            ),
+        )
+        .await;
 
         // now query only the second band
         let stream_from_cache_0 = processor

@@ -217,10 +217,13 @@ impl PolygonRasterization {
         let spatial_bounds = in_desc
             .bbox
             .or_else(|| {
-                in_desc
-                    .spatial_reference
-                    .as_option()
-                    .and_then(|srs| srs.area_of_use_projected::<BoundingBox2D>().ok())
+                in_desc.spatial_reference.as_option().and_then(|srs| {
+                    context
+                        .crs_metadata()
+                        .lookup(srs)
+                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
+                        .ok()
+                })
             })
             .ok_or(Error::NoSpatialBoundsAvailable)?;
 
@@ -357,6 +360,7 @@ pub struct InitializedPolygonRasterization {
     time_scan_batch_size: usize,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedPolygonRasterization {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -399,7 +403,7 @@ impl InitializedRasterOperator for InitializedPolygonRasterization {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -417,7 +421,7 @@ impl InitializedRasterOperator for InitializedPolygonRasterization {
                 ..self.params.clone()
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

@@ -215,6 +215,7 @@ impl<Op> InitializedHistogram<Op> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedHistogram<Box<dyn InitializedRasterOperator>> {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let (band_idx, band) = self
@@ -243,23 +244,23 @@ impl InitializedPlotOperator for InitializedHistogram<Box<dyn InitializedRasterO
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
         Ok(Histogram {
             params: self.params.clone(),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Raster(optimize_raster_plot_source(
-                    self.source.as_ref(),
-                    target_resolution,
-                )?),
+                source: RasterOrVectorOperator::Raster(
+                    optimize_raster_plot_source(self.source.as_ref(), target_resolution).await?,
+                ),
             },
         }
         .typed())
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedHistogram<Box<dyn InitializedVectorOperator>> {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let processor = HistogramVectorQueryProcessor {
@@ -286,14 +287,16 @@ impl InitializedPlotOperator for InitializedHistogram<Box<dyn InitializedVectorO
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
         Ok(Histogram {
             params: self.params.clone(),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Vector(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Vector(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }
         .typed())
@@ -890,7 +893,7 @@ mod tests {
     #[tokio::test]
     async fn simple_raster() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
         let histogram = Histogram {
@@ -942,7 +945,7 @@ mod tests {
     #[tokio::test]
     async fn simple_raster_without_spec() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
         let histogram = Histogram {
@@ -996,9 +999,10 @@ mod tests {
     #[tokio::test]
     async fn it_uses_only_pixels_in_query_rectangle() {
         let tile_size_in_pixels = GridShape2D::new_2d(3, 2);
-        let tiling_specification = TilingSpecification {
-            tile_size: TileSize::new_unchecked(tile_size_in_pixels.y(), tile_size_in_pixels.x()),
-        };
+        let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(
+            tile_size_in_pixels.y(),
+            tile_size_in_pixels.x(),
+        ));
         let execution_context = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
         // the tile covers x in [0, 2) and y in (-3, 0], the query only the pixels with values 1 and 3

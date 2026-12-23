@@ -1,53 +1,38 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
-use geoengine_operators::engine::ExecutionContext;
-use geoengine_operators::machine_learning::onnx_util::{
-    check_onnx_model_matches_metadata, load_onnx_model_from_loading_info,
+use geoengine_operators::{
+    engine::ExecutionContext, machine_learning::model_checks::check_input_output_mapping_supported,
 };
+use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
     api::model::{
-        datatypes::MlModelName as ApiMlModelName,
-        responses::{ErrorResponse, ml_models::MlModelNameResponse},
+        datatypes::MlModelName as ApiMlModelName, responses::ml_models::MlModelNameResponse,
         services::MlModel,
     },
     contexts::{ApplicationContext, SessionContext},
     machine_learning::{MlModelDb, MlModelListOptions, error::MachineLearningError},
     util::extractors::{Json, Path, Query},
-    util::server::{AppState, error_response},
+    util::server::AppState,
 };
 
-pub(crate) fn init_ml_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_ml_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        POST "/ml/models" -> add_ml_model::<C>,
-        GET "/ml/models" -> list_ml_models::<C>,
-        GET "/ml/models/{model_name}" -> get_ml_model::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        add_ml_model,
+        list_ml_models,
+        get_ml_model,
     )
 }
 
-impl MachineLearningError {
-    /// The HTTP status code of the error response.
-    pub fn status_code(&self) -> axum::http::StatusCode {
-        match self {
-            MachineLearningError::Postgres { .. } | MachineLearningError::Bb8 { .. } => {
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR
-            }
-            _ => axum::http::StatusCode::BAD_REQUEST,
-        }
-    }
-}
-
-impl axum::response::IntoResponse for MachineLearningError {
-    fn into_response(self) -> axum::response::Response {
-        error_response(self.status_code(), &ErrorResponse::from(&self), &self)
-    }
-}
+crate::util::problem::problem_response_error!(MachineLearningError);
 
 /// Create a new ml model.
 #[utoipa::path(
@@ -78,14 +63,15 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
 
     // This call also checks that the file is available!
     let ml_model_metadata = model.loading_info()?;
-    // the shapes are checked by the operator that uses the model: they depend on its parameters
-    // initialize model
-    let session = load_onnx_model_from_loading_info(
-        exe_context.ort_environment().get().await?,
-        &ml_model_metadata,
-    )?;
-    // Check that the model is initializable and that the types are vaild
-    check_onnx_model_matches_metadata(&session, &ml_model_metadata.metadata)?;
+    // tile shapes are source-specific, so only the shape-independent part is checked here;
+    // the `Onnx` operator checks the shapes against its input's tiles
+    check_input_output_mapping_supported(&ml_model_metadata.metadata)?;
+    // pushes the model to the inference worker, which checks that it can run it,
+    // and checks the model's inputs and outputs against the metadata
+    exe_context
+        .inference_environment()
+        .model(&ml_model_metadata)
+        .await?;
 
     let id_and_name = session_context.db().add_model(model).await?;
     let api_name: crate::api::model::datatypes::MlModelName = id_and_name.name.into();
@@ -168,12 +154,55 @@ mod tests {
     use axum::http::header;
     use geoengine_datatypes::{machine_learning::MlTensorShape3D, raster::RasterDataType};
     use geoengine_operators::machine_learning::{
-        MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
+        MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelMetadata,
+        MlModelOutputNoDataHandling,
     };
     use tokio_postgres::NoTls;
 
+    #[tokio::test]
+    async fn it_answers_worker_faults_as_server_errors() {
+        use crate::util::problem::status_of_kind;
+        use geoengine_error::ClassifiedError;
+        use geoengine_operators::machine_learning::MachineLearningError as Error;
+
+        let status = |error: Error| status_of_kind(MachineLearningError::from(error).kind());
+        let answer = |code: u16| Error::WorkerAnswer {
+            status: reqwest::StatusCode::from_u16(code).unwrap(),
+            message: String::new(),
+        };
+
+        assert_eq!(status(answer(503)), axum::http::StatusCode::BAD_GATEWAY);
+        assert!(MachineLearningError::from(answer(503)).is_transient());
+        assert_eq!(status(answer(500)), axum::http::StatusCode::BAD_GATEWAY);
+        assert!(!MachineLearningError::from(answer(500)).is_transient());
+        assert_eq!(status(answer(401)), axum::http::StatusCode::BAD_GATEWAY);
+        assert_eq!(status(answer(400)), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status(Error::ModelLoading {
+                source: std::sync::Arc::new(Error::InvalidWorkerAnswer {
+                    reason: String::new()
+                }),
+            }),
+            axum::http::StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status(Error::MissingTensorOutput),
+            axum::http::StatusCode::BAD_REQUEST
+        );
+    }
+
     #[ge_context::test]
     async fn it_stores_ml_models_for_application(app_ctx: PostgresContext<NoTls>) {
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -210,7 +239,8 @@ mod tests {
                 output_shape: MlTensorShape3D::new_y_x_bands(1, 1, 1),
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
-                resolution_independent: false,
+                output_measurement: Default::default(),
+                input_dim_order: MlModelInputDimOrder::BandsLast,
             },
         };
 
@@ -249,5 +279,92 @@ mod tests {
         let res_model: MlModel = read_body_json_as(res).await;
 
         assert_eq!(model, res_model.into());
+    }
+
+    #[ge_context::test]
+    async fn it_uploads_models_with_the_bands_first(app_ctx: PostgresContext<NoTls>) {
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+        let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let session_id = session.id();
+
+        // input `[batch, 2, -1, -1]`, output `[batch, 1, -1, -1]`
+        let body = vec![(
+            "model.onnx",
+            include_bytes!("../../../../test_data/ml/onnx/test_bands_first_difference.onnx"),
+        )];
+        let req = TestRequest::post()
+            .uri("/upload")
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .set_multipart(body);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
+        test_data.uploads.push(upload.id);
+
+        let model = |name: &str, input_dim_order| crate::machine_learning::MlModel {
+            name: MlModelName::try_new(Some(session.user.id.to_string()), name).unwrap(),
+            display_name: "Bands First".to_string(),
+            description: "Band 0 minus band 1".to_string(),
+            upload: upload.id,
+            file_name: "model.onnx".to_string(),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                // the tile size, since the model's height and width are dynamic
+                input_shape: MlTensorShape3D::new_y_x_bands(512, 512, 2),
+                output_shape: MlTensorShape3D::new_y_x_bands(512, 512, 1),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order,
+            },
+        };
+        let add = |model: crate::machine_learning::MlModel| {
+            let api_model: MlModel = model.into();
+            TestRequest::post()
+                .uri("/ml/models")
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+                .set_json(&api_model)
+        };
+
+        let res = send_test_request(
+            add(model("bands_last", MlModelInputDimOrder::BandsLast)),
+            app_ctx.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), 400);
+        let error: serde_json::Value = read_body_json_as(res).await;
+        assert!(
+            error["detail"]
+                .as_str()
+                .unwrap()
+                .contains("do not fit the metadata input shape"),
+            "{error}"
+        );
+
+        let bands_first = model("bands_first", MlModelInputDimOrder::BandsFirst);
+        let res = send_test_request(add(bands_first.clone()), app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ml/models/{}",
+                MlModel::from(bands_first.clone()).name
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let res = send_test_request(req, app_ctx).await;
+        assert_eq!(res.status(), 200);
+        let res_model: MlModel = read_body_json_as(res).await;
+        assert_eq!(bands_first, res_model.into());
     }
 }

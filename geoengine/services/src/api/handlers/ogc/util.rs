@@ -4,6 +4,7 @@ use crate::{
         handlers::{
             ogc::{OgcApiResult, error::OgcApiError},
             processing_graphs::processing_graph_metadata,
+            spatial_references::{ProjJsonObject, SpatialReferenceCache},
         },
         model::datatypes::{DataProviderId, LayerId},
     },
@@ -14,15 +15,19 @@ use crate::{
 use geoengine_datatypes::{
     error::BoxedResultExt,
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
-    spatial_reference::{SpatialReferenceAuthority, SpatialReferenceOption},
+    spatial_reference::{SpatialReference, SpatialReferenceAuthority, SpatialReferenceOption},
 };
+use geoengine_error::{ClassifiedError, ErrorKind};
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
     RasterResultDescriptor, TypedResultDescriptor,
 };
-use ogcapi_types::common::{Authority, Bbox as OgcBbox, Crs, Datetime as OgcDatetime, Link};
+use ogcapi_types::{
+    common::{Authority, Bbox as OgcBbox, Crs, Datetime as OgcDatetime, Link},
+    tiles::TilesCrs,
+};
 use serde::{Deserialize, de::Error as _};
-use snafu::{OptionExt, ResultExt};
+use snafu::OptionExt;
 use std::{
     num::{NonZeroU16, NonZeroU64},
     str::FromStr,
@@ -119,6 +124,55 @@ pub fn crs_from_spatial_reference_option(
     ))
 }
 
+/// The CRS of a tile matrix set and a tileset.
+///
+/// The OGC CRS register (<https://www.opengis.net/def/crs/>) knows `EPSG`, but not, e.g., `ESRI`, `SR-ORG`
+/// or `IAU2000`, so only an EPSG code is a URI. Any other CRS, e.g., `ESRI:102033`, is a full definition
+/// as PROJJSON, as the CRS schema of OGC Two Dimensional Tile Matrix Set 2.0 allows (`wkt`). Its `id`
+/// names the authority and the code, so that clients can also look the CRS up.
+pub fn tiles_crs_from_spatial_reference_option(
+    spatial_reference_option: SpatialReferenceOption,
+    spatial_reference_cache: &SpatialReferenceCache,
+) -> OgcApiResult<TilesCrs> {
+    let spatial_reference = spatial_reference_option
+        .as_option()
+        .context(error::MissingSpatialReference)?;
+
+    if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg {
+        return crs_from_spatial_reference_option(spatial_reference_option).map(TilesCrs::Simple);
+    }
+
+    Ok(TilesCrs::Wkt {
+        wkt: projjson(spatial_reference, spatial_reference_cache)?,
+    })
+}
+
+/// The PROJJSON definition of a spatial reference, with its authority and code as `id`.
+fn projjson(
+    spatial_reference: SpatialReference,
+    spatial_reference_cache: &SpatialReferenceCache,
+) -> OgcApiResult<ProjJsonObject> {
+    let mut projjson = spatial_reference_cache
+        .projjson(spatial_reference.into())
+        .map_err(|source| OgcApiError::UnknownSpatialReferenceInfo {
+            source: Box::new(source),
+            from: spatial_reference.into(),
+            info: "PROJJSON".into(),
+        })?;
+
+    // a definition from a PROJ string has no `id`; PROJJSON allows either `id` or a list `ids`
+    projjson.remove("ids");
+    projjson.insert(
+        "id".to_string(),
+        serde_json::json!({
+            "authority": spatial_reference.authority().to_string(),
+            "code": spatial_reference.code(),
+        }),
+    );
+
+    Ok(projjson)
+}
+
 pub fn to_ogc_bbox(spatial_bounds: SpatialPartition2D) -> OgcBbox {
     let lower_left = spatial_bounds.lower_left();
     let upper_right = spatial_bounds.upper_right();
@@ -131,15 +185,35 @@ pub async fn load_layer<C: ApplicationContext>(
     data_connector_id: DataProviderId,
     layer_id: LayerId,
 ) -> OgcApiResult<Layer> {
-    let data_connector_id = data_connector_id.into();
-    let layer_id = layer_id.into();
+    crate::layers::dispatch::load_layer(
+        &ctx.db(),
+        data_connector_id.into(),
+        &layer_id.clone().into(),
+    )
+    .await
+    .map_err(|source| load_layer_error(data_connector_id, layer_id, source))
+}
 
-    crate::layers::dispatch::load_layer(&ctx.db(), data_connector_id, &layer_id)
-        .await
-        .context(error::LayerNotFound {
+/// Reports a layer as not found only if its data connector did not find it, so that, e.g., a
+/// database timeout is not answered with 404.
+fn load_layer_error(
+    data_connector_id: DataProviderId,
+    layer_id: LayerId,
+    source: crate::error::Error,
+) -> OgcApiError {
+    if source.kind() == ErrorKind::NotFound {
+        OgcApiError::LayerNotFound {
             data_connector_id,
             layer_id,
-        })
+            source,
+        }
+    } else {
+        OgcApiError::LoadLayer {
+            data_connector_id,
+            layer_id,
+            source,
+        }
+    }
 }
 
 /// Ensures that the layer exists in the given data connector. Returns an error if it does not exist.
@@ -202,7 +276,47 @@ pub fn to_non_zero_u64(value: usize) -> NonZeroU64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
     use geoengine_datatypes::{primitives::Coordinate2D, spatial_reference::SpatialReference};
+
+    #[test]
+    fn it_reports_a_layer_as_not_found_only_if_its_data_connector_did_not_find_it() {
+        let data_connector_id = DataProviderId(uuid::Uuid::new_v4());
+        let layer_id = LayerId("layer".to_string());
+
+        let not_found = load_layer_error(
+            data_connector_id,
+            layer_id.clone(),
+            crate::error::Error::UnknownLayerId {
+                id: layer_id.clone().into(),
+            },
+        );
+        assert!(
+            matches!(not_found, OgcApiError::LayerNotFound { .. }),
+            "{not_found:?}"
+        );
+        assert_eq!(
+            not_found.into_response().status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+
+        let unavailable = load_layer_error(
+            data_connector_id,
+            layer_id,
+            crate::error::Error::Io {
+                source: std::io::Error::other("connection timed out"),
+            },
+        );
+        assert!(
+            matches!(unavailable, OgcApiError::LoadLayer { .. }),
+            "{unavailable:?}"
+        );
+        assert_eq!(unavailable.kind(), ErrorKind::Internal);
+        assert_eq!(
+            unavailable.into_response().status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[test]
     fn it_converts_values_to_non_zero_u64() {
@@ -317,6 +431,66 @@ mod tests {
         assert!(matches!(
             result,
             Err(OgcApiError::UnsupportedSpatialReferenceAuthority { .. })
+        ));
+    }
+
+    #[test]
+    fn it_converts_spatial_reference_option_to_tiles_crs() {
+        let cache = SpatialReferenceCache::default();
+
+        // EPSG as a simple CRS
+        let crs = tiles_crs_from_spatial_reference_option(
+            SpatialReferenceOption::SpatialReference(SpatialReference::epsg_4326()),
+            &cache,
+        )
+        .unwrap();
+        assert_eq!(crs, TilesCrs::Simple(Crs::from_epsg(4326)));
+        assert_eq!(
+            serde_json::to_value(&crs).unwrap(),
+            serde_json::json!("http://www.opengis.net/def/crs/EPSG/0/4326")
+        );
+
+        // other authorities as PROJJSON with the authority and code as `id`
+        for (authority, code, projjson_type) in [
+            (SpatialReferenceAuthority::Esri, 102_033, "ProjectedCRS"),
+            (SpatialReferenceAuthority::SrOrg, 81, "ProjectedCRS"),
+        ] {
+            let crs = tiles_crs_from_spatial_reference_option(
+                SpatialReferenceOption::SpatialReference(SpatialReference::new(authority, code)),
+                &cache,
+            )
+            .unwrap();
+            let TilesCrs::Wkt { wkt } = &crs else {
+                panic!("{authority}:{code} should be PROJJSON, but is {crs:?}");
+            };
+            assert_eq!(wkt["type"], projjson_type, "{authority}:{code}");
+            assert_eq!(
+                wkt["id"],
+                serde_json::json!({ "authority": authority.to_string(), "code": code }),
+            );
+            assert_eq!(serde_json::to_value(&crs).unwrap()["wkt"]["id"], wkt["id"]);
+            assert!(
+                wkt.get("ids").is_none(),
+                "{authority}:{code} has `id` and `ids`"
+            );
+        }
+
+        // PROJ knows IAU codes only as `IAU_2015`, not as `IAU2000`
+        assert!(matches!(
+            tiles_crs_from_spatial_reference_option(
+                SpatialReferenceOption::SpatialReference(SpatialReference::new(
+                    SpatialReferenceAuthority::Iau2000,
+                    49_900
+                )),
+                &cache,
+            ),
+            Err(OgcApiError::UnknownSpatialReferenceInfo { .. })
+        ));
+
+        // missing spatial reference
+        assert!(matches!(
+            tiles_crs_from_spatial_reference_option(SpatialReferenceOption::Unreferenced, &cache),
+            Err(OgcApiError::MissingSpatialReference)
         ));
     }
 

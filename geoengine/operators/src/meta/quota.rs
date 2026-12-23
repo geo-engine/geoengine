@@ -12,8 +12,6 @@ pub struct ComputationUnit {
     pub operator_name: &'static str,
     pub operator_path: ProcessingGraphOperatorPath,
     pub data: Option<String>,
-    /// The quota units of this work
-    pub count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +56,6 @@ impl QuotaTracking {
         operator_name: &'static str,
         operator_path: ProcessingGraphOperatorPath,
         data: Option<String>,
-        count: u64,
     ) {
         let _ = self
             .quota_sender
@@ -69,7 +66,6 @@ impl QuotaTracking {
                 operator_name,
                 operator_path,
                 data,
-                count,
             })); // ignore the Result because the quota receiver should never close the receiving end of the channel
     }
 }

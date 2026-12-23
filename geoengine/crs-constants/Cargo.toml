@@ -1,6 +1,6 @@
 [package]
 name = "crs-constants"
-description = "Static metadata for coordinate reference systems (CRS) — bounds, units, and scale factors. Generated from PROJ's EPSG database."
+description = "Static metadata for coordinate reference systems (CRS) — bounds, units, and scale factors. Generated from PROJ's EPSG and ESRI database."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -14,11 +14,11 @@ repository.workspace = true
 [lints]
 workspace = true
 
-# Which parts of the generated EPSG registry are compiled in:
-# - "code": the numeric EPSG code of each entry
+# Which parts of the generated registries are compiled in:
+# - "code": the numeric code of each entry
 # - "name": the human readable name of each CRS
 # - "metadata": everything, including code and name. This is the full registry
-#   as consumed by `StaticEpsgMetadataProvider`.
+#   as consumed by `StaticCrsMetadataProvider`.
 [features]
 default = ["metadata"]
 code = []

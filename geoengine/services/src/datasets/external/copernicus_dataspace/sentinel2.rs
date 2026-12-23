@@ -1,3 +1,4 @@
+use geoengine_error::classified_error;
 use std::path::PathBuf;
 
 use crate::{
@@ -31,7 +32,7 @@ use geoengine_operators::{
 };
 
 use async_trait::async_trait;
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use url::Url;
 
 use super::{
@@ -43,37 +44,32 @@ const CACHE_TTL_SECS: u32 = 60 * 60 * 24 * 30; // 30 days
 const FALLBACK_CACHE_TTL_SECS: u32 = 60 * 60 * 24; // 1 day, time to cache tiles that have no known successor
 const FALLBACK_TIME_SLICE_DURATION_MILLIS: i64 = 100; // validity of tiles that have no known successor
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum CopernicusSentinel2Error {
-    CannotRetrieveStacItems {
-        source: CopernicusStacError,
-    },
-    CannotParseStacUrl {
-        source: url::ParseError,
-    },
-    CannotResolveDateTimeDuplicates {
-        source: CopernicusStacError,
-    },
-    Stac {
-        source: CopernicusStacError,
-    },
+    #[error(wrapping)]
+    CannotRetrieveStacItems { source: CopernicusStacError },
+    #[error(internal)]
+    CannotParseStacUrl { source: url::ParseError },
+    #[error(wrapping)]
+    CannotResolveDateTimeDuplicates { source: CopernicusStacError },
+    #[error(label)]
+    Stac { source: CopernicusStacError },
+    #[error(external, embedding)]
     InvalidTimeInterval {
         source: geoengine_datatypes::error::Error,
     },
+    #[error(external, caused_by)]
     CouldNotOpenDataset {
         source: geoengine_operators::error::Error,
     },
+    #[error(external, caused_by)]
     CouldNotGenerateGdalParameters {
         source: geoengine_operators::error::Error,
     },
-    Join {
-        source: tokio::task::JoinError,
-    },
-    MissingAssetProductUrl {
-        source: CopernicusStacError,
-    },
+    #[error(internal)]
+    Join { source: tokio::task::JoinError },
+    #[error(wrapping)]
+    MissingAssetProductUrl { source: CopernicusStacError },
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +89,7 @@ impl Sentinel2Metadata {
         &self,
         query: StacQueryRectangle, // TODO: here the name is misleading :(
     ) -> Result<GdalLoadingInfo, CopernicusSentinel2Error> {
+        let query_time = query.time_interval();
         let mut stac_items = load_stac_items(
             Url::parse(&self.stac_url).context(CannotParseStacUrl)?,
             "SENTINEL-2",
@@ -134,11 +131,23 @@ impl Sentinel2Metadata {
             parts.push(part);
         }
 
-        // TODO: add time bounds
-        Ok(GdalLoadingInfo::new_no_known_time_bounds(
+        // the search only covers the query, so the stream is bounded by the query and the items found
+        let known_time_before = parts.first().map_or(query_time.start(), |p| {
+            p.time.start().min(query_time.start())
+        });
+        let known_time_after = parts
+            .last()
+            .map_or(query_time.end(), |p| p.time.end().max(query_time.end()));
+        // an instant query without items still needs a time slice that is no instant
+        let known_time_after =
+            known_time_after.max(known_time_before + FALLBACK_TIME_SLICE_DURATION_MILLIS);
+
+        Ok(GdalLoadingInfo::new(
             GdalLoadingInfoTemporalSliceIterator::Static {
                 parts: parts.into_iter(),
             },
+            known_time_before,
+            known_time_after,
         ))
     }
 
@@ -265,7 +274,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
         self.crate_loading_info(spatial_bounds_query)
             .await
             .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })
     }
 
@@ -763,7 +772,10 @@ mod tests {
                     (area.lower_right().x + grow, area.lower_right().y - grow).into(),
                 )
                 .as_bbox()
-                .reproject_clipped(&projector)
+                .reproject_clipped(
+                    &projector,
+                    &geoengine_datatypes::spatial_reference::MixedCrsMetadataProvider::default(),
+                )
                 .unwrap()
                 .unwrap()
             };
@@ -784,6 +796,93 @@ mod tests {
                 "level {overview_level:?}: searched {:?}, area between {inner:?} and {outer:?}",
                 recorded[0]
             );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    #[serial_test::serial]
+    async fn it_queries_an_empty_search_as_no_data() {
+        use futures::StreamExt;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::BandSelection;
+        use geoengine_datatypes::util::Identifier;
+        use geoengine_datatypes::util::test::TestDefault;
+        use geoengine_operators::engine::{
+            MockExecutionContext, ProcessingGraphOperatorPath, RasterOperator,
+        };
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let mock_server = httptest::Server::run();
+        mock_server.expect(
+            Expectation::matching(request::path("/stac/collections/SENTINEL-2/items"))
+                .respond_with(
+                    status_code(200)
+                        .append_header("Content-Type", "application/json")
+                        .body(r#"{"type":"FeatureCollection","features":[]}"#),
+                ),
+        );
+        let metadata = Sentinel2Metadata {
+            stac_url: mock_server.url_str("/stac"),
+            s3_url: format!("{}", mock_server.addr()),
+            s3_use_https: false,
+            s3_access_key: "ACCESS_KEY".to_string(),
+            s3_secret_key: "SECRET_KEY".to_string(),
+            product_band: Sentinel2ProductBand::L2A(L2ABand::B04),
+            zone: UtmZone {
+                zone: 32,
+                direction: UtmZoneDirection::North,
+            },
+            gdal_config: vec![],
+        };
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let name = NamedData::with_system_name("sentinel2_b04");
+        exe_ctx.add_meta_data(
+            DataId::from(DatasetId::new()),
+            name.clone(),
+            Box::new(metadata),
+        );
+
+        let initialized = GdalSource {
+            params: GdalSourceParameters {
+                data: name,
+                overview_level: None,
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+        // pixels inside the zone
+        let pixels = initialized
+            .result_descriptor()
+            .tiling_grid_definition()
+            .tiling_geo_transform()
+            .spatial_to_grid_bounds(&SpatialPartition2D::new_unchecked(
+                (482_500., 5_628_500.).into(),
+                (483_500., 5_627_500.).into(),
+            ));
+        let processor = initialized.query_processor().unwrap().get_u16().unwrap();
+
+        let time = TimeInterval::new_unchecked(
+            DateTime::parse_from_rfc3339("2020-07-01T12:00:00.000Z").unwrap(),
+            DateTime::parse_from_rfc3339("2020-07-03T12:00:00.000Z").unwrap(),
+        );
+        let tiles = processor
+            .raster_query(
+                RasterQueryRectangle::new(pixels, time, BandSelection::first()),
+                &query_ctx,
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+
+        assert!(!tiles.is_empty());
+        for tile in tiles {
+            let tile = tile.unwrap();
+            assert!(tile.is_empty());
+            assert_eq!(tile.time, time);
         }
     }
 }

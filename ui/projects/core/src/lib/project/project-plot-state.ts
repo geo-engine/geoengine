@@ -85,7 +85,7 @@ export class ProjectPlotState implements PlotState {
                         throw error;
                     }
                     const plotError = await GeoEngineError.from(error);
-                    context.notificationService.error(`${plot.name}: ${plotError.name} ${plotError.message}`);
+                    context.notificationService.error(`${plot.name}: ${plotError.toText('The plot could not be computed')}`, plotError);
                     throw plotError;
                 }
             },

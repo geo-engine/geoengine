@@ -30,9 +30,8 @@ use std::sync::Arc;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReTileParams {
-    /// The output tile size. If `None`, the configured tile size (`[raster.tiling_specification]`)
-    /// is used, not the input's.
-    pub tile_size: Option<TileSize>,
+    /// The output tile size
+    pub tile_size: TileSize,
 }
 
 /// Re-tiles raster data to another tile size, without resampling.
@@ -50,20 +49,16 @@ impl RasterOperator for ReTile {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
-        self.params
-            .tile_size
-            .map(TileSize::check_limits)
-            .transpose()?;
+        context
+            .tiling_specification()
+            .check_limits(self.params.tile_size)?;
         let name = CanonicOperatorName::from(&self);
         let initialized_source = self
             .sources
             .initialize_sources(path.clone(), context)
             .await?;
 
-        Ok(
-            InitializedReTile::new(name, path, self.params, initialized_source.raster, context)
-                .boxed(),
-        )
+        Ok(InitializedReTile::new(name, path, self.params, initialized_source.raster).boxed())
     }
 
     span_fn!(ReTile);
@@ -84,16 +79,11 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
         path: ProcessingGraphOperatorPath,
         params: ReTileParams,
         raster_source: O,
-        context: &dyn ExecutionContext,
     ) -> Self {
         let in_descriptor = raster_source.result_descriptor();
 
-        let output_tile_size = params
-            .tile_size
-            .unwrap_or_else(|| context.tiling_specification().tile_size);
-
         let output_result_descriptor = RasterResultDescriptor {
-            spatial_grid: in_descriptor.spatial_grid.with_tile_size(output_tile_size),
+            spatial_grid: in_descriptor.spatial_grid.with_tile_size(params.tile_size),
             ..in_descriptor.clone()
         };
 
@@ -107,6 +97,7 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
     }
 }
 
+#[async_trait]
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTile<O> {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source_processor = self.raster_source.query_processor()?;
@@ -137,14 +128,14 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTi
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(ReTile {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.raster_source.optimize(target_resolution)?,
+                raster: self.raster_source.optimize(target_resolution).await?,
             },
         }
         .typed())
@@ -387,7 +378,7 @@ pub fn re_tile_fold<T: Pixel>(
     mut accu: ReTileAccu<T>,
     tile: RasterTile2D<T>,
 ) -> BoxFuture<'static, Result<ReTileAccu<T>>> {
-    crate::util::spawn_blocking_with_thread_pool(accu.pool.clone(), move || {
+    crate::util::spawn_blocking(move || {
         accu.set_time(tile.time);
         accu.cache_hint.merge_with(&tile.cache_hint);
 
@@ -467,12 +458,6 @@ mod tests {
         }
         .typed();
 
-        let retile = ReTile {
-            params: ReTileParams { tile_size: None },
-            sources: SingleRasterSource { raster: mrs },
-        }
-        .typed();
-
         let query_rect = RasterQueryRectangle::new(
             GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
             TimeInterval::new_unchecked(0, 5),
@@ -481,10 +466,7 @@ mod tests {
 
         let query_ctx = exe_ctx.mock_query_context(ChunkByteSize::test_default());
 
-        let op = retile
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-            .await
-            .unwrap();
+        let op = retiled(mrs, TileSize::new_unchecked(4, 4), &exe_ctx).await;
 
         let qp = op.query_processor().unwrap().get_u8().unwrap();
 
@@ -702,7 +684,7 @@ mod tests {
         }
         .typed();
         let params = ReTileParams {
-            tile_size: Some(TileSize::new_unchecked(256, 256)),
+            tile_size: TileSize::new_unchecked(256, 256),
         };
         let initialized = ReTile {
             params: params.clone(),
@@ -715,6 +697,7 @@ mod tests {
 
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .await
             .unwrap();
         let TypedRasterOperator::ReTile(optimized_retile) = &optimized else {
             panic!("the optimized operator should be a ReTile, was {optimized:?}");
@@ -751,9 +734,7 @@ mod tests {
 
         for in_grid in [source, source.as_derived()] {
             let retiled = ReTile {
-                params: ReTileParams {
-                    tile_size: Some(tile_size),
-                },
+                params: ReTileParams { tile_size },
                 sources: SingleRasterSource {
                     raster: empty_source(in_grid),
                 },
@@ -797,10 +778,10 @@ mod tests {
             GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
         );
 
-        for (size, valid) in [(32, false), (64, true), (4096, true), (8192, false)] {
+        for (size, valid) in [(32, false), (64, true), (2048, true), (4096, false)] {
             let result = ReTile {
                 params: ReTileParams {
-                    tile_size: Some(TileSize::new_unchecked(size, size)),
+                    tile_size: TileSize::new_unchecked(size, size),
                 },
                 sources: SingleRasterSource {
                     raster: empty_source(grid),
@@ -833,9 +814,7 @@ mod tests {
         tile_size: TileSize,
         exe_ctx: &MockExecutionContext,
     ) -> Box<dyn InitializedRasterOperator> {
-        let params = ReTileParams {
-            tile_size: Some(tile_size),
-        };
+        let params = ReTileParams { tile_size };
         InitializedReTile::new(
             CanonicOperatorName::new_unchecked(&params),
             ProcessingGraphOperatorPath::initialize_root(),
@@ -844,7 +823,6 @@ mod tests {
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
                 .await
                 .unwrap(),
-            exe_ctx,
         )
         .boxed()
     }

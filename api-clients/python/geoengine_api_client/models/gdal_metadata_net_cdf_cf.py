@@ -39,7 +39,7 @@ class GdalMetadataNetCdfCf(BaseModel):
     step: TimeStep
     band_offset: Annotated[int, Field(strict=True, ge=0)] = Field(description="A band offset specifies the first band index to use for the first point in time. All other time steps are added to this offset.", alias="bandOffset")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, alias="cacheTtl")
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(strict=True, ge=1)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "start", "end", "step", "bandOffset", "cacheTtl", "tileSize"]
 
     @field_validator('type')

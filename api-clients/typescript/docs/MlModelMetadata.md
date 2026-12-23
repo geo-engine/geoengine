@@ -12,7 +12,8 @@ Name | Type
 `outputShape` | [MlTensorShape3D](MlTensorShape3D.md)
 `inputNoDataHandling` | [MlModelInputNoDataHandling](MlModelInputNoDataHandling.md)
 `outputNoDataHandling` | [MlModelOutputNoDataHandling](MlModelOutputNoDataHandling.md)
-`resolutionIndependent` | boolean
+`outputMeasurement` | [Measurement](Measurement.md)
+`inputDimOrder` | [MlModelInputDimOrder](MlModelInputDimOrder.md)
 
 ## Example
 
@@ -27,7 +28,8 @@ const example = {
   "outputShape": null,
   "inputNoDataHandling": null,
   "outputNoDataHandling": null,
-  "resolutionIndependent": null,
+  "outputMeasurement": null,
+  "inputDimOrder": null,
 } satisfies MlModelMetadata
 
 console.log(example)

@@ -1,33 +1,30 @@
-use geoengine_datatypes::{error::ErrorSource, primitives::SpatialResolution};
-use snafu::{Snafu, ensure};
+use geoengine_datatypes::primitives::SpatialResolution;
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
+use snafu::ensure;
 
 use crate::engine::InitializedRasterOperator;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum OptimizationError {
+    #[error(invalid_input)]
     TargetResolutionMustNotBeSmallerThanSourceResolution {
         source_resolution: SpatialResolution,
         target_resolution: SpatialResolution,
     },
+    #[error(invalid_input)]
     TargetResolutionMustBeDivisibleBySourceResolution {
         source_resolution: SpatialResolution,
         target_resolution: SpatialResolution,
     },
     /// Coarser levels are powers of two, so they are multiples of the loaded level only if it is
     /// one too.
-    SourceOverviewLevelMustBePowerOfTwo {
-        data: String,
-        overview_level: u32,
-    },
-    /// The operator computes only on the resolution of its input, so it has no overview levels.
-    OptimizationNotSupported {
-        operator: String,
-    },
-    ProjectionOptimizationFailed {
-        source: Box<dyn ErrorSource>,
-    },
+    #[error(internal)]
+    SourceOverviewLevelMustBePowerOfTwo { data: String, overview_level: u32 },
+    #[error(internal)]
+    OptimizationNotYetImplementedForOperator { operator: String },
+    #[error(internal, caused_by, recover(crate::error::Error))]
+    ProjectionOptimizationFailed { source: Box<dyn ErrorSource> },
 }
 
 // TODO: move `optimize` method from `RasterOperator` to `OptimizableOperator`
@@ -131,6 +128,7 @@ mod tests {
 
         let gdal_optimized = gdal_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&gdal_optimized).unwrap();
@@ -228,6 +226,7 @@ mod tests {
 
         let expression_optimized = expression_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&expression_optimized).unwrap();
@@ -355,6 +354,7 @@ mod tests {
 
         let processing_graph_optimized = processing_graph_initialized
             .optimize(SpatialResolution::new(0.3, 0.3).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&processing_graph_optimized).unwrap();
@@ -445,6 +445,7 @@ mod tests {
 
         let processing_graph_optimized = processing_graph_initialized
             .optimize(SpatialResolution::new(0.2, 0.2).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&processing_graph_optimized).unwrap();
@@ -565,6 +566,7 @@ mod tests {
 
         let processing_graph_optimized = processing_graph_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&processing_graph_optimized).unwrap();
@@ -685,6 +687,7 @@ mod tests {
 
         let processing_graph_optimized = processing_graph_initialized
             .optimize(SpatialResolution::new(0.6, 0.6).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&processing_graph_optimized).unwrap();
@@ -792,6 +795,7 @@ mod tests {
 
         let processing_graph_optimized = processing_graph_initialized
             .optimize(SpatialResolution::new(optimize_resolution, optimize_resolution).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&processing_graph_optimized).unwrap();
@@ -980,6 +984,7 @@ mod tests {
 
         let vector_reprojection_optimized = vector_reprojection_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&vector_reprojection_optimized).unwrap();
@@ -1037,6 +1042,7 @@ mod tests {
         // check case where output is finer than input
         let vector_reprojection_optimized = vector_reprojection_initialized
             .optimize(SpatialResolution::new(0.05, 0.05).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&vector_reprojection_optimized).unwrap();
@@ -1160,6 +1166,7 @@ mod tests {
 
         let rasterization_optimized = rasterization_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&rasterization_optimized).unwrap();
@@ -1300,6 +1307,7 @@ mod tests {
 
         let raster_vector_join_optimized = raster_vector_join_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&raster_vector_join_optimized).unwrap();
@@ -1356,6 +1364,7 @@ mod tests {
         // check case where output is finer than input
         let raster_vector_join_optimized = raster_vector_join_initialized
             .optimize(SpatialResolution::new(0.05, 0.05).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&raster_vector_join_optimized).unwrap();
@@ -1566,6 +1575,7 @@ mod tests {
 
         let processing_graph_optimized = processing_graph_initialized
             .optimize(SpatialResolution::new(0.6, 0.6).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&processing_graph_optimized).unwrap();
@@ -1742,6 +1752,7 @@ mod tests {
 
         let expression_optimized = expression_initialized
             .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+            .await
             .unwrap();
 
         let json = serde_json::to_value(&expression_optimized).unwrap();
@@ -1824,7 +1835,10 @@ mod tests {
             (0.8, 0.2, 2),
         ] {
             let target_resolution = SpatialResolution::new(x, y).unwrap();
-            let histogram_optimized = histogram_initialized.optimize(target_resolution).unwrap();
+            let histogram_optimized = histogram_initialized
+                .optimize(target_resolution)
+                .await
+                .unwrap();
 
             let json = serde_json::to_value(&histogram_optimized).unwrap();
 

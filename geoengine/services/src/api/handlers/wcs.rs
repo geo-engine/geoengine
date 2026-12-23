@@ -1,5 +1,6 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -20,7 +21,6 @@ use crate::{
     },
     util::server::{CacheControlHeader, request_timeout},
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
@@ -39,15 +39,14 @@ use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wcs_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_wcs_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/wcs/{processingGraph}" -> wcs_handler::<C>,
-    )
+    routes!(OpenApiRouter::new(), filter, wcs_handler,)
 }
 
 #[derive(Debug, Deserialize)]
@@ -721,7 +720,7 @@ mod tests {
     }
 
     /// The limit counts the pixels inside the query over all time steps, not the tiles, so tiles
-    /// of 4096 do not get 64 times the pixels of tiles of 512.
+    /// of 2048 do not get 16 times the pixels of tiles of 512.
     #[ge_context::test]
     async fn it_limits_the_pixels_of_a_coverage_over_time_steps(app_ctx: PostgresContext<NoTls>) {
         use crate::contexts::{ApplicationContext, SessionContext};
@@ -734,7 +733,7 @@ mod tests {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
         let (_, data) =
-            add_ndvi_to_datasets_with_tile_size(&app_ctx, TileSize::new_unchecked(4096, 4096))
+            add_ndvi_to_datasets_with_tile_size(&app_ctx, TileSize::new_unchecked(2048, 2048))
                 .await;
         let id = ctx
             .db()

@@ -20,7 +20,6 @@ import {
 import {CommonConfig} from '../config.service';
 import {UUID} from '../datasets/dataset.model';
 import {NotificationService} from '../notification.service';
-import {errorMessage} from '../util/conversions';
 import {GeoEngineError} from '../util/errors';
 import {Waiters} from '../util/waiters';
 import {Session} from './session.model';
@@ -138,7 +137,7 @@ export class UserService {
             const info = await this.backendApi().serverInfoHandler();
             this._backendInfo.set(info);
         } catch (error) {
-            this.notificationService.error(`Could not load the info of the backend: ${errorMessage(error)}`);
+            await this.notificationService.errorOf(error, 'Unknown error', 'Could not load the info of the backend');
         }
     }
 
@@ -184,8 +183,8 @@ export class UserService {
             } catch (error) {
                 // only show error if we did not expect it
                 const geoEngineError = await GeoEngineError.from(error);
-                if (geoEngineError.response && geoEngineError.code !== 'Unauthorized') {
-                    this.notificationService.error(geoEngineError.message);
+                if (geoEngineError.response && geoEngineError.code !== 'unauthorized') {
+                    this.notificationService.error(geoEngineError.toText('Could not restore the session'), geoEngineError);
                 }
                 this.setSession(undefined);
             }

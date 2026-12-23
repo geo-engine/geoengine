@@ -4,7 +4,7 @@ import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule,
 import {MatButton} from '@angular/material/button';
 import {MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions} from '@angular/material/dialog';
 import {MatFormField, MatInput} from '@angular/material/input';
-import {Layer, NotificationService, errorMessage} from '@geoengine/common';
+import {Layer, NotificationService} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {ProjectService} from '../../project/project.service';
 
@@ -61,7 +61,7 @@ export class RenameLayerComponent implements OnInit {
         try {
             await this.projectService.changeLayer(this.layer, {name: layerName});
         } catch (error) {
-            this.notificationService.error(`Could not rename the layer: ${errorMessage(error)}`);
+            await this.notificationService.errorOf(error, 'Unknown error', 'Could not rename the layer');
         } finally {
             this.dialogRef.close();
         }

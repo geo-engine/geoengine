@@ -11,6 +11,7 @@ use crate::projects::Symbology;
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::DatasetId;
 use geoengine_datatypes::primitives::VectorQueryRectangle;
+use geoengine_datatypes::raster::TileSize;
 use geoengine_operators::engine::{MetaData, TypedResultDescriptor};
 use geoengine_operators::source::{GdalMetaDataList, GdalMetadataNetCdfCf, GdalMultiBand};
 use geoengine_operators::{engine::StaticMetaData, source::OgrSourceDataset};
@@ -212,6 +213,18 @@ impl MetaDataDefinition {
             MetaDataDefinition::GdalMetadataNetCdfCf(_) => "GdalMetadataNetCdfCf",
             MetaDataDefinition::GdalMetaDataList(_) => "GdalMetaDataList",
             MetaDataDefinition::GdalMultiBand(_) => "GdalMultiBand",
+        }
+    }
+
+    /// The tile size the dataset sets for itself
+    pub fn tile_size(&self) -> Option<TileSize> {
+        match self {
+            MetaDataDefinition::MockMetaData(_) | MetaDataDefinition::OgrMetaData(_) => None,
+            MetaDataDefinition::GdalMetaDataRegular(m) => m.tile_size,
+            MetaDataDefinition::GdalStatic(m) => m.tile_size,
+            MetaDataDefinition::GdalMetadataNetCdfCf(m) => m.tile_size,
+            MetaDataDefinition::GdalMetaDataList(m) => m.tile_size,
+            MetaDataDefinition::GdalMultiBand(m) => m.tile_size,
         }
     }
 

@@ -33,7 +33,7 @@ class GdalMetaDataList(BaseModel):
     type: StrictStr
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     params: List[GdalLoadingInfoTemporalSlice]
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(strict=True, ge=1)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "tileSize"]
 
     @field_validator('type')

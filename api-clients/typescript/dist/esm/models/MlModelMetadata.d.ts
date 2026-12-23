@@ -8,7 +8,9 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import type { Measurement } from './Measurement';
 import type { MlModelOutputNoDataHandling } from './MlModelOutputNoDataHandling';
+import type { MlModelInputDimOrder } from './MlModelInputDimOrder';
 import type { MlModelInputNoDataHandling } from './MlModelInputNoDataHandling';
 import type { MlTensorShape3D } from './MlTensorShape3D';
 import type { RasterDataType } from './RasterDataType';
@@ -43,10 +45,13 @@ export interface MlModelMetadata {
      */
     outputNoDataHandling: MlModelOutputNoDataHandling;
     /**
-     * The model also gives meaningful results on coarser pixels than its training data, so it
-     * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+     * The measurement of the output band, e.g. the class names of a classification
      */
-    resolutionIndependent?: boolean;
+    outputMeasurement: Measurement;
+    /**
+     * The order of the model's tensor dimensions
+     */
+    inputDimOrder: MlModelInputDimOrder;
 }
 /**
  * Check if a given object implements the MlModelMetadata interface.

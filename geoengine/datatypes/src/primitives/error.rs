@@ -1,25 +1,29 @@
 use crate::error::Error;
 use arrow::error::ArrowError;
-use snafu::prelude::*;
+use geoengine_error::classified_error;
 
 use super::TimeInstance;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum PrimitivesError {
+    #[error(invalid_input)]
     UnallowedEmpty,
+    #[error(invalid_input)]
     UnclosedPolygonRing,
-    InvalidSpatialResolution {
-        value: f64,
-    },
-    #[snafu(display("Arrow internal error: {:?}", source))]
-    ArrowInternal {
-        source: ArrowError,
-    },
+    #[error(invalid_input)]
+    InvalidSpatialResolution { value: f64 },
+    #[error(internal, "Arrow internal error: {:?}", source)]
+    ArrowInternal { source: ArrowError },
+    #[error(internal)]
     InvalidConversion,
 
-    #[snafu(display("Time instance must be between {} and {}, but is {}", min.inner(), max.inner(), is))]
+    #[error(
+        invalid_input,
+        "Time instance must be between {} and {}, but is {}",
+        min.inner(),
+        max.inner(),
+        is
+    )]
     InvalidTimeInstance {
         min: TimeInstance,
         max: TimeInstance,
