@@ -57,7 +57,8 @@ class TestMlModel(unittest.TestCase):
                         variant = 'encodedNoData', 
                         no_data_value = 1.337, ), 
                     output_measurement = null, 
-                    input_dim_order = null, ),
+                    input_dim_order = null, 
+                    resolution_independent = True, ),
                 file_name = ''
             )
         else:
@@ -84,7 +85,8 @@ class TestMlModel(unittest.TestCase):
                         variant = 'encodedNoData', 
                         no_data_value = 1.337, ), 
                     output_measurement = null, 
-                    input_dim_order = null, ),
+                    input_dim_order = null, 
+                    resolution_independent = True, ),
                 file_name = '',
         )
         """
