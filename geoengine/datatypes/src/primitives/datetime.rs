@@ -107,7 +107,7 @@ impl DateTime {
         Some(Self { datetime })
     }
 
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(clippy::missing_panics_doc, reason = "midnight is a valid time")]
     pub fn parse_from_str(
         input: &str,
         format: &DateTimeParseFormat,
@@ -400,7 +400,10 @@ enum FormatStrLoopState {
 }
 
 impl DateTimeParseFormat {
-    #[allow(clippy::needless_pass_by_value)] // cf. replace below that could be avoided later
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "TODO: take a `&str`, see the replacement below"
+    )]
     pub fn custom(fmt: String) -> Self {
         let (has_tz, has_time) = {
             let mut has_tz = false;

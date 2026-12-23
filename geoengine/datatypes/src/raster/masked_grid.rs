@@ -75,7 +75,10 @@ where
     }
 
     /// Create a new `MaskedGrid` where all pixels have the same value and are valid.
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "data and mask are created with the same shape"
+    )]
     pub fn new_empty(shape: D) -> Self
     where
         T: Default,

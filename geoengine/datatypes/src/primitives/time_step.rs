@@ -150,7 +150,7 @@ impl TimeStep {
     /// # Errors
     /// This method uses chrono and therefore fails if a `TimeInstance` is outside chronos valid date range.
     ///
-    #[allow(clippy::too_many_lines)] // TODO: split function
+    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
     pub fn snap_relative<T>(self, reference: T, time_to_snap: T) -> Result<TimeInstance>
     where
         T: TryInto<TimeInstance>,

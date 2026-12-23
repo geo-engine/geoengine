@@ -43,7 +43,6 @@ use std::iter::FromIterator;
 
 use super::{GeometryCollection, geo_feature_collection::ReplaceRawArrayCoords};
 
-#[allow(clippy::unsafe_derive_deserialize)]
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
     rename_all = "camelCase",
@@ -668,7 +667,6 @@ where
         ))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn sort_by_time_asc(&self) -> Result<Self::Output> {
         let time_column = self
             .table
@@ -859,7 +857,7 @@ where
     GeometryIter: std::iter::Iterator<Item = GeometryRef>,
     GeometryRef: crate::primitives::GeometryRef,
 {
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(clippy::missing_panics_doc, reason = "only reads columns that exist")]
     pub fn new<CollectionType: Geometry + ArrowTyped>(
         collection: &'a FeatureCollection<CollectionType>,
         geometries: GeometryIter,
@@ -1148,7 +1146,10 @@ where
     ///
     /// assert_eq!(pc.len(), 0);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "creating an empty collection cannot fail"
+    )]
     pub fn empty() -> Self {
         Self::from_data(vec![], vec![], Default::default(), CacheHint::no_cache())
             .expect("should not fail because no data is given")
