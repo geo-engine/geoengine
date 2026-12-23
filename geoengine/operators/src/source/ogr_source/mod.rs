@@ -1106,9 +1106,8 @@ where
         time: OgrSourceDatasetTimeType,
     ) -> Box<dyn Fn(FieldValue) -> Result<TimeInstance> + Send + Sync> {
         match time {
-            OgrSourceDatasetTimeType::None => {
-                Box::new(move |_field: FieldValue| Err(Error::OgrSourceColumnsSpecMissing))
-            }
+            // there is no format in the dataset definition, so rely on the types of OGR
+            OgrSourceDatasetTimeType::None => Self::create_time_parser(OgrSourceTimeFormat::Auto),
             OgrSourceDatasetTimeType::Start { start_format, .. }
             | OgrSourceDatasetTimeType::StartEnd { start_format, .. }
             | OgrSourceDatasetTimeType::StartDuration { start_format, .. } => {
@@ -2045,7 +2044,7 @@ mod tests {
     use geoengine_datatypes::dataset::{DataId, DatasetId};
     use geoengine_datatypes::primitives::CacheHint;
     use geoengine_datatypes::primitives::{
-        BoundingBox2D, FeatureData, Measurement, TimeGranularity,
+        BoundingBox2D, FeatureData, FeatureDataRef, Measurement, TimeGranularity,
     };
     use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceOption};
     use geoengine_datatypes::util::Identifier;
@@ -5505,6 +5504,104 @@ mod tests {
         .unwrap();
 
         assert!(result.chunks_equal_ignoring_cache_hint(&pc));
+    }
+
+    #[tokio::test]
+    async fn it_reads_date_time_attributes_of_datasets_without_time() {
+        let id: DataId = DatasetId::new().into();
+        let name = NamedData::with_system_name("points-with-time");
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.add_meta_data::<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>(
+            id,
+            name.clone(),
+            Box::new(StaticMetaData {
+                loading_info: OgrSourceDataset {
+                    file_name: test_data!("vector/data/points_with_time.gpkg").into(),
+                    layer_name: "points_with_time".to_owned(),
+                    data_type: Some(VectorDataType::MultiPoint),
+                    time: OgrSourceDatasetTimeType::None,
+                    default_geometry: None,
+                    columns: Some(OgrSourceColumnSpec {
+                        format_specifics: None,
+                        x: String::new(),
+                        y: None,
+                        int: vec![],
+                        float: vec![],
+                        text: vec![],
+                        bool: vec![],
+                        datetime: vec!["time_start".to_owned()],
+                        rename: None,
+                    }),
+                    force_ogr_time_filter: false,
+                    force_ogr_spatial_filter: false,
+                    on_error: OgrSourceErrorSpec::Abort,
+                    sql_query: None,
+                    attribute_query: None,
+                    cache_ttl: None,
+                },
+                result_descriptor: VectorResultDescriptor {
+                    data_type: VectorDataType::MultiPoint,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    columns: HashMap::from([(
+                        "time_start".to_string(),
+                        VectorColumnInfo {
+                            data_type: FeatureDataType::DateTime,
+                            measurement: Measurement::Unitless,
+                        },
+                    )]),
+                    time: None,
+                    bbox: None,
+                },
+                phantom: Default::default(),
+            }),
+        );
+
+        let query_processor = OgrSource {
+            params: OgrSourceParameters {
+                data: name,
+                attribute_projection: None,
+                attribute_filters: None,
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .multi_point()
+        .unwrap();
+
+        let query_bbox = BoundingBox2D::new((-180.0, -90.0).into(), (180.00, 90.0).into()).unwrap();
+        let context = exe_ctx.mock_query_context((1024 * 1024).into());
+        let result: Vec<MultiPointCollection> = query_processor
+            .query(
+                VectorQueryRectangle::new(query_bbox, Default::default(), ColumnSelection::all()),
+                &context,
+            )
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].time_intervals(), [TimeInterval::default(); 5]);
+
+        let FeatureDataRef::DateTime(times) = result[0].data("time_start").unwrap() else {
+            panic!("expected a `DateTime` column");
+        };
+        assert_eq!(
+            times.as_ref(),
+            [
+                DateTime::new_utc(2014, 6, 1, 0, 0, 0),
+                DateTime::new_utc(2014, 5, 1, 0, 0, 0),
+                DateTime::new_utc(2014, 7, 1, 0, 0, 0),
+                DateTime::new_utc(2014, 4, 1, 0, 0, 0),
+                DateTime::new_utc(2014, 5, 1, 0, 0, 0),
+            ]
+            .map(TimeInstance::from)
+        );
     }
 
     #[tokio::test]
