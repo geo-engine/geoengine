@@ -583,6 +583,7 @@ mod tests {
         TileSize, TilingSpecification,
     };
     use geoengine_datatypes::util::test::TestDefault;
+    use std::num::NonZeroUsize;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -855,7 +856,8 @@ mod tests {
             TileSize::new_unchecked(2, 2),
         ));
         let mut query_ctx = exe_ctx.mock_query_context_test_default();
-        query_ctx.parallelism = QueryParallelism::new(parallelism);
+        query_ctx.parallelism =
+            QueryParallelism::new(NonZeroUsize::new(parallelism).expect("a parallelism above 0"));
         query_ctx
     }
 

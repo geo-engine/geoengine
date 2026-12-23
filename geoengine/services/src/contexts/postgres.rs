@@ -47,7 +47,7 @@ use geoengine_operators::{
 use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 use tokio_postgres::error::SqlState;
 use tracing::{info, instrument};
 
@@ -75,7 +75,7 @@ where
     tile_cache: Arc<SharedCache>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     default_cache_ttl: CacheTtlSeconds,
-    available_parallelism_per_query: usize,
+    available_parallelism_per_query: NonZeroUsize,
     provider_registry: Arc<DataConnectorRegistry>,
     stac_request_registry: StacRequestRegistry,
     gdal_process_pool: Arc<GdalProcessPool>,

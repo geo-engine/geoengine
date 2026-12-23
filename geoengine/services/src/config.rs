@@ -276,7 +276,7 @@ pub struct QueryContext {
     /// GDAL tile reads a `MultiBandGdalSource` query keeps in flight
     pub multi_band_gdal_source_read_ahead: NonZeroUsize,
     /// Sub-queries of one query that may run at once, see `QueryParallelism`
-    pub available_parallelism_per_query: usize,
+    pub available_parallelism_per_query: NonZeroUsize,
     /// The most boxes a footprint keeps for one time step. Footprints with more boxes are merged.
     pub footprint_boxes_per_step_limit: usize,
     /// The most output tiles whose source an operator visits for a footprint query, see `Settings-default.toml`.
@@ -1029,8 +1029,14 @@ impl Cache {
     /// Fails for more than one sub-query at a time with the old cache for rasters. A sub-query that
     /// waits for the lock of the old cache gets it even if it is not polled again, and then blocks
     /// the cache for all queries, also for the other inputs of its own query.
-    pub fn validate_query_parallelism(&self, available_parallelism_per_query: usize) -> Result<()> {
-        if self.enabled && !self.enable_new_raster_cache && available_parallelism_per_query > 1 {
+    pub fn validate_query_parallelism(
+        &self,
+        available_parallelism_per_query: NonZeroUsize,
+    ) -> Result<()> {
+        if self.enabled
+            && !self.enable_new_raster_cache
+            && available_parallelism_per_query.get() > 1
+        {
             return Err(crate::error::Error::InvalidConfig {
                 reason: format!(
                     "[query_context] available_parallelism_per_query = {available_parallelism_per_query} needs [cache] enable_new_raster_cache = true or the cache disabled: with the old raster cache, parallel sub-queries can block the cache"
@@ -1585,10 +1591,15 @@ mod tests {
             enable_new_raster_cache,
             ..Cache::test_default()
         };
-        assert!(cache(true, false).validate_query_parallelism(1).is_ok());
-        assert!(cache(true, false).validate_query_parallelism(2).is_err());
-        assert!(cache(true, true).validate_query_parallelism(2).is_ok());
-        assert!(cache(false, false).validate_query_parallelism(2).is_ok());
+        let two = NonZeroUsize::new(2).unwrap();
+        assert!(
+            cache(true, false)
+                .validate_query_parallelism(NonZeroUsize::MIN)
+                .is_ok()
+        );
+        assert!(cache(true, false).validate_query_parallelism(two).is_err());
+        assert!(cache(true, true).validate_query_parallelism(two).is_ok());
+        assert!(cache(false, false).validate_query_parallelism(two).is_ok());
     }
 
     #[test]

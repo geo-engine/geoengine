@@ -1,4 +1,5 @@
 use std::{
+    num::NonZeroUsize,
     pin::Pin,
     sync::{
         Arc,
@@ -70,10 +71,10 @@ impl Drop for ParallelismPermit {
 impl QueryParallelism {
     /// `available_per_query` units of work of the query run at once in a chain of operators,
     /// counting its needed one.
-    pub fn new(available_per_query: usize) -> Self {
+    pub fn new(available_per_query: NonZeroUsize) -> Self {
         Self {
             // the needed work takes no permit, so the counter holds the rest
-            available: Arc::new(AtomicUsize::new(available_per_query.saturating_sub(1))),
+            available: Arc::new(AtomicUsize::new(available_per_query.get() - 1)),
         }
     }
 
@@ -90,7 +91,7 @@ impl QueryParallelism {
 /// Sequential, like the default of `[query_context] available_parallelism_per_query`.
 impl Default for QueryParallelism {
     fn default() -> Self {
-        Self::new(1)
+        Self::new(NonZeroUsize::MIN)
     }
 }
 
@@ -529,10 +530,13 @@ mod tests {
 
     #[test]
     fn it_hands_out_up_to_the_available_parallelism() {
-        assert!(QueryParallelism::new(0).try_acquire().is_none());
-        assert!(QueryParallelism::new(1).try_acquire().is_none());
+        assert!(
+            QueryParallelism::new(NonZeroUsize::MIN)
+                .try_acquire()
+                .is_none()
+        );
 
-        let parallelism = QueryParallelism::new(3);
+        let parallelism = QueryParallelism::new(NonZeroUsize::new(3).unwrap());
         // the guaranteed one plus 2 permits = 3
         let held = [parallelism.try_acquire(), parallelism.try_acquire()];
         assert!(held.iter().all(Option::is_some));

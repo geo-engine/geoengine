@@ -650,6 +650,7 @@ mod tests {
         },
     };
     use std::collections::HashMap;
+    use std::num::NonZeroUsize;
     use std::path::PathBuf;
     use std::str::FromStr;
 
@@ -1078,7 +1079,7 @@ mod tests {
             BandSelection::first(),
         );
 
-        query_ctx.parallelism = QueryParallelism::new(1);
+        query_ctx.parallelism = QueryParallelism::new(NonZeroUsize::MIN);
         let sequential = qp
             .raster_query(query.clone(), &query_ctx)
             .await?
@@ -1086,7 +1087,7 @@ mod tests {
             .collect::<Vec<RasterTile2D<u8>>>()
             .await;
 
-        query_ctx.parallelism = QueryParallelism::new(4);
+        query_ctx.parallelism = QueryParallelism::new(NonZeroUsize::new(4).unwrap());
         let parallel = qp
             .raster_query(query, &query_ctx)
             .await?

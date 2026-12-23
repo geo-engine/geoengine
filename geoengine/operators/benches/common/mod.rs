@@ -81,7 +81,9 @@ use geoengine_operators::{
 };
 use rayon::ThreadPool;
 use serde::de::DeserializeOwned;
-use std::{collections::HashMap, fmt::Debug, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, fmt::Debug, num::NonZeroUsize, path::Path, sync::Arc, time::Duration,
+};
 use uuid::Uuid;
 
 /// The raster expression `expression` on one raster, with `f32` output.
@@ -265,7 +267,7 @@ pub struct Env {
     /// the read-ahead of the settings, for further query contexts
     read_ahead: GdalReadAhead,
     /// `available_parallelism_per_query` of the settings, for further query contexts
-    parallelism: usize,
+    parallelism: NonZeroUsize,
 }
 
 impl Env {
@@ -356,7 +358,7 @@ impl Env {
         let parallelism = setting(
             &settings,
             "query_context.available_parallelism_per_query",
-            1,
+            NonZeroUsize::MIN,
         );
         let query_ctx = Arc::new(query_ctx(
             &runtime,
@@ -775,7 +777,7 @@ fn query_ctx(
     exe_ctx: &MockExecutionContext,
     thread_pool: Arc<ThreadPool>,
     read_ahead: GdalReadAhead,
-    parallelism: usize,
+    parallelism: NonZeroUsize,
 ) -> MockQueryContext {
     // the query context takes the processing runtime from the current one
     let mut query_ctx = {
