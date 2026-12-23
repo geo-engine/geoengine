@@ -280,6 +280,37 @@ impl From<GdalProcessPoolError> for LevelReadError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::{ClassifiedError, ErrorKind};
+
+    #[test]
+    fn it_blames_only_a_failing_store_on_the_outside_and_nothing_on_the_client() {
+        let failed = |cause: ReaderError| LevelReadError::Failed {
+            file: "a.tif".to_string(),
+            source: Arc::new(cause),
+        };
+        let store = failed(ReaderError::Transient {
+            location: "a.tif".to_string(),
+            message: "cut off".to_string(),
+        });
+        assert_eq!(store.kind(), ErrorKind::External);
+        assert!(store.is_transient());
+
+        let over_limit = failed(ReaderError::LimitExceeded {
+            what: "a read".to_string(),
+        });
+        let timed_out = failed(ReaderError::DecodeTimedOut {
+            location: "a.tif".to_string(),
+            max_time: std::time::Duration::from_secs(30),
+        });
+        for error in [over_limit, timed_out] {
+            assert_eq!(error.kind(), ErrorKind::Internal);
+            assert!(!error.is_transient());
+        }
+        let missing = LevelReadError::NotFound {
+            file: "a.tif".to_string(),
+        };
+        assert_eq!(missing.kind(), ErrorKind::Internal);
+    }
 
     #[test]
     fn it_reports_only_the_first_valid_header_of_a_file_as_new() {

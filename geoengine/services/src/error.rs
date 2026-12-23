@@ -879,6 +879,7 @@ mod classification_tests {
     use geoengine_operators::source::gdal_worker_process::process_common::{
         IpcProcessError, IpcProcessGdalErrorKind,
     };
+    use geoengine_operators::source::level_reader::LevelReadError;
 
     #[test]
     fn it_delegates_wrapped_operator_errors_and_exposes_their_chain() {
@@ -1044,7 +1045,23 @@ mod classification_tests {
             file_path: "tile.tif".to_string(),
         };
 
+        let missing_natively = AddDatasetTilesError::CannotOpenTileFile {
+            source: LevelReadError::NotFound {
+                file: "tile.tif".to_string(),
+            },
+            file_path: "tile.tif".to_string(),
+        };
+        let declined_without_workers = AddDatasetTilesError::CannotOpenTileFile {
+            source: LevelReadError::Declined {
+                file: "tile.tif".to_string(),
+                source: std::sync::Arc::new(std::io::Error::other("no GDAL workers")),
+            },
+            file_path: "tile.tif".to_string(),
+        };
+
         assert_eq!(missing_file.kind(), ErrorKind::InvalidInput);
         assert_eq!(worker_panic.kind(), ErrorKind::Internal);
+        assert_eq!(missing_natively.kind(), ErrorKind::InvalidInput);
+        assert_eq!(declined_without_workers.kind(), ErrorKind::Internal);
     }
 }
