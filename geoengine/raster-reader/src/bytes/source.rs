@@ -15,15 +15,15 @@ use super::stores::{Retries, StoreRegistry};
 use crate::error::{Error, LimitExceededSnafu, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
-use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, ObjectMeta, ObjectStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::Instrument;
@@ -309,6 +309,9 @@ pub struct ByteSource {
     hosts: moka::sync::Cache<HostKey, Arc<Host>>,
     bytes_in_flight: ByteBudget,
     next_download: AtomicU64,
+    /// By file, what the `open` calls that wait for its first request share. The request takes no
+    /// turn at a paced host once none of them is left.
+    open_waiters: Arc<DashMap<Location, Weak<()>>>,
     /// the chunks that reads needed, for tests that record them
     #[cfg(test)]
     needed: DashSet<ChunkKey>,
@@ -350,6 +353,7 @@ impl ByteSource {
                 .build(),
             bytes_in_flight,
             next_download: AtomicU64::new(0),
+            open_waiters: Arc::default(),
             #[cfg(test)]
             needed: DashSet::new(),
         }
@@ -408,18 +412,35 @@ impl ByteSource {
                 budget: self.bytes_in_flight.clone(),
                 chunks: self.chunks.clone(),
                 chunk_size,
+                open_waiters: self.open_waiters.clone(),
             };
             let versions = self.versions.clone();
+            let _waiter = OpenWaiter::new(&self.open_waiters, location);
             // A task of its own, as the STAC caches load: the opens of a file share the request,
             // and one of them dropped mid-request must neither end it for the others nor keep its
             // connection while nothing polls it.
+            // `_waiter` tells the request whether this call still waits.
             let shared = async move {
-                let key = first_request.location.clone();
-                versions.try_get_with(key, first_request.send()).await
+                loop {
+                    let key = first_request.location.clone();
+                    match versions
+                        .try_get_with(key, first_request.clone().send())
+                        .await
+                    {
+                        // joined a request given up for nobody waiting, and somebody waits now
+                        Err(error)
+                            if matches!(*error, OpenError::Unwanted) && first_request.wanted() => {}
+                        outcome => break outcome,
+                    }
+                }
             };
             match tokio::spawn(shared.in_current_span()).await {
-                Ok(version) => version.map_err(|e| (*e).clone())?,
-                Err(_) => {
+                Ok(Ok(version)) => version,
+                Ok(Err(ref failed)) if let OpenError::Failed(error) = &**failed => {
+                    return Err(error.clone());
+                }
+                // a panic, or `Unwanted`, which only the task of a call that is gone gets
+                _ => {
                     return TransientSnafu {
                         location: location.to_string(),
                         message: "the request that opens the file failed".to_string(),
@@ -877,6 +898,7 @@ impl ByteSource {
 
 /// The first request of a remote file: it tells the file's version and brings the first bytes.
 /// Owns what it needs, so that it runs as a task.
+#[derive(Clone)]
 struct FirstRequest {
     store: Arc<dyn ObjectStore>,
     host: Arc<Host>,
@@ -887,9 +909,26 @@ struct FirstRequest {
     budget: ByteBudget,
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     chunk_size: u64,
+    open_waiters: Arc<DashMap<Location, Weak<()>>>,
+}
+
+/// How the first request of a file ended without its version.
+#[derive(Debug)]
+enum OpenError {
+    /// no `open` call waited for it: it took no turn, or gave up its retry after a rate limit
+    Unwanted,
+    Failed(Error),
 }
 
 impl FirstRequest {
+    /// Whether an `open` call still waits for the file. Asked of the registry, not of the call that
+    /// started this request: a later call waits for this request, too.
+    fn wanted(&self) -> bool {
+        self.open_waiters
+            .get(&self.location)
+            .is_some_and(|token| token.strong_count() > 0)
+    }
+
     /// One attempt of the request, waiting since `waiting`: the version and the first bytes.
     async fn get(&self, waiting: Instant) -> Result<(Arc<FileVersion>, Bytes)> {
         let (range, options) = (0..self.open_bytes, GetOptions::default());
@@ -908,7 +947,7 @@ impl FirstRequest {
     }
 
     /// Sends the request, caches the bytes as chunks and returns the version.
-    async fn send(self) -> Result<Arc<FileVersion>> {
+    async fn send(self) -> Result<Arc<FileVersion>, OpenError> {
         let (location, open_bytes) = (&self.location, self.open_bytes);
         let span = tracing::debug_span!(
             "raster_reader_request",
@@ -919,15 +958,32 @@ impl FirstRequest {
         );
         let (version, bytes) = async {
             let waiting = Instant::now();
-            // an open always has a reader and no deadline
+            // without a deadline, it misses a turn only when nobody waits
             let connection = self
                 .host
-                .connection(&self.connections, || true, None)
+                .connection(&self.connections, || self.wanted(), None)
                 .await
-                .expect("an open always has a reader and no deadline");
+                .map_err(|_| OpenError::Unwanted)?;
+            // whether a retry was given up for nobody waiting: a second look at the registry
+            // could see a call that came since, which then would get this rate limit
+            let gave_up = AtomicBool::new(false);
+            let wanted = || {
+                let wanted = self.wanted();
+                if !wanted {
+                    gave_up.store(true, Ordering::Relaxed);
+                }
+                wanted
+            };
             self.host
-                .send(&self.connections, connection, || true, || self.get(waiting))
+                .send(&self.connections, connection, wanted, || self.get(waiting))
                 .await
+                .map_err(|error| {
+                    if gave_up.load(Ordering::Relaxed) {
+                        OpenError::Unwanted
+                    } else {
+                        OpenError::Failed(error)
+                    }
+                })
         }
         .instrument(span)
         .await?;
@@ -989,6 +1045,42 @@ impl Drop for ForgetUnstarted<'_> {
                 .retain(|_, waiting| waiting.download.upgrade().is_some());
             downloads.is_empty()
         });
+    }
+}
+
+/// One `open` call that waits for the first request of a file. Leaves the registry when it ends
+/// or is dropped.
+struct OpenWaiter<'a> {
+    token: Option<Arc<()>>,
+    waiters: &'a DashMap<Location, Weak<()>>,
+    location: &'a Location,
+}
+
+impl<'a> OpenWaiter<'a> {
+    /// Shares the token of the calls that wait for `location`, or puts a new one if none is left.
+    fn new(waiters: &'a DashMap<Location, Weak<()>>, location: &'a Location) -> Self {
+        let mut entry = waiters.entry(location.clone()).or_default();
+        let token = entry.upgrade().unwrap_or_else(|| {
+            let token = Arc::new(());
+            *entry = Arc::downgrade(&token);
+            token
+        });
+        drop(entry);
+        Self {
+            token: Some(token),
+            waiters,
+            location,
+        }
+    }
+}
+
+impl Drop for OpenWaiter<'_> {
+    fn drop(&mut self) {
+        // first, so that the count tells whether another call still waits; under the entry's lock
+        // a new call either shared the token before or puts a new entry after
+        drop(self.token.take());
+        self.waiters
+            .remove_if(self.location, |_, token| token.strong_count() == 0);
     }
 }
 

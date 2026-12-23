@@ -959,6 +959,159 @@ async fn it_takes_no_turn_for_a_download_nobody_waits_for_after_a_rate_limit() {
     assert_eq!(sent() - before, 1, "only the live read's request");
 }
 
+/// An open whose caller was dropped while it waited for its turn at a paced host takes none: an
+/// open of another file after it is sent at that turn, and the dropped one sends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_takes_no_turn_for_an_open_nobody_waits_for() {
+    let (dir, server, _bytes) = serve(Duration::ZERO);
+    for file in ["b.bin", "c.bin"] {
+        std::fs::write(dir.path().join(file), content(64 * 1024, 1)).unwrap();
+    }
+    let mut config = config();
+    config.retries.rate_limit_pause = Duration::from_millis(300);
+    let source = Arc::new(ByteSource::new(config));
+    source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+    source.host(&location(&server, "a.bin")).limit_for_tests();
+
+    let dropped = {
+        let (source, location) = (source.clone(), location(&server, "b.bin"));
+        tokio::spawn(async move { source.open(&location, FETCH).await.map(|_| ()) })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    dropped.abort();
+    let started = Instant::now();
+    source
+        .open(&location(&server, "c.bin"), FETCH)
+        .await
+        .unwrap();
+    let took = started.elapsed();
+    // its turn comes 300 ms after the rate limit, the dropped open's turn would take one more
+    assert!(took < Duration::from_millis(450), "{took:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        requests(&server) - before,
+        1,
+        "only the live open's request"
+    );
+    assert!(source.open_waiters.is_empty());
+}
+
+/// A caller that joins the open of a file whose first caller was just dropped gets the file: also
+/// when it comes as the request is given up for nobody waiting, at its turn or at its retry after
+/// a rate limit. Rounds that start the caller around that moment, a little earlier or later each.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_opens_a_file_for_a_caller_that_joins_an_abandoned_open() {
+    use crate::test_server::RateLimit;
+    use std::num::NonZeroU32;
+    const PAUSE: Duration = Duration::from_millis(10);
+    const ROUNDS: u32 = 150;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), content(64 * 1024, 0)).unwrap();
+    std::fs::write(dir.path().join("b.bin"), content(64 * 1024, 1)).unwrap();
+    // one request at once and the next one a pause later: `b` right after `a` is limited
+    let limit = RateLimit {
+        requests: NonZeroU32::new(100).unwrap(),
+        per: Duration::from_secs(1),
+        burst: NonZeroU32::MIN,
+    };
+    let limited = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
+    let paced = RangeServer::start(dir.path().into(), Duration::ZERO);
+    for (server, rate_limited) in [(&paced, false), (&limited, true)] {
+        for round in 0..ROUNDS {
+            // a new source for each round, so that each starts with the same pace and no cache
+            let mut config = config();
+            config.retries.max_retry_count = 0;
+            config.retries.rate_limit_pause = PAUSE;
+            let source = Arc::new(ByteSource::new(config));
+            let b = location(server, "b.bin");
+            let mut rate_limits = source.rate_limits(&b);
+            let open = |source: Arc<ByteSource>, location: Location| {
+                tokio::spawn(async move { source.open(&location, FETCH).await.map(|_| ()) })
+            };
+            source
+                .open(&location(server, "a.bin"), FETCH)
+                .await
+                .unwrap();
+            let before = server.gets();
+            if !rate_limited {
+                source.host(&b).limit_for_tests();
+            }
+            let paused = std::time::Instant::now();
+            let dropped = open(source.clone(), b.clone());
+            if rate_limited {
+                // on a slow machine, `b` may come after the next free request and not be limited
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(100), rate_limits.changed()).await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            dropped.abort();
+            // from 2 ms before the dropped open's turn after `PAUSE` to 2 ms after it, finer than tokio's
+            // timer
+            let at = Duration::from_millis(8) + Duration::from_millis(4) * round / ROUNDS;
+            std::thread::sleep(at.saturating_sub(paused.elapsed()));
+            let joined = open(source.clone(), b.clone()).await.unwrap();
+            assert!(
+                joined.is_ok(),
+                "round {round}, rate limited {rate_limited}: {joined:?}"
+            );
+            let gets = server.gets() - before;
+            assert!(
+                gets <= 1,
+                "round {round}, rate limited {rate_limited}: {gets} requests"
+            );
+            assert!(source.open_waiters.is_empty(), "round {round}");
+        }
+    }
+    assert!(limited.requests_answered_with_429() > 0, "the host limited");
+}
+
+/// A rate limited open whose caller is dropped during the pause sends its retry for a caller that
+/// comes meanwhile, which gets the file and not the rate limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_retries_a_rate_limited_open_for_a_caller_that_comes_during_the_pause() {
+    use crate::test_server::RateLimit;
+    use std::num::NonZeroU32;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), content(64 * 1024, 0)).unwrap();
+    std::fs::write(dir.path().join("b.bin"), content(64 * 1024, 1)).unwrap();
+    // one request at once, the next one 50 ms later: the open of `a` takes it, `b` is limited
+    let limit = RateLimit {
+        requests: NonZeroU32::new(20).unwrap(),
+        per: Duration::from_secs(1),
+        burst: NonZeroU32::MIN,
+    };
+    let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
+    let mut config = config();
+    config.retries.max_retry_count = 0;
+    config.retries.rate_limit_pause = Duration::from_millis(300);
+    let source = Arc::new(ByteSource::new(config));
+    let mut rate_limits = source.rate_limits(&location(&server, "a.bin"));
+    source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+
+    let dropped = {
+        let (source, location) = (source.clone(), location(&server, "b.bin"));
+        tokio::spawn(async move { source.open(&location, FETCH).await.map(|_| ()) })
+    };
+    // the open was limited, and waits for its next turn
+    rate_limits.changed().await.unwrap();
+    assert_eq!(server.requests_answered_with_429(), 1);
+    dropped.abort();
+    source
+        .open(&location(&server, "b.bin"), FETCH)
+        .await
+        .unwrap();
+    assert_eq!(server.gets(), 2, "the open of `a` and the retry of `b`");
+    assert!(source.open_waiters.is_empty());
+}
+
 /// `file` at `server` with the access key `key`, which tells the pacing of datasets apart. A web
 /// server takes no keys; they only name who the requests are made as.
 fn location_as(server: &RangeServer, file: &str, key: &str) -> Location {
