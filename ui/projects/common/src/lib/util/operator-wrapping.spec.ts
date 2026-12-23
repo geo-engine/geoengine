@@ -7,7 +7,7 @@ const clustering = OperatorWrapping.NONE.wrappedIn({type: 'VisualPointClustering
 const clusteringAndReprojection = OperatorWrapping.NONE.wrappedIn({type: 'Reprojection'}).wrappedIn({type: 'VisualPointClustering'});
 
 /** `ColumnRangeFilter` at the second input of `PointInPolygonFilter`, the root of the processing graph of the layer */
-const failedInLayer: FailedOperator = {name: 'ColumnRangeFilter', input: 2, path: [1], ancestors: [{name: 'PointInPolygonFilter'}]};
+const failedInLayer: FailedOperator = {name: 'ColumnRangeFilter', input: 2, ancestors: [{name: 'PointInPolygonFilter'}]};
 
 const columnDoesNotExist = (operator?: FailedOperator): GeoEngineError =>
     new GeoEngineError('column-does-not-exist', 'Column does not exist', {status: 400, operator});
@@ -17,7 +17,6 @@ describe('OperatorWrapping', () => {
         const error = columnDoesNotExist({
             name: 'ColumnRangeFilter',
             input: 2,
-            path: [0, 1],
             ancestors: [{name: 'VisualPointClustering'}, {name: 'PointInPolygonFilter'}],
         });
 
@@ -33,7 +32,6 @@ describe('OperatorWrapping', () => {
         const error = columnDoesNotExist({
             name: 'ColumnRangeFilter',
             input: 2,
-            path: [0, 0, 1],
             ancestors: [{name: 'VisualPointClustering'}, {name: 'Reprojection'}, {name: 'PointInPolygonFilter'}],
         });
 
@@ -44,8 +42,8 @@ describe('OperatorWrapping', () => {
     });
 
     it('names no operator if a wrapping operator failed', async () => {
-        const inClustering = columnDoesNotExist({name: 'VisualPointClustering', path: [], ancestors: []});
-        const inReprojection = columnDoesNotExist({name: 'Reprojection', path: [0], ancestors: [{name: 'VisualPointClustering'}]});
+        const inClustering = columnDoesNotExist({name: 'VisualPointClustering', ancestors: []});
+        const inReprojection = columnDoesNotExist({name: 'Reprojection', ancestors: [{name: 'VisualPointClustering'}]});
 
         for (const error of [inClustering, inReprojection]) {
             const unwrapped = (await clusteringAndReprojection.unwrapError(error)) as GeoEngineError;
@@ -56,11 +54,11 @@ describe('OperatorWrapping', () => {
     });
 
     it('names no operator if the root of the processing graph of the layer failed', async () => {
-        const error = columnDoesNotExist({name: 'PointInPolygonFilter', path: [0], ancestors: [{name: 'VisualPointClustering'}]});
+        const error = columnDoesNotExist({name: 'PointInPolygonFilter', ancestors: [{name: 'VisualPointClustering'}]});
 
         const unwrapped = (await clustering.unwrapError(error)) as GeoEngineError;
 
-        expect(unwrapped.operator).toEqual({name: 'PointInPolygonFilter', path: [], ancestors: []});
+        expect(unwrapped.operator).toEqual({name: 'PointInPolygonFilter', ancestors: []});
         expect(unwrapped.failedOperatorLine).toBeUndefined();
     });
 
@@ -76,23 +74,15 @@ describe('OperatorWrapping', () => {
         const otherRoot = columnDoesNotExist({
             name: 'ColumnRangeFilter',
             input: 2,
-            path: [0, 1],
             ancestors: [{name: 'LineSimplification'}, {name: 'PointInPolygonFilter'}],
-        });
-        const otherSource = columnDoesNotExist({
-            name: 'ColumnRangeFilter',
-            path: [1, 0],
-            ancestors: [{name: 'VisualPointClustering'}, {name: 'PointInPolygonFilter'}],
         });
         const withoutReprojection = columnDoesNotExist({
             name: 'ColumnRangeFilter',
             input: 2,
-            path: [0, 1],
             ancestors: [{name: 'VisualPointClustering'}, {name: 'PointInPolygonFilter'}],
         });
 
         expect(await clustering.unwrapError(otherRoot)).toBe(otherRoot);
-        expect(await clustering.unwrapError(otherSource)).toBe(otherSource);
         expect(await clusteringAndReprojection.unwrapError(withoutReprojection)).toBe(withoutReprojection);
     });
 
@@ -112,7 +102,6 @@ describe('OperatorWrapping', () => {
             operator: {
                 name: 'ColumnRangeFilter',
                 input: 2,
-                path: [0, 1],
                 ancestors: [{name: 'VisualPointClustering'}, {name: 'PointInPolygonFilter'}],
             },
         };

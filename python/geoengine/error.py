@@ -100,9 +100,6 @@ class GeoEngineException(Exception):
     operator_input : int | None
         The 1-based number of the input of its parent at which the failed operator is.
         Only set if another input of the parent has an operator of the same name.
-    operator_path : list[int] | None
-        The position of the failed operator: the indices of the sources on the way from the root operator,
-        `[]` for the root operator.
     operator_ancestors : list[OperatorLevel]
         The operators from the root operator down to the parent of the failed operator.
     """
@@ -118,7 +115,6 @@ class GeoEngineException(Exception):
     request_id: str | None
     operator_name: str | None
     operator_input: int | None
-    operator_path: list[int] | None
     operator_ancestors: list[OperatorLevel]
 
     def __init__(self, response: geoengine_api_client.ApiException | Mapping[str, Any]) -> None:
@@ -150,13 +146,11 @@ class GeoEngineException(Exception):
         if level is not None and isinstance(operator, Mapping):
             self.operator_name = level.name
             self.operator_input = level.input
-            self.operator_path = [index for index in operator.get("path") or [] if isinstance(index, int)]
             ancestors = (OperatorLevel.from_json(ancestor) for ancestor in operator.get("ancestors") or [])
             self.operator_ancestors = [ancestor for ancestor in ancestors if ancestor is not None]
         else:
             self.operator_name = None
             self.operator_input = None
-            self.operator_path = None
             self.operator_ancestors = []
 
     @classmethod
@@ -228,7 +222,7 @@ class GeoEngineException(Exception):
         return (
             f"GeoEngineException(type={self.type!r}, status={self.status!r}, title={self.title!r}, "
             f"detail={self.detail!r}, causes={self.causes!r}, operator_name={self.operator_name!r}, "
-            f"operator_input={self.operator_input!r}, operator_path={self.operator_path!r}, "
+            f"operator_input={self.operator_input!r}, "
             f"operator_ancestors={self.operator_ancestors!r}, request_id={self.request_id!r})"
         )
 

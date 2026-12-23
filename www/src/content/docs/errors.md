@@ -56,7 +56,6 @@ If the error occurred in an operator of the processing graph that you submitted,
 "operator": {
     "name": "GdalSource",
     "input": 2,
-    "path": [1],
     "ancestors": [{ "name": "RasterStacker" }]
 }
 ```
@@ -65,10 +64,10 @@ If the error occurred in an operator of the processing graph that you submitted,
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`      | The name of the operator, its `type` in the processing graph.                                                                                               |
 | `input`     | The number of the input of its parent at which the operator is, counted from 1 in the order of the inputs. Only present if another input has the same name. |
-| `path`      | The position of the operator for machines: the indices of the sources on the way from the root operator, `[]` for the root operator.                        |
 | `ancestors` | The operators from the root operator down to the parent of the operator, each with its `name` and, if ambiguous, its `input`. Empty for the root operator.  |
 
-Clients show it to humans as the names from the root operator down to the failed one, e.g. `RasterStacker → GdalSource (input 2)`.
+Together, the names and the `input` numbers identify the operator in the graph.
+Clients show them to humans as the names from the root operator down to the failed one, e.g. `RasterStacker → GdalSource (input 2)`.
 `operator` is missing if the error occurred in an operator that the server added to the graph, e.g. a reprojection to the requested spatial reference, or in a graph that the server optimized.
 
 ## Kinds of errors

@@ -6,8 +6,6 @@ import {GeoEngineError} from './errors';
 export interface WrappingOperator {
     /** The name of the operator, its `type` in the processing graph, e.g. `VisualPointClustering` */
     readonly name: string;
-    /** The index of its source through which the way leads down to the wrapped processing graph */
-    readonly sourceIndex: number;
 }
 
 /**
@@ -29,9 +27,9 @@ export class OperatorWrapping {
         this.operators = operators;
     }
 
-    /** The wrapping with `operator` on top, whose source with the index `sourceIndex` is the root of this wrapping */
-    wrappedIn(operator: {readonly type: string}, sourceIndex = 0): OperatorWrapping {
-        return new OperatorWrapping([{name: operator.type, sourceIndex}, ...this.operators]);
+    /** The wrapping with `operator` on top, whose only source is the root of this wrapping */
+    wrappedIn(operator: {readonly type: string}): OperatorWrapping {
+        return new OperatorWrapping([{name: operator.type}, ...this.operators]);
     }
 
     /** Whether no operators are on top of the processing graph */
@@ -48,15 +46,11 @@ export class OperatorWrapping {
     unwrapOperator(operator: FailedOperator): FailedOperator | undefined {
         const depth = this.operators.length;
         const levels = [...operator.ancestors, operator];
-        const wrappingLevels = levels.slice(0, depth);
-        // the root has no source index, so the path of the n-th level has n - 1 indices
-        const isOnTheWayDown = wrappingLevels.every(
-            (level, i) => level.name === this.operators[i].name && (i === 0 || operator.path[i - 1] === this.operators[i - 1].sourceIndex),
-        );
+        // the wrapping operators have only one source, so their names tell the way down
+        const isOnTheWayDown = levels.slice(0, depth).every((level, i) => level.name === this.operators[i].name);
         if (!isOnTheWayDown) return operator;
 
         if (levels.length <= depth) return undefined;
-        if (operator.path[depth - 1] !== this.operators[depth - 1].sourceIndex) return operator;
 
         // the root of the wrapped processing graph has no input number, as it is the root now
         const [root, ...below] = operator.ancestors.slice(depth);
@@ -65,7 +59,6 @@ export class OperatorWrapping {
         return {
             name: operator.name,
             input: ancestors.length > 0 ? operator.input : undefined,
-            path: operator.path.slice(depth),
             ancestors,
         };
     }

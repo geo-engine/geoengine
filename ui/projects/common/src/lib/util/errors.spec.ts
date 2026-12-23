@@ -14,17 +14,15 @@ const unknownBand: ProblemDetails = {
     requestId: REQUEST_ID,
     operator: {
         name: 'GdalSource',
-        path: [0, 0],
         ancestors: [{name: 'RasterTypeConversion'}, {name: 'Expression'}],
     },
 };
 
-const rootOperator: FailedOperator = {name: 'Expression', path: [], ancestors: []};
+const rootOperator: FailedOperator = {name: 'Expression', ancestors: []};
 
 const ambiguousOperator: FailedOperator = {
     name: 'GdalSource',
     input: 1,
-    path: [1, 0],
     ancestors: [{name: 'RasterStacker'}, {name: 'Expression', input: 2}],
 };
 

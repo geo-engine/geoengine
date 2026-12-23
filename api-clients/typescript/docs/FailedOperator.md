@@ -1,7 +1,7 @@
 
 # FailedOperator
 
-The operator of the submitted processing graph in which an error occurred.  A human-readable form names the operators from the root operator down to it, e.g. `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is not unique among the inputs of its parent is followed by the number of its input.
+The operator of the submitted processing graph in which an error occurred.  A human-readable form names the operators from the root operator down to it, e.g. `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is not unique among the inputs of its parent is followed by the number of its input. So the names and numbers identify the operator in the graph.
 
 ## Properties
 
@@ -9,7 +9,6 @@ Name | Type
 ------------ | -------------
 `name` | string
 `input` | number
-`path` | Array&lt;number&gt;
 `ancestors` | [Array&lt;OperatorAncestor&gt;](OperatorAncestor.md)
 
 ## Example
@@ -21,7 +20,6 @@ import type { FailedOperator } from '@geoengine/api-client'
 const example = {
   "name": null,
   "input": null,
-  "path": null,
   "ancestors": null,
 } satisfies FailedOperator
 

@@ -1311,7 +1311,8 @@ where
         let tiling_spec = ctx.tiling_specification();
         let result_descriptor = self.result_descriptor();
 
-        let time_intervals = self.time_query(query.time_interval(), ctx).await?;
+        // the time steps of the source, so that an error of them is one of the source
+        let time_intervals = self.source.time_query(query.time_interval(), ctx).await?;
         let bands = query.attributes().clone();
 
         let tile_info_iterator = result_descriptor

@@ -37,9 +37,6 @@ class TestFailedOperator(unittest.TestCase):
             return FailedOperator(
                 name = '',
                 input = 1,
-                path = [
-                    0
-                    ],
                 ancestors = [
                     geoengine_api_client.models.operator_ancestor.OperatorAncestor(
                         name = '', 
@@ -49,9 +46,6 @@ class TestFailedOperator(unittest.TestCase):
         else:
             return FailedOperator(
                 name = '',
-                path = [
-                    0
-                    ],
                 ancestors = [
                     geoengine_api_client.models.operator_ancestor.OperatorAncestor(
                         name = '', 

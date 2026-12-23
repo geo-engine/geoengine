@@ -14,6 +14,8 @@
 //! The wrappers of the execution context around an operator (statistics, quota, cache) are no
 //! operators: an error of their own, e.g. exhausted quota, is marked as such
 //! ([`Error::in_execution_context`]), so that the operators around them pass it on unlabelled.
+//! A query that does not fit the operator, e.g. of a band that it does not have, is no error of
+//! the wrappers, although they validate it first: it is the operator's.
 //!
 //! The path of the context refers to the graph that was initialized.
 //! Only a path of the submitted processing graph is shown to users
@@ -25,9 +27,9 @@ use super::{
     BoxRasterQueryProcessor, BreadcrumbLevel, CanonicOperatorName, CreateSpan, ExecutionContext,
     Footprint, FootprintDetail, InitializedPlotOperator, InitializedRasterOperator,
     InitializedVectorOperator, OperatorGraph, PlotQueryProcessor, ProcessingGraphOperatorPath,
-    QueryContext, QueryProcessor, RasterQueryProcessor, RasterResultDescriptor, TypedPlotOperator,
-    TypedPlotQueryProcessor, TypedRasterOperator, TypedRasterQueryProcessor, TypedVectorOperator,
-    TypedVectorQueryProcessor, VectorQueryProcessor, VectorResultDescriptor,
+    QueryContext, QueryProcessor, RasterQueryProcessor, RasterResultDescriptor, ResultDescriptor,
+    TypedPlotOperator, TypedPlotQueryProcessor, TypedRasterOperator, TypedRasterQueryProcessor,
+    TypedVectorOperator, TypedVectorQueryProcessor, VectorQueryProcessor, VectorResultDescriptor,
 };
 use crate::engine::PlotResultDescriptor;
 use crate::error::Error;
@@ -237,22 +239,60 @@ enum ErrorScope {
         name: &'static str,
         path: ProcessingGraphOperatorPath,
     },
-    /// The wrappers of the execution context around an operator: an error that the operator
-    /// inside has not claimed is one of their own ([`Error::in_execution_context`]).
-    ExecutionContext,
+    /// The wrappers of the execution context around the operator `name` at `path`: an error that
+    /// the operator inside has not claimed is one of their own ([`Error::in_execution_context`]),
+    /// except for an invalid query ([`ErrorScope::validate_query`]).
+    ExecutionContext {
+        name: &'static str,
+        path: ProcessingGraphOperatorPath,
+    },
 }
 
 impl ErrorScope {
     fn claim(&self, error: Error, phase: OperatorPhase) -> Error {
         match self {
-            Self::Operator { name, path } => error.in_operator(|| OperatorContext {
-                operator: name,
-                path: path.clone(),
-                phase,
-            }),
-            Self::ExecutionContext => error.in_execution_context(),
+            Self::Operator { name, path } => Self::claim_for_operator(error, name, path, phase),
+            Self::ExecutionContext { .. } => error.in_execution_context(),
         }
     }
+
+    fn claim_for_operator(
+        error: Error,
+        name: &'static str,
+        path: &ProcessingGraphOperatorPath,
+        phase: OperatorPhase,
+    ) -> Error {
+        error.in_operator(|| OperatorContext {
+            operator: name,
+            path: path.clone(),
+            phase,
+        })
+    }
+
+    /// Runs `validation`, a check of a query against the result descriptor of the operator,
+    /// before the wrappers of the execution context get the query, and adds the context of the
+    /// operator to its error.
+    ///
+    /// The provided methods of the query processors validate a query, so the outermost wrapper
+    /// would find it invalid before the operator inside gets it, and claim the error.
+    /// Without wrappers, the operator itself validates the query.
+    fn validate_query(&self, validation: impl FnOnce() -> Result<()>) -> Result<()> {
+        match self {
+            Self::Operator { .. } => Ok(()),
+            Self::ExecutionContext { name, path } => validation()
+                .map_err(|error| Self::claim_for_operator(error, name, path, OperatorPhase::Query)),
+        }
+    }
+}
+
+/// Checks that the time steps of `descriptor`, if they are regular, can cover `query`, which
+/// [`RasterQueryProcessor::time_query`] requires.
+fn validate_time_query(descriptor: &RasterResultDescriptor, query: TimeInterval) -> Result<()> {
+    if let Some(regular_time) = descriptor.time.dimension.unwrap_regular() {
+        // the iterator is lazy; only its creation can fail
+        let _time_steps = regular_time.intersecting_intervals(query)?;
+    }
+    Ok(())
 }
 
 /// An initialized operator whose errors carry where they occurred: the errors of
@@ -280,12 +320,17 @@ impl<O> ErrorContextOperator<O> {
         }
     }
 
-    /// Wraps `operator`, an operator wrapped in the wrappers of the execution context, so that
-    /// the errors of these wrappers are marked as errors of the execution context.
-    pub fn in_execution_context(operator: O) -> Self {
+    /// Wraps `operator`, the operator `name` at `path` wrapped in the wrappers of the execution
+    /// context, so that the errors of these wrappers are marked as errors of the execution
+    /// context.
+    pub fn in_execution_context(
+        operator: O,
+        name: &'static str,
+        path: ProcessingGraphOperatorPath,
+    ) -> Self {
         Self {
             operator,
-            scope: ErrorScope::ExecutionContext,
+            scope: ErrorScope::ExecutionContext { name, path },
         }
     }
 
@@ -313,8 +358,9 @@ impl ErrorContextOperator<Box<dyn InitializedRasterOperator>> {
         span: CreateSpan,
         context: &dyn ExecutionContext,
     ) -> Box<dyn InitializedRasterOperator> {
-        let operator = Self::new(operator, name, path).boxed();
-        Self::in_execution_context(context.wrap_initialized_raster_operator(operator, span)).boxed()
+        let operator = Self::new(operator, name, path.clone()).boxed();
+        let wrapped = context.wrap_initialized_raster_operator(operator, span);
+        Self::in_execution_context(wrapped, name, path).boxed()
     }
 }
 
@@ -328,8 +374,9 @@ impl ErrorContextOperator<Box<dyn InitializedVectorOperator>> {
         span: CreateSpan,
         context: &dyn ExecutionContext,
     ) -> Box<dyn InitializedVectorOperator> {
-        let operator = Self::new(operator, name, path).boxed();
-        Self::in_execution_context(context.wrap_initialized_vector_operator(operator, span)).boxed()
+        let operator = Self::new(operator, name, path.clone()).boxed();
+        let wrapped = context.wrap_initialized_vector_operator(operator, span);
+        Self::in_execution_context(wrapped, name, path).boxed()
     }
 }
 
@@ -343,8 +390,9 @@ impl ErrorContextOperator<Box<dyn InitializedPlotOperator>> {
         span: CreateSpan,
         context: &dyn ExecutionContext,
     ) -> Box<dyn InitializedPlotOperator> {
-        let operator = Self::new(operator, name, path).boxed();
-        Self::in_execution_context(context.wrap_initialized_plot_operator(operator, span)).boxed()
+        let operator = Self::new(operator, name, path.clone()).boxed();
+        let wrapped = context.wrap_initialized_plot_operator(operator, span);
+        Self::in_execution_context(wrapped, name, path).boxed()
     }
 }
 
@@ -492,6 +540,9 @@ impl InitializedPlotOperator for ErrorContextOperator<Box<dyn InitializedPlotOpe
 /// operator, or the marker of the execution context ([`ErrorContextOperator`]), on the errors of
 /// its queries and the error items of its result streams.
 ///
+/// Around the wrappers of the execution context, it validates a query before they get it, so that
+/// the error of an invalid query names the operator ([`ErrorScope::validate_query`]).
+///
 /// It calls the methods of the wrapped processor that add the validation of the query and the
 /// abort registration, so that it adds neither a second time, and passes every item of the
 /// result stream on as it is, without buffering.
@@ -546,6 +597,8 @@ where
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+        self.scope
+            .validate_query(|| self.result_descriptor().validate_query(&query))?;
         let stream = self.processor.as_ref().query(query, ctx).await;
         self.with_context(stream)
     }
@@ -567,6 +620,8 @@ where
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<RasterTile2D<T>>>> {
+        self.scope
+            .validate_query(|| self.result_descriptor().validate_query(&query))?;
         let stream = self.processor.as_ref().raster_query(query, ctx).await;
         self.with_context(stream)
     }
@@ -586,6 +641,8 @@ where
         query: TimeInterval,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+        self.scope
+            .validate_query(|| validate_time_query(self.result_descriptor(), query))?;
         let stream = self.processor.as_ref().time_query(query, ctx).await;
         self.with_context(stream)
     }
@@ -633,6 +690,8 @@ where
         query: VectorQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<V>>> {
+        self.scope
+            .validate_query(|| self.vector_result_descriptor().validate_query(&query))?;
         let stream = self.processor.as_ref().vector_query(query, ctx).await;
         self.with_context(stream)
     }
@@ -669,8 +728,9 @@ where
 mod tests {
     use super::*;
     use crate::engine::{
-        MockExecutionContext, PlotOperator, RasterOperator, SingleRasterOrVectorSource,
-        SingleRasterSource, SingleVectorSource, TimeDescriptor, VectorOperator,
+        MockExecutionContext, MockQueryContext, PlotOperator, RasterOperator,
+        SingleRasterOrVectorSource, SingleRasterSource, SingleVectorSource,
+        StatisticsWrappingMockExecutionContext, TimeDescriptor, VectorOperator,
     };
     use crate::mock::{
         MockPointSource, MockPointSourceParams, MockRasterSource, MockRasterSourceParams,
@@ -683,7 +743,9 @@ mod tests {
     };
     use crate::util::input::RasterOrVectorOperator;
     use bb8_postgres::bb8;
-    use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
+    use geoengine_datatypes::primitives::{
+        BandSelection, CacheHint, Coordinate2D, TimeGranularity, TimeInstance, TimeStep,
+    };
     use geoengine_datatypes::raster::{
         GeoTransform, Grid2D, RasterDataType, RenameBands, TileInformation,
     };
@@ -1005,7 +1067,7 @@ mod tests {
                     Ok(TypedRasterQueryProcessor::U8(Box::new(TestProcessor {
                         behavior: self.behavior,
                         source,
-                        descriptor: descriptor(),
+                        descriptor: self.descriptor.clone(),
                     })))
                 }
             }
@@ -1226,9 +1288,159 @@ mod tests {
         }
     }
 
+    /// A query context whose quota suffices only for the root operator
+    /// ([`QuotaExhaustedBelowTheRoot`]).
+    fn query_context_with_quota_for_the_root(
+        exe_ctx: &StatisticsWrappingMockExecutionContext,
+    ) -> MockQueryContext {
+        let (quota_sender, _quota_receiver) = tokio::sync::mpsc::unbounded_channel();
+        exe_ctx.mock_query_context_with_query_extensions(
+            crate::engine::ChunkByteSize::test_default(),
+            None,
+            Some(crate::meta::quota::QuotaTracking::new(
+                quota_sender,
+                uuid::Uuid::new_v4(),
+                uuid::Uuid::new_v4(),
+                uuid::Uuid::new_v4(),
+            )),
+            Some(Box::new(QuotaExhaustedBelowTheRoot::default())),
+        )
+    }
+
+    /// The operator `name` at `path` with the raster descriptor `descriptor`, wrapped like
+    /// `initialize` does, including the wrappers of `exe_ctx`.
+    fn wrapped_operator(
+        name: &'static str,
+        path: &[u8],
+        source: Option<Box<dyn InitializedRasterOperator>>,
+        descriptor: RasterResultDescriptor,
+        exe_ctx: &StatisticsWrappingMockExecutionContext,
+    ) -> Box<dyn InitializedRasterOperator> {
+        ErrorContextOperator::wrap_raster_operator(
+            Box::new(TestOperator {
+                behavior: Behavior::PassesOnItsSource,
+                source,
+                descriptor,
+            }),
+            name,
+            ProcessingGraphOperatorPath::from(path),
+            |_, _| tracing::Span::none(),
+            exe_ctx,
+        )
+    }
+
+    /// Execution contexts that wrap the operators with statistics and quota, without and with
+    /// the raster cache around them, as the server does.
+    fn wrapping_execution_contexts() -> [StatisticsWrappingMockExecutionContext; 2] {
+        [false, true].map(
+            |cache_raster_operators| StatisticsWrappingMockExecutionContext {
+                cache_raster_operators,
+                ..StatisticsWrappingMockExecutionContext::test_default()
+            },
+        )
+    }
+
+    /// A query of the band with the index 1, which [`descriptor`] does not have.
+    fn query_of_missing_band() -> RasterQueryRectangle {
+        query().select_attributes(BandSelection::new_single(1))
+    }
+
+    #[tokio::test]
+    async fn it_names_the_operator_whose_query_is_invalid_inside_the_execution_context() {
+        for exe_ctx in wrapping_execution_contexts() {
+            let operator = wrapped_operator("Root", &[], None, descriptor(), &exe_ctx);
+            let processor = operator.query_processor().unwrap().get_u8().unwrap();
+            let ctx = query_context_with_quota_for_the_root(&exe_ctx);
+
+            let raster_error = processor.raster_query(query_of_missing_band(), &ctx).await;
+            let error = processor.query(query_of_missing_band(), &ctx).await;
+
+            for error in [raster_error.err(), error.err()] {
+                let error = error.expect("the band does not exist");
+                assert_eq!(
+                    operator_failures(&error),
+                    [&OperatorContext {
+                        operator: "Root",
+                        path: ProcessingGraphOperatorPath::initialize_root(),
+                        phase: OperatorPhase::Query,
+                    }]
+                );
+                assert!(
+                    matches!(
+                        without_context(&error),
+                        Error::BandDoesNotExist { band_idx: 1 }
+                    ),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_names_the_source_that_its_parent_queries_with_a_missing_band() {
+        let exe_ctx = StatisticsWrappingMockExecutionContext::test_default();
+        let source = wrapped_operator("Source", &[0], None, descriptor(), &exe_ctx);
+        let parent_descriptor = RasterResultDescriptor {
+            bands: crate::engine::RasterBandDescriptors::new_multiple_bands(2),
+            ..descriptor()
+        };
+        let parent = wrapped_operator("Parent", &[], Some(source), parent_descriptor, &exe_ctx);
+        let processor = parent.query_processor().unwrap().get_u8().unwrap();
+        // the quota is exhausted for the source, but an invalid query does not get that far
+        let ctx = query_context_with_quota_for_the_root(&exe_ctx);
+
+        let error = processor
+            .raster_query(query_of_missing_band(), &ctx)
+            .await
+            .err()
+            .expect("the source does not have the band");
+
+        assert_eq!(
+            operator_failures(&error),
+            [&OperatorContext {
+                operator: "Source",
+                path: ProcessingGraphOperatorPath::from([0].as_slice()),
+                phase: OperatorPhase::Query,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn it_names_the_operator_whose_regular_time_steps_cannot_cover_the_queried_time() {
+        let regular = RasterResultDescriptor {
+            time: TimeDescriptor::new_regular_with_epoch(
+                None,
+                TimeStep {
+                    granularity: TimeGranularity::Months,
+                    step: 1,
+                },
+            ),
+            ..descriptor()
+        };
+        let all_time = TimeInterval::new_unchecked(TimeInstance::MIN, TimeInstance::MAX);
+
+        for exe_ctx in wrapping_execution_contexts() {
+            let operator = wrapped_operator("Root", &[], None, regular.clone(), &exe_ctx);
+            let processor = operator.query_processor().unwrap().get_u8().unwrap();
+            let ctx = query_context_with_quota_for_the_root(&exe_ctx);
+
+            let error = processor
+                .time_query(all_time, &ctx)
+                .await
+                .err()
+                .expect("the last time step ends after the last valid time");
+
+            assert_eq!(
+                failed_operator(&error).map(|context| context.operator),
+                Some("Root"),
+                "{error:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn it_names_no_operator_for_exhausted_quota_below_a_parent_operator() {
-        let exe_ctx = crate::engine::StatisticsWrappingMockExecutionContext::test_default();
+        let exe_ctx = StatisticsWrappingMockExecutionContext::test_default();
         let operator = Box::new(RasterTypeConversion {
             params: RasterTypeConversionParams {
                 output_data_type: RasterDataType::F32,
@@ -1242,18 +1454,7 @@ mod tests {
         .unwrap();
         let processor = operator.query_processor().unwrap().get_f32().unwrap();
 
-        let (quota_sender, _quota_receiver) = tokio::sync::mpsc::unbounded_channel();
-        let ctx = exe_ctx.mock_query_context_with_query_extensions(
-            crate::engine::ChunkByteSize::test_default(),
-            None,
-            Some(crate::meta::quota::QuotaTracking::new(
-                quota_sender,
-                uuid::Uuid::new_v4(),
-                uuid::Uuid::new_v4(),
-                uuid::Uuid::new_v4(),
-            )),
-            Some(Box::new(QuotaExhaustedBelowTheRoot::default())),
-        );
+        let ctx = query_context_with_quota_for_the_root(&exe_ctx);
 
         let Err(error) = processor.raster_query(query(), &ctx).await else {
             panic!("the quota is exhausted");
@@ -1363,7 +1564,10 @@ mod tests {
                 name: "Cancelled",
                 path: ProcessingGraphOperatorPath::from([0].as_slice()),
             },
-            ErrorScope::ExecutionContext,
+            ErrorScope::ExecutionContext {
+                name: "Cancelled",
+                path: ProcessingGraphOperatorPath::from([0].as_slice()),
+            },
         ];
 
         for scope in scopes {

@@ -26,6 +26,7 @@ import {
  * A human-readable form names the operators from the root operator down to it, e.g.
  * `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is
  * not unique among the inputs of its parent is followed by the number of its input.
+ * So the names and numbers identify the operator in the graph.
  * @export
  * @interface FailedOperator
  */
@@ -41,12 +42,6 @@ export interface FailedOperator {
      */
     input?: number | null;
     /**
-     * The position of the operator: the indices of the sources on the way from the root
-     * operator, e.g. `[0, 1]` for the second source of the first source of the root operator,
-     * and `[]` for the root operator.
-     */
-    path: Array<number>;
-    /**
      * The operators from the root operator down to the parent of the operator, empty for the
      * root operator.
      */
@@ -58,7 +53,6 @@ export interface FailedOperator {
  */
 export function instanceOfFailedOperator(value: object): value is FailedOperator {
     if (!('name' in value) || value['name'] === undefined) return false;
-    if (!('path' in value) || value['path'] === undefined) return false;
     if (!('ancestors' in value) || value['ancestors'] === undefined) return false;
     return true;
 }
@@ -75,7 +69,6 @@ export function FailedOperatorFromJSONTyped(json: any, ignoreDiscriminator: bool
         
         'name': json['name'],
         'input': json['input'] === undefined ? undefined : json['input'] === null ? null : json['input'],
-        'path': json['path'],
         'ancestors': ((json['ancestors'] as Array<any>).map(OperatorAncestorFromJSON)),
     };
 }
@@ -93,7 +86,6 @@ export function FailedOperatorToJSONTyped(value?: FailedOperator | null, ignoreD
         
         'name': value['name'],
         'input': value['input'],
-        'path': value['path'],
         'ancestors': ((value['ancestors'] as Array<any>).map(OperatorAncestorToJSON)),
     };
 }

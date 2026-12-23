@@ -432,7 +432,6 @@ mod tests {
     fn operator(ancestors: Vec<BreadcrumbLevel>) -> ProblemOperator {
         ProblemOperator {
             level: level("GdalSource", Some(2)),
-            path: vec![0; ancestors.len()],
             ancestors,
         }
     }
@@ -518,7 +517,6 @@ mod tests {
         let request_id = Uuid::new_v4();
         let failed_operator = ProblemOperator {
             level: level("N".repeat(MAX_CLOSE_REASON_BYTES).leak(), None),
-            path: vec![0],
             ancestors: vec![level("Expression", None)],
         };
 

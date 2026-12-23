@@ -27,13 +27,12 @@ from pydantic_core import to_jsonable_python
 
 class FailedOperator(BaseModel):
     """
-    The operator of the submitted processing graph in which an error occurred.  A human-readable form names the operators from the root operator down to it, e.g. `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is not unique among the inputs of its parent is followed by the number of its input.
+    The operator of the submitted processing graph in which an error occurred.  A human-readable form names the operators from the root operator down to it, e.g. `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is not unique among the inputs of its parent is followed by the number of its input. So the names and numbers identify the operator in the graph.
     """ # noqa: E501
     name: StrictStr = Field(description="The name of the operator, its `type` in the processing graph, e.g. `GdalSource`.")
     input: Optional[Annotated[int, Field(strict=True, ge=1)]] = Field(default=None, description="The 1-based number of the input of its parent at which the operator is, in the order in which the inputs are written. Only present if another input of the parent has an operator of the same name, so that the name alone does not tell which input failed.")
-    path: List[Annotated[int, Field(strict=True, ge=0)]] = Field(description="The position of the operator: the indices of the sources on the way from the root operator, e.g. `[0, 1]` for the second source of the first source of the root operator, and `[]` for the root operator.")
     ancestors: List[OperatorAncestor] = Field(description="The operators from the root operator down to the parent of the operator, empty for the root operator.")
-    __properties: ClassVar[List[str]] = ["name", "input", "path", "ancestors"]
+    __properties: ClassVar[List[str]] = ["name", "input", "ancestors"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -99,7 +98,6 @@ class FailedOperator(BaseModel):
         _obj = cls.model_validate({
             "name": obj.get("name"),
             "input": obj.get("input"),
-            "path": obj.get("path"),
             "ancestors": [OperatorAncestor.from_dict(_item) for _item in obj["ancestors"]] if obj.get("ancestors") is not None else None
         })
         return _obj

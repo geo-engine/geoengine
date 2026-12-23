@@ -17,14 +17,12 @@ PROXY_HTML = "<html><body><h1>502 Bad Gateway</h1></body></html>"
 
 NESTED_OPERATOR = {
     "name": "GdalSource",
-    "path": [0, 0],
     "ancestors": [{"name": "RasterTypeConversion"}, {"name": "Expression"}],
 }
 
 AMBIGUOUS_OPERATOR = {
     "name": "GdalSource",
     "input": 1,
-    "path": [1, 0],
     "ancestors": [{"name": "RasterStacker"}, {"name": "Expression", "input": 2}],
 }
 
@@ -50,7 +48,6 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.request_id, REQUEST_ID)
         self.assertEqual(exception.operator_name, "GdalSource")
         self.assertIsNone(exception.operator_input)
-        self.assertEqual(exception.operator_path, [0, 0])
         self.assertEqual(
             exception.operator_ancestors, [OperatorLevel("RasterTypeConversion"), OperatorLevel("Expression")]
         )
@@ -63,16 +60,15 @@ class GeoEngineExceptionTests(unittest.TestCase):
             repr(exception),
             "GeoEngineException(type='https://geoengine.io/errors/#unknown-band', status=400, title='Unknown band', "
             "detail='Operator error', causes=[\"Unknown band 'nir'\"], operator_name='GdalSource', "
-            "operator_input=None, operator_path=[0, 0], operator_ancestors=[OperatorLevel(name='RasterTypeConversion', "
+            "operator_input=None, operator_ancestors=[OperatorLevel(name='RasterTypeConversion', "
             f"input=None), OperatorLevel(name='Expression', input=None)], request_id='{REQUEST_ID}')",
         )
 
     def test_names_the_root_operator_alone(self):
         problem = problem_details(400, "unknown-band", "Unknown band", "Operator error")
-        problem["operator"] = {"name": "Expression", "path": [], "ancestors": []}
+        problem["operator"] = {"name": "Expression", "ancestors": []}
         exception = GeoEngineException.from_http_response(400, ge_json(problem))
 
-        self.assertEqual(exception.operator_path, [])
         self.assertEqual(exception.operator_ancestors, [])
         self.assertEqual(
             str(exception), f"Operator error (Unknown band)\nOperator: Expression\nRequest id: {REQUEST_ID}"
@@ -95,7 +91,6 @@ class GeoEngineExceptionTests(unittest.TestCase):
         exception = GeoEngineException.from_http_response(400, ge_json(problem))
 
         self.assertIsNone(exception.operator_name)
-        self.assertIsNone(exception.operator_path)
         self.assertIsNone(exception.operator_breadcrumb)
         self.assertNotIn("Operator:", str(exception))
 
@@ -177,7 +172,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
         )
         self.assertEqual(str(api_exception), str(GeoEngineException(api_exception)))
 
-        for operator in [AMBIGUOUS_OPERATOR, {"name": "Expression", "path": [], "ancestors": []}]:
+        for operator in [AMBIGUOUS_OPERATOR, {"name": "Expression", "ancestors": []}]:
             problem["operator"] = operator
             api_exception = geoengine_api_client.ApiException(status=400, reason="Bad Request", body=ge_json(problem))
             self.assertEqual(str(api_exception), str(GeoEngineException(api_exception)))

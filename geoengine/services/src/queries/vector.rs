@@ -282,7 +282,6 @@ mod tests {
 
         let operator = problem.operator.expect("the OgrSource should fail");
         assert_eq!(operator.name, "OgrSource");
-        assert_eq!(operator.path, Vec::<u8>::new());
         assert_eq!(operator.ancestors, vec![]);
     }
 
@@ -298,11 +297,6 @@ mod tests {
 
         let operator = problem.operator.expect("the OgrSource should fail");
         assert_eq!(operator.name, "OgrSource");
-        assert_eq!(
-            operator.path,
-            Vec::<u8>::new(),
-            "the injected reprojection does not shift the path"
-        );
         assert_eq!(
             operator.ancestors,
             vec![],

@@ -70,7 +70,6 @@ impl<'a, T> ToResponse<'a> for IdResponse<T> {
     "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
     "operator": {
         "name": "GdalSource",
-        "path": [0, 1],
         "ancestors": [
             { "name": "RasterTypeConversion" },
             { "name": "RasterStacker" }
@@ -111,11 +110,11 @@ pub struct ProblemDetails {
 /// A human-readable form names the operators from the root operator down to it, e.g.
 /// `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is
 /// not unique among the inputs of its parent is followed by the number of its input.
+/// So the names and numbers identify the operator in the graph.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(example = json!({
     "name": "GdalSource",
-    "path": [0, 1],
     "ancestors": [
         { "name": "RasterTypeConversion" },
         { "name": "RasterStacker" }
@@ -131,10 +130,6 @@ pub struct FailedOperator {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1)]
     pub input: Option<u32>,
-    /// The position of the operator: the indices of the sources on the way from the root
-    /// operator, e.g. `[0, 1]` for the second source of the first source of the root operator,
-    /// and `[]` for the root operator.
-    pub path: Vec<u8>,
     /// The operators from the root operator down to the parent of the operator, empty for the
     /// root operator.
     pub ancestors: Vec<OperatorAncestor>,

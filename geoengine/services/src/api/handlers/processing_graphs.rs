@@ -1742,7 +1742,6 @@ mod tests {
             Some(FailedOperator {
                 name: "Expression".to_string(),
                 input: None,
-                path: vec![0],
                 ancestors: vec![OperatorAncestor {
                     name: "RasterTypeConversion".to_string(),
                     input: None,

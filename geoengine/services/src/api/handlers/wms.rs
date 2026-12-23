@@ -1401,6 +1401,69 @@ mod tests {
         assert_eq!(Some(problem.request_id.to_string()), header_request_id);
     }
 
+    /// The statistics, quota and cache wrappers around the operators validate a query, too, but
+    /// they must not claim the error.
+    #[ge_context::test]
+    async fn it_names_the_operator_that_does_not_have_the_band_of_the_style(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session_id = app_ctx.create_anonymous_session().await.unwrap().id();
+        let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
+        let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
+            r#type: Default::default(),
+            band: 5,
+            band_colorizer: Colorizer::linear_gradient(
+                vec![
+                    (0.0, RgbaColor::white()).try_into().unwrap(),
+                    (255.0, RgbaColor::black()).try_into().unwrap(),
+                ],
+                RgbaColor::transparent(),
+                RgbaColor::white(),
+                RgbaColor::black(),
+            )
+            .unwrap()
+            .into(),
+        });
+        let layer = id.to_string();
+        let style = format!(
+            "custom:{}",
+            serde_json::to_string(&raster_colorizer).unwrap()
+        );
+        let params = [
+            ("request", "GetMap"),
+            ("service", "WMS"),
+            ("version", "1.3.0"),
+            ("layers", layer.as_str()),
+            // the native resolution of 0.1°, for which the server queries the submitted graph
+            ("bbox", "0,0,12.8,25.6"),
+            ("width", "256"),
+            ("height", "128"),
+            ("crs", "EPSG:4326"),
+            ("styles", style.as_str()),
+            ("format", "image/png"),
+            ("time", "2014-04-01T12:00:00.0Z"),
+            ("EXCEPTIONS", "application/json"),
+        ];
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/wms/{id}?{}",
+                serde_urlencoded::to_string(params).unwrap()
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem: ProblemDetails = crate::util::tests::read_body_json_as(res).await;
+        assert_eq!(
+            problem.r#type,
+            "https://geoengine.io/errors/#band-does-not-exist"
+        );
+        assert_eq!(problem.status, 400);
+        let operator = problem.operator.expect("the source should be named");
+        assert_eq!(operator.name, "GdalSource");
+        assert_eq!(operator.ancestors, vec![]);
+    }
+
     #[ge_context::test]
     async fn it_sets_cache_control_header_no_cache(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
