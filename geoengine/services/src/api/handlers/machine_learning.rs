@@ -243,6 +243,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
 
@@ -329,6 +330,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
                 input_dim_order,
+                resolution_independent: false,
             },
         };
         let add = |model: crate::machine_learning::MlModel| {

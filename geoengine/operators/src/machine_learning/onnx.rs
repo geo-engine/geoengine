@@ -13,7 +13,7 @@ use crate::{
         inference::InferenceEnvironment,
         model_checks::{check_model_input_features, model_tile_size},
     },
-    optimization::OptimizationError,
+    optimization::{OptimizationError, OptimizationNotSupported},
     processing::ReTileSubQuery,
     util::Result,
 };
@@ -182,6 +182,12 @@ impl InitializedRasterOperator for InitializedOnnx {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
+        ensure!(
+            self.model_loading_info.metadata.resolution_independent,
+            OptimizationNotSupported {
+                operator: Onnx::TYPE_NAME
+            }
+        );
         Ok(Onnx {
             params: OnnxParams {
                 model: self.model_name.clone(),
@@ -731,6 +737,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             };
             model_input(&tiles, &metadata, shape, -1.).unwrap()
         };
@@ -911,6 +918,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: output_measurement.clone(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
 
@@ -1147,6 +1155,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
 
@@ -1268,6 +1277,7 @@ mod tests {
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                     output_measurement: Default::default(),
                     input_dim_order: MlModelInputDimOrder::BandsFirst,
+                    resolution_independent: false,
                 },
             },
         );
@@ -1410,6 +1420,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
 
@@ -1492,9 +1503,10 @@ mod window_tests {
     use super::{Onnx, OnnxParams, OnnxProcessor};
     use crate::engine::{
         BoxRasterQueryProcessor, Footprint, FootprintDetail, MockExecutionContext,
-        ProcessingGraphOperatorPath, QueryContext, QueryProcessor, RasterBandDescriptor,
-        RasterBandDescriptors, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
-        SingleRasterSource, SpatialGridDescriptor, TimeDescriptor, TypedRasterOperator,
+        MultipleRasterSources, ProcessingGraphOperatorPath, QueryContext, QueryProcessor,
+        RasterBandDescriptor, RasterBandDescriptors, RasterOperator, RasterQueryProcessor,
+        RasterResultDescriptor, SingleRasterSource, SpatialGridDescriptor, TimeDescriptor,
+        TypedRasterOperator,
     };
     use crate::machine_learning::inference::test_worker_environment;
     use crate::machine_learning::{
@@ -1502,18 +1514,23 @@ mod window_tests {
         MlModelOutputNoDataHandling,
     };
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
-    use crate::util::Result;
+    use crate::processing::{
+        RasterStacker, RasterStackerParams, RasterTypeConversion, RasterTypeConversionParams,
+    };
+    use crate::source::{GdalSource, GdalSourceParameters};
+    use crate::util::gdal::add_ndvi_dataset;
+    use crate::util::{AdaptToGrid, Result, TargetGrid, WarpMethods};
     use async_trait::async_trait;
     use futures::TryStreamExt;
     use futures::stream::BoxStream;
     use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
     use geoengine_datatypes::primitives::{
-        BandSelection, CacheHint, Coordinate2D, Measurement, RasterQueryRectangle, TimeInterval,
-        TimeStep,
+        BandSelection, BoundingBox2D, CacheHint, Coordinate2D, Measurement, RasterQueryRectangle,
+        SpatialResolution, TimeInterval, TimeStep,
     };
     use geoengine_datatypes::raster::{
         GeoTransform, Grid2D, GridBoundingBox2D, GridOrEmpty, MaskedGrid2D, RasterDataType,
-        RasterTile2D, TileIdx, TileSize, TilesEqualIgnoringCacheHint,
+        RasterTile2D, RenameBands, TileIdx, TileSize, TilesEqualIgnoringCacheHint,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::test_data;
@@ -1547,6 +1564,7 @@ mod window_tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         }
     }
@@ -2039,6 +2057,7 @@ mod window_tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
 
@@ -2058,5 +2077,155 @@ mod window_tests {
         );
         let expected = (0..64 * 128).map(|i| Some(i as f32)).collect::<Vec<_>>();
         assert_eq!(data(&tiles[0]), Some(expected));
+    }
+
+    /// A model of single pixels of `bands` bands of F32 to one band of F32 from `file`.onnx.
+    fn pixel_model(file: &str, bands: u32, resolution_independent: bool) -> MlModelLoadingInfo {
+        MlModelLoadingInfo {
+            storage_path: test_data!("ml/onnx").join(format!("{file}.onnx")),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_single_pixel_bands(bands),
+                output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Measurement::Unitless,
+                input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn it_runs_on_overview_levels_only_if_resolution_independent() {
+        for resolution_independent in [true, false] {
+            let mut exe_ctx = MockExecutionContext::test_default();
+            let ndvi = add_ndvi_dataset(&mut exe_ctx);
+            let mut model = pixel_model("test_classification", 1, resolution_independent);
+            model.metadata.input_type = RasterDataType::U8;
+            exe_ctx.ml_models.insert(model_name(), model);
+            let gdal = GdalSource {
+                params: GdalSourceParameters {
+                    data: ndvi,
+                    overview_level: None,
+                },
+            }
+            .typed();
+
+            let optimized = onnx(gdal)
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap()
+                .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+                .await;
+
+            if resolution_independent {
+                let optimized = serde_json::to_value(optimized.unwrap()).unwrap();
+                assert_eq!(optimized["sources"]["raster"]["params"]["overviewLevel"], 8);
+            } else {
+                assert!(
+                    matches!(
+                        optimized,
+                        Err(
+                            crate::optimization::OptimizationError::OptimizationNotSupported { .. }
+                        )
+                    ),
+                    "{optimized:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_computes_a_zoomed_out_stack_on_the_full_resolution_if_not_resolution_independent() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.inference_environment = test_worker_environment();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        // `test_regression.onnx`: 3 bands to 1, per pixel
+        exe_ctx
+            .ml_models
+            .insert(model_name(), pixel_model("test_regression", 3, false));
+        let ndvi = RasterTypeConversion {
+            params: RasterTypeConversionParams {
+                output_data_type: RasterDataType::F32,
+            },
+            sources: SingleRasterSource {
+                raster: GdalSource {
+                    params: GdalSourceParameters::new(ndvi),
+                }
+                .typed(),
+            },
+        }
+        .typed();
+        let stack = |rasters| {
+            RasterStacker {
+                params: RasterStackerParams {
+                    rename_bands: RenameBands::Default,
+                },
+                sources: MultipleRasterSources { rasters },
+            }
+            .typed()
+        };
+        let graph = stack(vec![
+            onnx(stack(vec![ndvi.clone(), ndvi.clone(), ndvi.clone()])),
+            ndvi,
+        ]);
+        let initialized = graph
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+        let resolution = SpatialResolution::new(0.2, 0.2).unwrap();
+        let zoomed_out = AdaptToGrid::new_create_result_descriptor(graph, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(resolution),
+                    origin: None,
+                },
+                WarpMethods::NEAREST,
+                &exe_ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            zoomed_out
+                .result_descriptor
+                .spatial_grid
+                .spatial_resolution(),
+            resolution
+        );
+
+        // Europe has data in both bands
+        let bounds = zoomed_out
+            .result_descriptor
+            .tiling_grid_definition()
+            .tiling_geo_transform()
+            .bounding_box_2d_to_intersecting_grid_bounds(
+                &BoundingBox2D::new((10., 50.).into(), (11., 51.).into()).unwrap(),
+            );
+        let tiles: Vec<RasterTile2D<f32>> = zoomed_out
+            .initialized_operator
+            .query_processor()
+            .unwrap()
+            .get_f32()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    bounds,
+                    TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
+                    [0, 1].try_into().unwrap(),
+                ),
+                &exe_ctx.mock_query_context_test_default(),
+            )
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(tiles.len(), 2);
+        assert!(tiles.iter().all(|tile| !tile.is_empty()));
     }
 }

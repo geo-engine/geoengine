@@ -64,6 +64,9 @@ pub struct MlModelMetadata {
     /// e.g. the class names of a classification; the model file does not contain them
     pub output_measurement: Measurement,
     pub input_dim_order: MlModelInputDimOrder,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it
+    /// may run on overview levels.
+    pub resolution_independent: bool,
 }
 
 /// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:

@@ -1717,6 +1717,10 @@ pub struct MlModelMetadata {
     pub output_measurement: Measurement,
     /// The order of the model's tensor dimensions
     pub input_dim_order: MlModelInputDimOrder,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it
+    /// may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+    #[serde(default)]
+    pub resolution_independent: bool,
 }
 
 /// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:
@@ -1765,6 +1769,7 @@ impl From<MlModelMetadata> for geoengine_operators::machine_learning::MlModelMet
             output_no_data_handling: value.output_no_data_handling.into(),
             output_measurement: value.output_measurement.into(),
             input_dim_order: value.input_dim_order.into(),
+            resolution_independent: value.resolution_independent,
         }
     }
 }
@@ -1780,6 +1785,7 @@ impl From<geoengine_operators::machine_learning::MlModelMetadata> for MlModelMet
             output_no_data_handling: value.output_no_data_handling.into(),
             output_measurement: value.output_measurement.into(),
             input_dim_order: value.input_dim_order.into(),
+            resolution_independent: value.resolution_independent,
         }
     }
 }
