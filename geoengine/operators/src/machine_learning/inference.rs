@@ -672,6 +672,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
         let model = environment.model(&loading_info).await.unwrap();
