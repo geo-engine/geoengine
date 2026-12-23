@@ -50,7 +50,7 @@ where
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "request", rename_all = "PascalCase")]
-#[allow(clippy::large_enum_variant)] // variants may have many fields
+#[expect(clippy::large_enum_variant, reason = "variants may have many fields")]
 pub enum WfsQueryParams {
     GetCapabilities(GetCapabilities),
     GetFeature(GetFeature),
@@ -319,7 +319,7 @@ where
     }
 }
 
-#[allow(clippy::too_many_lines)] // long xml body
+#[expect(clippy::too_many_lines, reason = "long XML body")]
 async fn wfs_get_capabilities<C>(
     processing_graph_id: ServicesProcessingGraphId,
     // TODO: react on capabilities

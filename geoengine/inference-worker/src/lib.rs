@@ -11,6 +11,14 @@
 //! A busy worker answers `503` with `Retry-After`.
 //!
 //! Every other route requires `Authorization: Bearer <web.api_key>`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "exceptions in tests need no explanation"
+    )
+)]
 
 pub mod settings;
 
@@ -445,7 +453,10 @@ macro_rules! with_datatype {
 }
 
 fn datatype_size(datatype: &str) -> Result<usize, ApiError> {
-    #[allow(clippy::unnecessary_wraps)] // every arm of the macro returns a `Result`
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "every arm of the macro returns a `Result`"
+    )]
     fn size<T>() -> Result<usize, ApiError> {
         Ok(size_of::<T>())
     }

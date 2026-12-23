@@ -59,7 +59,7 @@ impl Commands {
 }
 
 #[tokio::main]
-#[allow(clippy::print_stderr)]
+#[expect(clippy::print_stderr, reason = "the CLI reports its errors on stderr")]
 async fn main() {
     let cli = Cli::parse();
 

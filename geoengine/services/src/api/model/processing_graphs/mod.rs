@@ -221,7 +221,8 @@ macro_rules! operator_conversions {
         impl TryFrom<&$operators> for $api {
             type Error = anyhow::Error;
 
-            #[allow(unreachable_patterns)] // if all operators have an API counterpart
+            #[expect(clippy::allow_attributes, reason = "only some of the expansions trigger the lint")]
+            #[allow(unreachable_patterns, reason = "if all operators have an API counterpart")]
             fn try_from(operator: &$operators) -> Result<Self, Self::Error> {
                 match operator {
                     $($operators::$variant(operator) => Ok(Self::$variant(operator.as_ref().try_into()?)),)+

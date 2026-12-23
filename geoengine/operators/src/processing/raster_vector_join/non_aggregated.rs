@@ -57,7 +57,6 @@ where
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn process_collections<'a>(
         collection: BoxStream<'a, Result<FeatureCollection<G>>>,
         raster_processor: &'a TypedRasterQueryProcessor,
@@ -85,7 +84,6 @@ where
             .boxed()
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn process_collection_chunk<'a>(
         collection: FeatureCollection<G>,
         raster_processor: &'a TypedRasterQueryProcessor,
@@ -177,7 +175,6 @@ where
         Ok(collection_stream)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn process_typed_collection_chunk<'a, P: Pixel>(
         collection: FeatureCollection<G>,
         raster_processor: &'a dyn RasterQueryProcessor<RasterType = P, Output = RasterTile2D<P>>,

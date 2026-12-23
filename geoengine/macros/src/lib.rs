@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "exceptions in tests need no explanation"
+    )
+)]
 use proc_macro2::TokenStream;
 
 mod api_operator;

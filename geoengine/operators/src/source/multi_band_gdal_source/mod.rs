@@ -514,7 +514,10 @@ impl InitializedGdalSourceOperator {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "TODO: refactor to reduce arguments"
+    )]
     pub fn initialize_with_overview_level(
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
@@ -580,7 +583,6 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         &self.produced_result_descriptor
     }
 
-    #[allow(clippy::too_many_lines)]
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         Ok(match self.result_descriptor().data_type {
             RasterDataType::U8 => TypedRasterQueryProcessor::U8(self.processor::<u8>().boxed()),

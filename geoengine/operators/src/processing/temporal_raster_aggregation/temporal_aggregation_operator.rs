@@ -286,7 +286,6 @@ where
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn create_subquery_adapter_stream_for_single_band<'a>(
         &'a self,
         query: RasterQueryRectangle,

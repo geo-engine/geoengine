@@ -3,7 +3,6 @@ use geoengine_expression::error::{ExpressionExecutionError, ExpressionParserErro
 use std::sync::Arc;
 
 #[classified_error(module = raster)]
-#[allow(clippy::large_enum_variant)]
 pub enum RasterExpressionError {
     #[error(label, no_context, "Cannot parse expression")]
     Parser { source: ExpressionParserError },
@@ -88,7 +87,7 @@ pub enum LinkExpressionError {
 mod send_sync_ensurance {
     use super::*;
 
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "only checks the bounds at compile time")]
     trait SendSyncEnsurance: Send + Sync {}
 
     impl SendSyncEnsurance for RasterExpressionError {}

@@ -60,7 +60,10 @@ where
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "request", rename_all = "PascalCase")]
-#[allow(clippy::large_enum_variant, clippy::enum_variant_names)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the names are those of the WMS requests"
+)]
 pub enum WmsQueryParams {
     GetCapabilities(GetCapabilities),
     GetMap(GetMap),
@@ -307,7 +310,6 @@ fn wms_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
     ogc_endpoint_url(&base, OgcProtocol::Wms, processing_graph)
 }
 
-#[allow(clippy::too_many_lines)]
 async fn wms_get_map<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
     request: GetMap,

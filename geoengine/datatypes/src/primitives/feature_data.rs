@@ -1540,7 +1540,7 @@ impl FeatureDataType {
         }
     }
 
-    #[allow(clippy::unused_self)]
+    #[expect(clippy::unused_self, reason = "all data types are nullable so far")]
     pub fn nullable(self) -> bool {
         true
     }

@@ -1,5 +1,3 @@
-// generated code of `_OgrDatasetIterator` needs this lint for the `peeked` field
-#![allow(clippy::option_option)]
 #![expect(
     clippy::mem_forget,
     reason = "the generated code of `ouroboros` uses it"
@@ -48,7 +46,6 @@ struct _OgrDatasetIterator {
 }
 
 impl OgrDatasetIterator {
-    #[allow(clippy::needless_pass_by_value)]
     pub fn new(
         dataset_information: &OgrSourceDataset,
         query_rectangle: &VectorQueryRectangle,
@@ -295,7 +292,6 @@ impl OgrDatasetIterator {
     }
 }
 
-#[allow(clippy::copy_iterator)]
 impl<'f> Iterator for &'f mut OgrDatasetIterator {
     type Item = Feature<'f>;
 

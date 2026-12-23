@@ -12,7 +12,7 @@ pub struct Heartbeat {
 const API_ENDPOINT: &str = "info";
 
 /// Checks the program's `STDERR` for successful startup
-#[allow(clippy::print_stderr)]
+#[expect(clippy::print_stderr, reason = "the CLI reports its result on stderr")]
 pub async fn check_heartbeat(params: Heartbeat) -> Result<(), anyhow::Error> {
     let server_path = canonicalize_url(params.server_url).join(API_ENDPOINT)?;
     let server_response = reqwest::get(server_path).await?;

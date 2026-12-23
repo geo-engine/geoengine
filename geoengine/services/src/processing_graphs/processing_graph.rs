@@ -7,7 +7,10 @@ use uuid::Uuid;
 identifier!(ProcessingGraphId);
 
 impl ProcessingGraphId {
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "every processing graph can be serialized"
+    )]
     pub fn from_hash(processing_graph: &ProcessingGraph) -> Self {
         Self(Uuid::new_v5(
             &Uuid::NAMESPACE_OID,

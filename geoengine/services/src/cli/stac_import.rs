@@ -1,4 +1,4 @@
-#![allow(clippy::print_stdout)]
+#![expect(clippy::print_stdout, reason = "okay in CLI")]
 
 use anyhow::Context;
 use chrono::Timelike;
@@ -439,7 +439,7 @@ impl StacImporter {
         Ok(dataset_tiles)
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
     async fn process_item(
         &mut self,
         item: stac::Item,
@@ -804,7 +804,7 @@ impl StacImporter {
         anyhow::bail!("Failed to check dataset '{dataset_name}': HTTP {status}: {body}");
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
     async fn create_dataset(
         &self,
         dataset_key: &DatasetKey,
@@ -1473,7 +1473,10 @@ fn epsg_code_from_fields(
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "TODO: return the `Option` directly"
+)]
 fn epsg_code_from_item(
     item: &stac::Item,
     proj_extension_version: StacExtensionMajorVersion,
@@ -2364,7 +2367,7 @@ fn geo_transform_from_fields(
     gdal_geotransform.try_into().ok()
 }
 
-#[allow(clippy::needless_pass_by_value)]
+#[expect(clippy::needless_pass_by_value, reason = "TODO: take a reference")]
 fn data_type_from_asset(
     stac_version: stac::Version,
     asset: &Asset,

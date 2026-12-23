@@ -187,7 +187,10 @@ impl TilingSpecification {
         Self { tile_size }
     }
 
-    #[allow(clippy::unused_self)]
+    #[expect(
+        clippy::unused_self,
+        reason = "the origin is the same for all tilings so far"
+    )]
     pub fn tiling_origin_reference(&self) -> Coordinate2D {
         Coordinate2D::new(0., 0.)
     }
@@ -342,7 +345,10 @@ impl TileInformation {
         }
     }
 
-    #[allow(clippy::unused_self)]
+    #[expect(
+        clippy::unused_self,
+        reason = "belongs to the methods for the other corners"
+    )]
     pub fn local_upper_left_pixel_idx(&self) -> GridIdx2D {
         [0, 0].into()
     }

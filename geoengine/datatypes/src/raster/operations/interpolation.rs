@@ -63,7 +63,10 @@ pub struct Bilinear {}
 
 impl Bilinear {
     #[inline]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments are the corners, their values and the position"
+    )]
     /// Interpolate values using the points coordinates (`a_x`, `a_y`) and values (`a_v`)
     /// a------c
     ///  |     |

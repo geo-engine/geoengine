@@ -49,7 +49,6 @@ pub struct BoxPlotParams {
 }
 
 #[async_trait]
-#[allow(clippy::too_many_lines)]
 impl PlotOperator for BoxPlot {
     async fn _initialize(
         self: Box<Self>,

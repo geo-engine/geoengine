@@ -6,7 +6,10 @@ use std::ops::{Add, Div, Mul, Sub};
 
 /// scales the value with `(value - offset) / slope`.
 #[inline]
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "has the signature of the checked variant"
+)]
 fn sub_then_div<T>(value: T, slope: T, offset: T) -> Option<T>
 where
     T: Copy + 'static + Sub<Output = T> + Div<Output = T>,
@@ -16,7 +19,10 @@ where
 
 /// unscales the value with `value * slope + offset`.
 #[inline]
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "has the signature of the checked variant"
+)]
 fn mul_then_add<T>(value: T, slope: T, offset: T) -> Option<T>
 where
     T: Copy + 'static + Add<Output = T> + Mul<Output = T>,

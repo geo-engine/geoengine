@@ -4,6 +4,11 @@
 //! The first compilation of each expression happens before the measurement.
 //!
 //! `cargo bench -p geoengine-operators --bench expression`
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(clippy::unwrap_used, reason = "okay in benchmarks")]
 
 mod common;

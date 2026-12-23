@@ -45,7 +45,6 @@ pub struct CsvSourceParameters {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum CsvGeometrySpecification {
-    #[allow(clippy::upper_case_acronyms)]
     XY { x: String, y: String },
 }
 
@@ -98,7 +97,10 @@ pub struct CsvSourceStream {
     chunk_size: usize,
     reader_state: Arc<Mutex<ReaderState>>,
     thread_is_computing: Arc<AtomicBool>,
-    #[allow(clippy::option_option)]
+    #[expect(
+        clippy::option_option,
+        reason = "the outer option tells whether there is a result, the inner one is the end of the stream"
+    )]
     poll_result: Arc<Mutex<Option<Option<Result<MultiPointCollection>>>>>,
 }
 

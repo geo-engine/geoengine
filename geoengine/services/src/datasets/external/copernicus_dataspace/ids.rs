@@ -116,7 +116,7 @@ pub enum L1CBand {
     B12,
 }
 #[derive(Debug, Clone, Copy, EnumString, strum::Display, EnumIter)]
-#[allow(non_camel_case_types)]
+#[expect(non_camel_case_types, reason = "the names are those of the product")]
 pub enum L2ABand {
     B01,
     B02,
@@ -202,7 +202,7 @@ impl Sentinel2Band for L1CBand {
         }
     }
 
-    #[allow(clippy::match_same_arms)]
+    #[expect(clippy::match_same_arms, reason = "one arm per band")]
     fn channel_in_subdataset(self) -> usize {
         match self {
             L1CBand::B01 => 1,
@@ -221,7 +221,6 @@ impl Sentinel2Band for L1CBand {
         }
     }
 
-    #[allow(clippy::unused_self)] // might need to be used in the future to distinguish between bands
     fn data_type(self) -> RasterDataType {
         RasterDataType::U16
     }
@@ -264,7 +263,7 @@ impl Sentinel2Band for L2ABand {
         }
     }
 
-    #[allow(clippy::match_same_arms)]
+    #[expect(clippy::match_same_arms, reason = "one arm per band")]
     fn channel_in_subdataset(self) -> usize {
         match self {
             L2ABand::B01 => 1,
@@ -292,7 +291,6 @@ impl Sentinel2Band for L2ABand {
         }
     }
 
-    #[allow(clippy::unused_self)] // might need to be used in the future to distinguish between bands
     fn data_type(self) -> RasterDataType {
         RasterDataType::U16
     }

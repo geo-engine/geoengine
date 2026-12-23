@@ -1,3 +1,8 @@
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 use arrow::array::{
     Array, ArrayData, AsArray, BooleanArray, Date64Array, Date64Builder, FixedSizeBinaryBuilder,
     FixedSizeListArray, FixedSizeListBuilder, Float64Array, Float64Builder, Int32Array,

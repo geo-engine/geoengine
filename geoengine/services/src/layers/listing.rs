@@ -101,7 +101,10 @@ pub trait LayerCollectionProvider {
     fn description(&self) -> &str;
 
     /// Perform a search
-    #[allow(unused_variables)]
+    #[expect(
+        unused_variables,
+        reason = "the names document the parameters for implementers"
+    )]
     async fn search(
         &self,
         collection_id: &LayerCollectionId,
@@ -113,7 +116,10 @@ pub trait LayerCollectionProvider {
     }
 
     /// Perform search term autocomplete
-    #[allow(unused_variables)]
+    #[expect(
+        unused_variables,
+        reason = "the names document the parameters for implementers"
+    )]
     async fn autocomplete_search(
         &self,
         collection_id: &LayerCollectionId,

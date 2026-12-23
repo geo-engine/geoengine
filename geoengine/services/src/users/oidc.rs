@@ -367,7 +367,7 @@ fn request_token_classification(
 /// The classification of [`OidcError::TokenExchangeError`]: the one of the token request
 /// ([`request_token_classification`]) if the exchange failed there, e.g. external and transient
 /// if the identity provider was unreachable, and unauthenticated if the token did not verify.
-#[allow(
+#[expect(
     clippy::borrowed_box,
     reason = "`with = ...` in `#[error(...)]` passes the boxed field by reference"
 )]
