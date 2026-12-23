@@ -14,13 +14,13 @@ use async_trait::async_trait;
 use futures::stream::{BoxStream, FusedStream};
 use futures::{Stream, StreamExt, TryStreamExt, ready};
 use geoengine_datatypes::collections::{FeatureCollection, FeatureCollectionInfos};
-use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::primitives::{
     BandSelection, Geometry, QueryAttributeSelection, QueryRectangle, RasterQueryRectangle,
     VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
+use geoengine_error::ErrorReport;
 use pin_project::{pin_project, pinned_drop};
 use std::pin::Pin;
 use std::task::{Context, Poll};

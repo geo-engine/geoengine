@@ -123,7 +123,7 @@ describe('RasterStackerComponent', () => {
             layerMetadata: vi.fn(async () => new Promise((_resolve, reject) => (rejectMetadata = reject))),
             getProcessingGraph: vi.fn(() => Promise.resolve({type: 'Raster', operator})),
         };
-        const notificationService = {error: vi.fn()};
+        const notificationService = {errorOf: vi.fn()};
         TestBed.configureTestingModule({
             providers: [
                 {provide: ProjectService, useValue: projectService},
@@ -141,7 +141,10 @@ describe('RasterStackerComponent', () => {
         rejectMetadata(new Error('metadata unavailable'));
         await vi.waitFor(() => {
             TestBed.tick();
-            expect(notificationService.error).toHaveBeenCalledWith('metadata unavailable');
+            expect(notificationService.errorOf).toHaveBeenCalledWith(
+                new Error('metadata unavailable'),
+                'Could not load the metadata of the inputs',
+            );
         });
         expect(component.isLoadingMetadata()).toBe(false);
     });

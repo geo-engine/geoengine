@@ -195,6 +195,7 @@ export const DEFAULT_CORE_CONFIG: CoreConfigStructure = {
         TOOLTIP: 400,
         DEBOUNCE: 400,
         STORAGE_DEBOUNCE: 1500,
+        REPORTABLE_ERROR_NOTIFICATION: 15000,
         GUEST_LOGIN_HINT: 5000,
         ZOOM_ANIMATION: 1000,
         PANEL_ENTER: 300,

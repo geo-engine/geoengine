@@ -1,0 +1,24 @@
+[package]
+name = "geoengine-error"
+description = "Classification and reports of the errors of Geo Engine."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+documentation.workspace = true
+repository.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+geoengine-macros = { path = "../macros" }
+snafu = { workspace = true }
+
+[dev-dependencies]
+indoc = { workspace = true }
+trybuild = { workspace = true }
+
+[lints]
+workspace = true

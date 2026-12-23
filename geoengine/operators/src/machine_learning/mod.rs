@@ -5,124 +5,146 @@ use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     raster::{GridShape2D, RasterDataType},
 };
+use geoengine_error::{Classification, ErrorLevel, Transience, classified_error};
 pub use metadata::{
     MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
     MlModelOutputNoDataHandling,
 };
-use snafu::Snafu;
 pub mod db_types;
 pub mod inference;
 mod metadata;
 pub mod model_checks;
 pub mod onnx;
 
-#[derive(Debug, Snafu)]
-#[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]
+#[classified_error(module = error)]
 pub enum MachineLearningError {
-    #[snafu(display("Request to the inference worker failed: {source}"))]
+    #[error(
+        external,
+        transience = reqwest_transience,
+        internal_message,
+        "Request to the inference worker failed: {source}"
+    )]
     WorkerRequest { source: reqwest::Error },
-    #[snafu(display("The inference worker answered {status}: {message}"))]
+    #[error(with = worker_answer_classification(status), "The inference worker answered {status}: {message}")]
     WorkerAnswer {
         status: reqwest::StatusCode,
         message: String,
     },
-    #[snafu(display("The answer of the inference worker is invalid: {reason}"))]
+    #[error(external, "The answer of the inference worker is invalid: {reason}")]
     InvalidWorkerAnswer { reason: String },
-    #[snafu(display("The settings of the inference worker are invalid: {reason}"))]
+    #[error(internal, "The settings of the inference worker are invalid: {reason}")]
     InvalidWorkerSettings { reason: String },
-    #[snafu(display("Cannot read the model file {}: {source}", path.display()))]
+    #[error(internal, "Cannot read the model file {}: {source}", path.display())]
     ModelFile {
         source: std::io::Error,
         path: std::path::PathBuf,
     },
-    #[snafu(display("{source}"))]
+    #[error(wrapping, "{source}")]
     ModelLoading {
         source: std::sync::Arc<MachineLearningError>,
     },
-    #[snafu(display("Onnx model must have exactly one tensor input. Found {}.", num_inputs))]
+    #[error(
+        invalid_input,
+        "Onnx model must have exactly one tensor input. Found {}.",
+        num_inputs
+    )]
     MultipleInputsNotSupported { num_inputs: usize },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Onnx model must have two dimensional ([-1, b], b > 0) OR a three/four dimensional ([-1, y, x, b], b > 0) input . Found {:?}.",
         dimensions
-    ))]
+    )]
     InvalidDimensions { dimensions: Vec<i64> },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
         tensor_shape,
         tiling_shape
-    ))]
+    )]
     InvalidInputPixelShape {
         tensor_shape: MlTensorShape3D,
         tiling_shape: GridShape2D,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Onnx model tensor shape must match the combination of raster y,x pixels * bands. Found {:?} and {:?}.",
         model_shape,
         input_shape
-    ))]
+    )]
     InvalidInputTensorShape {
         model_shape: MlTensorShape3D,
         input_shape: MlTensorShape3D,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
         tensor_shape,
         tiling_shape
-    ))]
+    )]
     InvalidOutputPixelShape {
         tensor_shape: MlTensorShape3D,
         tiling_shape: GridShape2D,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Currently only a single (1) output feature (band) is supported. Found {output_attributes}"
-    ))]
+    )]
     UnsupportedNumberOfOutputAttributes { output_attributes: u32 },
-    #[snafu(display("Onnx model must have a tensor output."))]
+    #[error(invalid_input, "Onnx model must have a tensor output.")]
     MissingTensorOutput,
-    #[snafu(display("Onnx tensor element type {element_type} is not supported."))]
+    #[error(
+        invalid_input,
+        "Onnx tensor element type {element_type} is not supported."
+    )]
     UnsupportedTensorElementType { element_type: String },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The model input dimensions {model_dimensions:?} do not fit the metadata input shape {metadata_shape:?} with the dimension order {dim_order:?}."
-    ))]
+    )]
     MetadataModelInputShapeMismatch {
         model_dimensions: Vec<i64>,
         metadata_shape: MlTensorShape3D,
         dim_order: MlModelInputDimOrder,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The model output dimensions {model_dimensions:?} do not fit the metadata output shape {metadata_shape:?} with the dimension order {dim_order:?}."
-    ))]
+    )]
     MetadataModelOutputShapeMismatch {
         model_dimensions: Vec<i64>,
         metadata_shape: MlTensorShape3D,
         dim_order: MlModelInputDimOrder,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The input type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata input type  ({metadata_type:?})."
-    ))]
+    )]
     MetadataModelInputTypeMismatch {
         model_tensor_type: String,
         model_raster_type: RasterDataType,
         metadata_type: RasterDataType,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "The output type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata output type  ({metadata_type:?})."
-    ))]
+    )]
     MetadataModelOutputTypeMismatch {
         model_tensor_type: String,
         model_raster_type: RasterDataType,
         metadata_type: RasterDataType,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Raster data types of source ({source_type:?}) does not match model input type ({model_input_type:?})."
-    ))]
+    )]
     InputTypeMismatch {
         model_input_type: RasterDataType,
         source_type: RasterDataType,
     },
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Model input and output shapes must match. Found in: {in_shape:?} and out: {out_shape:?}."
-    ))]
+    )]
     UnsupportedInOutMapping {
         in_shape: MlTensorShape3D,
         out_shape: MlTensorShape3D,
@@ -135,4 +157,30 @@ impl From<MachineLearningError> for crate::error::Error {
             source: Box::new(error),
         }
     }
+}
+
+/// Only timeouts and failed connections to the inference worker may succeed on a retry.
+fn reqwest_transience(error: &reqwest::Error) -> Transience {
+    if error.is_timeout() || error.is_connect() {
+        Transience::Transient
+    } else {
+        Transience::Permanent
+    }
+}
+
+/// Faults of the inference worker or of its connection are external to the request: a worker
+/// that is busy may answer on a retry, and a wrong key is a fault of the server's settings.
+/// Other answers in 4xx reject the model or its input.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "`#[error(with = ...)]` passes the fields by reference"
+)]
+fn worker_answer_classification(status: &reqwest::StatusCode) -> ErrorLevel<'static> {
+    let classification = match status.as_u16() {
+        503 => Classification::external().transient(),
+        401 | 403 => Classification::external(),
+        _ if status.is_server_error() => Classification::external(),
+        _ => Classification::invalid_input(),
+    };
+    classification.into()
 }

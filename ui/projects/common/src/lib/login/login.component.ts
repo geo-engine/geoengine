@@ -12,7 +12,7 @@ import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {User} from '../user/user.model';
 import {UserService} from '../user/user.service';
-import {errorMessage} from '../util/conversions';
+import {ErrorMessageComponent} from '../util/components/error-message.component';
 import {
     FxLayoutDirective,
     FxLayoutAlignDirective,
@@ -35,6 +35,7 @@ enum FormStatus {
     styleUrls: ['./login.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         FormsModule,
         FxLayoutDirective,
         FxLayoutAlignDirective,
@@ -82,7 +83,8 @@ export class LoginComponent implements OnInit {
     });
 
     readonly user = signal<User | undefined>(undefined);
-    readonly invalidCredentials = signal<boolean>(false);
+    /** The error of the last failed login, e.g., wrong credentials */
+    readonly loginError = signal<GeoEngineError | undefined>(undefined);
 
     private oidcUrl = '';
 
@@ -157,13 +159,12 @@ export class LoginComponent implements OnInit {
             });
 
             this.user.set(session.user);
-            this.invalidCredentials.set(false);
+            this.loginError.set(undefined);
             this.formStatus.set(FormStatus.LoggedIn);
 
             await this.redirectToMainView();
-        } catch {
-            // on error
-            this.invalidCredentials.set(true);
+        } catch (error) {
+            this.loginError.set(await GeoEngineError.from(error));
             this.loginForm.password().value.set('');
             this.formStatus.set(FormStatus.LoggedOut);
         }
@@ -178,8 +179,13 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            if ((await GeoEngineError.from(error)).code !== 'AnonymousAccessDisabled') {
-                this.notificationService.error(`The backend is currently unavailable (${errorMessage(error)})`);
+            const geoEngineError = await GeoEngineError.from(error);
+            // the backend refuses a guest login as `unauthorized` if anonymous access is disabled
+            if (geoEngineError.code !== 'unauthorized') {
+                this.notificationService.error(
+                    `The backend is currently unavailable: ${geoEngineError.toText('Unknown error')}`,
+                    geoEngineError,
+                );
             }
         }
     }

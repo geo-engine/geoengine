@@ -29,6 +29,7 @@ futures = { workspace = true }
 gdal = { workspace = true }
 geo = { workspace = true }
 geodesy = { workspace = true }
+geoengine-error = { path = "../error" }
 geojson = { workspace = true }
 image = { workspace = true }
 num = { workspace = true }

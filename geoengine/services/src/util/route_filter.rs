@@ -7,8 +7,8 @@
 
 use crate::api::apidoc::ApiSpecs;
 use axum::http::Method;
+use geoengine_error::classified_error;
 use serde::Deserialize;
-use snafu::Snafu;
 use std::fmt;
 use utoipa::openapi::PathItem;
 use utoipa::openapi::path::{Operation, Paths};
@@ -95,17 +95,19 @@ pub struct RouteFilter {
 }
 
 /// The route filter is invalid for the routes of the API.
-#[derive(Debug, Snafu)]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
 pub enum RouteFilterError {
     /// A pattern matches no route, e.g. because of a typo.
-    #[snafu(display("No route matches {patterns}"))]
+    #[error(internal, "No route matches {patterns}")]
     UnmatchedPatterns { patterns: String },
     /// The filter would switch off routes every client needs.
-    #[snafu(display("The essential routes {routes} cannot be switched off"))]
+    #[error(internal, "The essential routes {routes} cannot be switched off")]
     EssentialRoutes { routes: String },
     /// Routes were registered without the filter, e.g. past the `routes!` macro.
-    #[snafu(display("The routes {routes} are served although they are switched off"))]
+    #[error(
+        internal,
+        "The routes {routes} are served although they are switched off"
+    )]
     UnfilteredRoutes { routes: String },
 }
 

@@ -10,10 +10,8 @@ use crate::{
     },
     permissions::{Permission, PermissionDb, Role},
 };
-use geoengine_datatypes::{
-    dataset::DatasetId,
-    error::{BoxedResultExt, ErrorReport},
-};
+use geoengine_datatypes::{dataset::DatasetId, error::BoxedResultExt};
+use geoengine_error::ErrorReport;
 use std::{
     collections::HashMap,
     fs::{self, DirEntry, File},

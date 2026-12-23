@@ -244,7 +244,7 @@ async fn list_upload_file_layers_handler<C: ApplicationContext>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::model::responses::ErrorResponse;
+    use crate::api::model::responses::ProblemDetails;
     use crate::config::{self, get_config_element};
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
@@ -290,13 +290,8 @@ mod tests {
             }
             let res = send_test_request(req, app_ctx.clone()).await;
 
-            ErrorResponse::assert(
-                res,
-                400,
-                "Multipart",
-                "Failed loading multipart body: Invalid `boundary` for `multipart/form-data` request",
-            )
-            .await;
+            // the reason of the multipart extractor is only logged
+            ProblemDetails::assert(res, 400, "multipart", "The request is invalid.").await;
         }
     }
 
@@ -349,7 +344,7 @@ mod tests {
         let expected = Error::InvalidUploadFileName {
             file_name: file_name.to_string(),
         };
-        ErrorResponse::assert(res, 400, "InvalidUploadFileName", &expected.to_string()).await;
+        ProblemDetails::assert(res, 400, "invalid-upload-file-name", &expected.to_string()).await;
     }
 
     #[ge_context::test]
@@ -395,11 +390,11 @@ mod tests {
 
         // a valid name reaches the handler, which fails because the upload does not exist
         let res = send_test_request(layers_request("ab"), app_ctx.clone()).await;
-        assert_eq!(res.status(), 400);
+        ProblemDetails::assert(res, 404, "unknown-upload-id", "Unknown upload id").await;
 
         // an invalid name is rejected by the path extractor
         let res = send_test_request(layers_request("a%5Cb"), app_ctx).await;
-        ErrorResponse::assert(res, 404, "NotFound", "Not Found").await;
+        ProblemDetails::assert(res, 400, "invalid-path", "The path is invalid").await;
     }
 
     #[ge_context::test]
@@ -458,7 +453,7 @@ mod tests {
                 .uri(&uri)
                 .append_header((header::AUTHORIZATION, Bearer::new(other.id().to_string())));
             let res = send_test_request(as_other_user, app_ctx.clone()).await;
-            assert_eq!(res.status(), 400, "{uri} as other user");
+            assert_eq!(res.status(), 404, "{uri} as other user");
 
             let as_owner = TestRequest::get()
                 .uri(&uri)

@@ -90,11 +90,18 @@ For request and response bodies, use the Swagger UI of the server or the specifi
 
 ## Errors
 
-Errors are returned with a matching HTTP status code and a JSON body:
+A failed request, e.g., `GET /dataset/unknown_dataset`, is answered with an HTTP error status and a body of problem details as defined by [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), with the content type `application/problem+json`:
 
 ```json
 {
-    "error": "Unauthorized",
-    "message": "Authorization error: Header with authorization token not provided."
+    "type": "https://geoengine.io/errors/#unknown-dataset-name",
+    "title": "Unknown dataset name",
+    "status": 404,
+    "detail": "Dataset with name 'unknown_dataset' does not exist or is not accessible",
+    "retryable": false,
+    "requestId": "4a10a711-c2d8-47c8-b84c-ec4a24649522"
 }
 ```
+
+Clients decide on the `type`, never on the texts.
+The [Errors](/errors/) page describes the members, the kinds of errors with their status, how to read the name of the problem from the `type`, and what to do with the request id.

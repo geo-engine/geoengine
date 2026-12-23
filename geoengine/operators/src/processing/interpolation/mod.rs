@@ -1,3 +1,4 @@
+use geoengine_error::classified_error;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::util::PositiveFiniteF64;
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
-use snafu::{Snafu, ensure};
+use snafu::ensure;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -55,12 +56,17 @@ pub enum InterpolationMethod {
     BiLinear,
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
+#[classified_error(module = error, strict)]
 pub enum InterpolationError {
-    #[snafu(display("The fraction used to interpolate must be >= 1, was {f}."))]
+    #[error(
+        invalid_input,
+        "The fraction used to interpolate must be >= 1, was {f}."
+    )]
     FractionMustBeOneOrLarger { f: f64 },
-    #[snafu(display("The output resolution must be higher than the input resolution."))]
+    #[error(
+        invalid_input,
+        "The output resolution must be higher than the input resolution."
+    )]
     OutputMustBeHigherResolutionThanInput {
         input: SpatialResolution,
         output: SpatialResolution,
