@@ -2,11 +2,7 @@ use futures::stream::BoxStream;
 use futures::{Future, FutureExt, StreamExt, future::BoxFuture};
 use geoengine_datatypes::primitives::QueryRectangle;
 use rayon::ThreadPool;
-use std::any::Any;
-use std::marker::PhantomData;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use tokio::runtime::Handle;
 use tokio::task::{JoinError, JoinHandle};
 use tokio_util::task::AbortOnDropHandle;
@@ -104,66 +100,22 @@ fn join_error(error: JoinError) -> error::Error {
     error.into()
 }
 
-/// The result of a blocking task's closure with its type erased.
-type AnyResult = Box<dyn Any + Send>;
-
-type ErasedClosure = Box<dyn FnOnce() -> AnyResult + Send>;
-
-/// The handle of a blocking task. Awaiting it gives the closure's result, or a `JoinError` if the closure panicked,
-/// as tokio's `JoinHandle` does; dropping it detaches the task.
-///
-/// Why not tokio's `JoinHandle<R>` itself: tokio and rayon compile their task code (task cell, harness, wakers,
-/// `install` job) once for every closure and result type they are given. Our closures sit in code that is generic
-/// over the pixel type, so that code was compiled for each call site and pixel type, and it was a quarter of all
-/// code generated for this crate. Here, tokio and rayon only ever see one closure type and one result type, so
-/// their task code exists once. The price is two small allocations per task, next to the one tokio makes anyway.
-pub struct BlockingHandle<R> {
-    handle: JoinHandle<AnyResult>,
-    _result: PhantomData<fn() -> R>,
-}
-
-impl<R: Send + 'static> BlockingHandle<R> {
-    /// Erases the types of `f` and starts it with `spawn`.
-    ///
-    /// This is the only place that creates a handle. It boxes a value of type `R` and names the handle after the
-    /// same `R`, so the downcast in `poll` cannot meet another type.
-    fn new<F>(f: F, spawn: impl FnOnce(ErasedClosure) -> JoinHandle<AnyResult>) -> Self
-    where
-        F: FnOnce() -> R + Send + 'static,
-    {
-        Self {
-            handle: spawn(Box::new(move || Box::new(f()) as AnyResult)),
-            _result: PhantomData,
-        }
-    }
-}
-
-impl<R: 'static> Future for BlockingHandle<R> {
-    type Output = std::result::Result<R, JoinError>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.handle).poll(cx).map(|result| {
-            result.map(|value| {
-                *value
-                    .downcast::<R>()
-                    .expect("`BlockingHandle::new` boxed a value of the handle's own type")
-            })
-        })
-    }
-}
-
 /// A wrapper around `tokio::task::spawn_blocking` that wraps the
 /// function into the parent `Span` from `tracing`.
 #[inline]
-pub fn spawn_blocking<F, R>(f: F) -> BlockingHandle<R>
+pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    BlockingHandle::new(f, spawn_blocking_erased)
+    spawn_blocking_erased(Box::new(f))
 }
 
-fn spawn_blocking_erased(f: ErasedClosure) -> JoinHandle<AnyResult> {
+/// tokio compiles its task code (task cell, harness, wakers) once for every closure type it is given. Our closures
+/// sit in code that is generic over the pixel type, so that code existed per call site and pixel type, and with
+/// rayon's `install` job it was a quarter of all code generated for this crate. With the closure boxed, it exists
+/// once per result type. The price is one small allocation per task, next to the one tokio makes anyway.
+fn spawn_blocking_erased<R: Send + 'static>(f: Box<dyn FnOnce() -> R + Send>) -> JoinHandle<R> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking").or_current();
 
@@ -178,23 +130,19 @@ fn spawn_blocking_erased(f: ErasedClosure) -> JoinHandle<AnyResult> {
 /// function into the parent `Span` from `tracing`.
 /// Additionally, it installs a Rayon thread pool.
 #[inline]
-pub fn spawn_blocking_with_thread_pool<F, R>(
-    thread_pool: Arc<ThreadPool>,
-    f: F,
-) -> BlockingHandle<R>
+pub fn spawn_blocking_with_thread_pool<F, R>(thread_pool: Arc<ThreadPool>, f: F) -> JoinHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    BlockingHandle::new(f, |f| {
-        spawn_blocking_with_thread_pool_erased(thread_pool, f)
-    })
+    spawn_blocking_with_thread_pool_erased(thread_pool, Box::new(f))
 }
 
-fn spawn_blocking_with_thread_pool_erased(
+/// As `spawn_blocking_erased`: tokio's and rayon's task code is compiled per result type, not per closure.
+fn spawn_blocking_with_thread_pool_erased<R: Send + 'static>(
     thread_pool: Arc<ThreadPool>,
-    f: ErasedClosure,
-) -> JoinHandle<AnyResult> {
+    f: Box<dyn FnOnce() -> R + Send>,
+) -> JoinHandle<R> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking_with_thread_pool").or_current();
 
