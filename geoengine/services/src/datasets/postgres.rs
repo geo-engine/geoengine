@@ -167,7 +167,7 @@ where
 {
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "TODO: split the queries")]
 #[async_trait]
 impl<Tls> DatasetProvider for PostgresDb<Tls>
 where

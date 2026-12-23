@@ -10,7 +10,7 @@
 //! The mapping JSON matches the format of `StacDataProviderDefinition` as used by the
 //! STAC provider and the `EOdyssey` bootstrap scripts.
 
-#![allow(clippy::print_stdout)]
+#![expect(clippy::print_stdout, reason = "okay in CLI")]
 
 mod discover;
 mod harvest;
@@ -33,7 +33,6 @@ pub struct StacHarvester {
 }
 
 #[derive(Debug, Subcommand)]
-#[allow(clippy::enum_variant_names)]
 pub enum StacHarvesterCommand {
     /// Probe a STAC API to auto-discover the dataset mapping
     DiscoverMapping(Box<StacDiscoverMapping>),

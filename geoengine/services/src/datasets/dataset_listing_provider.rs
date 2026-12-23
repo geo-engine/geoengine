@@ -59,7 +59,10 @@ pub struct DatasetLayerListingProvider<D> {
 }
 
 // manual Debug implementations because `DataProvider` requires it but `DatasetProvider` doesn't provide it
-#[allow(clippy::missing_fields_in_debug)]
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "`DataProvider` requires `Debug`, but the database does not implement it"
+)]
 impl<D> std::fmt::Debug for DatasetLayerListingProvider<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DatasetLayerListingProvider")

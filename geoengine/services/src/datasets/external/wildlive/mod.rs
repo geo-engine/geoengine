@@ -417,7 +417,7 @@ impl<D: GeoEngineDb> WildliveSessionConnector<D> {
     }
 }
 
-#[allow(clippy::too_many_lines)] // TODO: refactor
+#[expect(clippy::too_many_lines, reason = "TODO: refactor")]
 impl<D: GeoEngineDb> WildliveDataConnector<D> {
     async fn load_layer_collection_as(
         &self,
