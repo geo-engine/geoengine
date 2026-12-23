@@ -2,6 +2,7 @@
 
 use crate::{
     api::handlers::processing_graphs::error,
+    config,
     contexts::SessionContext,
     error::Result,
     processing_graphs::{
@@ -14,7 +15,7 @@ use geoengine_datatypes::{
     primitives::{
         BandSelection, RasterQueryRectangle, SpatialPartition2D, TimeInterval, VectorQueryRectangle,
     },
-    util::Identifier,
+    util::{Identifier, arrow::IpcCompression},
 };
 use geoengine_operators::engine::{ExecutionContext, ProcessingGraphOperatorPath};
 
@@ -56,6 +57,7 @@ pub async fn raster_stream<C: SessionContext>(
         initialized_operator.as_ref(),
         query_rectangle,
         query_ctx,
+        compression()?,
     )
 }
 
@@ -78,6 +80,12 @@ pub async fn vector_stream<C: SessionContext>(
         query_rectangle,
         ctx.execution_context()?,
         ctx.query_context(processing_graph_id, ComputationId::new())?,
+        compression()?,
     )
     .await
+}
+
+fn compression() -> Result<IpcCompression> {
+    let config = config::get_config_element::<config::ArrowStream>()?;
+    Ok(config.compression.into())
 }

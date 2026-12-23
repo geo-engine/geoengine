@@ -310,6 +310,34 @@ impl ConfigElement for QueryContext {
     const KEY: &'static str = "query_context";
 }
 
+/// The WebSocket streams of raster tiles and vector chunks as Arrow IPC files
+#[derive(Debug, Deserialize)]
+pub struct ArrowStream {
+    pub compression: ArrowStreamCompression,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArrowStreamCompression {
+    None,
+    Lz4,
+    Zstd,
+}
+
+impl From<ArrowStreamCompression> for geoengine_datatypes::util::arrow::IpcCompression {
+    fn from(compression: ArrowStreamCompression) -> Self {
+        match compression {
+            ArrowStreamCompression::None => Self::None,
+            ArrowStreamCompression::Lz4 => Self::Lz4,
+            ArrowStreamCompression::Zstd => Self::Zstd,
+        }
+    }
+}
+
+impl ConfigElement for ArrowStream {
+    const KEY: &'static str = "arrow_stream";
+}
+
 /// The compiled libraries of expression operators
 #[derive(Debug, Deserialize)]
 pub struct Expression {
@@ -1192,6 +1220,27 @@ mod tests {
         };
         assert!(worker(50).validate().is_ok());
         assert!(worker(0).validate().is_err());
+    }
+
+    #[test]
+    fn it_reads_the_compression_of_arrow_streams() {
+        let read = |value: &str| {
+            Config::builder()
+                .add_source(default_settings())
+                .set_override("arrow_stream.compression", value)
+                .unwrap()
+                .build()
+                .unwrap()
+                .get::<ArrowStream>(ArrowStream::KEY)
+                .map(|stream| stream.compression)
+        };
+
+        let default: ArrowStream = default_settings().get(ArrowStream::KEY).unwrap();
+        assert_eq!(default.compression, ArrowStreamCompression::Zstd);
+
+        assert_eq!(read("none").unwrap(), ArrowStreamCompression::None);
+        assert_eq!(read("lz4").unwrap(), ArrowStreamCompression::Lz4);
+        assert!(read("gzip").is_err());
     }
 
     #[test]
