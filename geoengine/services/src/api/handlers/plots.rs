@@ -1,4 +1,5 @@
 use crate::util::extractors::{Path, Query};
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -14,7 +15,6 @@ use crate::{
     queries::{plot::plot, run_query},
     util::{parsing::parse_spatial_resolution_option, server::request_timeout},
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::response::IntoResponse;
 use geoengine_datatypes::{
@@ -26,16 +26,19 @@ use geoengine_datatypes::{
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
-pub(crate) fn init_plot_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_plot_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/plot/{id}" -> get_plot_handler::<C>,
-        GET "/plot/{provider}/{layer}" -> get_layer_plot_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        get_plot_handler,
+        get_layer_plot_handler,
     )
 }
 

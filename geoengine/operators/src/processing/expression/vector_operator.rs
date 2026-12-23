@@ -431,6 +431,7 @@ impl InitializedVectorExpression {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedVectorExpression {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -461,14 +462,14 @@ impl InitializedVectorOperator for InitializedVectorExpression {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(VectorExpression {
             params: self.params.clone(),
             sources: SingleVectorSource {
-                vector: self.features.optimize(target_resolution)?,
+                vector: self.features.optimize(target_resolution).await?,
             },
         }
         .typed())

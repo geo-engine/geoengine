@@ -12,6 +12,7 @@ All URIs are relative to *https://geoengine.io/api*
 | [**loadProcessingGraphHandler**](ProcessingGraphsApi.md#loadprocessinggraphhandler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph. |
 | [**rasterStreamWebsocket**](ProcessingGraphsApi.md#rasterstreamwebsocket) | **GET** /processingGraphs/{id}/rasterStream | Query a processing graph raster result as a stream of tiles via a websocket connection. |
 | [**registerProcessingGraphHandler**](ProcessingGraphsApi.md#registerprocessinggraphhandler) | **POST** /processingGraphs | Registers a new processing graph. |
+| [**vectorStreamWebsocket**](ProcessingGraphsApi.md#vectorstreamwebsocket) | **GET** /processingGraphs/{id}/vectorStream | Query a processing graph vector result as a stream of features via a websocket connection. |
 
 
 
@@ -229,7 +230,7 @@ example().catch(console.error);
 ### HTTP request headers
 
 - **Content-Type**: Not defined
-- **Accept**: `application/json`
+- **Accept**: `application/json`, `application/problem+json`
 
 
 ### HTTP response details
@@ -594,6 +595,84 @@ example().catch(console.error);
 | Status code | Description | Response headers |
 |-------------|-------------|------------------|
 | **200** | Id of generated resource |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
+
+
+## vectorStreamWebsocket
+
+> vectorStreamWebsocket(id, spatialBounds, timeInterval, resultType)
+
+Query a processing graph vector result as a stream of features via a websocket connection.
+
+### Example
+
+```ts
+import {
+  Configuration,
+  ProcessingGraphsApi,
+} from '@geoengine/api-client';
+import type { VectorStreamWebsocketRequest } from '@geoengine/api-client';
+
+async function example() {
+  console.log("🚀 Testing @geoengine/api-client SDK...");
+  const config = new Configuration({ 
+    // Configure HTTP bearer authorization: session_token
+    accessToken: "YOUR BEARER TOKEN",
+  });
+  const api = new ProcessingGraphsApi(config);
+
+  const body = {
+    // string | Processing graph id
+    id: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
+    // string | `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
+    spatialBounds: spatialBounds_example,
+    // string
+    timeInterval: timeInterval_example,
+    // RasterStreamWebsocketResultType
+    resultType: ...,
+  } satisfies VectorStreamWebsocketRequest;
+
+  try {
+    const data = await api.vectorStreamWebsocket(body);
+    console.log(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Run the test
+example().catch(console.error);
+```
+
+### Parameters
+
+
+| Name | Type | Description  | Notes |
+|------------- | ------------- | ------------- | -------------|
+| **id** | `string` | Processing graph id | [Defaults to `undefined`] |
+| **spatialBounds** | `string` | &#x60;minX,minY,maxX,maxY&#x60; in the spatial reference of the processing graph. | [Defaults to `undefined`] |
+| **timeInterval** | `string` |  | [Defaults to `undefined`] |
+| **resultType** | `RasterStreamWebsocketResultType` |  | [Defaults to `undefined`] [Enum: arrow] |
+
+### Return type
+
+`void` (Empty response body)
+
+### Authorization
+
+[session_token](../README.md#session_token)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: Not defined
+
+
+### HTTP response details
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+| **101** | Upgrade to websocket connection |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 

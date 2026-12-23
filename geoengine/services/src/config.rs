@@ -212,6 +212,8 @@ pub struct Web {
     pub workers: usize,
     /// Max. threads of the blocking pool of that runtime, e.g. for file uploads and GDAL calls of handlers
     pub max_blocking_threads: NonZeroUsize,
+    /// The routes of the API this deployment serves
+    pub routes: crate::util::route_filter::RouteFilter,
 }
 
 impl Web {

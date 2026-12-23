@@ -32,7 +32,6 @@ import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {VegaViewerComponent} from '../../plots/vega-viewer/vega-viewer.component';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
-import {GeoEngineError} from '../../util/errors';
 import {ColorizerCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {SymbologyQueryParams} from '../symbology.model';
 
@@ -242,7 +241,7 @@ export class RasterGradientSymbologyEditorComponent {
             const histogramWorkflowId = await this.createHistogramWorkflowId();
             this.histogramData.set(await this.createHistogram(histogramWorkflowId, histogramParams));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not create the histogram'));
+            await this.notificationService.errorOf(error, 'Could not create the histogram');
         } finally {
             this.isHistogramLoading.set(false);
         }

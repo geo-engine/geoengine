@@ -3,12 +3,12 @@ use crate::api::model::datatypes::{
 };
 use crate::contexts::ApplicationContext;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{error::Error, error::Result};
+use axum::Json;
 use axum::extract::{FromRequestParts, State};
-use axum::{Json, Router};
-use geoengine_datatypes::error::ErrorReport;
 use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, SpatialPartition2D};
 use geoengine_datatypes::spatial_reference::{
@@ -16,19 +16,23 @@ use geoengine_datatypes::spatial_reference::{
     MixedCrsMetadataProvider, ProjCrsMetadataProvider, ProjDefinition, ProjJsonCrs,
 };
 use geoengine_datatypes::util::FiniteF64;
+use geoengine_error::ErrorReport;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use std::sync::Arc;
 use tracing::warn;
 use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_spatial_reference_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_spatial_reference_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        GET "/spatialReferenceSpecification/{srs_string}" -> get_spatial_reference_specification_handler::<C>,
+    routes!(
+        OpenApiRouter::new(),
+        filter,
+        get_spatial_reference_specification_handler,
     )
 }
 
@@ -509,7 +513,7 @@ mod tests {
                 "EPSG:25832",
                 "ETRS89 / UTM zone 32N",
                 "+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs +type=crs",
-                [239_323.445, 4_290_144.086, 761_545.651, 9_365_801.909],
+                [231_401.819, 4_042_735.82, 769_493.75, 9_330_126.13],
                 Some(("Easting", "Northing")),
                 Some(AxisOrder::EastNorth),
             ),
@@ -533,7 +537,7 @@ mod tests {
                 "EPSG:4258",
                 "ETRS89",
                 "+proj=longlat +ellps=GRS80 +no_defs +type=crs",
-                [-16.1, 32.88, 40.18, 84.73],
+                [-16.1, 33.26, 38.01, 84.73],
                 Some(("Geodetic longitude", "Geodetic latitude")),
                 Some(AxisOrder::NorthEast),
             ),
@@ -541,7 +545,7 @@ mod tests {
                 "EPSG:31467",
                 "DHDN / 3-degree Gauss-Kruger zone 3",
                 "+proj=tmerc +lat_0=0 +lon_0=9 +k=1 +x_0=3500000 +y_0=0 +ellps=bessel +units=m +no_defs +type=crs",
-                [3_386_568.198, 5_236_824.133, 3_614_339.428, 6_107_852.276],
+                [3_386_569.827, 5_236_823.484, 3_614_340.947, 6_107_852.389],
                 Some(("Easting", "Northing")),
                 Some(AxisOrder::NorthEast),
             ),
@@ -855,18 +859,6 @@ mod tests {
     /// with the PROJ it links
     #[test]
     fn it_has_the_axis_order_and_unit_of_proj_for_every_code_of_the_registry() {
-        // TODO: the generator takes every geographic CRS as degrees, these are in grad
-        const GRAD: [&str; 9] = [
-            "EPSG:4807",
-            "EPSG:4810",
-            "EPSG:4811",
-            "EPSG:4816",
-            "EPSG:4821",
-            "EPSG:4901",
-            "ESRI:37225",
-            "ESRI:104139",
-            "ESRI:104140",
-        ];
         let mut checked = 0;
         let mut mismatches = Vec::new();
         let codes = (0..=u32::from(u16::MAX))
@@ -878,9 +870,6 @@ mod tests {
             let Some(metadata) = StaticCrsMetadataProvider::find(spatial_reference) else {
                 continue;
             };
-            if GRAD.contains(&spatial_reference.to_string().as_str()) {
-                continue;
-            }
             let crs = ProjDefinition::lookup(spatial_reference)
                 .ok()
                 .and_then(|definition| {

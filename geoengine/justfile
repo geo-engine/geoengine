@@ -21,11 +21,12 @@ install-llvm-cov:
 prefetch-build-downloads attempts="5" backoff="15":
     just common::retry {{ attempts }} {{ backoff }} cargo build --package ort-sys
 
-# Generate OpenAPI specification as JSON file. The file is generated in the repository root.
+# Generate the OpenAPI specification as JSON file and the overview of all API routes. Both files are generated in the repository root.
 # Set `GEOENGINE_CLI` to the path of a pre-built `geoengine-cli` binary to skip building it, e.g., in CI.
 [group("build")]
 generate-openapi-spec: common::_clear
     {{ env("GEOENGINE_CLI", "cargo run --bin geoengine-cli --") }} openapi > ../openapi.json
+    {{ env("GEOENGINE_CLI", "cargo run --bin geoengine-cli --") }} routes > ../api-routes.txt
 
 # Run lints. Automatically fix issues where possible with `--fix`.
 [arg('fix', long='fix', value='true', help='Automatically apply fixes where possible.')]
@@ -176,6 +177,12 @@ test-raster-reader filter="": common::_clear
 # Run the tests for the geoengine-macros package. Optionally, a filter can be provided to run only a subset of the tests. Example: just test-macros workflows::workflow::tests
 [group("test")]
 test-macros filter="": common::_clear
+    cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
+
+# Run the tests for the geoengine-error package, including the compile-fail tests of the derive, and the unit tests of the derive in geoengine-macros. Optionally, a filter can be provided to run only a subset of the tests.
+[group("test")]
+test-error filter="": common::_clear
+    cargo test --package geoengine-error -- {{ filter }} --nocapture
     cargo test --package geoengine-macros --lib -- {{ filter }} --nocapture
 
 # The operator topic benches of `operators/benches/`, one file per topic. A new topic goes here and

@@ -5,7 +5,7 @@ use crate::{
     util::path_with_base_path,
 };
 use async_trait::async_trait;
-use error::{MachineLearningError, error::CouldNotFindMlModelFileMachineLearningError};
+use error::{MachineLearningError, error::CouldNotFindMlModelFile};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::machine_learning::{MlModelLoadingInfo, MlModelMetadata};
 use postgres_types::{FromSql, ToSql};
@@ -51,11 +51,11 @@ impl MlModel {
                 .upload
                 .root_path()
                 .map_err(Box::new)
-                .context(CouldNotFindMlModelFileMachineLearningError)?,
+                .context(CouldNotFindMlModelFile)?,
             self.file_name.as_ref(),
         )
         .map_err(Box::new)
-        .context(CouldNotFindMlModelFileMachineLearningError)
+        .context(CouldNotFindMlModelFile)
     }
 
     pub fn loading_info(&self) -> Result<MlModelLoadingInfo, MachineLearningError> {
@@ -100,6 +100,8 @@ pub trait MlModelDb {
 
     async fn add_model(&self, model: MlModel) -> Result<MlModelIdAndName, MachineLearningError>;
 
+    /// The id of the model with `model_name`, or `None` if it does not exist or the user may not
+    /// read it, so that the answer does not reveal whether it exists.
     async fn resolve_model_name_to_id(
         &self,
         name: &MlModelName,

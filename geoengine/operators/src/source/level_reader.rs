@@ -19,8 +19,9 @@ use crate::source::grid_and_properties::GridAndProperties;
 use crate::source::native_read::Target;
 use geoengine_datatypes::primitives::CacheHint;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
+use geoengine_error::{Classification, ErrorLevel, classified_error};
+use geoengine_raster_reader::Error as ReaderError;
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 
@@ -34,34 +35,55 @@ pub type Cause = Arc<dyn std::error::Error + Send + Sync>;
 
 /// Why a raster file was not read, whoever read it: the error of block reads and of the tiles
 /// built from them.
-#[derive(Debug, Clone, Snafu)]
-#[snafu(visibility(pub(crate)))]
+///
+/// None of them is the client's fault: as the errors of the GDAL workers, a file that is
+/// missing, denied, refused or over a limit of the server is internal, and only a failing store
+/// is external.
+#[classified_error]
+#[derive(Clone)]
 pub enum LevelReadError {
-    #[snafu(display("{file} does not exist"))]
+    #[error(internal, "{file} does not exist")]
     NotFound { file: String },
 
-    #[snafu(display(
+    #[error(
+        internal,
         "Access to {file} was denied. The native raster reader uses only the credentials that \
          the GDAL config options of the dataset or of the workers state."
-    ))]
+    )]
     Denied { file: String },
 
-    #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
+    #[error(
+        internal,
+        "File {file} has no overview level {factor}, but its dataset declares it"
+    )]
     MissingLevel { file: String, factor: NonZeroUsize },
 
     /// This source does not read the file; another may. Declined when the header is read, the
     /// file is read by the other source; declined by a read of the native reader later (a late
     /// refusal), the header is read again by the other source, which then reads the file. A read
     /// over a limit of one read is not declined: it is [`Self::Failed`].
-    #[snafu(display("The source declined to read {file}: {source}"))]
+    #[error(internal, "The source declined to read {file}: {source}")]
     Declined { file: String, source: Cause },
 
-    #[snafu(display("Reading {file} failed: {source}"))]
+    #[error(with = failed_classification, "Reading {file} failed: {source}")]
     Failed { file: String, source: Cause },
 
     /// An error of the GDAL workers, kept as it is.
-    #[snafu(display("{source}"))]
+    #[error(wrapping, "{source}")]
     Workers { source: GdalProcessPoolError },
+}
+
+/// A failing store, after its retries, is external and may pass, as a GDAL read that timed out or
+/// was rate limited; any other failure, e.g. a read over a limit of the server or a decode that
+/// timed out, is internal, as a GDAL read that fails. The text names the file, so it is internal.
+fn failed_classification(source: &Cause) -> ErrorLevel<'static> {
+    match source.downcast_ref::<ReaderError>() {
+        Some(ReaderError::Store { .. } | ReaderError::Transient { .. }) => {
+            Classification::external().transient().internal_message()
+        }
+        _ => Classification::internal(),
+    }
+    .into()
 }
 
 /// The data type, no-data value and levels of one band and the CRS and geo transform of a raster,

@@ -1594,7 +1594,7 @@ async fn it_does_not_retry_a_client_error() {
 #[tokio::test]
 async fn it_keeps_the_answer_of_a_store_out_of_the_error_report() {
     use crate::source::{GdalSourceError, MultiBandGdalSourceError};
-    use geoengine_datatypes::error::ErrorReport;
+    use geoengine_error::ErrorReport;
     use httptest::{Expectation, Server, matchers::any, responders::status_code};
 
     let server = Server::run();

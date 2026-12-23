@@ -1,36 +1,25 @@
 use crate::source::gdal_worker_process::{GdalProcessPoolError, process_common::IpcProcessError};
 use crate::source::level_reader::LevelReadError;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum GdalSourceError {
-    #[snafu(display("Unsupported raster type: {raster_type:?}"))]
-    UnsupportedRasterType {
-        raster_type: RasterDataType,
-    },
+    #[error(internal, "Unsupported raster type: {raster_type:?}")]
+    UnsupportedRasterType { raster_type: RasterDataType },
 
-    #[snafu(display("Unsupported spatial query: {spatial_query:?}"))]
-    IncompatibleSpatialQuery {
-        spatial_query: GridBoundingBox2D,
-    },
+    #[error(internal, "Unsupported spatial query: {spatial_query:?}")]
+    IncompatibleSpatialQuery { spatial_query: GridBoundingBox2D },
 
-    #[snafu(display("Error in the GdalSource reading process: {source}"))]
-    IpcProcessError {
-        source: IpcProcessError,
-    },
+    #[error(wrapping, "Error in the GdalSource reading process: {source}")]
+    IpcProcessError { source: IpcProcessError },
 
-    GdalProcessPoolError {
-        source: GdalProcessPoolError,
-    },
+    #[error(label)]
+    GdalProcessPoolError { source: GdalProcessPoolError },
 
     /// A raster file was not read, by the GDAL workers or by the native reader.
-    #[snafu(display("{source}"))]
-    RasterRead {
-        source: LevelReadError,
-    },
+    #[error(wrapping, "{source}")]
+    RasterRead { source: LevelReadError },
 }
 
 impl From<GdalProcessPoolError> for GdalSourceError {

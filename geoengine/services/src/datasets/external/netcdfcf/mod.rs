@@ -1490,7 +1490,7 @@ impl<D: GeoEngineDb> MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, R
 
         meta_data_transaction(self, id).await.map_err(|error| {
             geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(error),
+                source: geoengine_error::ClassifiedBox::boxed(error),
             }
         })
     }

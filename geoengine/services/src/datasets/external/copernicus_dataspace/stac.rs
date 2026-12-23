@@ -6,7 +6,8 @@ use geoengine_datatypes::{
         SpatialReference,
     },
 };
-use snafu::{ResultExt, Snafu};
+use geoengine_error::classified_error;
+use snafu::ResultExt;
 use url::Url;
 
 use crate::util::{format_stac_wgs84_bbox, join_base_url_and_path};
@@ -17,28 +18,27 @@ const MAX_PAGE_SIZE: usize = 1000;
 
 pub type StacQueryRectangle = QueryRectangle<BoundingBox2D, ()>;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum CopernicusStacError {
+    #[error(external)]
     DateTimeMissing,
+    #[error(internal)]
     CannotDisplayDateTimeAsString,
-    CannotBuildStacUrl {
-        source: url::ParseError,
-    },
-    QueryingStacServerFailed {
-        source: reqwest::Error,
-    },
-    InvalidStacResponse {
-        source: reqwest::Error,
-    },
-    MissingStacAssetProperty {
-        property: String,
-    },
+    #[error(internal)]
+    CannotBuildStacUrl { source: url::ParseError },
+    #[error(external, transience = crate::error::reqwest_transience)]
+    QueryingStacServerFailed { source: reqwest::Error },
+    #[error(external, transience = crate::error::reqwest_transience)]
+    InvalidStacResponse { source: reqwest::Error },
+    #[error(external)]
+    MissingStacAssetProperty { property: String },
+    #[error(external)]
     ProductAlternateS3HrefIsNotAString,
+    #[error(wrapping)]
     CannotReprojectBbox {
         source: geoengine_datatypes::error::Error,
     },
+    #[error(invalid_input)]
     BboxNotInsideUtmZone,
 }
 

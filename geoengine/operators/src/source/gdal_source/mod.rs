@@ -565,6 +565,7 @@ impl InitializedGdalSourceOperator {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
@@ -619,7 +620,7 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         Some(self.data_name.to_string())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -1331,6 +1332,7 @@ mod tests {
         // the full resolution is 0.1, so 0.4 is level 4
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .await
             .unwrap();
 
         let TypedRasterOperator::GdalSource(optimized) = optimized else {
@@ -1356,6 +1358,7 @@ mod tests {
         // level 16 is not declared, so level 4 is read and downsampled
         let optimized = initialized
             .optimize(SpatialResolution::new_unchecked(1.6, 1.6))
+            .await
             .unwrap();
 
         let TypedRasterOperator::Downsampling(downsampling) = optimized else {
@@ -1375,7 +1378,9 @@ mod tests {
         let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
 
         // 0.3 is a multiple of the full resolution 0.1, but not of level 2
-        let result = initialized.optimize(SpatialResolution::new_unchecked(0.3, 0.3));
+        let result = initialized
+            .optimize(SpatialResolution::new_unchecked(0.3, 0.3))
+            .await;
 
         assert!(
             matches!(
@@ -1394,7 +1399,9 @@ mod tests {
         let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 3).await;
 
         // no coarser power-of-two level is a multiple of level 3
-        let result = initialized.optimize(SpatialResolution::new_unchecked(0.6, 0.6));
+        let result = initialized
+            .optimize(SpatialResolution::new_unchecked(0.6, 0.6))
+            .await;
 
         assert!(
             matches!(

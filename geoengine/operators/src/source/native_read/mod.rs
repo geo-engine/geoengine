@@ -35,9 +35,7 @@ use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
 use crate::source::grid_and_properties::GridAndProperties;
-use crate::source::level_reader::{
-    DeniedSnafu, LevelRead, LevelReadError, NotFoundSnafu, RasterInfo,
-};
+use crate::source::level_reader::{Denied, LevelRead, LevelReadError, NotFound, RasterInfo};
 use crate::source::read_status::{
     ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
 };
@@ -708,8 +706,8 @@ impl NativeRasterReader {
             {
                 Ok(())
             }
-            ReaderError::NotFound { .. } => NotFoundSnafu { file }.fail(),
-            ReaderError::Denied { .. } => DeniedSnafu { file }.fail(),
+            ReaderError::NotFound { .. } => NotFound { file }.fail(),
+            ReaderError::Denied { .. } => Denied { file }.fail(),
             // what the reader cannot read, another source may; a panic may be a decoder's bug on
             // a file GDAL reads, and the workers run GDAL apart from the server
             ReaderError::Unsupported { .. }

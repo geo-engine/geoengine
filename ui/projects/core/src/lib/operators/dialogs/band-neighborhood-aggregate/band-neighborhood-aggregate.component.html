@@ -44,7 +44,7 @@
         </ng-container>
 
         @if (lastError(); as lastError) {
-            <p class="error">{{ lastError }}</p>
+            <geoengine-error-message class="error" [error]="lastError" defaultMessage="Could not add the layer" />
         }
 
         <ng-container layerSpecification>

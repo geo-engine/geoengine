@@ -17,6 +17,7 @@ use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
     spatial_reference::{SpatialReference, SpatialReferenceAuthority, SpatialReferenceOption},
 };
+use geoengine_error::{ClassifiedError, ErrorKind};
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
     RasterResultDescriptor, TypedResultDescriptor,
@@ -26,7 +27,7 @@ use ogcapi_types::{
     tiles::TilesCrs,
 };
 use serde::{Deserialize, de::Error as _};
-use snafu::{OptionExt, ResultExt};
+use snafu::OptionExt;
 use std::{
     num::{NonZeroU16, NonZeroU64},
     str::FromStr,
@@ -184,15 +185,35 @@ pub async fn load_layer<C: ApplicationContext>(
     data_connector_id: DataProviderId,
     layer_id: LayerId,
 ) -> OgcApiResult<Layer> {
-    let data_connector_id = data_connector_id.into();
-    let layer_id = layer_id.into();
+    crate::layers::dispatch::load_layer(
+        &ctx.db(),
+        data_connector_id.into(),
+        &layer_id.clone().into(),
+    )
+    .await
+    .map_err(|source| load_layer_error(data_connector_id, layer_id, source))
+}
 
-    crate::layers::dispatch::load_layer(&ctx.db(), data_connector_id, &layer_id)
-        .await
-        .context(error::LayerNotFound {
+/// Reports a layer as not found only if its data connector did not find it, so that, e.g., a
+/// database timeout is not answered with 404.
+fn load_layer_error(
+    data_connector_id: DataProviderId,
+    layer_id: LayerId,
+    source: crate::error::Error,
+) -> OgcApiError {
+    if source.kind() == ErrorKind::NotFound {
+        OgcApiError::LayerNotFound {
             data_connector_id,
             layer_id,
-        })
+            source,
+        }
+    } else {
+        OgcApiError::LoadLayer {
+            data_connector_id,
+            layer_id,
+            source,
+        }
+    }
 }
 
 /// Ensures that the layer exists in the given data connector. Returns an error if it does not exist.
@@ -255,7 +276,47 @@ pub fn to_non_zero_u64(value: usize) -> NonZeroU64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
     use geoengine_datatypes::{primitives::Coordinate2D, spatial_reference::SpatialReference};
+
+    #[test]
+    fn it_reports_a_layer_as_not_found_only_if_its_data_connector_did_not_find_it() {
+        let data_connector_id = DataProviderId(uuid::Uuid::new_v4());
+        let layer_id = LayerId("layer".to_string());
+
+        let not_found = load_layer_error(
+            data_connector_id,
+            layer_id.clone(),
+            crate::error::Error::UnknownLayerId {
+                id: layer_id.clone().into(),
+            },
+        );
+        assert!(
+            matches!(not_found, OgcApiError::LayerNotFound { .. }),
+            "{not_found:?}"
+        );
+        assert_eq!(
+            not_found.into_response().status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+
+        let unavailable = load_layer_error(
+            data_connector_id,
+            layer_id,
+            crate::error::Error::Io {
+                source: std::io::Error::other("connection timed out"),
+            },
+        );
+        assert!(
+            matches!(unavailable, OgcApiError::LoadLayer { .. }),
+            "{unavailable:?}"
+        );
+        assert_eq!(unavailable.kind(), ErrorKind::Internal);
+        assert_eq!(
+            unavailable.into_response().status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[test]
     fn it_converts_values_to_non_zero_u64() {

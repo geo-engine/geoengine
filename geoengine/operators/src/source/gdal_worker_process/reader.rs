@@ -1,4 +1,4 @@
-use crate::source::level_reader::{LevelRead, LevelReadError, WorkersSnafu};
+use crate::source::level_reader::{LevelRead, LevelReadError, Workers};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridOrEmpty, GridShapeAccess, MaskedGrid, Pixel,
@@ -72,7 +72,7 @@ impl GdalPoolReader {
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         let no_data = file.file_not_found_handling == FileNotFoundHandling::NoData;
-        read_result_or_no_data(self.read_header(file.clone()).await, no_data).context(WorkersSnafu)
+        read_result_or_no_data(self.read_header(file.clone()).await, no_data).context(Workers)
     }
 
     /// The pixels `window` of the level `factor` times coarser than the full resolution, at
@@ -95,7 +95,7 @@ impl GdalPoolReader {
         match self
             .read_level_data(file.clone(), factor, read_advise)
             .await
-            .context(WorkersSnafu)?
+            .context(Workers)?
         {
             GdalProcessReadResult::Grid(data) => Ok(Some(*data)),
             GdalProcessReadResult::FileNotFoundAsNoData => Ok(None),

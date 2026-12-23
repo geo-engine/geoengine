@@ -1,11 +1,12 @@
 use crate::layers::storage::LayerProviderDb;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::{
     api::model::{
         datatypes::SpatialPartition2D,
         operators::{GdalDatasetParameters, GdalLoadingInfoTemporalSlice, GdalMetaDataList},
         responses::{
-            ErrorResponse,
+            ProblemDetails,
             datasets::{DatasetNameResponse, errors::*},
         },
         services::{
@@ -30,10 +31,10 @@ use crate::{
         server::AppState,
     },
 };
+use axum::Extension;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::{Extension, Router};
 use gdal::{
     DatasetOptions,
     vector::{Layer, LayerAccess, OGRFieldType},
@@ -70,8 +71,9 @@ use std::{
     path::PathBuf,
 };
 use utoipa::{ToResponse, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_dataset_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_dataset_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
@@ -80,26 +82,26 @@ where
         .expect("DatasetService config element not found")
         .json_size_limit;
 
-    let dataset_routes = routes!(Router::new(),
-        POST "/dataset/suggest" -> suggest_meta_data_handler::<C>,
-        POST "/dataset/auto" -> auto_create_dataset_handler::<C>,
-        GET "/dataset/volumes/{volume_name}/files/{file_name}/layers" -> list_volume_file_layers_handler::<C>,
-        GET "/dataset/volumes" -> list_volumes_handler::<C>,
-        GET "/dataset/{dataset}/loadingInfo" -> get_loading_info_handler::<C>,
-        PUT "/dataset/{dataset}/loadingInfo" -> update_loading_info_handler::<C>,
-        PUT "/dataset/{dataset}/symbology" -> update_dataset_symbology_handler::<C>,
-        PUT "/dataset/{dataset}/provenance" -> update_dataset_provenance_handler::<C>,
-        POST "/dataset/{dataset}/tiles" -> add_dataset_tiles_handler::<C>,
-        GET "/dataset/{dataset}" -> get_dataset_handler::<C>,
-        POST "/dataset/{dataset}" -> update_dataset_handler::<C>,
-        DELETE "/dataset/{dataset}" -> delete_dataset_handler::<C>,
-        POST "/dataset" -> create_dataset_handler::<C>,
+    let dataset_routes = routes!(
+        OpenApiRouter::new(),
+        filter,
+        suggest_meta_data_handler,
+        auto_create_dataset_handler,
+        list_volume_file_layers_handler,
+        list_volumes_handler,
+        get_loading_info_handler,
+        update_loading_info_handler,
+        update_dataset_symbology_handler,
+        update_dataset_provenance_handler,
+        add_dataset_tiles_handler,
+        get_dataset_handler,
+        update_dataset_handler,
+        delete_dataset_handler,
+        create_dataset_handler,
     )
     .layer(Extension(JsonLimit(config_dataset_json_limit)));
 
-    routes!(dataset_routes,
-        GET "/datasets" -> list_datasets_handler::<C>,
-    )
+    routes!(dataset_routes, filter, list_datasets_handler,)
 }
 
 /// Lists available volumes.
@@ -439,10 +441,14 @@ pub struct AddDatasetTile {
                 "sourceOperator": "OgrSource"
             })
         ),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
+        (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "error": "CannotLoadDataset",
-                "message": "CannotLoadDataset: UnknownDatasetName"
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                "title": "Unknown dataset name",
+                "status": 404,
+                "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -491,10 +497,15 @@ pub async fn get_dataset_handler<C: ApplicationContext>(
     request_body = UpdateDataset,
     responses(
         (status = 200, description = "OK" ),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
+        (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "error": "CannotLoadDataset",
-                "message": "CannotLoadDataset: UnknownDatasetName"
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                "title": "Unknown dataset name",
+                "status": 404,
+                "detail": "Cannot load dataset for update",
+                "causes": ["Dataset with name 'ndvi' does not exist or is not accessible"],
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -578,7 +589,7 @@ pub async fn get_loading_info_handler<C: ApplicationContext>(
     request_body = MetaDataDefinition,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
     ),
     params(
@@ -620,7 +631,7 @@ pub async fn update_loading_info_handler<C: ApplicationContext>(
     request_body = Symbology,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
     ),
     params(
@@ -662,7 +673,7 @@ pub async fn update_dataset_symbology_handler<C: ApplicationContext>(
     request_body = Provenances,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
     ),
     params(
@@ -709,7 +720,7 @@ pub async fn create_upload_dataset<C: ApplicationContext>(
     mut definition: DatasetDefinition,
 ) -> Result<axum::Json<DatasetNameResponse>, CreateDatasetError> {
     let db = app_ctx.session_context(session).db();
-    let upload = db.load_upload(upload_id).await.context(UploadNotFound)?;
+    let upload = db.load_upload(upload_id).await.context(CannotLoadUpload)?;
 
     add_tag(&mut definition.properties, "upload".to_owned());
 
@@ -781,34 +792,57 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
     request_body = AutoCreateDataset,
     responses(
         (status = 200, description = "Name of the created dataset", body = DatasetNameResponse),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Body is invalid json" = (value = json!({
-                "error": "BodyDeserializeError",
-                "message": "expected `,` or `}` at line 13 column 7"
+                "type": "https://geoengine.io/errors/#invalid-body",
+                "title": "Invalid body",
+                "status": 400,
+                "detail": "The request body is invalid",
+                "causes": ["expected `,` or `}` at line 13 column 7"],
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Failed to read body" = (value = json!({
-                "error": "Payload",
-                "message": "Error that occur during reading payload: Can not decode content-encoding."
-            }))),
-            ("Referenced an unknown upload" = (value = json!({
-                "error": "UnknownUploadId",
-                "message": "Unknown upload id"
+                "type": "https://geoengine.io/errors/#unreadable-payload",
+                "title": "Unreadable payload",
+                "status": 400,
+                "detail": "Could not read the request body",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Dataset name is empty" = (value = json!({
-                "error": "InvalidDatasetName",
-                "message": "Invalid dataset name"
+                "type": "https://geoengine.io/errors/#invalid-dataset-name",
+                "title": "Invalid dataset name",
+                "status": 400,
+                "detail": "Invalid dataset name",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Upload filename is invalid" = (value = json!({
-                "error": "InvalidUploadFileName",
-                "message": "Invalid upload file name"
-            }))),
-            ("File does not exist" = (value = json!({
-                "error": "GdalError",
-                "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
+                "type": "https://geoengine.io/errors/#invalid-upload-file-name",
+                "title": "Invalid upload file name",
+                "status": 400,
+                "detail": "Invalid upload file name",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Dataset has no auto-importable layer" = (value = json!({
-                "error": "DatasetHasNoAutoImportableLayer",
-                "message": "Dataset has no auto importable layer"
+                "type": "https://geoengine.io/errors/#dataset-has-no-auto-importable-layer",
+                "title": "Dataset has no auto importable layer",
+                "status": 400,
+                "detail": "Dataset has no auto importable layer",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        )),
+        (status = 404, description = "Unknown upload", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Referenced an unknown upload" = (value = json!({
+                "type": "https://geoengine.io/errors/#unknown-upload-id",
+                "title": "Unknown upload id",
+                "status": 404,
+                "detail": "Unknown upload id",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse),
@@ -900,30 +934,33 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
                 }
             })
         ),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
-            ("Missing field in query string" = (value = json!({
-                "error": "UnableToParseQueryString",
-                "message": "Unable to parse query string: missing field `offset`"
-            }))),
-            ("Number in query string contains letters" = (value = json!({
-                "error": "UnableToParseQueryString",
-                "message": "Unable to parse query string: invalid digit found in string"
-            }))),
-            ("Referenced an unknown upload" = (value = json!({
-                "error": "UnknownUploadId",
-                "message": "Unknown upload id"
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Body is invalid json" = (value = json!({
+                "type": "https://geoengine.io/errors/#invalid-body",
+                "title": "Invalid body",
+                "status": 400,
+                "detail": "The request body is invalid",
+                "causes": ["expected `,` or `}` at line 13 column 7"],
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("No suitable mainfile found" = (value = json!({
-                "error": "NoMainFileCandidateFound",
-                "message": "No main file candidate found"
-            }))),
-            ("File does not exist" = (value = json!({
-                "error": "GdalError",
-                "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
-            }))),
-            ("Dataset has no auto-importable layer" = (value = json!({
-                "error": "DatasetHasNoAutoImportableLayer",
-                "message": "Dataset has no auto importable layer"
+                "type": "https://geoengine.io/errors/#no-main-file-candidate-found",
+                "title": "No main file candidate found",
+                "status": 400,
+                "detail": "No main file candidate found",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        )),
+        (status = 404, description = "Unknown upload", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Referenced an unknown upload" = (value = json!({
+                "type": "https://geoengine.io/errors/#unknown-upload-id",
+                "title": "Unknown upload id",
+                "status": 404,
+                "detail": "Unknown upload id",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -1443,14 +1480,24 @@ fn column_map_to_column_vecs(columns: &HashMap<String, ColumnDataType>) -> Colum
     path = "/dataset/{dataset}",
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
-            ("Referenced an unknown dataset" = (value = json!({
-                "error": "UnknownDatasetName",
-                "message": "Unknown dataset name"
-            }))),
+        (status = 403, description = "Permission denied", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Given dataset can only be deleted by owner" = (value = json!({
-                "error": "OperationRequiresOwnerPermission",
-                "message": "Operation requires owner permission"
+                "type": "https://geoengine.io/errors/#operation-requires-owner-permission",
+                "title": "Operation requires owner permission",
+                "status": 403,
+                "detail": "Operation requires owner permission",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        )),
+        (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Referenced an unknown dataset" = (value = json!({
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                "title": "Unknown dataset name",
+                "status": 404,
+                "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -1745,8 +1792,11 @@ mod tests {
             .set_payload(body);
         let res = send_test_request(req, app_ctx).await;
 
-        let error: ErrorResponse = read_body_json_as(res).await;
-        assert_eq!(error.error, "BodyDeserializeError", "{error:?}");
+        let problem: ProblemDetails = read_body_json_as(res).await;
+        assert_eq!(
+            problem.r#type, "https://geoengine.io/errors/#invalid-body",
+            "{problem:?}"
+        );
     }
 
     #[ge_context::test]
@@ -2698,6 +2748,56 @@ mod tests {
                 phantom: Default::default()
             })
         );
+    }
+
+    #[ge_context::test]
+    async fn it_answers_inaccessible_datasets_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+        let (dataset_id, dataset_name) =
+            crate::util::tests::add_ndvi_to_datasets2(&app_ctx, false, false).await;
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |name: String| {
+            let app_ctx = app_ctx.clone();
+            let session_id = session.id();
+            async move {
+                let req = TestRequest::get()
+                    .uri(&format!("/dataset/{name}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let mut problem = crate::api::model::responses::ProblemDetails::read(
+                    res,
+                    404,
+                    "unknown-dataset-name",
+                )
+                .await;
+                problem.request_id = uuid::Uuid::nil();
+                // the name is the one of the request
+                problem.detail = problem.detail.replace(&name, "<name>");
+                problem
+            }
+        };
+
+        let inaccessible = problem(dataset_name.to_string()).await;
+        assert_eq!(
+            inaccessible.detail,
+            "Dataset with name '<name>' does not exist or is not accessible"
+        );
+        assert_eq!(inaccessible.causes, Vec::<String>::new());
+        assert_eq!(inaccessible, problem("unknown_dataset".to_string()).await);
+
+        // who may read the dataset learns that the permission to delete it is missing
+        app_ctx
+            .session_context(crate::users::UserSession::admin_session())
+            .db()
+            .add_permission(Role::anonymous_role_id(), dataset_id, Permission::Read)
+            .await
+            .unwrap();
+        let req = TestRequest::delete()
+            .uri(&format!("/dataset/{dataset_name}"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 403);
     }
 
     #[ge_context::test]
@@ -5234,14 +5334,19 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-
-        let read_body: ErrorResponse = read_body_json_as(res).await;
-
-        assert_eq!(read_body, ErrorResponse {
-            error: "CannotAddTilesToDataset".to_string(),
-            message: "Cannot add tiles to dataset: Dataset tile times `[TimeInterval [1388534400000, 1388707200000)]` conflict with dataset regularity RegularTimeDimension { origin: TimeInstance(0), step: TimeStep { granularity: Months, step: 1 } }".to_string(),
-        });
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "dataset-tile-regular-time-conflict",
+            "Cannot add tiles to dataset",
+        )
+        .await;
+        assert_eq!(
+            problem.causes,
+            [
+                "Dataset tile times `[TimeInterval [1388534400000, 1388707200000)]` conflict with dataset regularity RegularTimeDimension { origin: TimeInstance(0), step: TimeStep { granularity: Months, step: 1 } }"
+            ]
+        );
 
         Ok(())
     }
@@ -5327,14 +5432,19 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-
-        let read_body: ErrorResponse = read_body_json_as(res).await;
-
-        assert_eq!(read_body, ErrorResponse {
-            error: "CannotAddTilesToDataset".to_string(),
-            message: "Cannot add tiles to dataset: Dataset tile time `[TimeInterval [1388534400000, 1388707200000)]` conflict with existing times `[TimeInterval [1388534400000, 1391212800000)]`".to_string(),
-        });
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "dataset-tile-time-conflict",
+            "Cannot add tiles to dataset",
+        )
+        .await;
+        assert_eq!(
+            problem.causes,
+            [
+                "Dataset tile time `[TimeInterval [1388534400000, 1388707200000)]` conflict with existing times `[TimeInterval [1388534400000, 1391212800000)]`"
+            ]
+        );
 
         Ok(())
     }
@@ -5415,20 +5525,20 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-
-        let read_body: ErrorResponse = read_body_json_as(res).await;
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "dataset-tile-z-index-conflict",
+            "Cannot add tiles to dataset",
+        )
+        .await;
 
         let conflict_tile = "raster/modis_ndvi/tiled/MOD13A2_M_NDVI_2014-01-01_1_1.tif";
-
         assert_eq!(
-            read_body,
-            ErrorResponse {
-                error: "CannotAddTilesToDataset".to_string(),
-                message: format!(
-                    "Cannot add tiles to dataset: Dataset tile z-index of files `[\"{conflict_tile}\"]` conflict with existing tiles with the same z-indexes",
-                ),
-            }
+            problem.causes,
+            [format!(
+                "Dataset tile z-index of files `[\"{conflict_tile}\"]` conflict with existing tiles with the same z-indexes",
+            )]
         );
 
         Ok(())

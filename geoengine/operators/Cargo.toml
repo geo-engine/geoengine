@@ -31,6 +31,7 @@ gdal = { workspace = true }
 gdal-sys = { workspace = true }
 geo = { workspace = true }
 geoengine-datatypes = { path = "../datatypes" }
+geoengine-error = { path = "../error" }
 geoengine-expression = { path = "../expression" }
 geoengine-raster-reader = { path = "../raster-reader", default-features = false }
 ipc-channel = { workspace = true }
