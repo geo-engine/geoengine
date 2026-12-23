@@ -200,7 +200,7 @@ macro_rules! add_2_num {
 }
 
 // TODO: change to [`std::sync::LazyLock'] once stable
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "one entry per function")]
 pub fn init_functions() -> HashMap<&'static str, FunctionGenerator> {
     let mut functions = HashMap::new();
 
