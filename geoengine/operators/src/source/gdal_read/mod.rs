@@ -274,6 +274,8 @@ impl FileRead {
                 } else {
                     reader_mode.tiling_to_dataset_read_advise(&file_grid, grid)
                 };
+                // only overview levels read coarser files: at the full resolution they have no
+                // read advise, as their grid is not the dataset's
                 let file_factor = reader_mode
                     .coarser_file_factor(&file_grid)
                     .unwrap_or(NonZeroUsize::MIN);
@@ -1934,10 +1936,18 @@ mod tests {
 
     /// A TIFF file 3 times coarser than the 256 px dataset of [`tiff_filled_with_3000`], like the
     /// 60 m file of a 10 m band (but not a power of two of it), with levels 2 and 4 of its own.
-    /// Each pixel holds its own position, `y * 256 + x + 1`.
-    fn coarser_tiff_with_positions(dir: &std::path::Path) -> GdalDatasetParameters {
-        let size = 86;
-        let file_path = dir.join("coarser.tif");
+    /// Each pixel holds its own position as stored, `y * 256 + x + 1`. A `south_up` file has its
+    /// first row at the bottom, and its top row at the top of the dataset.
+    fn coarser_tiff_with_positions(dir: &std::path::Path, south_up: bool) -> GdalDatasetParameters {
+        // 261 rows in the dataset's pixels, no multiple of the levels 4, 8 and 16
+        let size = 87;
+        // the top of the file is at 256, its bottom at 256 - 3 * 87 = -5
+        let (name, origin_y, pixel_size_y) = if south_up {
+            ("coarser_south_up.tif", -5., 3.)
+        } else {
+            ("coarser.tif", 256., -3.)
+        };
+        let file_path = dir.join(name);
         let mut dataset = gdal::DriverManager::get_driver_by_name("GTiff")
             .unwrap()
             .create_with_band_type::<u16, _>(&file_path, size, size, 1)
@@ -1946,7 +1956,7 @@ mod tests {
             .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(32632).unwrap())
             .unwrap();
         dataset
-            .set_geo_transform(&[0., 3., 0., 256., 0., -3.])
+            .set_geo_transform(&[0., 3., 0., origin_y, 0., pixel_size_y])
             .unwrap();
         let positions = (0..size * size)
             .map(|i| ((i / size) * 256 + i % size + 1) as u16)
@@ -1965,9 +1975,9 @@ mod tests {
 
         GdalDatasetParameters {
             geo_transform: GdalDatasetGeoTransform {
-                origin_coordinate: (0., 256.).into(),
+                origin_coordinate: (0., origin_y).into(),
                 x_pixel_size: NonZeroFiniteF64::new_unchecked(3.),
-                y_pixel_size: NonZeroFiniteF64::new_unchecked(-3.),
+                y_pixel_size: NonZeroFiniteF64::new_unchecked(pixel_size_y),
             },
             width: size,
             height: size,
@@ -1981,11 +1991,22 @@ mod tests {
     /// of the coarsest level of the file not coarser than the read, placed by the level's real
     /// size. The levels 4, 8 and 16 of the dataset read the coarser file's full resolution, its
     /// level 2, and (lacking a level 5) its level 4.
+    ///
+    /// GDAL builds the levels of a south-up file from its first row, at the bottom. Its 261 rows
+    /// in the dataset's pixels are no multiple of the levels, so the pixels of its levels are
+    /// shifted against the tile grid: each output pixel takes the pixel under its center of the
+    /// level counted from the bottom.
     #[tokio::test]
     async fn it_reads_a_coarser_file_through_blocks_from_its_own_levels() {
+        for south_up in [false, true] {
+            reads_a_coarser_file_through_blocks_from_its_own_levels(south_up).await;
+        }
+    }
+
+    async fn reads_a_coarser_file_through_blocks_from_its_own_levels(south_up: bool) {
         let dir = tempfile::tempdir().unwrap();
         let below = tiff_filled_with_3000(dir.path());
-        let coarser = coarser_tiff_with_positions(dir.path());
+        let coarser = coarser_tiff_with_positions(dir.path(), south_up);
         let dataset_grid = below.spatial_grid_definition();
         // the pixels of the coarser file's levels as they are stored
         let stored: Vec<(usize, Vec<u16>)> = {
@@ -2022,10 +2043,21 @@ mod tests {
                 overview_level: NonZeroUsize::new(level).unwrap(),
             });
             let (level_size, pixels) = &stored[level_index];
-            // the level's pixel under the center of output pixel `p`, in the dataset's pixels:
-            // the file's full resolution is 3 times coarser, its level `level_factor` times more
+            // the file's pixel of the level `level_factor` under the center of the file's pixel
+            // `p` of the dataset's level, counted from the file's first row and column: the
+            // file's full resolution is 3 times coarser than the dataset's
+            let full = 87 * 3;
             let under =
-                |p: usize| ((2 * p + 1) * level * level_size / (2 * 86 * 3)).min(level_size - 1);
+                |p: usize| ((2 * p + 1) * level * level_size / (2 * full)).min(level_size - 1);
+            // a south-up file counts its rows from the bottom: output row `p` has its center
+            // `full - (p + 1/2) * level` rows above it, never on a pixel edge
+            let row_under = |p: usize| {
+                if south_up {
+                    under((2 * full - (2 * p + 1) * level) / (2 * level))
+                } else {
+                    under(p)
+                }
+            };
             let tile_size = 256 / level / 2;
             for tile_y in 0..2 {
                 for tile_x in 0..2 {
@@ -2052,12 +2084,14 @@ mod tests {
                             .into_materialized_masked_grid();
                     for y in 0..tile_size {
                         for x in 0..tile_size {
-                            let (row, column) =
-                                (under(tile_y * tile_size + y), under(tile_x * tile_size + x));
+                            let (row, column) = (
+                                row_under(tile_y * tile_size + y),
+                                under(tile_x * tile_size + x),
+                            );
                             assert_eq!(
                                 tile.inner_grid.data[y * tile_size + x],
                                 pixels[row * level_size + column],
-                                "level {level} (the file's level {level_factor}), tile [{tile_y}, {tile_x}], pixel [{y}, {x}]"
+                                "south up {south_up}, level {level} (the file's level {level_factor}), tile [{tile_y}, {tile_x}], pixel [{y}, {x}]"
                             );
                         }
                     }
