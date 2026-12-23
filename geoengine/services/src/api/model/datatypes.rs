@@ -455,7 +455,7 @@ impl FromStr for SpatialReference {
         match (split.next(), split.next(), split.next()) {
             (Some(authority), Some(code), None) => Ok(Self::new(
                 authority.parse()?,
-                code.parse::<u32>().context(error::ParseU32)?,
+                code.parse::<u32>().context(error::ParseU32 { code })?,
             )),
             _ => Err(error::Error::InvalidSpatialReferenceString {
                 spatial_reference_string: s.into(),
@@ -926,13 +926,7 @@ impl FromStr for DateTimeString {
     type Err = geoengine_datatypes::primitives::DateTimeError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let date_time = chrono::DateTime::<chrono::FixedOffset>::from_str(input).map_err(|e| {
-            Self::Err::DateParse {
-                source: Box::new(e),
-            }
-        })?;
-
-        Ok(date_time.into())
+        geoengine_datatypes::primitives::DateTime::from_str(input).map(Into::into)
     }
 }
 
@@ -2484,11 +2478,10 @@ impl PartialSchema for MlModelName {
 #[cfg(test)]
 mod tests {
     use crate::api::model::datatypes::ClassificationMeasurement;
-    use crate::error::Error;
     use std::collections::BTreeMap;
 
     #[test]
-    fn it_serializes_classification_measurement() -> Result<(), Error> {
+    fn it_serializes_classification_measurement() {
         let measurement = ClassificationMeasurement {
             r#type: Default::default(),
             measurement: "Test".to_string(),
@@ -2498,17 +2491,16 @@ mod tests {
             ]),
         };
 
-        let serialized = serde_json::to_string(&measurement)?;
+        let serialized = serde_json::to_string(&measurement).unwrap();
 
         assert_eq!(
             serialized,
             r#"{"type":"classification","measurement":"Test","classes":{"0":"Class 0","1":"Class 1"}}"#
         );
-        Ok(())
     }
 
     #[test]
-    fn it_deserializes_classification_measurement() -> Result<(), Error> {
+    fn it_deserializes_classification_measurement() {
         let measurement = ClassificationMeasurement {
             r#type: Default::default(),
             measurement: "Test".to_string(),
@@ -2519,10 +2511,9 @@ mod tests {
         };
 
         let serialized = r#"{"type":"classification","measurement":"Test","classes":{"0":"Class 0","1":"Class 1"}}"#;
-        let deserialized: ClassificationMeasurement = serde_json::from_str(serialized)?;
+        let deserialized: ClassificationMeasurement = serde_json::from_str(serialized).unwrap();
 
         assert_eq!(measurement, deserialized);
-        Ok(())
     }
 
     #[test]

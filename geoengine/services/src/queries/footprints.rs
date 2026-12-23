@@ -12,7 +12,6 @@ use crate::{
 };
 use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::{
-    error::BoxedResultExt,
     primitives::{BandSelection, RasterQueryRectangle, SpatialPartition2D, TimeInterval},
     raster::GeoTransform,
     util::Identifier,
@@ -24,6 +23,7 @@ use geoengine_operators::{
         QueryContext, TypedRasterQueryProcessor,
     },
 };
+use snafu::ResultExt;
 
 /// Tells for at most `limit` time steps within `time_interval` where the graph may have data.
 pub async fn raster_footprints<C: SessionContext>(
@@ -41,7 +41,7 @@ pub async fn raster_footprints<C: SessionContext>(
         .await?
         .operator
         .get_raster()
-        .boxed_context(error::ProcessingGraphMustBeOfTypeRaster)?;
+        .context(error::ProcessingGraphMustBeOfTypeRaster)?;
 
     let execution_context = ctx.execution_context()?;
 

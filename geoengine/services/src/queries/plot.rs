@@ -15,12 +15,20 @@ use geoengine_datatypes::{
     spatial_reference::{DefaultCoordinateProjector, SpatialReference},
     util::Identifier,
 };
+use geoengine_error::classified_error;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedPlotOperator, ProcessingGraphOperatorPath, ResultDescriptor,
     TypedPlotOperator, TypedPlotQueryProcessor,
 };
 use snafu::ResultExt;
 use tracing::debug;
+
+/// Errors while the result of a plot query is prepared for its response.
+#[classified_error(module = plot_query_error, strict)]
+pub enum PlotQueryError {
+    #[error(internal, "Cannot serialize the plot to JSON")]
+    SerializePlot { source: serde_json::Error },
+}
 
 /// Computes the plot of a processing graph
 pub(crate) async fn plot<C: SessionContext>(
@@ -104,7 +112,7 @@ pub(crate) async fn plot<C: SessionContext>(
         TypedPlotQueryProcessor::JsonVega(processor) => {
             let chart = processor.plot_query(query_rect, &query_ctx).await?;
 
-            serde_json::to_value(chart).context(error::SerdeJson)?
+            serde_json::to_value(chart).context(plot_query_error::SerializePlot)?
         }
         TypedPlotQueryProcessor::ImagePng(processor) => {
             let png_bytes = processor.plot_query(query_rect, &query_ctx).await?;
@@ -114,7 +122,7 @@ pub(crate) async fn plot<C: SessionContext>(
                 base64::engine::general_purpose::STANDARD.encode(png_bytes)
             );
 
-            serde_json::to_value(data_uri).context(error::SerdeJson)?
+            serde_json::to_value(data_uri).context(plot_query_error::SerializePlot)?
         }
     };
 

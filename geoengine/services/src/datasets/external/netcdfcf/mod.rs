@@ -32,7 +32,6 @@ use gdal::{
 };
 use geoengine_datatypes::{
     dataset::{DataId, DataProviderId, LayerId, NamedData},
-    error::BoxedResultExt,
     operations::image::{Colorizer, RgbaColor},
     primitives::{
         CacheTtlSeconds, DateTime, Measurement, RasterQueryRectangle, TimeInstance,
@@ -329,7 +328,9 @@ pub fn build_netcdf_tree(
 ) -> Result<NetCdfOverview> {
     let provider_path = provider_path
         .canonicalize()
-        .boxed_context(error::InvalidDirectory)?;
+        .context(error::CanonicalizeProviderPath {
+            path: provider_path,
+        })?;
     let path = canonicalize_subpath(&provider_path, dataset_path).map_err(|_| {
         NetCdfCf4DProviderError::FileIsNotInProviderPath {
             file: dataset_path.to_string_lossy().into(),
@@ -402,8 +403,8 @@ pub fn build_netcdf_tree(
 
     Ok(NetCdfOverview {
         file_name: path
-            .strip_prefix(provider_path)
-            .boxed_context(error::DatasetIsNotInProviderPath)?
+            .strip_prefix(&provider_path)
+            .context(error::StripProviderPath { path: &path })?
             .to_string_lossy()
             .to_string(),
         title,
@@ -455,11 +456,12 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
         }
 
         let path = path.to_owned();
+        let file = dataset_id.file_name.clone();
         crate::util::spawn_blocking(move || {
             Self::meta_data_from_netcdf(&path, &dataset_id, cache_ttl)
         })
         .await
-        .boxed_context(error::UnexpectedExecution)?
+        .context(error::ReadMetaDataTask { file })?
     }
 
     #[allow(clippy::too_many_lines)]
@@ -590,9 +592,7 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
             .into_iter()
             .filter_entry(|e| !is_overview_dir(e))
         {
-            let entry = entry.map_err(|e| NetCdfCf4DProviderError::InvalidDirectory {
-                source: Box::new(e),
-            })?;
+            let entry = entry.context(error::InvalidDirectory { path: &self.data })?;
             let path = entry.path();
 
             if !path.is_file() {
@@ -1058,6 +1058,22 @@ impl LayerCollectionIdFn for NetCdfCfIdFn {
     }
 }
 
+/// The entries of the directory `dir_path`, without the directory of the overviews.
+async fn dir_entries_without_overviews(
+    dir_path: &Path,
+    overview_path: &Path,
+) -> std::io::Result<Vec<tokio::fs::DirEntry>> {
+    let mut dir = tokio::fs::read_dir(dir_path).await?;
+
+    let mut entries = vec![];
+    while let Some(entry) = dir.next_entry().await? {
+        if entry.path().canonicalize()? != overview_path.canonicalize()? {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
 async fn listing_from_dir(
     provider_id: DataProviderId,
     provider_name: &str,
@@ -1082,14 +1098,12 @@ async fn listing_from_dir(
         )
     };
 
-    let mut dir = tokio::fs::read_dir(&dir_path).await?;
+    let entries = dir_entries_without_overviews(&dir_path, overview_path)
+        .await
+        .context(error::CannotListDirectory { path: &dir_path })?;
 
     let mut items = vec![];
-    while let Some(entry) = dir.next_entry().await? {
-        if entry.path().canonicalize()? == overview_path.canonicalize()? {
-            continue;
-        }
-
+    for entry in entries {
         if entry.path().is_dir() {
             items.push(CollectionItem::Collection(LayerCollectionListing {
                 r#type: Default::default(),

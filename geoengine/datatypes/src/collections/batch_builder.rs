@@ -1,3 +1,4 @@
+use crate::collections::feature_collection::new_table;
 use crate::collections::{FeatureCollection, VectorDataType};
 use crate::collections::{FeatureCollectionError, TypedFeatureCollection, error};
 use crate::primitives::CacheHint;
@@ -7,12 +8,10 @@ use crate::primitives::{
 };
 use crate::util::Result;
 use crate::util::arrow::ArrowTyped;
-use arrow::array::{
-    ArrayData, ArrayRef, FixedSizeListArray, ListArray, PrimitiveArray, StructArray,
-};
+use arrow::array::{ArrayData, ArrayRef, FixedSizeListArray, ListArray, PrimitiveArray};
 use arrow::buffer::Buffer;
 use arrow::datatypes::{ArrowPrimitiveType, DataType, Field};
-use snafu::ensure;
+use snafu::{ResultExt, ensure};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -153,15 +152,19 @@ impl RawFeatureCollectionBuilder {
 
     #[allow(clippy::unnecessary_wraps)]
     pub fn set_time_intervals(&mut self, values_buffer: Buffer) -> Result<()> {
-        let data = ArrayData::builder(TimeInterval::arrow_data_type())
-            .len(self.num_features)
-            .add_child_data(
-                ArrayData::builder(arrow::datatypes::DataType::Int64)
-                    .len(self.num_features * 2)
-                    .add_buffer(values_buffer)
-                    .build()?,
-            )
-            .build()?;
+        let column = FeatureCollection::<NoGeometry>::TIME_COLUMN_NAME;
+        let build = || {
+            ArrayData::builder(TimeInterval::arrow_data_type())
+                .len(self.num_features)
+                .add_child_data(
+                    ArrayData::builder(arrow::datatypes::DataType::Int64)
+                        .len(self.num_features * 2)
+                        .add_buffer(values_buffer)
+                        .build()?,
+                )
+                .build()
+        };
+        let data = build().context(error::CreateColumn { column })?;
 
         let array = Arc::new(FixedSizeListArray::from(data)) as ArrayRef;
 
@@ -196,21 +199,25 @@ impl RawFeatureCollectionBuilder {
         let num_features = offsets.len() / std::mem::size_of::<i32>() - 1;
         let num_coords = coords.len() / (2 * std::mem::size_of::<f64>());
         let num_floats = num_coords * 2;
-        let data = ArrayData::builder(MultiPoint::arrow_data_type())
-            .len(num_features)
-            .add_buffer(offsets)
-            .add_child_data(
-                ArrayData::builder(Coordinate2D::arrow_data_type())
-                    .len(num_coords)
-                    .add_child_data(
-                        ArrayData::builder(DataType::Float64)
-                            .len(num_floats)
-                            .add_buffer(coords)
-                            .build()?,
-                    )
-                    .build()?,
-            )
-            .build()?;
+        let column = FeatureCollection::<NoGeometry>::GEOMETRY_COLUMN_NAME;
+        let build = || {
+            ArrayData::builder(MultiPoint::arrow_data_type())
+                .len(num_features)
+                .add_buffer(offsets)
+                .add_child_data(
+                    ArrayData::builder(Coordinate2D::arrow_data_type())
+                        .len(num_coords)
+                        .add_child_data(
+                            ArrayData::builder(DataType::Float64)
+                                .len(num_floats)
+                                .add_buffer(coords)
+                                .build()?,
+                        )
+                        .build()?,
+                )
+                .build()
+        };
+        let data = build().context(error::CreateColumn { column })?;
 
         let array = Arc::new(ListArray::from(data)) as ArrayRef;
 
@@ -230,27 +237,31 @@ impl RawFeatureCollectionBuilder {
         let num_lines = (line_offsets.len() / std::mem::size_of::<i32>()) - 1;
         let num_coords = coords.len() / std::mem::size_of::<Coordinate2D>();
         let num_floats = num_coords * 2;
-        let data = ArrayData::builder(MultiLineString::arrow_data_type())
-            .len(num_features)
-            .add_buffer(feature_offsets)
-            .add_child_data(
-                ArrayData::builder(Coordinate2D::arrow_list_data_type())
-                    .len(num_lines)
-                    .add_buffer(line_offsets)
-                    .add_child_data(
-                        ArrayData::builder(Coordinate2D::arrow_data_type())
-                            .len(num_coords)
-                            .add_child_data(
-                                ArrayData::builder(DataType::Float64)
-                                    .len(num_floats)
-                                    .add_buffer(coords)
-                                    .build()?,
-                            )
-                            .build()?,
-                    )
-                    .build()?,
-            )
-            .build()?;
+        let column = FeatureCollection::<NoGeometry>::GEOMETRY_COLUMN_NAME;
+        let build = || {
+            ArrayData::builder(MultiLineString::arrow_data_type())
+                .len(num_features)
+                .add_buffer(feature_offsets)
+                .add_child_data(
+                    ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                        .len(num_lines)
+                        .add_buffer(line_offsets)
+                        .add_child_data(
+                            ArrayData::builder(Coordinate2D::arrow_data_type())
+                                .len(num_coords)
+                                .add_child_data(
+                                    ArrayData::builder(DataType::Float64)
+                                        .len(num_floats)
+                                        .add_buffer(coords)
+                                        .build()?,
+                                )
+                                .build()?,
+                        )
+                        .build()?,
+                )
+                .build()
+        };
+        let data = build().context(error::CreateColumn { column })?;
 
         let array = Arc::new(ListArray::from(data)) as ArrayRef;
 
@@ -272,33 +283,37 @@ impl RawFeatureCollectionBuilder {
         let num_rings = ring_offsets.len() / std::mem::size_of::<i32>() - 1;
         let num_coords = coords.len() / std::mem::size_of::<Coordinate2D>();
         let num_floats = num_coords * 2;
-        let data = ArrayData::builder(MultiPolygon::arrow_data_type())
-            .len(num_features)
-            .add_buffer(feature_offsets)
-            .add_child_data(
-                ArrayData::builder(MultiLineString::arrow_data_type())
-                    .len(num_polygons)
-                    .add_buffer(polygon_offsets)
-                    .add_child_data(
-                        ArrayData::builder(Coordinate2D::arrow_list_data_type())
-                            .len(num_rings)
-                            .add_buffer(ring_offsets)
-                            .add_child_data(
-                                ArrayData::builder(Coordinate2D::arrow_data_type())
-                                    .len(num_coords)
-                                    .add_child_data(
-                                        ArrayData::builder(DataType::Float64)
-                                            .len(num_floats)
-                                            .add_buffer(coords)
-                                            .build()?,
-                                    )
-                                    .build()?,
-                            )
-                            .build()?,
-                    )
-                    .build()?,
-            )
-            .build()?;
+        let column = FeatureCollection::<NoGeometry>::GEOMETRY_COLUMN_NAME;
+        let build = || {
+            ArrayData::builder(MultiPolygon::arrow_data_type())
+                .len(num_features)
+                .add_buffer(feature_offsets)
+                .add_child_data(
+                    ArrayData::builder(MultiLineString::arrow_data_type())
+                        .len(num_polygons)
+                        .add_buffer(polygon_offsets)
+                        .add_child_data(
+                            ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                                .len(num_rings)
+                                .add_buffer(ring_offsets)
+                                .add_child_data(
+                                    ArrayData::builder(Coordinate2D::arrow_data_type())
+                                        .len(num_coords)
+                                        .add_child_data(
+                                            ArrayData::builder(DataType::Float64)
+                                                .len(num_floats)
+                                                .add_buffer(coords)
+                                                .build()?,
+                                        )
+                                        .build()?,
+                                )
+                                .build()?,
+                        )
+                        .build()?,
+                )
+                .build()
+        };
+        let data = build().context(error::CreateColumn { column })?;
 
         let array = Arc::new(ListArray::from(data)) as ArrayRef;
 
@@ -332,7 +347,10 @@ impl RawFeatureCollectionBuilder {
             .len(self.num_features)
             .add_buffer(values_buffer);
 
-        let data = builder.null_bit_buffer(nulls_buffer).build()?;
+        let data = builder
+            .null_bit_buffer(nulls_buffer)
+            .build()
+            .context(error::CreateColumn { column })?;
 
         let array = Arc::new(PrimitiveArray::<T>::from(data)) as ArrayRef;
 
@@ -433,7 +451,7 @@ impl RawFeatureCollectionBuilder {
         arrays.push(time.expect("checked"));
 
         Ok(FeatureCollection::<CollectionType>::new_from_internals(
-            StructArray::try_new(columns.into(), arrays, None)?,
+            new_table(columns, arrays)?,
             self.types.clone(),
             self.cache_hint,
         ))

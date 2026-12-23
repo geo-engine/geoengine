@@ -4,6 +4,7 @@ use crate::layers::listing::LayerCollectionId;
 use crate::machine_learning::MlModelId;
 use crate::projects::ProjectId;
 use crate::users::UserId;
+use crate::util::postgres::{DbDomainError, DbError};
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataProviderId, DatasetId, LayerId};
 use geoengine_error::classified_error;
@@ -59,7 +60,9 @@ impl Role {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, Hash, ToSchema, ToSql, FromSql)]
+#[derive(
+    Debug, PartialEq, Eq, Serialize, Deserialize, Clone, Copy, Hash, ToSchema, ToSql, FromSql,
+)]
 pub enum Permission {
     Read,
     Owner,
@@ -76,12 +79,12 @@ impl std::fmt::Display for Permission {
 
 impl Permission {
     /// Return true if this permission includes the given permission.
-    pub fn allows(&self, permission: &Permission) -> bool {
-        self == permission || (self == &Permission::Owner)
+    pub fn allows(self, permission: Permission) -> bool {
+        self == permission || self == Permission::Owner
     }
 
     /// Return the implied permissions for the given permission.
-    pub fn implied_permissions(&self) -> Vec<Permission> {
+    pub fn implied_permissions(self) -> Vec<Permission> {
         match self {
             Permission::Read => vec![Permission::Read],
             Permission::Owner => vec![Permission::Owner, Permission::Read],
@@ -90,14 +93,14 @@ impl Permission {
 
     /// Return the required permissions for the given permission.
     /// One of the returned permissions must be granted to the user.
-    pub fn required_permissions(&self) -> Vec<Permission> {
+    pub fn required_permissions(self) -> Vec<Permission> {
         match self {
             Permission::Read => vec![Permission::Owner, Permission::Read],
             Permission::Owner => vec![Permission::Owner],
         }
     }
 
-    pub fn is_owner(&self) -> bool {
+    pub fn is_owner(self) -> bool {
         matches!(self, Permission::Owner)
     }
 }
@@ -165,14 +168,14 @@ impl TryFrom<(String, String)> for ResourceId {
         Ok(match value.0.as_str() {
             "layer" => ResourceId::Layer(LayerId(value.1)),
             "layerCollection" => ResourceId::LayerCollection(LayerCollectionId(value.1)),
-            "project" => {
-                ResourceId::Project(ProjectId(Uuid::from_str(&value.1).context(error::Uuid)?))
-            }
-            "dataset" => {
-                ResourceId::DatasetId(DatasetId(Uuid::from_str(&value.1).context(error::Uuid)?))
-            }
+            "project" => ResourceId::Project(ProjectId(
+                Uuid::from_str(&value.1).context(error::Uuid { id: &value.1 })?,
+            )),
+            "dataset" => ResourceId::DatasetId(DatasetId(
+                Uuid::from_str(&value.1).context(error::Uuid { id: &value.1 })?,
+            )),
             "provider" => ResourceId::DataProvider(DataProviderId(
-                Uuid::from_str(&value.1).context(error::Uuid)?,
+                Uuid::from_str(&value.1).context(error::Uuid { id: &value.1 })?,
             )),
             _ => {
                 return Err(Error::InvalidResourceId {
@@ -192,7 +195,7 @@ pub struct PermissionListing {
     pub permission: Permission,
 }
 
-#[classified_error(strict)]
+#[classified_error(module = permission_error, strict)]
 pub enum PermissionDbError {
     #[error(
         permission_denied,
@@ -232,13 +235,55 @@ pub enum PermissionDbError {
     RoleIdDoesNotExist { role_id: RoleId },
     #[error(invalid_input, "Resource Id {resource_id} is not a valid Uuid.")]
     ResourceIdIsNotAValidUuid { resource_id: String },
-    #[error(internal, "An unexpected database error occurred.")]
-    Postgres { source: tokio_postgres::Error },
-    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
-    Bb8 {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+    #[error(wrapping, "Cannot make the user the owner of resource {resource}")]
+    CreateResource {
+        resource: ResourceId,
+        source: DbError,
+    },
+    #[error(
+        wrapping,
+        "Cannot check the permission {permission} for resource {resource}"
+    )]
+    CheckPermission {
+        resource: ResourceId,
+        permission: Permission,
+        source: DbError,
+    },
+    #[error(wrapping, "Cannot check whether user {user} is an admin")]
+    CheckAdmin { user: UserId, source: DbError },
+    #[error(
+        wrapping,
+        "Cannot grant the permission {permission} for resource {resource} to role {role}"
+    )]
+    AddPermission {
+        role: RoleId,
+        resource: ResourceId,
+        permission: Permission,
+        source: DbError,
+    },
+    #[error(
+        wrapping,
+        "Cannot revoke the permission {permission} for resource {resource} from role {role}"
+    )]
+    RemovePermission {
+        role: RoleId,
+        resource: ResourceId,
+        permission: Permission,
+        source: DbError,
+    },
+    #[error(wrapping, "Cannot remove the permissions for resource {resource}")]
+    RemovePermissions {
+        resource: ResourceId,
+        source: DbError,
+    },
+    #[error(wrapping, "Cannot list the permissions for resource {resource}")]
+    ListPermissions {
+        resource: ResourceId,
+        source: DbError,
     },
 }
+
+impl DbDomainError for PermissionDbError {}
 
 /// Management and checking of permissions.
 // TODO: accept references of things that are Into<ResourceId> as well

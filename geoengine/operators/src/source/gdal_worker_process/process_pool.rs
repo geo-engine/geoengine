@@ -1,8 +1,9 @@
 use crate::util::retry::RetryProgress;
 use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use geoengine_error::classified_error;
+use geoengine_error::{Classification, ClassifiedError, ErrorLevel, classified_error};
 use lru::LruCache;
+use snafu::ResultExt;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -15,6 +16,7 @@ use tokio::time::Duration;
 
 use geoengine_datatypes::primitives::CacheHint;
 use geoengine_datatypes::raster::{GridBoundingBox2D, GridBounds, Pixel};
+use ipc_channel::IpcError;
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use rustc_hash::FxHasher;
 
@@ -85,8 +87,62 @@ pub enum GdalProcessPoolError {
     #[error(wrapping, "{source}")]
     IpcProcessError { source: IpcProcessError },
 
-    #[error(internal, "IpcError caused by: {error_str}")]
-    IpcError { error_str: String },
+    /// A file of a dataset cannot be opened: names the file, which the error of the worker
+    /// cannot carry across the process boundary.
+    ///
+    /// Its message names the file, which may be a URL with credentials, so it is never public,
+    /// whatever its source is. Kind and transience come from the source.
+    #[error(with = read_file_classification, "Cannot open '{}'", file.display())]
+    OpenFile {
+        file: std::path::PathBuf,
+        source: Box<GdalProcessPoolError>,
+    },
+
+    /// A read of a file of a dataset failed: names the file, band and window, which the error
+    /// of the worker cannot carry across the process boundary.
+    ///
+    /// Its message names the file, which may be a URL with credentials, so it is never public,
+    /// whatever its source is. Kind and transience come from the source.
+    #[error(
+        with = read_file_classification,
+        "Cannot read the band {band} of '{}' in the window {window}",
+        file.display()
+    )]
+    ReadFile {
+        file: std::path::PathBuf,
+        band: usize,
+        window: super::process_common::GdalReadWindow,
+        source: Box<GdalProcessPoolError>,
+    },
+
+    #[error(internal, caused_by, "Cannot start the GDAL worker {worker_id}")]
+    SpawnWorker {
+        worker_id: usize,
+        source: IpcProcessError,
+    },
+
+    #[error(
+        internal,
+        "Cannot start the thread that talks to the GDAL worker {worker_id}"
+    )]
+    SpawnWorkerThread {
+        worker_id: usize,
+        source: Arc<std::io::Error>,
+    },
+
+    // the IPC errors are shared by `Arc`, since the error is cloned for all callers of a
+    // deduplicated read
+    #[error(internal, "Cannot send a request to the GDAL worker {worker_id}")]
+    SendToWorker {
+        worker_id: usize,
+        source: Arc<IpcError>,
+    },
+
+    #[error(internal, "Cannot receive the response of the GDAL worker {worker_id}")]
+    ReceiveFromWorker {
+        worker_id: usize,
+        source: Arc<IpcError>,
+    },
 
     #[error(internal)]
     WorkerPanic,
@@ -99,17 +155,60 @@ pub enum GdalProcessPoolError {
     CacheClearTimeout,
 }
 
-impl From<IpcProcessError> for GdalProcessPoolError {
-    fn from(source: IpcProcessError) -> Self {
-        GdalProcessPoolError::IpcProcessError { source }
+impl GdalProcessPoolError {
+    /// The error of a failed read of `band` of `file` in `window`: [`Self::OpenFile`] if the
+    /// file cannot be opened, [`Self::ReadFile`] otherwise.
+    pub fn of_failed_read(
+        file: std::path::PathBuf,
+        band: usize,
+        window: super::process_common::GdalReadWindow,
+        source: GdalProcessPoolError,
+    ) -> Self {
+        let source = Box::new(source);
+        if source.is_unopenable_file() {
+            Self::OpenFile { file, source }
+        } else {
+            Self::ReadFile {
+                file,
+                band,
+                window,
+                source,
+            }
+        }
+    }
+
+    /// Whether the file of a read cannot be opened: it is missing, not accessible or not a
+    /// valid dataset.
+    pub fn is_unopenable_file(&self) -> bool {
+        match self {
+            Self::IpcProcessError { source } => source.is_unopenable_file(),
+            Self::OpenFile { .. } => true,
+            Self::ReadFile { source, .. } => source.is_unopenable_file(),
+            Self::SpawnWorker { .. }
+            | Self::SpawnWorkerThread { .. }
+            | Self::SendToWorker { .. }
+            | Self::ReceiveFromWorker { .. }
+            | Self::WorkerPanic
+            | Self::CacheClearTimeout => false,
+        }
     }
 }
 
-impl From<ipc_channel::IpcError> for GdalProcessPoolError {
-    fn from(source: ipc_channel::IpcError) -> Self {
-        GdalProcessPoolError::IpcError {
-            error_str: source.to_string(),
-        }
+/// The classification of [`GdalProcessPoolError::OpenFile`] and [`GdalProcessPoolError::ReadFile`].
+fn read_file_classification(source: &GdalProcessPoolError) -> ErrorLevel<'_> {
+    internal_message_over(source)
+}
+
+/// The kind and transience of `source`, for a level whose message must never be public.
+fn internal_message_over(source: &dyn ClassifiedError) -> ErrorLevel<'_> {
+    Classification::new(source.kind())
+        .internal_message()
+        .caused_by(source)
+}
+
+impl From<IpcProcessError> for GdalProcessPoolError {
+    fn from(source: IpcProcessError) -> Self {
+        GdalProcessPoolError::IpcProcessError { source }
     }
 }
 
@@ -673,7 +772,11 @@ impl GdalProcessPool {
         let mut config = worker_config.clone();
         config.logging.worker_id = worker_id.index();
 
-        let (guard, tx, rx) = spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config)?;
+        let worker_id_index = worker_id.index();
+        let (guard, tx, rx) = spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config)
+            .context(SpawnWorker {
+                worker_id: worker_id_index,
+            })?;
 
         let (job_tx, mut job_rx) = mpsc::unbounded_channel();
 
@@ -682,7 +785,10 @@ impl GdalProcessPool {
             .spawn(move || {
                 Self::worker_companion_loop(worker_id, &tx, &rx, &mut job_rx, &broker_tx);
             })
-            .map_err(|_| GdalProcessPoolError::WorkerPanic)?;
+            .map_err(Arc::new)
+            .context(SpawnWorkerThread {
+                worker_id: worker_id_index,
+            })?;
 
         Ok((guard, handle, job_tx))
     }
@@ -698,20 +804,23 @@ impl GdalProcessPool {
             let job = match command {
                 WorkerCommand::Read(job) => job,
                 WorkerCommand::ClearCaches(reply) => {
-                    let result = sender
-                        .send(WorkerRequest::ClearCaches)
-                        .map_err(GdalProcessPoolError::from)
-                        .and_then(|()| Self::recv_skipping_throttled(receiver, |_| {}))
-                        .and_then(|response| match response {
-                            WorkerResponse::CachesCleared => Ok(()),
-                            other => Err(IpcProcessError::IpcOther {
-                                msg: format!(
-                                    "Unexpected worker response: expected CachesCleared, received {}",
-                                    other.variant_name()
-                                ),
-                            }
-                            .into()),
-                        });
+                    let result =
+                        Self::send_to_worker(worker_id, sender, WorkerRequest::ClearCaches)
+                            .and_then(|()| {
+                                Self::recv_skipping_throttled(worker_id, receiver, |_| {})
+                            })
+                            .and_then(|response| {
+                                match response {
+                        WorkerResponse::CachesCleared => Ok(()),
+                        other => Err(IpcProcessError::IpcOther {
+                            msg: format!(
+                                "Unexpected worker response: expected CachesCleared, received {}",
+                                other.variant_name()
+                            ),
+                        }
+                        .into()),
+                    }
+                            });
                     let failed = result.is_err();
                     let notification = if failed {
                         BrokerCommand::WorkerDiedDuringClear { worker_id }
@@ -794,14 +903,13 @@ impl GdalProcessPool {
         job: &WorkerJob,
         broker_tx: &mpsc::Sender<BrokerCommand>,
     ) -> Result<Result<IpcProcessRasterResult, HandedBackRead>, GdalProcessPoolError> {
-        sender
-            .send(WorkerRequest::Read {
-                // kept to hand the read back to the broker if it is rate limited
-                message: Box::new(job.request.clone()),
-                retry: Some(job.retry),
-            })
-            .map_err(GdalProcessPoolError::from)?;
-        let response = Self::recv_skipping_throttled(receiver, |event| {
+        let request = WorkerRequest::Read {
+            // kept to hand the read back to the broker if it is rate limited
+            message: Box::new(job.request.clone()),
+            retry: Some(job.retry),
+        };
+        Self::send_to_worker(worker_id, sender, request)?;
+        let response = Self::recv_skipping_throttled(worker_id, receiver, |event| {
             tracing::debug!(
                 http_status = event.http_status,
                 retry_in = ?event.retry_in,
@@ -834,15 +942,35 @@ impl GdalProcessPool {
     /// Receives the next response of a worker that is not a [`WorkerResponse::Throttled`],
     /// handing those to `on_throttled`: a worker sends them while it reads, before the result.
     fn recv_skipping_throttled(
+        worker_id: WorkerId,
         receiver: &IpcReceiver<WorkerResponse>,
         mut on_throttled: impl FnMut(ThrottleEvent),
     ) -> Result<WorkerResponse, GdalProcessPoolError> {
         loop {
-            match receiver.recv()? {
+            let response = receiver
+                .recv()
+                .map_err(Arc::new)
+                .context(ReceiveFromWorker {
+                    worker_id: worker_id.index(),
+                })?;
+            match response {
                 WorkerResponse::Throttled(event) => on_throttled(event),
                 response => return Ok(response),
             }
         }
+    }
+
+    fn send_to_worker(
+        worker_id: WorkerId,
+        sender: &IpcSender<WorkerRequest>,
+        request: WorkerRequest,
+    ) -> Result<(), GdalProcessPoolError> {
+        sender
+            .send(request)
+            .map_err(Arc::new)
+            .context(SendToWorker {
+                worker_id: worker_id.index(),
+            })
     }
 
     fn respawn_worker(
@@ -2099,6 +2227,127 @@ mod tests {
         GridBoundingBox2D::new(GridIdx2D::new(min), GridIdx2D::new(max)).unwrap()
     }
 
+    /// An error with a public message, which `ReadFile` must not make public.
+    #[classified_error]
+    #[error(invalid_input, transient, "The file is not a raster")]
+    struct PublicError;
+
+    #[test]
+    fn it_keeps_the_message_of_a_read_file_internal_over_a_public_source() {
+        let source = PublicError;
+        assert_eq!(source.visibility(), geoengine_error::Visibility::Public);
+
+        let level = internal_message_over(&source);
+
+        let classification = level.classification();
+        assert_eq!(
+            classification.kind(),
+            geoengine_error::ErrorKind::InvalidInput
+        );
+        assert!(classification.is_transient());
+        assert_eq!(
+            classification.visibility(),
+            geoengine_error::Visibility::Internal
+        );
+    }
+
+    #[test]
+    fn it_takes_kind_and_transience_of_a_read_file_from_its_source() {
+        let error = GdalProcessPoolError::ReadFile {
+            file: PathBuf::from("/vsicurl/https://user:secret@example.com/file.tif"),
+            band: 1,
+            window: super::super::process_common::GdalReadWindow::new(
+                GridIdx2D::new([0, 0]),
+                geoengine_datatypes::raster::GridShape2D::new([512, 512]),
+            ),
+            source: Box::new(GdalProcessPoolError::IpcProcessError {
+                source: IpcProcessError::GdalError {
+                    kind: super::super::process_common::IpcProcessGdalErrorKind::ConnectionTimeout,
+                    details: "timeout".to_string(),
+                },
+            }),
+        };
+
+        assert_eq!(error.kind(), geoengine_error::ErrorKind::External);
+        assert!(error.is_transient());
+        assert_eq!(error.visibility(), geoengine_error::Visibility::Internal);
+        assert!(
+            !geoengine_error::ErrorReport::public(&error)
+                .to_string()
+                .contains("secret")
+        );
+    }
+
+    #[test]
+    fn it_tells_a_file_that_cannot_be_opened_from_a_failed_read() {
+        use super::super::process_common::IpcProcessGdalErrorKind;
+
+        let window = super::super::process_common::GdalReadWindow::new(
+            GridIdx2D::new([0, 0]),
+            geoengine_datatypes::raster::GridShape2D::new([512, 512]),
+        );
+        let gdal_error = |kind| GdalProcessPoolError::IpcProcessError {
+            source: IpcProcessError::GdalError {
+                kind,
+                details: "details".to_string(),
+            },
+        };
+        let failed_read = |kind| {
+            GdalProcessPoolError::of_failed_read(
+                PathBuf::from("/data/file.tif"),
+                1,
+                window,
+                gdal_error(kind),
+            )
+            .to_string()
+        };
+
+        for kind in [
+            IpcProcessGdalErrorKind::FileNotFound,
+            IpcProcessGdalErrorKind::AccessDenied,
+            IpcProcessGdalErrorKind::InvalidDataset,
+        ] {
+            assert_eq!(failed_read(kind), "Cannot open '/data/file.tif'");
+        }
+        for kind in [
+            IpcProcessGdalErrorKind::ConnectionTimeout,
+            IpcProcessGdalErrorKind::Unknown,
+        ] {
+            assert_eq!(
+                failed_read(kind),
+                "Cannot read the band 1 of '/data/file.tif' in the window of 512x512 pixels at (0, 0)"
+            );
+        }
+    }
+
+    #[test]
+    fn it_keeps_the_message_of_a_file_that_cannot_be_opened_internal() {
+        use super::super::process_common::IpcProcessGdalErrorKind;
+
+        let error = GdalProcessPoolError::of_failed_read(
+            PathBuf::from("/vsicurl/https://user:secret@example.com/file.tif"),
+            1,
+            super::super::process_common::GdalReadWindow::new(
+                GridIdx2D::new([0, 0]),
+                geoengine_datatypes::raster::GridShape2D::new([512, 512]),
+            ),
+            GdalProcessPoolError::IpcProcessError {
+                source: IpcProcessError::GdalError {
+                    kind: IpcProcessGdalErrorKind::FileNotFound,
+                    details: "not found".to_string(),
+                },
+            },
+        );
+
+        assert!(matches!(error, GdalProcessPoolError::OpenFile { .. }));
+        assert_eq!(error.visibility(), geoengine_error::Visibility::Internal);
+        assert!(
+            !geoengine_error::ErrorReport::public(&error)
+                .to_string()
+                .contains("secret")
+        );
+    }
+
     #[test]
     fn it_reports_only_the_first_valid_header_of_a_file_as_new() {
         let infos = HeaderCache::default();
@@ -2655,8 +2904,8 @@ mod tests {
             if disconnect {
                 drop(ack0);
             } else {
-                ack0.send(Err(GdalProcessPoolError::IpcError {
-                    error_str: "clear failed".to_owned(),
+                ack0.send(Err(GdalProcessPoolError::IpcProcessError {
+                    source: IpcProcessError::Disconnected,
                 }))
                 .unwrap();
             }
@@ -2668,7 +2917,9 @@ mod tests {
             } else {
                 assert!(matches!(
                     error,
-                    GdalProcessPoolError::IpcError { error_str } if error_str == "clear failed"
+                    GdalProcessPoolError::IpcProcessError {
+                        source: IpcProcessError::Disconnected
+                    }
                 ));
             }
         }
@@ -4247,9 +4498,10 @@ mod tests {
         sender.send(WorkerResponse::CachesCleared).unwrap();
 
         let mut events = Vec::new();
-        let response =
-            GdalProcessPool::recv_skipping_throttled(&receiver, |event| events.push(event))
-                .unwrap();
+        let response = GdalProcessPool::recv_skipping_throttled(WorkerId(0), &receiver, |event| {
+            events.push(event);
+        })
+        .unwrap();
 
         assert!(matches!(response, WorkerResponse::CachesCleared));
         assert_eq!(events, vec![throttle_event(500), throttle_event(1000)]);

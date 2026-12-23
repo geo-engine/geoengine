@@ -2,6 +2,7 @@ use crate::api::model::datatypes::{
     DatasetId, SpatialReference, SpatialReferenceOption, TimeInstance, TimeInterval,
 };
 use crate::datasets::external::netcdfcf::NetCdfCf4DProviderError;
+use crate::util::postgres::DbDomainError;
 use crate::util::problem::problem_response_error;
 use crate::{
     layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
@@ -30,16 +31,17 @@ pub enum Error {
     Operator {
         source: geoengine_operators::error::Error,
     },
-    #[error(invalid_input, internal_message, "Uuid error: {source}")]
-    Uuid { source: uuid::Error },
-    #[error(internal, "Serde json error: {source}")]
-    SerdeJson { source: serde_json::Error },
-    #[error(internal)]
-    Io { source: std::io::Error },
+    #[error(invalid_input, "The id '{id}' is not a UUID")]
+    Uuid { id: String, source: uuid::Error },
     /// The web server failed to bind or to run.
     #[error(wrapping, "The web server failed")]
     WebServer {
         source: crate::server::WebServerError,
+    },
+    /// The request itself is malformed, e.g. its query string.
+    #[error(transparent)]
+    Request {
+        source: crate::util::problem::RequestError,
     },
     #[error(transparent)]
     SpawnedTask {
@@ -49,30 +51,24 @@ pub enum Error {
     #[error(internal)]
     TokioSignal { source: std::io::Error },
 
-    #[error(external, transience = reqwest_transience)]
-    Reqwest { source: reqwest::Error },
-    #[error(invalid_input, internal_message, "Unable to parse url: {source}")]
-    Url { source: url::ParseError },
-    #[error(internal)]
-    Proj { source: proj::ProjError },
-
-    #[error(internal, no_context)]
-    TraceOltp {
-        source: opentelemetry_otlp::ExporterBuildError,
+    /// The address of the server, which its `[web]` settings define, is not a valid URL.
+    #[error(internal, "The address '{url}' of the server is not a valid URL")]
+    InvalidServerUrl {
+        url: String,
+        source: url::ParseError,
+    },
+    /// A URL of the server, e.g. a link in a response, cannot be built from its address.
+    #[error(internal, "Cannot join the path '{path}' to the server URL '{base}'")]
+    JoinServerUrl {
+        base: url::Url,
+        path: String,
+        source: url::ParseError,
     },
 
     #[error(internal)]
     TokioChannelSend,
 
-    #[error(
-        invalid_input,
-        internal_message,
-        "Unable to parse query string: {}",
-        source
-    )]
-    UnableToParseQueryString { source: serde_urlencoded::de::Error },
-
-    #[error(internal, "Unable to serialize query string: {}", source)]
+    #[error(internal, "Cannot serialize the query string")]
     UnableToSerializeQueryString {
         source: serde_urlencoded::ser::Error,
     },
@@ -98,8 +94,6 @@ pub enum Error {
     Duplicate { reason: String },
     #[error(unauthenticated, "User does not exist or password is wrong.")]
     LoginFailed,
-    #[error(internal)]
-    LogoutFailed,
     #[error(unauthenticated, "The session id is invalid.")]
     InvalidSession,
     #[error(unauthenticated, "Invalid admin token")]
@@ -125,20 +119,14 @@ pub enum Error {
     ProjectDeleteFailed,
     #[error(permission_denied)]
     PermissionFailed,
-    #[error(
-        label,
-        recover(crate::permissions::PermissionDbError),
-        fallback(permission_denied, internal_message),
-        "A permission error occurred"
-    )]
-    PermissionDb { source: Box<dyn ErrorSource> },
-    #[error(
-        label,
-        recover(crate::users::RoleDbError),
-        fallback(internal),
-        "A role error occurred"
-    )]
-    RoleDb { source: Box<dyn ErrorSource> },
+    #[error(label, "A permission error occurred")]
+    PermissionDb {
+        source: crate::permissions::PermissionDbError,
+    },
+    #[error(label, "A role error occurred")]
+    RoleDb { source: crate::users::RoleDbError },
+    #[error(transparent)]
+    UserDb { source: crate::users::UserDbError },
     #[error(permission_denied)]
     ProjectDbUnauthorized,
 
@@ -163,14 +151,6 @@ pub enum Error {
 
     #[error(not_found)]
     NoProcessingGraphForGivenId,
-
-    #[error(internal)]
-    TokioPostgres {
-        source: bb8_postgres::tokio_postgres::Error,
-    },
-
-    #[error(internal, transient)]
-    TokioPostgresTimeout,
 
     #[error(
         internal,
@@ -283,12 +263,6 @@ pub enum Error {
     UnknownUploadId,
     #[error(invalid_input)]
     PathIsNotAFile,
-    #[error(
-        invalid_input,
-        internal_message,
-        "Failed loading multipart body: {reason}"
-    )]
-    Multipart { reason: String },
     #[error(invalid_input)]
     InvalidUploadFileName,
     #[error(invalid_input)]
@@ -309,8 +283,6 @@ pub enum Error {
     DatasetInvalidLayerName { layer_name: String },
     #[error(invalid_input)]
     DatasetHasNoAutoImportableLayer,
-    #[error(internal, "GdalError: {}", source)]
-    Gdal { source: gdal::errors::GdalError },
     #[error(invalid_input)]
     EmptyDatasetCannotBeImported,
     #[error(invalid_input)]
@@ -335,16 +307,6 @@ pub enum Error {
         "Irregular time dimensions are not supported by the STAC provider"
     )]
     StacIrregularTimeDimensionNotSupported,
-    #[error(
-        external,
-        internal_message,
-        "Failed to parse stac response from '{url}'. Error: {error}\nOriginal Response: {response}"
-    )]
-    StacJsonResponse {
-        url: String,
-        response: String,
-        error: serde_json::Error,
-    },
     #[error(invalid_input)]
     RasterDataTypeNotSupportByGdal,
 
@@ -367,11 +329,6 @@ pub enum Error {
     PangaeaNoTsv,
     #[error(external)]
     GfbioMissingAbcdField,
-    #[error(
-        external,
-        "The response from the EDR server does not match the expected format."
-    )]
-    EdrInvalidMetadataFormat,
     #[error(invalid_input)]
     ExpectedExternalDataId,
     #[error(invalid_input)]
@@ -381,11 +338,6 @@ pub enum Error {
     Nature40UnknownRasterDbname,
     #[error(external)]
     Nature40WcsDatasetMissingLabelInMetadata,
-
-    #[error(internal, "FlexiLogger initialization error")]
-    Logger {
-        source: flexi_logger::FlexiLoggerError,
-    },
 
     #[error(invalid_input, "Spatial reference system '{srs_string}' is unknown")]
     UnknownSrsString { srs_string: String },
@@ -477,6 +429,16 @@ pub enum Error {
     #[error(label, no_context)]
     LayerDb { source: crate::layers::LayerDbError },
 
+    #[error(transparent)]
+    DatasetDb {
+        source: crate::datasets::DatasetDbError,
+    },
+
+    #[error(transparent)]
+    ProcessingGraphDb {
+        source: crate::processing_graphs::registry::ProcessingGraphDbError,
+    },
+
     #[error(wrapping, no_context, "{source}")]
     ProjectDb {
         source: crate::projects::error::ProjectDbError,
@@ -508,8 +470,10 @@ pub enum Error {
         source: crate::api::handlers::processing_graphs::ProcessingGraphApiError,
     },
 
-    #[error(invalid_input)]
-    Api { source: anyhow::Error },
+    #[error(transparent)]
+    ProcessingGraphConversion {
+        source: crate::api::model::processing_graphs::error::ProcessingGraphConversionError,
+    },
 
     #[error(
         invalid_input,
@@ -542,8 +506,12 @@ pub enum Error {
         is: i64,
     },
 
-    #[error(invalid_input, internal_message, "ParseU32: {}", source)]
+    #[error(
+        invalid_input,
+        "The code '{code}' of the spatial reference is not a number"
+    )]
     ParseU32 {
+        code: String,
         source: <u32 as std::str::FromStr>::Err,
     },
     #[error(
@@ -588,9 +556,6 @@ pub enum Error {
     #[error(invalid_input, "{message}")]
     UnsupportedRequest { message: String },
 
-    #[error(invalid_input, internal_message, "Invalid number: {}", source)]
-    InvalidNumber { source: typed_floats::InvalidNumber },
-
     #[error(internal)]
     UnexpectedInvalidDbTypeConversion,
 
@@ -601,6 +566,11 @@ pub enum Error {
         found
     )]
     UnexpectedDatabaseVersionDuringMigration { expected: String, found: String },
+
+    #[error(transparent)]
+    DatabaseSetup {
+        source: crate::contexts::DatabaseSetupError,
+    },
 
     #[error(
         internal,
@@ -698,6 +668,86 @@ pub enum Error {
         "Dataset tile z-index of files `{files:?}` conflict with existing tiles with the same z-indexes"
     )]
     DatasetTileZIndexConflict { files: Vec<String> },
+
+    #[error(transparent)]
+    Edr {
+        source: crate::datasets::external::edr::EdrProviderError,
+    },
+
+    #[error(transparent)]
+    Gbif {
+        source: crate::datasets::external::gbif::GbifError,
+    },
+
+    #[error(transparent)]
+    GfbioAbcd {
+        source: crate::datasets::external::gfbio_abcd::GfbioAbcdError,
+    },
+
+    #[error(transparent)]
+    GfbioCollections {
+        source: crate::datasets::external::gfbio_collections::GfbioCollectionsError,
+    },
+
+    #[error(transparent)]
+    Pangaea {
+        source: crate::datasets::external::pangaea::PangaeaError,
+    },
+
+    #[error(transparent)]
+    SentinelS2L2aCogs {
+        source: crate::datasets::external::sentinel_s2_l2a_cogs::SentinelS2L2aCogsError,
+    },
+
+    #[error(transparent)]
+    StacClient {
+        source: crate::datasets::external::stac::StacClientError,
+    },
+
+    #[error(transparent)]
+    StacAuth {
+        source: crate::datasets::external::stac::StacAuthError,
+    },
+
+    #[error(transparent)]
+    AddFromDirectory {
+        source: crate::layers::add_from_directory::AddFromDirectoryError,
+    },
+
+    #[error(transparent)]
+    DbType {
+        source: crate::contexts::DbTypeError,
+    },
+
+    #[error(transparent)]
+    ProcessingGraphJson {
+        source: crate::processing_graphs::processing_graph::ProcessingGraphJsonError,
+    },
+
+    #[error(transparent)]
+    PlotQuery {
+        source: crate::queries::plot::PlotQueryError,
+    },
+
+    #[error(transparent)]
+    CreateDatasetFromProcessingGraph {
+        source: crate::datasets::CreateDatasetFromProcessingGraphError,
+    },
+
+    #[error(transparent)]
+    Wms {
+        source: crate::api::handlers::wms::WmsError,
+    },
+
+    #[error(transparent)]
+    Upload {
+        source: crate::api::handlers::upload::UploadError,
+    },
+
+    #[error(transparent)]
+    UploadInspection {
+        source: crate::api::handlers::datasets::UploadInspectionError,
+    },
 }
 
 /// The classification of [`Error::Unauthorized`], which wraps every error of the authentication
@@ -724,29 +774,10 @@ fn unauthorized_classification(source: &Error) -> ErrorLevel<'_> {
     }
 }
 
-/// The classification of a failure to get a database connection from the pool: only a timeout of
-/// the pool is transient.
-pub(crate) fn bb8_classification(
-    source: &bb8_postgres::bb8::RunError<tokio_postgres::Error>,
-) -> ErrorLevel<'static> {
-    match source {
-        bb8_postgres::bb8::RunError::User(_) => Classification::internal().into(),
-        bb8_postgres::bb8::RunError::TimedOut => Classification::internal().transient().into(),
-    }
-}
-
 /// Whether retrying a failed HTTP request to an external service may succeed: after a timeout,
-/// a connection failure, rate limiting or an unavailable gateway or service.
+/// a connection failure, rate limiting or a server error.
 pub(crate) fn reqwest_transience(error: &reqwest::Error) -> Transience {
-    let transient_status = error.status().is_some_and(|status| {
-        matches!(
-            status,
-            reqwest::StatusCode::TOO_MANY_REQUESTS
-                | reqwest::StatusCode::BAD_GATEWAY
-                | reqwest::StatusCode::SERVICE_UNAVAILABLE
-                | reqwest::StatusCode::GATEWAY_TIMEOUT
-        )
-    });
+    let transient_status = error.status().is_some_and(is_transient_http_status);
     if error.is_timeout() || error.is_connect() || transient_status {
         Transience::Transient
     } else {
@@ -754,96 +785,23 @@ pub(crate) fn reqwest_transience(error: &reqwest::Error) -> Transience {
     }
 }
 
+/// Whether retrying a request that a service answered with `status` may succeed: after a server
+/// error, rate limiting or a request timeout.
+pub(crate) fn is_transient_http_status(status: reqwest::StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            reqwest::StatusCode::TOO_MANY_REQUESTS | reqwest::StatusCode::REQUEST_TIMEOUT
+        )
+}
+
 problem_response_error!(Error);
+
+impl DbDomainError for Error {}
 
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", ErrorReport::new(self))
-    }
-}
-
-impl From<bb8_postgres::bb8::RunError<<bb8_postgres::PostgresConnectionManager<bb8_postgres::tokio_postgres::NoTls> as bb8_postgres::bb8::ManageConnection>::Error>> for Error {
-    fn from(e: bb8_postgres::bb8::RunError<<bb8_postgres::PostgresConnectionManager<bb8_postgres::tokio_postgres::NoTls> as bb8_postgres::bb8::ManageConnection>::Error>) -> Self {
-        match e {
-            bb8_postgres::bb8::RunError::User(e) => Self::TokioPostgres { source: e },
-            bb8_postgres::bb8::RunError::TimedOut => Self::TokioPostgresTimeout,
-        }
-    }
-}
-
-// TODO: remove automatic conversion to our Error because we do not want to leak database internals in the API
-
-impl From<bb8_postgres::tokio_postgres::error::Error> for Error {
-    fn from(e: bb8_postgres::tokio_postgres::error::Error) -> Self {
-        Self::TokioPostgres { source: e }
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(e: serde_json::Error) -> Self {
-        Self::SerdeJson { source: e }
-    }
-}
-
-impl From<serde_urlencoded::de::Error> for Error {
-    fn from(e: serde_urlencoded::de::Error) -> Self {
-        Self::UnableToParseQueryString { source: e }
-    }
-}
-
-impl From<serde_urlencoded::ser::Error> for Error {
-    fn from(e: serde_urlencoded::ser::Error) -> Self {
-        Self::UnableToSerializeQueryString { source: e }
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Self::Io { source: e }
-    }
-}
-
-impl From<gdal::errors::GdalError> for Error {
-    fn from(gdal_error: gdal::errors::GdalError) -> Self {
-        Self::Gdal { source: gdal_error }
-    }
-}
-
-impl From<reqwest::Error> for Error {
-    fn from(source: reqwest::Error) -> Self {
-        Self::Reqwest { source }
-    }
-}
-
-impl From<axum::extract::multipart::MultipartError> for Error {
-    fn from(source: axum::extract::multipart::MultipartError) -> Self {
-        Self::Multipart {
-            reason: source.body_text(),
-        }
-    }
-}
-
-impl From<url::ParseError> for Error {
-    fn from(source: url::ParseError) -> Self {
-        Self::Url { source }
-    }
-}
-
-impl From<flexi_logger::FlexiLoggerError> for Error {
-    fn from(source: flexi_logger::FlexiLoggerError) -> Self {
-        Self::Logger { source }
-    }
-}
-
-impl From<proj::ProjError> for Error {
-    fn from(source: proj::ProjError) -> Self {
-        Self::Proj { source }
-    }
-}
-
-impl From<typed_floats::InvalidNumber> for Error {
-    fn from(source: typed_floats::InvalidNumber) -> Self {
-        Error::InvalidNumber { source }
     }
 }
 
@@ -895,18 +853,32 @@ mod classification_tests {
         );
     }
 
+    /// A session lookup that gets no connection from the pool in time.
+    fn session_lookup_pool_timeout() -> Error {
+        Error::UserDb {
+            source: crate::users::UserDbError::LoadSession {
+                source: crate::util::postgres::DbError::Pool {
+                    source: bb8_postgres::bb8::RunError::TimedOut,
+                },
+            },
+        }
+    }
+
     #[test]
     fn it_classifies_a_database_pool_timeout_as_transient() {
-        let error = Error::TokioPostgresTimeout;
+        let error = session_lookup_pool_timeout();
 
         assert_eq!(error.kind(), ErrorKind::Internal);
         assert!(error.is_transient());
     }
 
     #[test]
-    fn it_keeps_io_errors_internal() {
-        let error = Error::Io {
-            source: std::io::Error::other("/var/lib/geoengine/upload: permission denied"),
+    fn it_keeps_io_errors_of_server_files_internal() {
+        let error = Error::Upload {
+            source: crate::api::handlers::upload::UploadError::WriteUploadedFile {
+                path: "/var/lib/geoengine/upload/file.csv".into(),
+                source: std::io::Error::other("permission denied"),
+            },
         };
 
         assert_eq!(error.kind(), ErrorKind::Internal);
@@ -958,9 +930,12 @@ mod classification_tests {
     #[test]
     fn it_takes_kind_and_transience_of_a_pool_timeout_inside_a_permission_db_error() {
         let error = Error::PermissionDb {
-            source: Box::new(PermissionDbError::Bb8 {
-                source: bb8_postgres::bb8::RunError::TimedOut,
-            }),
+            source: PermissionDbError::CheckAdmin {
+                user: crate::users::UserId::from_u128(1),
+                source: crate::util::postgres::DbError::Pool {
+                    source: bb8_postgres::bb8::RunError::TimedOut,
+                },
+            },
         };
 
         assert_eq!(error.kind(), ErrorKind::Internal);
@@ -980,7 +955,7 @@ mod classification_tests {
     #[test]
     fn it_keeps_a_session_lookup_timeout_inside_unauthorized_internal_and_transient() {
         let error = Error::Unauthorized {
-            source: Box::new(Error::TokioPostgresTimeout),
+            source: Box::new(session_lookup_pool_timeout()),
         };
 
         assert_eq!(error.kind(), ErrorKind::Internal);
@@ -988,11 +963,11 @@ mod classification_tests {
     }
 
     #[test]
-    fn it_delegates_role_db_errors_to_the_recovered_source() {
+    fn it_delegates_role_db_errors_to_their_source() {
         let error = Error::RoleDb {
-            source: Box::new(RoleDbError::RoleAlreadyExists {
+            source: RoleDbError::RoleAlreadyExists {
                 role_name: "foo".to_string(),
-            }),
+            },
         };
 
         assert_eq!(error.kind(), ErrorKind::Conflict);
@@ -1001,7 +976,7 @@ mod classification_tests {
     #[test]
     fn it_stays_transient_below_a_level_with_an_own_kind() {
         let error = OgcApiError::Service {
-            source: Error::TokioPostgresTimeout,
+            source: session_lookup_pool_timeout(),
         };
 
         assert_eq!(error.kind(), ErrorKind::Internal);

@@ -12,8 +12,9 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::primitives::{CacheHint, ColumnSelection};
 use geoengine_datatypes::util::{NonNegativeFiniteF64, PositiveFiniteF64};
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{ResultExt, ensure};
 
 use crate::adapters::FeatureCollectionStreamExt;
 use crate::engine::{
@@ -33,6 +34,19 @@ use super::aggregates::{AttributeAggregate, AttributeAggregateType, StringSample
 use super::circle_radius_model::CircleRadiusModel;
 use super::grid::Grid;
 use super::quadtree::CircleMergingQuadtree;
+
+/// Errors of the visual point clustering while it clusters the points.
+#[classified_error(module = visual_point_clustering_error, strict)]
+pub enum VisualPointClusteringError {
+    #[error(
+        invalid_input,
+        "Cannot scale the circle radii to the resolution {resolution}"
+    )]
+    ScaleCircleRadii {
+        resolution: PositiveFiniteF64,
+        source: typed_floats::InvalidNumber,
+    },
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -406,7 +420,11 @@ impl QueryProcessor for VisualPointClusteringProcessor {
             .iter()
             .map(|(name, column_info)| (name.clone(), column_info.data_type))
             .collect();
-        let scaled_radius_model = self.radius_model.with_scaled_radii(self.resolution)?;
+        let resolution = self.resolution;
+        let scaled_radius_model = self
+            .radius_model
+            .with_scaled_radii(resolution)
+            .context(visual_point_clustering_error::ScaleCircleRadii { resolution })?;
 
         let initial_grid_fold_state = Result::<GridFoldState>::Ok(GridFoldState {
             grid: Grid::new(query.spatial_bounds().spatial_bounds(), scaled_radius_model),

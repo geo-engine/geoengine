@@ -63,9 +63,6 @@ pub enum Error {
     )]
     InvalidMeasurement { expected: String, found: String },
 
-    #[error(internal, "CsvSource Error: {}", source)]
-    CsvSourceReader { source: csv::Error },
-
     #[error(internal, "CsvSource Error: {}", details)]
     CsvSource { details: String },
 
@@ -133,14 +130,8 @@ pub enum Error {
     #[error(invalid_input, "Column {} does not exist", column)]
     ColumnDoesNotExist { column: String },
 
-    #[error(internal, "GdalError: {}", source)]
-    Gdal { source: gdal::errors::GdalError },
-
-    #[error(internal, "IOError: {}", source)]
-    Io { source: std::io::Error },
-
-    #[error(internal, "SerdeJsonError: {}", source)]
-    SerdeJson { source: serde_json::Error },
+    #[error(internal, "Cannot serialize the operator to JSON for its canonic name")]
+    SerializeCanonicOperatorName { source: serde_json::Error },
 
     #[error(invalid_input)]
     InvalidExpression,
@@ -174,9 +165,6 @@ pub enum Error {
         found
     )]
     InvalidVectorType { expected: String, found: String },
-
-    #[error(invalid_input, internal_message, "Invalid number: {}", source)]
-    InvalidNumber { source: typed_floats::InvalidNumber },
 
     #[error(invalid_input, "Column types do not match: {:?} - {:?}", left, right)]
     ColumnTypeMismatch {
@@ -245,9 +233,6 @@ pub enum Error {
     DatasetMetaData {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-
-    #[error(internal)]
-    Arrow { source: arrow::error::ArrowError },
 
     #[error(
         internal,
@@ -524,6 +509,41 @@ pub enum Error {
         source: crate::processing::LineSimplificationError,
     },
 
+    #[error(transparent)]
+    CsvSourceReader {
+        source: crate::source::CsvSourceError,
+    },
+
+    #[error(transparent)]
+    PointInPolygonFilter {
+        source: crate::processing::PointInPolygonFilterError,
+    },
+
+    #[error(transparent)]
+    VisualPointClustering {
+        source: crate::processing::VisualPointClusteringError,
+    },
+
+    #[error(transparent)]
+    StatisticsPlot {
+        source: crate::plot::StatisticsPlotError,
+    },
+
+    #[error(transparent)]
+    OgrSource {
+        source: crate::source::OgrSourceError,
+    },
+
+    #[error(transparent)]
+    GdalDataset {
+        source: crate::util::gdal::GdalDatasetError,
+    },
+
+    #[error(transparent)]
+    GeoTiffCreation {
+        source: crate::util::raster_stream_to_geotiff::GeoTiffCreationError,
+    },
+
     #[error(label, no_context, "PngCreation error: {source}")]
     PngCreation {
         source: crate::util::raster_stream_to_png::PngCreationError,
@@ -630,9 +650,6 @@ pub enum Error {
     #[error(internal)]
     ReprojectionFailed,
 
-    #[error(internal, "PostgresError: {}", source)]
-    Postgres { source: tokio_postgres::Error },
-
     #[error(with = bb8_classification, "Bb8PostgresError: {}", source)]
     Bb8Postgres {
         source: bb8::RunError<tokio_postgres::Error>,
@@ -722,41 +739,9 @@ mod requirements {
     impl RequiresSend for Error {}
 }
 
-impl From<gdal::errors::GdalError> for Error {
-    fn from(gdal_error: gdal::errors::GdalError) -> Self {
-        Self::Gdal { source: gdal_error }
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(io_error: std::io::Error) -> Self {
-        Self::Io { source: io_error }
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(serde_json_error: serde_json::Error) -> Self {
-        Self::SerdeJson {
-            source: serde_json_error,
-        }
-    }
-}
-
-impl From<arrow::error::ArrowError> for Error {
-    fn from(source: arrow::error::ArrowError) -> Self {
-        Error::Arrow { source }
-    }
-}
-
 impl From<crate::util::statistics::StatisticsError> for Error {
     fn from(source: StatisticsError) -> Self {
         Error::Statistics { source }
-    }
-}
-
-impl From<typed_floats::InvalidNumber> for Error {
-    fn from(source: typed_floats::InvalidNumber) -> Self {
-        Error::InvalidNumber { source }
     }
 }
 

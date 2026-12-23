@@ -1,8 +1,9 @@
 use crate::primitives::TimeInstance;
 use chrono::{Datelike, NaiveDate, Timelike};
-use geoengine_error::{ErrorSource, classified_error};
+use geoengine_error::classified_error;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt::Display;
@@ -112,51 +113,31 @@ impl DateTime {
         input: &str,
         format: &DateTimeParseFormat,
     ) -> Result<Self, DateTimeError> {
-        match (format.has_time(), format.has_tz()) {
+        let parse_format = format.parse_format();
+        let datetime = match (format.has_time(), format.has_tz()) {
             (true, true) => {
-                let datetime = chrono::DateTime::<chrono::FixedOffset>::parse_from_str(
-                    input,
-                    format.parse_format(),
-                )
-                .map_err(|e| DateTimeError::DateParse {
-                    source: Box::new(e),
-                })?;
-
-                Ok(Self {
-                    datetime: datetime.into(),
-                })
+                chrono::DateTime::<chrono::FixedOffset>::parse_from_str(input, parse_format)
+                    .map(Into::into)
             }
-            (true, false) => {
-                let datetime = chrono::NaiveDateTime::parse_from_str(input, format.parse_format())
-                    .map_err(|e| DateTimeError::DateParse {
-                        source: Box::new(e),
-                    })?;
-
-                Ok(Self {
-                    datetime: chrono::DateTime::from_naive_utc_and_offset(datetime, chrono::Utc),
-                })
-            }
-            (false, true) => Err(DateTimeError::CannotParseOnlyDateWithTimeZone),
-            (false, false) => {
-                let datetime = chrono::NaiveDate::parse_from_str(input, format.parse_format())
-                    .map_err(|e| DateTimeError::DateParse {
-                        source: Box::new(e),
-                    })?
+            (true, false) => chrono::NaiveDateTime::parse_from_str(input, parse_format)
+                .map(|datetime| chrono::DateTime::from_naive_utc_and_offset(datetime, chrono::Utc)),
+            (false, true) => return Err(DateTimeError::CannotParseOnlyDateWithTimeZone),
+            (false, false) => chrono::NaiveDate::parse_from_str(input, parse_format).map(|date| {
+                let datetime = date
                     .and_hms_opt(0, 0, 0)
                     .expect("`00:00:00` should be a valid time");
+                chrono::DateTime::from_naive_utc_and_offset(datetime, chrono::Utc)
+            }),
+        };
 
-                Ok(Self {
-                    datetime: chrono::DateTime::from_naive_utc_and_offset(datetime, chrono::Utc),
-                })
-            }
-        }
+        Ok(Self {
+            datetime: datetime.context(error::DateParse { input })?,
+        })
     }
 
     pub fn parse_from_rfc3339(input: &str) -> Result<Self, DateTimeError> {
         let date_time = chrono::DateTime::<chrono::FixedOffset>::parse_from_rfc3339(input)
-            .map_err(|e| DateTimeError::DateParse {
-                source: Box::new(e),
-            })?;
+            .context(error::DateParse { input })?;
 
         Ok(date_time.into())
     }
@@ -260,11 +241,8 @@ impl FromStr for DateTime {
     type Err = DateTimeError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let date_time = chrono::DateTime::<chrono::FixedOffset>::from_str(input).map_err(|e| {
-            DateTimeError::DateParse {
-                source: Box::new(e),
-            }
-        })?;
+        let date_time = chrono::DateTime::<chrono::FixedOffset>::from_str(input)
+            .context(error::DateParse { input })?;
 
         Ok(date_time.into())
     }
@@ -509,8 +487,11 @@ impl Serialize for DateTimeParseFormat {
 
 #[classified_error(module = error)]
 pub enum DateTimeError {
-    #[error(invalid_input, internal_message, "Failed to parse date: {}", source)]
-    DateParse { source: Box<dyn ErrorSource> },
+    #[error(invalid_input, "Cannot parse '{input}' as a date")]
+    DateParse {
+        input: String,
+        source: chrono::format::ParseError,
+    },
     #[error(invalid_input)]
     CannotParseOnlyDateWithTimeZone,
     #[error(invalid_input)]
@@ -776,5 +757,19 @@ mod tests {
         let a = DateTime::new_utc(2010, 1, 2, 3, 4, 5);
         let b = DateTime::new_utc(2010, 1, 2, 3, 4, 5);
         assert_eq!(a - b, Duration::milliseconds(0));
+    }
+
+    #[test]
+    fn it_names_the_input_it_cannot_parse_as_a_date() {
+        let format = DateTimeParseFormat::custom("%Y-%m-%d".to_string());
+
+        let error = DateTime::parse_from_str("2010-13-01", &format).unwrap_err();
+
+        assert_eq!(
+            geoengine_error::ErrorReport::new(&error).to_string(),
+            indoc::indoc! {"
+                Cannot parse '2010-13-01' as a date
+                  1: input is out of range"}
+        );
     }
 }

@@ -293,7 +293,9 @@ pub struct CanonicOperatorName(Vec<u8>);
 
 impl CanonicOperatorName {
     pub fn new<T: Serialize>(value: &T) -> Result<Self> {
-        Ok(CanonicOperatorName(serde_json::to_vec(&value)?))
+        Ok(CanonicOperatorName(
+            serde_json::to_vec(&value).context(error::SerializeCanonicOperatorName)?,
+        ))
     }
 
     ///

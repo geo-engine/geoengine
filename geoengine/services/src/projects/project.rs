@@ -713,10 +713,20 @@ impl ProjectVersion {
     }
 }
 
-#[derive(PartialEq)]
+/// The version of a project to load.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LoadVersion {
     Version(ProjectVersionId),
     Latest,
+}
+
+impl std::fmt::Display for LoadVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadVersion::Version(version) => write!(f, "version {version}"),
+            LoadVersion::Latest => f.write_str("the latest version"),
+        }
+    }
 }
 
 impl From<Option<Uuid>> for LoadVersion {

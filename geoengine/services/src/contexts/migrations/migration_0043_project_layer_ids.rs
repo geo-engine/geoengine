@@ -1,11 +1,11 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0042_stac_netcdf_assets::Migration0042StacNetcdfAssets,
-    error::Result,
+    error::Error,
     processing_graphs::processing_graph::{ProcessingGraph, ProcessingGraphId},
+    util::postgres::DbResult,
 };
 use async_trait::async_trait;
-use snafu::ResultExt;
 use tokio_postgres::Transaction;
 use uuid::Uuid;
 
@@ -35,7 +35,7 @@ impl Migration for Migration0043ProjectLayerIds {
         "0043_project_layer_ids".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0043_project_layer_ids.sql"))
             .await?;
 
@@ -43,7 +43,9 @@ impl Migration for Migration0043ProjectLayerIds {
     }
 }
 
-async fn register_project_layer_processing_graphs_under_hash(tx: &Transaction<'_>) -> Result<()> {
+async fn register_project_layer_processing_graphs_under_hash(
+    tx: &Transaction<'_>,
+) -> DbResult<(), Error> {
     let rows = tx
         .query(
             "SELECT g.id, g.processing_graph
@@ -76,10 +78,7 @@ async fn register_project_layer_processing_graphs_under_hash(tx: &Transaction<'_
         tx.execute(
             "INSERT INTO processing_graphs (id, processing_graph) VALUES ($1, $2)
             ON CONFLICT DO NOTHING;",
-            &[
-                &hash_id,
-                &serde_json::to_value(&processing_graph).context(crate::error::SerdeJson)?,
-            ],
+            &[&hash_id, &processing_graph.to_db_json()?],
         )
         .await?;
 

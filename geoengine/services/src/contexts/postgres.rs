@@ -5,7 +5,7 @@ use crate::{
     contexts::{
         ApplicationContext, CurrentSchemaMigration, ExecutionContextImpl, GeoEngineDb,
         MigrationResult, QueryContextImpl, QuotaCheckerImpl, SessionContext, SessionId,
-        initialize_database, migrations,
+        initialize_database, migrations, migrations::DatabaseAddress, migrations::setup_error,
     },
     datasets::{DatasetName, external::stac::StacRequestRegistry, upload::Volumes},
     error::{self, Error, Result},
@@ -23,6 +23,7 @@ use crate::{
     quota::{ComputationId, QuotaTrackingFactory, initialize_quota_tracking},
     tasks::{SimpleTaskManagerContext, TypedTaskManagerBackend, UserTaskManager},
     users::{OidcManager, UserAuth, UserId, UserSession, oidc_access_token_of_session},
+    util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use bb8_postgres::{
@@ -35,6 +36,7 @@ use geoengine_datatypes::{
     machine_learning::MlModelName, primitives::CacheTtlSeconds, raster::TilingSpecification,
     util::test::TestDefault,
 };
+use geoengine_macros::db_action;
 use geoengine_operators::{
     cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
     engine::{ChunkByteSize, GdalReadAhead},
@@ -154,11 +156,12 @@ where
             expression_environment,
         }: ContextSpec<Tls>,
     ) -> Result<Self> {
+        let address = DatabaseAddress::from(&config);
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = Self::create_pool(pg_mgr).await?;
 
-        Self::create_pro_database(pool.get().await?).await?;
+        Self::create_pro_database(&pool, &address).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
@@ -238,11 +241,12 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
+        let address = DatabaseAddress::from(&config);
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = Self::create_pool(pg_mgr).await?;
 
-        Self::create_pro_database(pool.get().await?).await?;
+        Self::create_pro_database(&pool, &address).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
@@ -334,11 +338,12 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
+        let address = DatabaseAddress::from(&config);
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = Self::create_pool(pg_mgr).await?;
 
-        let created_schema = Self::create_pro_database(pool.get().await?).await?;
+        let created_schema = Self::create_pro_database(&pool, &address).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
@@ -441,11 +446,23 @@ where
         Ok(app_ctx)
     }
 
+    /// Creates the connection pool, which opens a first connection to check the configuration.
+    #[db_action(setup_error::ConnectToDatabase)]
+    async fn create_pool(
+        pg_mgr: PostgresConnectionManager<Tls>,
+    ) -> Result<Pool<PostgresConnectionManager<Tls>>> {
+        Ok(Pool::builder().build(pg_mgr).await?)
+    }
+
     #[allow(clippy::too_many_lines)]
     /// Creates the database schema. Returns true if the schema was created, false if it already existed.
+    #[db_action(setup_error::SetUpDatabase { address: address.clone() })]
     pub(crate) async fn create_pro_database(
-        mut conn: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+        pool: &Pool<PostgresConnectionManager<Tls>>,
+        address: &DatabaseAddress,
     ) -> Result<bool> {
+        let mut conn = pool.get().await?;
+
         Self::maybe_clear_database(&conn).await?;
 
         let migration = initialize_database(
@@ -461,7 +478,7 @@ where
     /// Clears the database if the Settings demand and the database properties allows it.
     pub(crate) async fn maybe_clear_database(
         conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<()> {
+    ) -> DbResult<(), Error> {
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let database_status = Self::check_schema_status(conn).await?;
         let schema_name = postgres_config.schema;
@@ -475,7 +492,7 @@ where
                     .await?;
             }
             DatabaseStatus::InitializedKeepDatabase if postgres_config.clear_database_on_start => {
-                return Err(Error::ClearDatabaseOnStartupNotAllowed);
+                return Err(Error::ClearDatabaseOnStartupNotAllowed.into());
             }
             DatabaseStatus::InitializedClearDatabase
             | DatabaseStatus::InitializedKeepDatabase
@@ -487,7 +504,7 @@ where
 
     async fn check_schema_status(
         conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<DatabaseStatus> {
+    ) -> Result<DatabaseStatus, tokio_postgres::Error> {
         let stmt = match conn
             .prepare("SELECT clear_database_on_start from geoengine;")
             .await
@@ -500,7 +517,7 @@ where
                     info!("Initializing schema.");
                     return Ok(DatabaseStatus::Unitialized);
                 }
-                return Err(error::Error::TokioPostgres { source: e });
+                return Err(e);
             }
         };
 

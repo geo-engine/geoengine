@@ -17,7 +17,6 @@ use crate::{
 };
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
-use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_macros::type_tag;
 use serde::{Deserialize, Serialize};
@@ -186,7 +185,7 @@ impl TryFrom<(String, String)> for Resource {
             }),
             "project" => Resource::Project(ProjectResource {
                 r#type: Default::default(),
-                id: ProjectId(Uuid::from_str(&value.1).context(error::Uuid)?),
+                id: ProjectId(Uuid::from_str(&value.1).context(error::Uuid { id: &value.1 })?),
             }),
             "dataset" => Resource::Dataset(DatasetResource {
                 r#type: Default::default(),
@@ -198,7 +197,7 @@ impl TryFrom<(String, String)> for Resource {
             }),
             "provider" => Resource::Provider(DataProviderResource {
                 r#type: Default::default(),
-                id: DataProviderId(Uuid::from_str(&value.1).context(error::Uuid)?),
+                id: DataProviderId(Uuid::from_str(&value.1).context(error::Uuid { id: &value.1 })?),
             }),
             _ => {
                 return Err(Error::InvalidResourceId {
@@ -249,7 +248,7 @@ where
     let permissions = db
         .list_permissions(resource_id, options.offset, options.limit)
         .await
-        .boxed_context(crate::error::PermissionDb)?;
+        .context(crate::error::PermissionDb)?;
 
     let permissions = permissions
         .into_iter()
@@ -291,7 +290,7 @@ async fn add_permission_handler<C: ApplicationContext>(
 
     db.add_permission::<ResourceId>(permission.role_id, permission_id, permission.permission)
         .await
-        .boxed_context(crate::error::PermissionDb)?;
+        .context(crate::error::PermissionDb)?;
 
     Ok(StatusCode::OK)
 }
@@ -328,7 +327,7 @@ async fn remove_permission_handler<C: ApplicationContext>(
 
     db.remove_permission::<ResourceId>(permission.role_id, permission_id, permission.permission)
         .await
-        .boxed_context(crate::error::PermissionDb)?;
+        .context(crate::error::PermissionDb)?;
 
     Ok(StatusCode::OK)
 }

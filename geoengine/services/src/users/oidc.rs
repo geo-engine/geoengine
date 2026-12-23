@@ -290,18 +290,25 @@ impl From<MaybeEncryptedOidcTokens> for FlatMaybeEncryptedOidcTokens {
 pub enum OidcError {
     #[error(invalid_input)]
     OidcDisabled,
-    #[error(internal)]
-    IllegalProviderConfig { source: ParseError },
+    #[error(internal, "The issuer URL '{issuer}' of the OIDC provider is invalid")]
+    IllegalProviderConfig { issuer: String, source: ParseError },
+    #[error(invalid_input, "The redirect URI '{redirect_uri}' is not a valid URL")]
+    InvalidRedirectUri {
+        redirect_uri: String,
+        source: ParseError,
+    },
     #[error(
         with = provider_discovery_classification,
-        no_context,
-        "ProviderDiscoveryError: {}",
-        source
+        "Cannot discover the OIDC provider '{issuer}'"
     )]
     ProviderDiscovery {
+        issuer: String,
         source: DiscoveryError<oauth2::HttpClientError<oauth2::reqwest::Error>>,
     },
-    #[error(with = request_token_classification, no_context)]
+    #[error(
+        with = request_token_classification,
+        "Cannot refresh the access token at the OIDC provider"
+    )]
     IllegalRequestToken {
         source: RequestTokenError<
             oauth2::HttpClientError<oauth2::reqwest::Error>,
@@ -328,12 +335,14 @@ pub enum OidcError {
     UniqueStateGeneration,
     #[error(label, no_context)]
     Encryption { source: EncryptionError },
-    #[error(internal, no_context, "Configuration error: {source}")]
+    #[error(internal, "The OIDC client is not configured for the token request")]
     Configuration { source: ConfigurationError },
 
     #[error(internal, "Cannot create HTTP client")]
     HttpClient { source: reqwest::Error },
 }
+
+impl crate::util::postgres::DbDomainError for OidcError {}
 
 /// The discovery of the provider failed: only a failed request to the provider is transient.
 fn provider_discovery_classification(
@@ -382,19 +391,17 @@ fn token_exchange_classification(source: &Box<dyn ErrorSource>) -> ErrorLevel<'s
     }
 }
 
-impl From<ParseError> for OidcError {
-    fn from(source: ParseError) -> Self {
-        Self::IllegalProviderConfig { source }
-    }
-}
-
 impl OidcRequestDb {
     async fn get_client(&self, redirect_uri: Option<String>) -> Result<DefaultClient> {
-        let issuer_url = IssuerUrl::new(self.issuer.to_string())?;
+        let issuer = self.issuer.to_string();
+        let issuer_url =
+            IssuerUrl::new(issuer.clone()).context(IllegalProviderConfig { issuer: &issuer })?;
 
         //TODO: Provider meta data could be added as a fixed field in the DB, making discovery a one-time process. This would have implications for server startup.
         let provider_metadata: DefaultProviderMetadata =
-            DefaultProviderMetadata::discover_async(issuer_url, &self.http_client).await?;
+            DefaultProviderMetadata::discover_async(issuer_url, &self.http_client)
+                .await
+                .context(ProviderDiscovery { issuer })?;
 
         let response_types_supported = provider_metadata.response_types_supported();
         if !response_types_supported.contains(&ResponseTypes::new(vec![CoreResponseType::Code])) {
@@ -451,7 +458,9 @@ impl OidcRequestDb {
         );
 
         if let Some(redirect_uri) = redirect_uri {
-            client = client.set_redirect_uri(RedirectUrl::new(redirect_uri)?);
+            let redirect_url = RedirectUrl::new(redirect_uri.clone())
+                .context(InvalidRedirectUri { redirect_uri })?;
+            client = client.set_redirect_uri(redirect_url);
         }
 
         Ok(client)
@@ -535,7 +544,8 @@ impl OidcRequestDb {
                 })?;
 
         let token_response = client
-            .exchange_code(AuthorizationCode::new(auth_code_response.code))?
+            .exchange_code(AuthorizationCode::new(auth_code_response.code))
+            .context(Configuration)?
             .set_pkce_verifier(pending_request.code_verifier)
             .request_async(&self.http_client)
             .await
@@ -625,9 +635,11 @@ impl OidcRequestDb {
         refresh_token: RefreshToken,
     ) -> Result<OidcTokens> {
         let result = client
-            .exchange_refresh_token(&refresh_token)?
+            .exchange_refresh_token(&refresh_token)
+            .context(Configuration)?
             .request_async(&self.http_client)
-            .await?;
+            .await
+            .context(IllegalRequestToken)?;
 
         Self::decode_token_response(&result)
     }
@@ -757,7 +769,9 @@ mod tests {
         );
 
         if let Some(redirect_uri) = redirect_uri {
-            client = client.set_redirect_uri(RedirectUrl::new(redirect_uri)?);
+            let redirect_url = RedirectUrl::new(redirect_uri.clone())
+                .context(InvalidRedirectUri { redirect_uri })?;
+            client = client.set_redirect_uri(redirect_url);
         }
 
         Ok(client)
@@ -852,7 +866,7 @@ mod tests {
 
         let client = request_db.get_client(None).await;
 
-        assert!(matches!(client, Err(ProviderDiscovery { source: _ })));
+        assert!(matches!(client, Err(ProviderDiscovery { .. })));
     }
 
     #[tokio::test]

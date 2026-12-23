@@ -49,6 +49,16 @@ pub struct GdalReadWindow {
     pub(crate) size_y: usize,
 }
 
+impl std::fmt::Display for GdalReadWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "of {}x{} pixels at ({}, {})",
+            self.size_x, self.size_y, self.start_x, self.start_y
+        )
+    }
+}
+
 impl GdalReadWindow {
     pub fn new(start: GridIdx2D, size: GridShape2D) -> Self {
         Self {
@@ -718,6 +728,22 @@ impl IpcProcessError {
         )
     }
 
+    /// Whether the file cannot be opened: it is missing, not accessible or not a valid dataset.
+    ///
+    /// The worker reports the open and the read of a file with the same error, so this is told
+    /// by the kind of the error.
+    pub fn is_unopenable_file(&self) -> bool {
+        self.is_file_not_found()
+            || matches!(
+                self,
+                Self::GdalError {
+                    kind: IpcProcessGdalErrorKind::AccessDenied
+                        | IpcProcessGdalErrorKind::InvalidDataset,
+                    ..
+                }
+            )
+    }
+
     /// Whether retrying cannot help: the file does not exist, access to it is denied, or it
     /// cannot be read in this environment.
     /// Whether the data source rate limited the request, e.g. with HTTP 429.
@@ -774,8 +800,16 @@ impl IpcProcessError {
     }
 }
 
-impl From<std::io::Error> for IpcProcessError {
-    fn from(err: std::io::Error) -> Self {
+impl IpcProcessError {
+    /// The IPC error of an IO error, with its kind for the retry decisions of the parent.
+    ///
+    /// An explicit function instead of a `From` impl: the error crosses the process boundary as
+    /// a serialized value, so it keeps only the kind and the text of the IO error.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "taken by value to be used as `map_err(IpcProcessError::...)`"
+    )]
+    pub fn from_io(err: std::io::Error) -> Self {
         let kind = match err.kind() {
             std::io::ErrorKind::NotFound => IpcProcessIoErrorKind::NotFound,
             std::io::ErrorKind::PermissionDenied => IpcProcessIoErrorKind::PermissionDenied,
@@ -787,6 +821,24 @@ impl From<std::io::Error> for IpcProcessError {
         IpcProcessError::Io {
             kind,
             context: err.to_string(),
+        }
+    }
+
+    /// The IPC error of an error of the IPC channel.
+    pub fn from_ipc(err: IpcError) -> Self {
+        match err {
+            IpcError::SerializationError(serde_err) => IpcProcessError::SerializationError {
+                msg: serde_err.to_string(),
+            },
+            IpcError::Io(io_err) => IpcProcessError::from_io(io_err),
+            IpcError::Disconnected => IpcProcessError::Disconnected,
+        }
+    }
+
+    /// The IPC error of a failed cast of pixel data to bytes.
+    pub fn from_pod_cast(error: bytemuck::PodCastError) -> Self {
+        IpcProcessError::PocCastError {
+            error: error.to_string(),
         }
     }
 }
@@ -822,10 +874,17 @@ fn is_open_access_denied_message(msg: &str) -> bool {
         .any(|pattern| msg.contains(pattern))
 }
 
-impl From<gdal::errors::GdalError> for IpcProcessError {
-    /// Maps a raw GDAL library error into a strongly-typed structural variant
-    /// before serialization across the IPC channel.
-    fn from(err: gdal::errors::GdalError) -> Self {
+impl IpcProcessError {
+    /// The IPC error of a GDAL error, with the kind derived from its message, see
+    /// [`IpcProcessGdalErrorKind`].
+    ///
+    /// An explicit function instead of a `From` impl: the error crosses the process boundary as
+    /// a serialized value, so it keeps only the kind and the text of the GDAL error.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "taken by value to be used as `map_err(IpcProcessError::...)`"
+    )]
+    pub fn from_gdal(err: gdal::errors::GdalError) -> Self {
         let err_string = err.to_string();
 
         // Parse the error structural context cleanly
@@ -867,29 +926,6 @@ impl From<gdal::errors::GdalError> for IpcProcessError {
         IpcProcessError::GdalError {
             kind,
             details: err_string,
-        }
-    }
-}
-
-impl From<IpcError> for IpcProcessError {
-    fn from(err: IpcError) -> Self {
-        match err {
-            IpcError::SerializationError(serde_err) => IpcProcessError::SerializationError {
-                msg: serde_err.to_string(),
-            },
-            IpcError::Io(io_err) => {
-                // Automatically delegates to our optimized From<std::io::Error> implementation
-                IpcProcessError::from(io_err)
-            }
-            IpcError::Disconnected => IpcProcessError::Disconnected,
-        }
-    }
-}
-
-impl From<bytemuck::PodCastError> for IpcProcessError {
-    fn from(error: bytemuck::PodCastError) -> Self {
-        IpcProcessError::PocCastError {
-            error: error.to_string(),
         }
     }
 }
@@ -967,7 +1003,7 @@ mod tests {
 
     #[test]
     fn it_classifies_a_missing_userfaultfd_and_says_how_to_fix_it() {
-        let error = IpcProcessError::from(gdal::errors::GdalError::NullPointer {
+        let error = IpcProcessError::from_gdal(gdal::errors::GdalError::NullPointer {
             method_name: "GDALOpenEx",
             msg: "Opening a /vsi file with the netCDF driver requires Linux userfaultfd to be \
                   available. If running from Docker, --security-opt seccomp=unconfined might be \

@@ -7,7 +7,7 @@ use crate::{
         SpatialGridDescriptor, StaticMetaData, TimeDescriptor, VectorColumnInfo,
         VectorResultDescriptor,
     },
-    error::{self, Error},
+    error::Error,
     source::{
         FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetaDataRegular,
         GdalSourceTimePlaceholder, OgrSourceColumnSpec, OgrSourceDataset, OgrSourceDatasetTimeType,
@@ -33,6 +33,7 @@ use geoengine_datatypes::{
     spatial_reference::{SpatialReference, SpatialReferenceAuthority},
     util::Identifier,
 };
+use geoengine_error::classified_error;
 use itertools::Itertools;
 use snafu::ResultExt;
 use std::{
@@ -43,6 +44,43 @@ use std::{
     str::FromStr,
 };
 use tracing::warn;
+
+/// Errors of GDAL while opening a dataset or reading its metadata.
+#[classified_error(visibility = pub, module = gdal_error, strict)]
+pub enum GdalDatasetError {
+    #[error(internal, "Cannot open the GDAL dataset '{}'", path.display())]
+    OpenDataset { path: PathBuf, source: GdalError },
+
+    #[error(internal, "Cannot read the band {band} of the GDAL dataset")]
+    ReadBand { band: usize, source: GdalError },
+
+    #[error(
+        internal,
+        "Cannot read the overview levels of a band of the GDAL dataset"
+    )]
+    ReadOverviewLevels { source: GdalError },
+
+    #[error(internal, "Cannot read the spatial reference of the GDAL dataset")]
+    ReadSpatialReference { source: GdalError },
+
+    #[error(internal, "Cannot read the geo transform of the GDAL dataset")]
+    ReadGeoTransform { source: GdalError },
+
+    #[error(
+        invalid_input,
+        "The geo transform {geo_transform:?} of the GDAL dataset is invalid"
+    )]
+    InvalidGeoTransform {
+        geo_transform: gdal::GeoTransform,
+        source: typed_floats::InvalidNumber,
+    },
+
+    #[error(internal, "Cannot set the GDAL config option '{key}'")]
+    SetConfigOption { key: String, source: GdalError },
+
+    #[error(internal, "Cannot read a raster tile from the file '{}'", path.display())]
+    ReadTileFromFile { path: PathBuf, source: GdalError },
+}
 
 // TODO: move test helper somewhere else?
 pub fn create_ndvi_meta_data() -> GdalMetaDataRegular {
@@ -401,7 +439,9 @@ pub fn gdal_open_dataset(path: &Path) -> Result<Dataset> {
 /// Opens a Gdal Dataset with the given `path` and `dataset_options`.
 /// Other crates should use this method for Gdal Dataset access as a workaround to avoid strange errors.
 pub fn gdal_open_dataset_ex(path: &Path, dataset_options: DatasetOptions) -> Result<Dataset> {
-    gdal_open_ex_gdal_error(path, dataset_options).context(error::Gdal)
+    let dataset =
+        gdal_open_ex_gdal_error(path, dataset_options).context(gdal_error::OpenDataset { path })?;
+    Ok(dataset)
 }
 
 pub fn gdal_open_ex_gdal_error(
@@ -424,14 +464,19 @@ pub fn raster_descriptor_from_dataset(
     dataset: &Dataset,
     band: usize,
 ) -> Result<RasterResultDescriptor> {
-    let rasterband = &dataset.rasterband(band)?;
+    let rasterband = &dataset
+        .rasterband(band)
+        .context(gdal_error::ReadBand { band })?;
 
-    let spatial_ref: SpatialReference = dataset.spatial_ref()?.try_into()?;
+    let spatial_ref: SpatialReference = dataset
+        .spatial_ref()
+        .context(gdal_error::ReadSpatialReference)?
+        .try_into()?;
 
     let data_type = RasterDataType::from_gdal_data_type(rasterband.band_type())
         .map_err(|_| Error::GdalRasterDataTypeNotSupported)?;
 
-    let data_geo_transfrom = GeoTransform::try_from(dataset.geo_transform()?)?;
+    let data_geo_transfrom = GeoTransform::try_from(read_geo_transform(dataset)?)?;
     let data_shape = GridShape2D::new([dataset.raster_size().1, dataset.raster_size().0]);
 
     Ok(RasterResultDescriptor {
@@ -456,12 +501,14 @@ pub fn raster_descriptor_from_dataset_and_sref(
     band: usize,
     spatial_ref: SpatialReference,
 ) -> Result<RasterResultDescriptor> {
-    let rasterband = &dataset.rasterband(band)?;
+    let rasterband = &dataset
+        .rasterband(band)
+        .context(gdal_error::ReadBand { band })?;
 
     let data_type = RasterDataType::from_gdal_data_type(rasterband.band_type())
         .map_err(|_| Error::GdalRasterDataTypeNotSupported)?;
 
-    let data_geo_transfrom = GeoTransform::try_from(dataset.geo_transform()?)?;
+    let data_geo_transfrom = GeoTransform::try_from(read_geo_transform(dataset)?)?;
     let data_shape = GridShape2D::new([dataset.raster_size().1, dataset.raster_size().0]);
 
     Ok(RasterResultDescriptor {
@@ -478,6 +525,26 @@ pub fn raster_descriptor_from_dataset_and_sref(
             measurement_from_rasterband(dataset, band)?,
         )])?,
     })
+}
+
+fn read_geo_transform(dataset: &Dataset) -> Result<gdal::GeoTransform, GdalDatasetError> {
+    dataset
+        .geo_transform()
+        .context(gdal_error::ReadGeoTransform)
+}
+
+/// The geo transform of `dataset` as parameters of the GDAL source.
+///
+/// # Errors
+/// Returns an error if GDAL cannot read the geo transform or if its pixel sizes are zero or not
+/// finite.
+pub fn dataset_geo_transform(
+    dataset: &Dataset,
+) -> Result<GdalDatasetGeoTransform, GdalDatasetError> {
+    let geo_transform = read_geo_transform(dataset)?;
+    geo_transform
+        .try_into()
+        .context(gdal_error::InvalidGeoTransform { geo_transform })
 }
 
 /// EPSG code of WGS 84, which geographic CRSs on the WGS 84 ellipsoid are identified as.
@@ -557,11 +624,15 @@ pub fn band_levels(band: &RasterBand) -> std::result::Result<Vec<RasterLevelLayo
 
 /// See [`largest_overview_level`].
 pub fn max_overview_level(band: &RasterBand) -> Result<std::num::NonZeroU32> {
-    Ok(largest_overview_level(&band_levels(band)?))
+    let levels = band_levels(band).context(gdal_error::ReadOverviewLevels)?;
+    Ok(largest_overview_level(&levels))
 }
 
 pub fn measurement_from_rasterband(dataset: &Dataset, band: usize) -> Result<Measurement> {
-    let unit = dataset.rasterband(band)?.unit();
+    let unit = dataset
+        .rasterband(band)
+        .context(gdal_error::ReadBand { band })?
+        .unit();
 
     if unit.trim().is_empty() || unit == "no unit" {
         return Ok(Measurement::Unitless);
@@ -582,12 +653,14 @@ pub fn gdal_parameters_from_dataset(
     band_out: Option<usize>,
     open_options: Option<Vec<String>>,
 ) -> Result<GdalDatasetParameters> {
-    let rasterband = &dataset.rasterband(band)?;
+    let rasterband = &dataset
+        .rasterband(band)
+        .context(gdal_error::ReadBand { band })?;
 
     Ok(GdalDatasetParameters {
         file_path: PathBuf::from(path),
         rasterband_channel: band_out.unwrap_or(band),
-        geo_transform: dataset.geo_transform().context(error::Gdal)?.try_into()?,
+        geo_transform: dataset_geo_transform(dataset)?,
         file_not_found_handling: FileNotFoundHandling::Error,
         no_data_value: rasterband.no_data_value(),
         properties_mapping: None,
@@ -662,5 +735,20 @@ mod tests {
         let sphere = SpatialRef::from_proj4("+proj=longlat +R=6371000")
             .expect("PROJ string should be valid");
         assert!(identify_spatial_reference(sphere).is_err());
+    }
+
+    #[test]
+    fn it_names_the_dataset_it_cannot_open() {
+        geoengine_datatypes::util::gdal::hide_gdal_errors();
+
+        let error = gdal_open_dataset(Path::new("/does/not/exist.tif")).unwrap_err();
+
+        // the message of GDAL depends on its version, so only the levels of our own are compared
+        let report = geoengine_error::ErrorReport::new(&error);
+        assert_eq!(report.messages().len(), 2, "{report}");
+        assert_eq!(
+            report.messages()[0],
+            "Cannot open the GDAL dataset '/does/not/exist.tif'"
+        );
     }
 }

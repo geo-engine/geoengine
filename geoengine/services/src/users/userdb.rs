@@ -17,6 +17,8 @@ use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use tokio_postgres::Transaction;
 
+use crate::util::postgres::{DbDomainError, DbError, DbResult};
+
 #[async_trait]
 pub trait UserAuth {
     /// Registers a user by providing `UserRegistration` parameters
@@ -196,9 +198,10 @@ pub trait UserDb: Send + Sync {
     ) -> Result<()>;
 }
 
-#[classified_error]
+/// Errors of the role database.
+#[classified_error(module = role_error, strict)]
 pub enum RoleDbError {
-    #[error(label, "Permission error: {source}")]
+    #[error(label, "Permission error")]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
     },
@@ -212,12 +215,80 @@ pub enum RoleDbError {
     RoleAlreadyExists { role_name: String },
     #[error(conflict, "Cannot revoke role {role_id} because it is not assigned.")]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
-    #[error(internal, "An unexpected database error occurred.")]
-    Postgres { source: tokio_postgres::Error },
-    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
-    Bb8 {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+
+    #[error(wrapping, "Cannot add the role '{role_name}'")]
+    AddRole { role_name: String, source: DbError },
+    #[error(wrapping, "Cannot load the role '{role_name}'")]
+    LoadRole { role_name: String, source: DbError },
+    #[error(wrapping, "Cannot remove the role {role}")]
+    RemoveRole { role: RoleId, source: DbError },
+    #[error(wrapping, "Cannot assign the role {role} to user {user}")]
+    AssignRole {
+        role: RoleId,
+        user: UserId,
+        source: DbError,
     },
+    #[error(wrapping, "Cannot revoke the role {role} from user {user}")]
+    RevokeRole {
+        role: RoleId,
+        user: UserId,
+        source: DbError,
+    },
+    #[error(wrapping, "Cannot list the roles of user {user}")]
+    ListRoles { user: UserId, source: DbError },
+}
+
+impl DbDomainError for RoleDbError {}
+
+/// Database actions of users, sessions and quotas.
+///
+/// The domain errors of these actions (e.g. a failed login) are variants of the root error type.
+#[classified_error(module = user_error, strict)]
+pub enum UserDbError {
+    #[error(wrapping, "Cannot register the user")]
+    RegisterUser { source: DbError },
+    #[error(wrapping, "Cannot create an anonymous session")]
+    CreateAnonymousSession { source: DbError },
+    #[error(wrapping, "Cannot log in the user")]
+    Login { source: DbError },
+    #[error(wrapping, "Cannot log in the external user")]
+    LoginExternal { source: DbError },
+    #[error(wrapping, "Cannot load the session")]
+    LoadSession { source: DbError },
+    #[error(wrapping, "Cannot load the access token of the session")]
+    LoadAccessToken { source: DbError },
+    #[error(wrapping, "Cannot log out user {user}")]
+    Logout { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot set the project {project} of the session")]
+    SetSessionProject { project: ProjectId, source: DbError },
+    #[error(wrapping, "Cannot set the view of the session of user {user}")]
+    SetSessionView { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot increment the used quota of user {user}")]
+    IncrementQuotaUsed { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot increment the used quotas of users")]
+    IncrementQuotasUsed { source: DbError },
+    #[error(wrapping, "Cannot load the used quota of user {user}")]
+    LoadQuotaUsed { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot load the available quota of user {user}")]
+    LoadQuotaAvailable { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot update the available quota of user {user}")]
+    UpdateQuotaAvailable { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot log the used quota")]
+    LogQuotaUsed { source: DbError },
+    #[error(
+        wrapping,
+        "Cannot list the quota used by the computations of user {user}"
+    )]
+    ListComputationQuotas { user: UserId, source: DbError },
+    #[error(wrapping, "Cannot load the quota used by computation {computation}")]
+    LoadComputationQuota {
+        computation: ComputationId,
+        source: DbError,
+    },
+    #[error(wrapping, "Cannot list the quota used on data")]
+    ListDataUsage { source: DbError },
+    #[error(wrapping, "Cannot summarize the quota used on data")]
+    SummarizeDataUsage { source: DbError },
 }
 
 #[async_trait]
@@ -256,13 +327,13 @@ pub trait SessionTokenStore {
         session: SessionId,
         oidc_tokens: OidcTokens,
         tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens>;
+    ) -> DbResult<StoredOidcTokens, crate::error::Error>;
 
     async fn refresh_oidc_session_tokens(
         &self,
         session: SessionId,
         tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens>;
+    ) -> DbResult<StoredOidcTokens, crate::error::Error>;
 
     async fn get_access_token(&self, session: SessionId) -> Result<AccessToken>;
 }

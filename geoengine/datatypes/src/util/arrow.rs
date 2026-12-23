@@ -111,6 +111,23 @@ pub trait ArrowTyped {
         Self: Sized;
 }
 
+/// Writes `record_batch` with `schema` as an Arrow IPC file.
+pub fn record_batch_to_arrow_ipc_file(
+    schema: &arrow::datatypes::Schema,
+    record_batch: &arrow::record_batch::RecordBatch,
+) -> Result<Vec<u8>, ArrowError> {
+    // TODO: enable compression (`try_with_compression(Some(CompressionType::LZ4_FRAME))`) when
+    // pyarrow >= 12 and it works in Python for strings and differently sized arrays; make it configurable.
+    let mut file_writer = arrow::ipc::writer::FileWriter::try_new_with_options(
+        Vec::new(),
+        schema,
+        arrow::ipc::writer::IpcWriteOptions::default(),
+    )?;
+    file_writer.write(record_batch)?;
+    file_writer.finish()?;
+    file_writer.into_inner()
+}
+
 /// Read record batches from an Arrow IPC file
 pub fn arrow_ipc_file_to_record_batches(
     bytes: &[u8],

@@ -1,13 +1,14 @@
 use std::{collections::HashMap, sync::Arc};
 
-use super::{FeatureCollection, IntoGeometryOptionsIterator};
+use super::{FeatureCollection, IntoGeometryOptionsIterator, error};
+use crate::util::arrow::record_batch_to_arrow_ipc_file;
 use crate::{spatial_reference::SpatialReferenceOption, util::Result};
 use arrow::{
     array::{Array, ArrayRef},
     datatypes::{Field, Schema},
-    ipc::writer::{FileWriter, IpcWriteOptions},
     record_batch::RecordBatch,
 };
+use snafu::ResultExt;
 use wkt::ToWkt;
 
 pub const SPATIAL_REF_KEY: &str = "spatialReference";
@@ -65,7 +66,8 @@ where
         }
 
         let schema = Schema::new(record_batch_fields);
-        RecordBatch::try_new(Arc::new(schema), record_batch_columns).map_err(Into::into)
+        Ok(RecordBatch::try_new(Arc::new(schema), record_batch_columns)
+            .context(error::CreateRecordBatch)?)
     }
 
     fn to_arrow_ipc_file_bytes(&'g self, spatial_ref: SpatialReferenceOption) -> Result<Vec<u8>> {
@@ -80,17 +82,7 @@ where
             .clone()
             .with_metadata(metadata);
 
-        let mut file_writer = FileWriter::try_new_with_options(
-            Vec::new(),
-            &schema,
-            // TODO: find out why this does not work in Python for strings or differntly sized arrays
-            // IpcWriteOptions::default().try_with_compression(Some(CompressionType::LZ4_FRAME))?,
-            IpcWriteOptions::default(),
-        )?;
-        file_writer.write(&record_batch)?;
-        file_writer.finish()?;
-
-        Ok(file_writer.into_inner()?)
+        Ok(record_batch_to_arrow_ipc_file(&schema, &record_batch).context(error::WriteIpcFile)?)
     }
 }
 

@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0030_stac_provider_band_name::Migration0030StacProviderBandName,
-    error::Result,
+    error::Error, util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -20,7 +20,7 @@ impl Migration for Migration0031StacProviderAuthentication {
         "0031_stac_provider_authentication".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!(
             "migration_0031_stac_provider_authentication.sql"
         ))
