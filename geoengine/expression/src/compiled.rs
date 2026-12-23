@@ -57,6 +57,7 @@ impl LinkedExpression {
             .context(error::LibraryMetadata)?
             .len();
 
+        // SAFETY: the library was just compiled from the generated code of an expression, which has no initializers
         let library = unsafe { Library::new(library_filename) }.context(error::LinkExpression)?;
 
         Ok(Self {
@@ -80,6 +81,7 @@ impl LinkedExpression {
     ///
     #[allow(clippy::type_complexity)]
     pub unsafe fn function_1<A>(&self) -> Result<Symbol<'_, fn(A) -> Option<f64>>> {
+        // SAFETY: the caller guarantees the type of the function, see `# Safety`
         unsafe {
             self.library
                 .get(self.function_name.as_bytes())
@@ -96,6 +98,7 @@ impl LinkedExpression {
     ///
     #[allow(clippy::type_complexity)]
     pub unsafe fn function_2<A, B>(&self) -> Result<Symbol<'_, fn(A, B) -> Option<f64>>> {
+        // SAFETY: the caller guarantees the type of the function, see `# Safety`
         unsafe {
             self.library
                 .get(self.function_name.as_bytes())
@@ -113,6 +116,7 @@ impl LinkedExpression {
     ///
     #[allow(clippy::type_complexity)]
     pub unsafe fn function_nary<F>(&self) -> Result<Symbol<'_, F>> {
+        // SAFETY: the caller guarantees the type of the function, see `# Safety`
         unsafe {
             self.library
                 .get(self.function_name.as_bytes())
@@ -126,9 +130,11 @@ impl LinkedExpression {
 impl Drop for LinkedExpression {
     fn drop(&mut self) {
         // first unlink program…
+        // SAFETY: `library` is not used after this, because `self` is being dropped
         unsafe { ManuallyDrop::drop(&mut self.library) };
 
         // …then delete files
+        // SAFETY: `library_folder` is not used after this, because `self` is being dropped
         unsafe { ManuallyDrop::drop(&mut self.library_folder) };
     }
 }
@@ -227,6 +233,7 @@ mod tests {
             LinkedExpression::new("area_of_polygon", &source_code, &dependencies).unwrap();
 
         assert_eq!(
+            // SAFETY: the type matches the function in the source code
             unsafe {
                 linked_expression
                     .function_nary::<fn() -> Option<f64>>()
@@ -269,6 +276,7 @@ mod tests {
             LinkedExpression::new(ast.name(), &ast.code(), &dependencies).unwrap();
 
         assert_eq!(
+            // SAFETY: the type matches the parameters and the result type of the parser
             unsafe {
                 linked_expression
                     .function_nary::<fn(MultiPolygon, f64) -> Option<MultiPoint>>()
@@ -319,6 +327,7 @@ mod tests {
             LinkedExpression::new(ast.name(), &ast.code(), &dependencies).unwrap();
 
         assert_eq!(
+            // SAFETY: the type matches the parameters and the result type of the parser
             unsafe {
                 linked_expression
                     .function_nary::<fn(Option<f64>, Option<f64>) -> Option<f64>>()

@@ -145,6 +145,7 @@ impl From<Coordinate2D> for [f64; 2] {
 
 impl<'c> From<&'c Coordinate2D> for &'c [f64] {
     fn from(coordinate: &'c Coordinate2D) -> &'c [f64] {
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so it has the layout of `[f64; 2]`
         unsafe {
             slice::from_raw_parts(
                 std::ptr::from_ref::<Coordinate2D>(coordinate).cast::<f64>(),
@@ -270,6 +271,7 @@ impl ArrowTyped for Coordinate2D {
 impl AsRef<[f64]> for Coordinate2D {
     fn as_ref(&self) -> &[f64] {
         let raw_ptr = std::ptr::from_ref::<Coordinate2D>(self).cast::<f64>();
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so it has the layout of `[f64; 2]`
         unsafe { std::slice::from_raw_parts(raw_ptr, 2) }
     }
 }

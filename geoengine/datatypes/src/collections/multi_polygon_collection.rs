@@ -44,6 +44,8 @@ impl GeometryCollection for MultiPolygonCollection {
         let floats: &Float64Array = downcast_array(coordinates.values());
         let floats: &[f64] = floats.values().as_ref();
 
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+        // The collection owns the buffer, so it lives as long as `&self`.
         unsafe { slice::from_raw_parts(floats.as_ptr().cast::<Coordinate2D>(), coordinates.len()) }
     }
 
@@ -163,9 +165,10 @@ impl<'l> Iterator for MultiPolygonIterator<'l> {
 
                 let number_of_coordinates = coordinate_array.len();
 
-                let float_array_ref = coordinate_array.value(0);
-                let float_array: &Float64Array = downcast_array(&float_array_ref);
+                let float_array: &Float64Array = downcast_array(coordinate_array.values());
 
+                // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+                // The column owns the buffer, which is shared with `coordinate_array` and lives as long as the column.
                 ring_refs.push(unsafe {
                     #[allow(clippy::cast_ptr_alignment)]
                     slice::from_raw_parts(
@@ -218,9 +221,10 @@ impl DoubleEndedIterator for MultiPolygonIterator<'_> {
 
                 let number_of_coordinates = coordinate_array.len();
 
-                let float_array_ref = coordinate_array.value(0);
-                let float_array: &Float64Array = downcast_array(&float_array_ref);
+                let float_array: &Float64Array = downcast_array(coordinate_array.values());
 
+                // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+                // The column owns the buffer, which is shared with `coordinate_array` and lives as long as the column.
                 ring_refs.push(unsafe {
                     #[allow(clippy::cast_ptr_alignment)]
                     slice::from_raw_parts(
@@ -355,9 +359,10 @@ impl<'l> GeometryRandomAccess<'l> for MultiPolygonCollection {
 
                 let number_of_coordinates = coordinate_array.len();
 
-                let float_array_ref = coordinate_array.value(0);
-                let float_array: &Float64Array = downcast_array(&float_array_ref);
+                let float_array: &Float64Array = downcast_array(coordinate_array.values());
 
+                // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+                // The column owns the buffer, which is shared with `coordinate_array` and lives as long as the column.
                 ring_refs.push(unsafe {
                     #[allow(clippy::cast_ptr_alignment)]
                     slice::from_raw_parts(
@@ -488,6 +493,8 @@ impl From<Vec<geo::MultiPolygon<f64>>> for MultiPolygonCollection {
         let feature_offsets = Buffer::from(features.to_byte_slice());
         let polygon_offsets = Buffer::from(polygons.to_byte_slice());
         let ring_offsets = Buffer::from(rings.to_byte_slice());
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so it has no padding, and any byte is a valid `u8`.
+        // The bytes are copied while the vector is alive.
         let coordinates = unsafe {
             let coord_bytes: &[u8] = std::slice::from_raw_parts(
                 coordinates.as_ptr().cast::<u8>(),

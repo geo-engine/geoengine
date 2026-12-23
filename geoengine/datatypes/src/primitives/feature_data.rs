@@ -4,7 +4,7 @@ use crate::raster::RasterDataType;
 use crate::util::Result;
 use crate::util::helpers::indices_for_split_at;
 use arrow::buffer::NullBuffer;
-use arrow_array::{BooleanArray, Date64Array, Float64Array, Int64Array, StringArray};
+use arrow_array::{Array, BooleanArray, Date64Array, Float64Array, Int64Array, StringArray};
 use gdal::vector::OGRFieldType;
 use num_traits::AsPrimitive;
 use postgres_types::{FromSql, ToSql};
@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use snafu::ensure;
 use std::convert::TryFrom;
+use std::marker::PhantomData;
 use std::str;
-use std::{marker::PhantomData, slice};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, FromSql, ToSql)]
 #[serde(rename_all = "camelCase")]
@@ -1192,13 +1192,6 @@ impl<'f> CategoryDataRef<'f> {
     }
 }
 
-unsafe fn byte_ptr_to_str<'d>(bytes: *const u8, length: usize) -> &'d str {
-    unsafe {
-        let text_ref = slice::from_raw_parts(bytes, length);
-        str::from_utf8_unchecked(text_ref)
-    }
-}
-
 /// A reference to nullable text data
 ///
 /// # Examples
@@ -1217,7 +1210,7 @@ unsafe fn byte_ptr_to_str<'d>(bytes: *const u8, length: usize) -> &'d str {
 ///
 /// assert_eq!(string_array.len(), 3);
 ///
-/// let text_data_ref = TextDataRef::new(string_array.value_data(), string_array.value_offsets(), string_array.nulls());
+/// let text_data_ref = TextDataRef::new(&string_array);
 ///
 /// assert_eq!(text_data_ref.as_ref().len(), 9);
 /// assert_eq!(text_data_ref.offsets().len(), 4);
@@ -1258,11 +1251,9 @@ impl<'r> DataRef<'r, u8> for TextDataRef<'r> {
                 };
             }
 
+            // SAFETY: the buffer and the offsets are those of a `StringArray`, whose texts are valid UTF-8
             let text = unsafe {
-                byte_ptr_to_str(
-                    self.data_buffer[start as usize..].as_ptr(),
-                    (end - start) as usize,
-                )
+                str::from_utf8_unchecked(&self.data_buffer[start as usize..end as usize])
             };
 
             text.into()
@@ -1291,7 +1282,7 @@ impl<'r> DataRef<'r, u8> for TextDataRef<'r> {
     ///
     /// assert_eq!(string_array.len(), 3);
     ///
-    /// let text_data_ref = TextDataRef::new(string_array.value_data(), string_array.value_offsets(), string_array.nulls());
+    /// let text_data_ref = TextDataRef::new(&string_array);
     ///
     /// assert_eq!(text_data_ref.nulls(), vec![false, true, false]);
     /// ```
@@ -1493,15 +1484,13 @@ impl<'r> From<TextDataRef<'r>> for FeatureDataRef<'r> {
 }
 
 impl<'r> TextDataRef<'r> {
-    pub fn new(
-        data_buffer: &'r [u8],
-        offsets: &'r [i32],
-        valid_bitmap: Option<&'r NullBuffer>,
-    ) -> Self {
+    /// Takes the whole array instead of its buffers, because it guarantees that the text is valid UTF-8
+    pub fn new(array: &'r StringArray) -> Self {
         Self {
-            data_buffer,
-            offsets,
-            valid_bitmap,
+            data_buffer: array.value_data(),
+            offsets: array.value_offsets(),
+            // `StringBuilder` assigns some null bitmap even if there are no nulls
+            valid_bitmap: array.nulls().filter(|nulls| nulls.null_count() > 0),
         }
     }
 
@@ -1531,12 +1520,9 @@ impl<'r> TextDataRef<'r> {
             return Ok(if self.is_valid(pos) { Some("") } else { None });
         }
 
-        let text = unsafe {
-            byte_ptr_to_str(
-                self.data_buffer[start as usize..].as_ptr(),
-                (end - start) as usize,
-            )
-        };
+        // SAFETY: the buffer and the offsets are those of a `StringArray`, whose texts are valid UTF-8
+        let text =
+            unsafe { str::from_utf8_unchecked(&self.data_buffer[start as usize..end as usize]) };
 
         Ok(Some(text))
     }
