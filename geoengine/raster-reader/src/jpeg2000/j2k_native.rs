@@ -48,9 +48,10 @@ pub(crate) fn decode(
     let decoder_error = |error: j2k_native::DecodeError| match error.classify() {
         DecodeErrorClass::ResourceLimit { .. } => Error::LimitExceeded {
             what: format!(
-                "the decode of tile {tile} of {location} ({error}), over {applied} bytes of \
-                 working memory, which follow from max_block_pixels, at most {} MiB, the \
-                 decoder's own cap",
+                "a decode of tile {tile} of {location} that needs more than {} MiB of working \
+                 memory ({error}; the limit follows from max_block_pixels and is at most {} MiB, \
+                 the decoder's own cap)",
+                applied >> 20,
                 DEFAULT_MAX_DECODE_BYTES >> 20
             ),
         },
