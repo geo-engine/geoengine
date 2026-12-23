@@ -199,12 +199,40 @@ enum TileSpans {
     /// with another spatial reference: the spans (y, x) of each pixel, row-major, `None` for pixels
     /// that cannot be projected
     PerPixel {
-        width: usize,
         pixels: Vec<Option<(Span, Span)>>,
+        /// the input pixels that each chunk of [`SPANS_CHUNK_LEN`] `pixels` reads, `None` if none of
+        /// its pixels can be projected
+        chunk_bounds: Vec<Option<GridBoundingBox2D>>,
     },
 }
 
+/// Small enough to skip most of the output pixels that do not read an input tile
+const SPANS_CHUNK_LEN: usize = 64;
+
 impl TileSpans {
+    fn per_pixel(pixels: Vec<Option<(Span, Span)>>) -> Self {
+        let chunk_bounds = pixels
+            .chunks(SPANS_CHUNK_LEN)
+            .map(|spans| {
+                spans
+                    .iter()
+                    .flatten()
+                    .map(|(y, x)| ([y.start, x.start], [y.end - 1, x.end - 1]))
+                    .reduce(|(min, max), (other_min, other_max)| {
+                        (
+                            [min[0].min(other_min[0]), min[1].min(other_min[1])],
+                            [max[0].max(other_max[0]), max[1].max(other_max[1])],
+                        )
+                    })
+                    .map(|(min, max)| GridBoundingBox2D::new_unchecked(min, max))
+            })
+            .collect();
+        Self::PerPixel {
+            pixels,
+            chunk_bounds,
+        }
+    }
+
     fn separable(
         kernel: WarpKernel,
         out_bounds: &GridBoundingBox2D,
@@ -295,14 +323,7 @@ impl TileSpans {
             }
         })?;
 
-        Ok(Self::PerPixel { width, pixels })
-    }
-
-    fn width(&self) -> usize {
-        match self {
-            Self::Separable { x, .. } => x.len(),
-            Self::PerPixel { width, .. } => *width,
-        }
+        Ok(Self::per_pixel(pixels))
     }
 
     fn len(&self) -> usize {
@@ -1177,7 +1198,6 @@ impl<P: Pixel> WarpKernelAccu<P> {
         let input = InputTile::new(tile);
         let kernel = self.kernel;
         let spans = self.spans.clone();
-        let width = spans.width();
 
         let pixels = &mut self.pixels;
         self.pool.install(|| match spans.as_ref() {
@@ -1194,7 +1214,7 @@ impl<P: Pixel> WarpKernelAccu<P> {
                     return;
                 }
                 pixels
-                    .par_chunks_mut(width)
+                    .par_chunks_mut(x.len())
                     .enumerate()
                     .filter(|(row, _)| !input.y_range(y[*row]).is_empty())
                     .for_each(|(row, pixels)| {
@@ -1214,12 +1234,15 @@ impl<P: Pixel> WarpKernelAccu<P> {
             }
             TileSpans::PerPixel {
                 pixels: pixel_spans,
-                ..
+                chunk_bounds,
             } => {
+                let tile_bounds = tile.tile_information().global_pixel_bounds();
                 pixels
-                    .par_chunks_mut(width)
-                    .zip(pixel_spans.par_chunks(width))
-                    .for_each(|(pixels, spans)| {
+                    .par_chunks_mut(SPANS_CHUNK_LEN)
+                    .zip(pixel_spans.par_chunks(SPANS_CHUNK_LEN))
+                    .zip(chunk_bounds)
+                    .filter(|(_, bounds)| bounds.is_some_and(|b| b.intersects(&tile_bounds)))
+                    .for_each(|((pixels, spans), _)| {
                         for (state, spans) in pixels.iter_mut().zip(spans) {
                             let Some((y_span, x_span)) = *spans else {
                                 continue;
@@ -1711,21 +1734,73 @@ mod tests {
     }
 
     #[test]
+    fn it_skips_only_the_chunks_of_spans_that_do_not_read_an_input_tile() {
+        // 6 × 12 output pixels of 2 × 2 input pixels each, over 2 × 4 input tiles of 6 × 6 pixels.
+        // The first chunk of spans reads all input tiles, the second one (the last 8 pixels) only
+        // the last three.
+        let out_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 2., -2.);
+        let in_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
+        let out_tile = TileInformation::new(
+            TileIdx::new_y_x(0, 0),
+            TileSize::new_unchecked(6, 12),
+            out_geo_transform,
+        );
+        assert!(out_tile.tile_size.number_of_elements() > SPANS_CHUNK_LEN);
+        let in_tile_size = TileSize::new_unchecked(6, 6);
+        let time = TimeInterval::new_unchecked(0, 10);
+        let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+
+        // each input tile has one value
+        #[rustfmt::skip]
+        let expected = [
+            10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+            10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+            10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+            50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80,
+            50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80,
+            50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80,
+        ]
+        .map(Some);
+
+        for kernel in [WarpKernel::Average, WarpKernel::Mode, WarpKernel::Bilinear] {
+            let separable = TileSpans::separable(
+                kernel,
+                &out_tile.global_pixel_bounds(),
+                &out_geo_transform,
+                &in_geo_transform,
+            );
+            let spans = TileSpans::per_pixel(separable.iter().collect());
+            let mut accu = WarpKernelAccu::new(kernel, out_tile, spans, time, pool.clone());
+            for (y, x) in (0..2).flat_map(|y| (0..4).map(move |x| (y, x))) {
+                let value = u8::try_from(10 * (1 + y * 4 + x)).unwrap();
+                accu = accu.fold(&RasterTile2D::new_with_tile_info(
+                    time,
+                    TileInformation::new(TileIdx::new_y_x(y, x), in_tile_size, in_geo_transform),
+                    0,
+                    Grid::new(in_tile_size.into(), vec![value; 36])
+                        .unwrap()
+                        .into(),
+                    CacheHint::max_duration(),
+                ));
+            }
+            let result: Vec<_> = accu.pixels.iter().map(|s| s.finish(kernel)).collect();
+            assert_eq!(result, expected, "{kernel:?}");
+        }
+    }
+
+    #[test]
     fn it_measures_the_mode_memory_of_the_open_footprints() {
         let span = |start: f64, end: f64| Span::footprint(start, end);
         // input tiles of 3 × 3 pixels, so the tiles (0, 0), (0, 1), (1, 0) and (1, 1)
-        let spans = TileSpans::PerPixel {
-            width: 4,
-            pixels: vec![
-                // 4 pixels, within tile (0, 0)
-                Some((span(0., 2.), span(0., 2.))),
-                // 4 pixels, from tile (0, 0) to (1, 1)
-                Some((span(2., 4.), span(2., 4.))),
-                // 2 pixels, within tile (1, 0)
-                Some((span(3., 5.), span(0., 1.))),
-                None,
-            ],
-        };
+        let spans = TileSpans::per_pixel(vec![
+            // 4 pixels, within tile (0, 0)
+            Some((span(0., 2.), span(0., 2.))),
+            // 4 pixels, from tile (0, 0) to (1, 1)
+            Some((span(2., 4.), span(2., 4.))),
+            // 2 pixels, within tile (1, 0)
+            Some((span(3., 5.), span(0., 1.))),
+            None,
+        ]);
 
         let estimate =
             mode_memory_of_spans(&spans, RasterDataType::U16, TileSize::new_unchecked(3, 3));
@@ -1737,10 +1812,7 @@ mod tests {
         assert_eq!(estimate.footprint_pixels, 4);
         assert_eq!(
             mode_memory_of_spans(
-                &TileSpans::PerPixel {
-                    width: 1,
-                    pixels: vec![None],
-                },
+                &TileSpans::per_pixel(vec![None]),
                 RasterDataType::U16,
                 TileSize::new_unchecked(3, 3),
             )
