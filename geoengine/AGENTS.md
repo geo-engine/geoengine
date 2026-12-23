@@ -154,6 +154,9 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 - Do not hold a guard across an `await`, neither of a lock nor of a span: use `.instrument(span)` or `#[tracing::instrument]` instead of `span.enter()` in async code.
   Clippy does not recognize guards inside of other types, e.g. an `Option`.
   When a dependency brings a new guard type, add it to `await-holding-invalid-types` in `clippy.toml`.
+- Make an exception from a lint with `#[expect(<lint>, reason = "…")]`, not with `#[allow]`, and say why it is right in this place.
+  Tests, benches and examples may use `#[allow]` without a reason.
+  If a lint only triggers in some expansions of a macro, `#[allow]` needs an `#[expect(clippy::allow_attributes, reason = "…")]` of its own.
 - `expect` is for tests, or where an error is truly impossible.
   Its message says why the value should be Ok, e.g. `.expect("env variable IMPORTANT_PATH should be set by wrapper_script.sh")`.
 - Test function names start with `it_`.

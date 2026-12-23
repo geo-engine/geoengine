@@ -85,6 +85,8 @@ type_repetition_in_bounds = { level = "allow", priority = 1 }
 wildcard_imports = { level = "allow", priority = 1 }
 
 # enable some restriction lints
+allow_attributes = { level = "warn", priority = 1 }
+allow_attributes_without_reason = { level = "warn", priority = 1 }
 dbg_macro = { level = "warn", priority = 1 }
 mem_forget = { level = "warn", priority = 1 }
 mutex_atomic = { level = "warn", priority = 1 }
