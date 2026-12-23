@@ -1,16 +1,15 @@
 use crate::primitives::TimeInstance;
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, padded_buffer_size};
+use crate::util::arrow::{ArrowTyped, non_null_element_field, padded_buffer_size};
 use crate::{error, util::ranges::value_in_range};
 use arrow::array::{ArrayBuilder, Int64Array};
-use arrow::datatypes::{DataType, Field};
+use arrow::datatypes::{DataType, FieldRef};
 use arrow::error::ArrowError;
 
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::fmt::{Debug, Display};
-use std::sync::Arc;
 use std::{cmp::Ordering, convert::TryInto};
 
 /// Stores time intervals in ms in close-open semantic [start, end)
@@ -423,15 +422,20 @@ impl From<TimeInstance> for TimeInterval {
     }
 }
 
+impl TimeInterval {
+    /// The start and end values
+    fn arrow_values_field() -> FieldRef {
+        non_null_element_field("item", DataType::Int64)
+    }
+}
+
 impl ArrowTyped for TimeInterval {
     type ArrowArray = arrow::array::FixedSizeListArray;
     // The start and end in milliseconds. `Date64` is not an option since it is only valid for whole days.
     type ArrowBuilder = arrow::array::FixedSizeListBuilder<arrow::array::Int64Builder>;
 
     fn arrow_data_type() -> arrow::datatypes::DataType {
-        let nullable = true; // TODO: should actually be false, but arrow's builders set it to `true` currently
-
-        DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Int64, nullable)), 2)
+        DataType::FixedSizeList(Self::arrow_values_field(), 2)
     }
 
     fn estimate_array_memory_size(builder: &mut Self::ArrowBuilder) -> usize {
@@ -447,6 +451,7 @@ impl ArrowTyped for TimeInterval {
             2,
             capacity,
         )
+        .with_field(Self::arrow_values_field())
     }
 
     fn from_vec(time_intervals: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

@@ -5,7 +5,8 @@ use crate::primitives::{
 };
 use crate::primitives::{Coordinate2D, Geometry};
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, padded_buffer_size};
+use crate::util::arrow::{ArrowTyped, non_null_element_field, padded_buffer_size};
+use arrow::datatypes::{DataType, FieldRef};
 use arrow::error::ArrowError;
 use fallible_iterator::FallibleIterator;
 use float_cmp::{ApproxEq, F64Margin};
@@ -220,14 +221,31 @@ impl<'a> FromSql<'a> for MultiLineString {
     }
 }
 
+impl MultiLineString {
+    /// The line strings of a feature, named as recommended by the `GeoArrow` specification
+    fn arrow_line_strings_field() -> FieldRef {
+        non_null_element_field("linestrings", Self::arrow_line_string_data_type())
+    }
+
+    /// The vertices of a line string, named as recommended by the `GeoArrow` specification
+    fn arrow_vertices_field() -> FieldRef {
+        non_null_element_field("vertices", Coordinate2D::arrow_data_type())
+    }
+
+    /// The data type of a single line string
+    pub(crate) fn arrow_line_string_data_type() -> DataType {
+        DataType::List(Self::arrow_vertices_field())
+    }
+}
+
 impl ArrowTyped for MultiLineString {
     type ArrowArray = arrow::array::ListArray;
     type ArrowBuilder = arrow::array::ListBuilder<
         arrow::array::ListBuilder<<Coordinate2D as ArrowTyped>::ArrowBuilder>,
     >;
 
-    fn arrow_data_type() -> arrow::datatypes::DataType {
-        MultiPoint::arrow_list_data_type()
+    fn arrow_data_type() -> DataType {
+        DataType::List(Self::arrow_line_strings_field())
     }
 
     fn estimate_array_memory_size(builder: &mut Self::ArrowBuilder) -> usize {
@@ -253,8 +271,10 @@ impl ArrowTyped for MultiLineString {
     fn arrow_builder(capacity: usize) -> Self::ArrowBuilder {
         let minimal_number_of_coordinates = 2 * capacity; // at least 2 coordinates per line string
         let coordinate_builder = Coordinate2D::arrow_builder(minimal_number_of_coordinates);
-        let line_string_builder = arrow::array::ListBuilder::new(coordinate_builder);
+        let line_string_builder = arrow::array::ListBuilder::new(coordinate_builder)
+            .with_field(Self::arrow_vertices_field());
         arrow::array::ListBuilder::new(line_string_builder) // multi line strings = lists of line strings
+            .with_field(Self::arrow_line_strings_field())
     }
 
     fn from_vec(multi_line_strings: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

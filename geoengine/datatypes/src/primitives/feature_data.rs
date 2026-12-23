@@ -4,7 +4,7 @@ use crate::raster::RasterDataType;
 use crate::util::Result;
 use crate::util::helpers::indices_for_split_at;
 use arrow::buffer::NullBuffer;
-use arrow_array::{BooleanArray, Date64Array, Float64Array, Int64Array, StringArray};
+use arrow_array::{BooleanArray, Float64Array, Int64Array, StringArray, TimestampMillisecondArray};
 use gdal::vector::OGRFieldType;
 use num_traits::AsPrimitive;
 use postgres_types::{FromSql, ToSql};
@@ -1542,6 +1542,21 @@ impl<'r> TextDataRef<'r> {
     }
 }
 
+/// UTC as an offset, since `arrow` only knows the names of time zones with its `chrono-tz` feature
+const TIMESTAMP_TIME_ZONE: &str = "+00:00";
+
+fn timestamp_arrow_data_type() -> arrow::datatypes::DataType {
+    arrow::datatypes::DataType::Timestamp(
+        arrow::datatypes::TimeUnit::Millisecond,
+        Some(TIMESTAMP_TIME_ZONE.into()),
+    )
+}
+
+fn timestamp_arrow_builder(capacity: usize) -> arrow::array::TimestampMillisecondBuilder {
+    arrow::array::TimestampMillisecondBuilder::with_capacity(capacity)
+        .with_data_type(timestamp_arrow_data_type())
+}
+
 impl FeatureDataType {
     pub fn arrow_data_type(self) -> arrow::datatypes::DataType {
         match self {
@@ -1550,7 +1565,7 @@ impl FeatureDataType {
             Self::Int => arrow::datatypes::DataType::Int64,
             Self::Category => arrow::datatypes::DataType::UInt8,
             Self::Bool => arrow::datatypes::DataType::Boolean,
-            Self::DateTime => arrow::datatypes::DataType::Date64,
+            Self::DateTime => timestamp_arrow_data_type(),
         }
     }
 
@@ -1577,7 +1592,7 @@ impl FeatureDataType {
             Self::Int => Box::new(arrow::array::Int64Builder::with_capacity(len)),
             Self::Category => Box::new(arrow::array::UInt8Builder::with_capacity(len)),
             Self::Bool => Box::new(arrow::array::BooleanBuilder::with_capacity(len)),
-            Self::DateTime => Box::new(arrow::array::Date64Builder::with_capacity(len)),
+            Self::DateTime => Box::new(timestamp_arrow_builder(len)),
         }
     }
 }
@@ -1690,13 +1705,13 @@ impl FeatureData {
                 Box::new(builder)
             }
             FeatureData::DateTime(v) => {
-                let mut builder = arrow::array::Date64Builder::with_capacity(v.len());
+                let mut builder = timestamp_arrow_builder(v.len());
                 let x: Vec<_> = v.iter().map(|x| x.inner()).collect();
                 builder.append_slice(&x);
                 Box::new(builder)
             }
             FeatureData::NullableDateTime(v) => {
-                let mut builder = arrow::array::Date64Builder::with_capacity(v.len());
+                let mut builder = timestamp_arrow_builder(v.len());
                 for &dt_option in v {
                     builder.append_option(dt_option.map(TimeInstance::inner));
                 }
@@ -1866,13 +1881,18 @@ impl TryFrom<&FeatureDataValue> for arrow_array::Scalar<Int64Array> {
     }
 }
 
-impl TryFrom<&FeatureDataValue> for arrow_array::Scalar<Date64Array> {
+impl TryFrom<&FeatureDataValue> for arrow_array::Scalar<TimestampMillisecondArray> {
     type Error = crate::collections::FeatureCollectionError;
 
-    fn try_from(value: &FeatureDataValue) -> Result<arrow_array::Scalar<Date64Array>, Self::Error> {
+    fn try_from(
+        value: &FeatureDataValue,
+    ) -> Result<arrow_array::Scalar<TimestampMillisecondArray>, Self::Error> {
         Ok(match value {
             FeatureDataValue::DateTime(v) | FeatureDataValue::NullableDateTime(Some(v)) => {
-                Date64Array::new_scalar(v.inner())
+                arrow_array::Scalar::new(
+                    TimestampMillisecondArray::from_value(v.inner(), 1)
+                        .with_timezone(TIMESTAMP_TIME_ZONE),
+                )
             }
             _ => return Err(crate::collections::FeatureCollectionError::WrongDataType),
         })

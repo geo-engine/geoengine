@@ -2051,7 +2051,18 @@ mod tests {
             let record_batch = record_batches.first().unwrap();
             let schema = record_batch.schema();
 
-            assert_eq!(schema.metadata()["spatialReference"], "EPSG:4326");
+            let geometry_metadata = schema.field_with_name("__geometry").unwrap().metadata();
+            assert_eq!(
+                geometry_metadata["ARROW:extension:name"],
+                "geoarrow.multipoint"
+            );
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(
+                    &geometry_metadata["ARROW:extension:metadata"]
+                )
+                .unwrap(),
+                serde_json::json!({"crs": "EPSG:4326", "crs_type": "authority_code"})
+            );
         }
 
         // the server answers a close with a close and ends the stream
