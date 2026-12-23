@@ -4267,6 +4267,44 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_keeps_the_registered_user_role_of_oidc_users(app_ctx: PostgresContext<NoTls>) {
+        let oidc_session = app_ctx
+            .login_external(
+                UserClaims {
+                    external_id: SubjectIdentifier::new("Foo bar Id".into()),
+                    email: "foo@bar.de".into(),
+                    real_name: "Foo Bar".into(),
+                },
+                tokens_from_duration(Duration::minutes(10)),
+            )
+            .await
+            .unwrap();
+        let user_id = oidc_session.user.id;
+
+        let admin_session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(admin_session).db();
+
+        let error = db
+            .revoke_role(&Role::registered_user_role_id(), &user_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::users::RoleDbError::CannotRevokeDefaultRole { .. }
+            ),
+            "unexpected error: {error:?}"
+        );
+
+        db.assign_role(&Role::anonymous_role_id(), &user_id)
+            .await
+            .unwrap();
+        db.revoke_role(&Role::anonymous_role_id(), &user_id)
+            .await
+            .unwrap();
+    }
+
+    #[ge_context::test]
     async fn it_keeps_the_default_collections_and_their_permissions(
         app_ctx: PostgresContext<NoTls>,
     ) {

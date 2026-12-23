@@ -2367,18 +2367,24 @@ mod tests {
             .await;
         }
 
-        // other users can lose the admin role again
-        let req = TestRequest::post()
-            .uri(&format!("/users/{user_id}/roles/{}", Role::admin_role_id()))
-            .append_header((
-                header::AUTHORIZATION,
-                Bearer::new(admin_session.id.to_string()),
-            ));
-        let res = send_test_request(req, app_ctx.clone()).await;
-        assert_eq!(res.status(), 200);
+        // default roles that do not belong to the kind of user can be revoked again
+        for (user_id, role_id) in [
+            (user_id, Role::admin_role_id()),
+            (user_id, Role::anonymous_role_id()),
+            (anonymous_user_id, Role::registered_user_role_id()),
+        ] {
+            let req = TestRequest::post()
+                .uri(&format!("/users/{user_id}/roles/{role_id}"))
+                .append_header((
+                    header::AUTHORIZATION,
+                    Bearer::new(admin_session.id.to_string()),
+                ));
+            let res = send_test_request(req, app_ctx.clone()).await;
+            assert_eq!(res.status(), 200);
 
-        let res = send_test_request(revoke(user_id, Role::admin_role_id()), app_ctx).await;
-        assert_eq!(res.status(), 200);
+            let res = send_test_request(revoke(user_id, role_id), app_ctx.clone()).await;
+            assert_eq!(res.status(), 200);
+        }
     }
 
     #[ge_context::test]

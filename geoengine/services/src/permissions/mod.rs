@@ -74,19 +74,6 @@ impl Role {
     pub fn is_default_role(role_id: RoleId) -> bool {
         Self::default_role_ids().contains(&role_id)
     }
-
-    /// Whether revoking the role from the user would break an assignment that code relies on.
-    ///
-    /// The admin user keeps the admin role, so that there is always an admin.
-    /// Registered and anonymous users keep the role of their kind of user, which gives them access to shared data.
-    pub fn is_default_assignment(role_id: RoleId, user_id: UserId) -> bool {
-        let is_admin_users_admin_role =
-            role_id == Self::admin_role_id() && RoleId::from(user_id) == Self::admin_role_id();
-
-        is_admin_users_admin_role
-            || role_id == Self::registered_user_role_id()
-            || role_id == Self::anonymous_role_id()
-    }
 }
 
 /// A permission that every database has on each of the default layer collections.
