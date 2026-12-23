@@ -6,8 +6,7 @@ use crate::primitives::{
 };
 use crate::primitives::{Coordinate2D, Geometry};
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, downcast_array, padded_buffer_size};
-use arrow::array::BooleanArray;
+use crate::util::arrow::{ArrowTyped, padded_buffer_size};
 use arrow::datatypes::DataType;
 use arrow::error::ArrowError;
 use fallible_iterator::FallibleIterator;
@@ -414,103 +413,6 @@ impl ArrowTyped for MultiPolygon {
         let ring_builder = arrow::array::ListBuilder::new(coordinate_builder);
         let polygon_builder = arrow::array::ListBuilder::new(ring_builder);
         arrow::array::ListBuilder::new(polygon_builder)
-    }
-
-    fn concat(a: &Self::ArrowArray, b: &Self::ArrowArray) -> Result<Self::ArrowArray, ArrowError> {
-        use arrow::array::{Array, FixedSizeListArray, Float64Array, ListArray};
-
-        let mut multi_polygon_builder = Self::arrow_builder(a.len() + b.len());
-
-        for multi_polygons in &[a, b] {
-            for multi_polygon_index in 0..multi_polygons.len() {
-                let polygon_builder = multi_polygon_builder.values();
-
-                let polygons_ref = multi_polygons.value(multi_polygon_index);
-                let polygons = downcast_array::<ListArray>(&polygons_ref);
-
-                for polygon_index in 0..polygons.len() {
-                    let ring_builder = polygon_builder.values();
-
-                    let rings_ref = polygons.value(polygon_index);
-                    let rings = downcast_array::<ListArray>(&rings_ref);
-
-                    for ring_index in 0..rings.len() {
-                        let coordinate_builder = ring_builder.values();
-
-                        let coordinates_ref = rings.value(ring_index);
-                        let coordinates = downcast_array::<FixedSizeListArray>(&coordinates_ref);
-
-                        for coordinate_index in 0..coordinates.len() {
-                            let floats_ref = coordinates.value(coordinate_index);
-                            let floats: &Float64Array = downcast_array(&floats_ref);
-
-                            coordinate_builder.values().append_slice(floats.values());
-
-                            coordinate_builder.append(true);
-                        }
-
-                        ring_builder.append(true);
-                    }
-
-                    polygon_builder.append(true);
-                }
-
-                multi_polygon_builder.append(true);
-            }
-        }
-
-        Ok(multi_polygon_builder.finish_cloned())
-    }
-
-    fn filter(
-        multi_polygons: &Self::ArrowArray,
-        filter_array: &BooleanArray,
-    ) -> Result<Self::ArrowArray, ArrowError> {
-        use arrow::array::{Array, FixedSizeListArray, Float64Array, ListArray};
-
-        let mut multi_polygon_builder = Self::arrow_builder(0);
-
-        for multi_polygon_index in 0..multi_polygons.len() {
-            if !filter_array.value(multi_polygon_index) {
-                continue;
-            }
-
-            let polygon_builder = multi_polygon_builder.values();
-
-            let polygons_ref = multi_polygons.value(multi_polygon_index);
-            let polygons = downcast_array::<ListArray>(&polygons_ref);
-
-            for polygon_index in 0..polygons.len() {
-                let ring_builder = polygon_builder.values();
-
-                let rings_ref = polygons.value(polygon_index);
-                let rings = downcast_array::<ListArray>(&rings_ref);
-
-                for ring_index in 0..rings.len() {
-                    let coordinate_builder = ring_builder.values();
-
-                    let coordinates_ref = rings.value(ring_index);
-                    let coordinates = downcast_array::<FixedSizeListArray>(&coordinates_ref);
-
-                    for coordinate_index in 0..coordinates.len() {
-                        let floats_ref = coordinates.value(coordinate_index);
-                        let floats: &Float64Array = downcast_array(&floats_ref);
-
-                        coordinate_builder.values().append_slice(floats.values());
-
-                        coordinate_builder.append(true);
-                    }
-
-                    ring_builder.append(true);
-                }
-
-                polygon_builder.append(true);
-            }
-
-            multi_polygon_builder.append(true);
-        }
-
-        Ok(multi_polygon_builder.finish_cloned())
     }
 
     fn from_vec(multi_polygons: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

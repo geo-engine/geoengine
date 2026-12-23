@@ -1,8 +1,8 @@
 use crate::primitives::TimeInstance;
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, downcast_array, padded_buffer_size};
+use crate::util::arrow::{ArrowTyped, padded_buffer_size};
 use crate::{error, util::ranges::value_in_range};
-use arrow::array::{Array, ArrayBuilder, BooleanArray, Int64Array};
+use arrow::array::{ArrayBuilder, Int64Array};
 use arrow::datatypes::{DataType, Field};
 use arrow::error::ArrowError;
 
@@ -425,14 +425,10 @@ impl From<TimeInstance> for TimeInterval {
 
 impl ArrowTyped for TimeInterval {
     type ArrowArray = arrow::array::FixedSizeListArray;
-    // TODO: use date if dates out-of-range is fixed for us
-    // type ArrowBuilder = arrow::array::FixedSizeListBuilder<arrow::array::Date64Builder>;
+    // The start and end in milliseconds. `Date64` is not an option since it is only valid for whole days.
     type ArrowBuilder = arrow::array::FixedSizeListBuilder<arrow::array::Int64Builder>;
 
     fn arrow_data_type() -> arrow::datatypes::DataType {
-        // TODO: use date if dates out-of-range is fixed for us
-        // DataType::FixedSizeList(Box::new(Field::new("item", DataType::Date64(arrow::datatypes::DateUnit::Millisecond), nullable)), 2)
-
         let nullable = true; // TODO: should actually be false, but arrow's builders set it to `true` currently
 
         DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Int64, nullable)), 2)
@@ -446,69 +442,11 @@ impl ArrowTyped for TimeInterval {
     }
 
     fn arrow_builder(capacity: usize) -> Self::ArrowBuilder {
-        // TODO: use date if dates out-of-range is fixed for us
-        // arrow::array::FixedSizeListBuilder::new(arrow::array::Date64Builder::new(2 * capacity), 2)
-
         arrow::array::FixedSizeListBuilder::with_capacity(
             arrow::array::Int64Builder::with_capacity(2 * capacity),
             2,
             capacity,
         )
-    }
-
-    fn concat(a: &Self::ArrowArray, b: &Self::ArrowArray) -> Result<Self::ArrowArray, ArrowError> {
-        let new_length = a.len() + b.len();
-        let mut new_time_intervals = TimeInterval::arrow_builder(new_length);
-
-        {
-            // TODO: use date if dates out-of-range is fixed for us
-            // use arrow::array::Date64Array;
-
-            let int_builder = new_time_intervals.values();
-
-            let ints_a_ref = a.values();
-            let ints_b_ref = b.values();
-
-            let ints_a: &Int64Array = downcast_array(ints_a_ref);
-            let ints_b: &Int64Array = downcast_array(ints_b_ref);
-
-            int_builder.append_slice(ints_a.values());
-            int_builder.append_slice(ints_b.values());
-        }
-
-        for _ in 0..new_length {
-            new_time_intervals.append(true);
-        }
-
-        // we can use `finish` instead of `finish_cloned` since we can set the optimal capacity
-        Ok(new_time_intervals.finish())
-    }
-
-    fn filter(
-        time_intervals: &Self::ArrowArray,
-        filter_array: &BooleanArray,
-    ) -> Result<Self::ArrowArray, ArrowError> {
-        // TODO: use date if dates out-of-range is fixed for us
-        // use arrow::array::Date64Array;
-
-        let mut new_time_intervals = Self::arrow_builder(0);
-
-        for feature_index in 0..time_intervals.len() {
-            if !filter_array.value(feature_index) {
-                continue;
-            }
-
-            let old_timestamps_ref = time_intervals.value(feature_index);
-            let old_timestamps: &Int64Array = downcast_array(&old_timestamps_ref);
-
-            let date_builder = new_time_intervals.values();
-            date_builder.append_slice(old_timestamps.values());
-
-            new_time_intervals.append(true);
-        }
-
-        // `finish_cloned` instead of `finish` we cannot set the capacity before filtering, so we have to shrink the capacity afterwards
-        Ok(new_time_intervals.finish_cloned())
     }
 
     fn from_vec(time_intervals: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>
@@ -555,6 +493,7 @@ mod tests {
     use crate::primitives::DateTime;
 
     use super::*;
+    use arrow::array::Array;
 
     #[test]
     fn to_geo_json_event() {
