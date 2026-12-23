@@ -233,7 +233,7 @@ impl RawFeatureCollectionBuilder {
             .len(num_features)
             .add_buffer(feature_offsets)
             .add_child_data(
-                ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                ArrayData::builder(MultiLineString::arrow_line_string_data_type())
                     .len(num_lines)
                     .add_buffer(line_offsets)
                     .add_child_data(
@@ -275,11 +275,11 @@ impl RawFeatureCollectionBuilder {
             .len(num_features)
             .add_buffer(feature_offsets)
             .add_child_data(
-                ArrayData::builder(MultiLineString::arrow_data_type())
+                ArrayData::builder(MultiPolygon::arrow_polygon_data_type())
                     .len(num_polygons)
                     .add_buffer(polygon_offsets)
                     .add_child_data(
-                        ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                        ArrayData::builder(MultiPolygon::arrow_ring_data_type())
                             .len(num_rings)
                             .add_buffer(ring_offsets)
                             .add_child_data(

@@ -2,7 +2,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayBuilder, ArrayRef};
-use arrow::datatypes::{DataType, Field};
+use arrow::datatypes::{DataType, Field, FieldRef};
 use arrow::error::ArrowError;
 
 /// Helper function to downcast an arrow array
@@ -67,6 +67,11 @@ pub fn padded_buffer_size(size: usize, padding: usize) -> usize {
     size
 }
 
+/// The field for the elements of a list that never contains nulls
+pub fn non_null_element_field(name: &str, data_type: DataType) -> FieldRef {
+    Arc::new(Field::new(name, data_type, false))
+}
+
 /// A trait to get information about the corresponding `arrow` type
 pub trait ArrowTyped {
     type ArrowArray: Array + 'static;
@@ -74,15 +79,6 @@ pub trait ArrowTyped {
 
     /// Return the specific arrow data type
     fn arrow_data_type() -> DataType;
-
-    fn arrow_list_data_type() -> DataType {
-        let nullable = true; // TODO: should actually be false, but arrow's builders set it to `true` currently
-        DataType::List(Arc::new(Field::new(
-            "item",
-            Self::arrow_data_type(),
-            nullable,
-        )))
-    }
 
     /// Estimates the memory size of the array after it is built
     ///

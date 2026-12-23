@@ -1,4 +1,6 @@
-use arrow::datatypes::{DataType, Date64Type, Field, Float64Type, Int64Type, Schema};
+use arrow::datatypes::{
+    DataType, Field, Float64Type, Int64Type, Schema, TimeUnit, TimestampMillisecondType,
+};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use arrow::{
@@ -8,7 +10,7 @@ use arrow::{
     },
     buffer::Buffer,
 };
-use arrow_array::{Date64Array, Float64Array, Int64Array, Scalar, StringArray};
+use arrow_array::{Float64Array, Int64Array, Scalar, StringArray, TimestampMillisecondArray};
 use rayon::iter::plumbing::Producer;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
@@ -44,6 +46,11 @@ use std::iter::FromIterator;
 
 use super::{GeometryCollection, geo_feature_collection::ReplaceRawArrayCoords};
 
+/// A chunk of features: a geometry (unless it is `NoGeometry`), a time interval and attributes for each row.
+///
+/// The collection deliberately does not know its spatial reference.
+/// It is part of the `VectorResultDescriptor` of the operator that produces the collection.
+/// Exports that need it, e.g., [`FeatureCollectionIpc`](super::FeatureCollectionIpc), take it as a parameter.
 #[allow(clippy::unsafe_derive_deserialize)]
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
@@ -417,8 +424,8 @@ where
                 )?;
             }
             FeatureDataType::DateTime => {
-                apply_filters::<Scalar<Date64Array>, _, _>(
-                    as_primitive_array::<Date64Type>(column),
+                apply_filters::<Scalar<TimestampMillisecondArray>, _, _>(
+                    as_primitive_array::<TimestampMillisecondType>(column),
                     &mut filter_array,
                     ranges,
                 )?;
@@ -889,7 +896,7 @@ where
                     BoolDataRef::new(transformed, array.nulls()).into()
                 }
                 FeatureDataType::DateTime => {
-                    let array: &arrow::array::Date64Array = downcast_array(column);
+                    let array: &arrow::array::TimestampMillisecondArray = downcast_array(column);
                     let timestamps = unsafe {
                         slice::from_raw_parts(
                             array.values().as_ptr().cast::<TimeInstance>(),
@@ -1421,7 +1428,9 @@ mod table_serde {
         ) -> Result<Option<NullableEncoder<'a>>, ArrowError> {
             let encoder: Box<dyn Encoder + 'a> = match array.data_type() {
                 DataType::Float64 => Box::new(FloatEncoder(array.as_primitive::<Float64Type>())),
-                DataType::Date64 => Box::new(DateEncoder(array.as_primitive::<Date64Type>())),
+                DataType::Timestamp(TimeUnit::Millisecond, _) => Box::new(TimestampEncoder(
+                    array.as_primitive::<TimestampMillisecondType>(),
+                )),
                 _ => return Ok(None),
             };
 
@@ -1446,11 +1455,11 @@ mod table_serde {
         }
     }
 
-    /// Writes dates as milliseconds, since the JSON writer would write them as strings, which fails for dates outside
+    /// Writes timestamps as milliseconds, since the JSON writer would write them as strings, which fails for those outside
     /// of `chrono`'s range and yields strings that the JSON reader cannot parse for years with more than four digits.
-    struct DateEncoder<'a>(&'a Date64Array);
+    struct TimestampEncoder<'a>(&'a TimestampMillisecondArray);
 
-    impl Encoder for DateEncoder<'_> {
+    impl Encoder for TimestampEncoder<'_> {
         fn encode(&mut self, idx: usize, out: &mut Vec<u8>) {
             serde_json::to_writer(out, &self.0.value(idx))
                 .expect("writing an integer to a `Vec` should not fail");

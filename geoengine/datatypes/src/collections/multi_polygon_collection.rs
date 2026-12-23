@@ -6,11 +6,8 @@ use crate::collections::{
 };
 use crate::primitives::{Coordinate2D, MultiPolygon, MultiPolygonAccess, MultiPolygonRef};
 use crate::util::Result;
+use crate::util::arrow::{ArrowTyped, downcast_array};
 use crate::util::helpers::indices_for_split_at;
-use crate::{
-    primitives::MultiLineString,
-    util::arrow::{ArrowTyped, downcast_array},
-};
 use arrow::datatypes::ToByteSlice;
 use arrow::{
     array::{Array, ArrayData, FixedSizeListArray, Float64Array, ListArray},
@@ -424,11 +421,11 @@ impl ReplaceRawArrayCoords for MultiPolygonCollection {
             .len(num_features)
             .add_buffer(feature_offsets.inner().inner().clone())
             .add_child_data(
-                ArrayData::builder(MultiLineString::arrow_data_type())
+                ArrayData::builder(MultiPolygon::arrow_polygon_data_type())
                     .len(num_polygons)
                     .add_buffer(polygon_offsets.inner().inner().clone())
                     .add_child_data(
-                        ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                        ArrayData::builder(MultiPolygon::arrow_ring_data_type())
                             .len(num_rings)
                             .add_buffer(ring_offsets.inner().inner().clone())
                             .add_child_data(

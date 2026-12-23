@@ -7,11 +7,12 @@ use crate::util::arrow::{
     ArrowTyped, downcast_dyn_array_builder, downcast_mut_array, padded_buffer_size,
 };
 use arrow::array::{
-    ArrayBuilder, ArrayRef, BooleanArray, BooleanBuilder, Date64Builder, Float64Builder,
-    Int64Builder, PrimitiveArray, PrimitiveBuilder, StringArray, StringBuilder, UInt8Builder,
+    ArrayBuilder, ArrayRef, BooleanArray, BooleanBuilder, Float64Builder, Int64Builder,
+    PrimitiveArray, PrimitiveBuilder, StringArray, StringBuilder, TimestampMillisecondBuilder,
+    UInt8Builder,
 };
 use arrow::datatypes::{
-    ArrowPrimitiveType, Date64Type, Field, Float64Type, Int64Type, Schema, UInt8Type,
+    ArrowPrimitiveType, Field, Float64Type, Int64Type, Schema, TimestampMillisecondType, UInt8Type,
 };
 use arrow::record_batch::RecordBatch;
 use snafu::ensure;
@@ -228,11 +229,13 @@ where
                 bool_builder.append_option(value);
             }
             FeatureDataValue::DateTime(value) => {
-                let dt_builder: &mut Date64Builder = downcast_mut_array(data_builder.as_mut());
+                let dt_builder: &mut TimestampMillisecondBuilder =
+                    downcast_mut_array(data_builder.as_mut());
                 dt_builder.append_value(value.inner());
             }
             FeatureDataValue::NullableDateTime(value) => {
-                let dt_builder: &mut Date64Builder = downcast_mut_array(data_builder.as_mut());
+                let dt_builder: &mut TimestampMillisecondBuilder =
+                    downcast_mut_array(data_builder.as_mut());
                 dt_builder.append_option(value.map(TimeInstance::inner));
             }
         }
@@ -275,7 +278,7 @@ where
                 bool_builder.append_null();
             }
             FeatureDataType::DateTime => {
-                let dt_builder: &mut Date64Builder = downcast_mut_array(data_builder.as_mut());
+                let dt_builder: &mut TimestampMillisecondBuilder = downcast_mut_array(data_builder.as_mut());
                 dt_builder.append_null();
             }
         }
@@ -347,8 +350,10 @@ where
                     static_size
                         + padded_buffer_size(buffer_size, 64)
                         + padded_buffer_size(null_buffer_size, 64)
-                } else if builder.as_any().is::<Date64Builder>() {
-                    estimate_primitive_arrow_array_size::<Date64Type>(builder.as_ref())
+                } else if builder.as_any().is::<TimestampMillisecondBuilder>() {
+                    estimate_primitive_arrow_array_size::<TimestampMillisecondType>(
+                        builder.as_ref(),
+                    )
                 } else {
                     debug_assert!(
                         false,

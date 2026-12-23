@@ -370,7 +370,7 @@ impl ReplaceRawArrayCoords for MultiLineStringCollection {
             .len(num_features)
             .add_buffer(feature_offsets.inner().inner().clone())
             .add_child_data(
-                ArrayData::builder(Coordinate2D::arrow_list_data_type())
+                ArrayData::builder(MultiLineString::arrow_line_string_data_type())
                     .len(num_lines)
                     .add_buffer(line_offsets.inner().inner().clone())
                     .add_child_data(

@@ -6,8 +6,8 @@ use crate::primitives::{
 };
 use crate::primitives::{Coordinate2D, Geometry};
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, padded_buffer_size};
-use arrow::datatypes::DataType;
+use crate::util::arrow::{ArrowTyped, non_null_element_field, padded_buffer_size};
+use arrow::datatypes::{DataType, FieldRef};
 use arrow::error::ArrowError;
 use fallible_iterator::FallibleIterator;
 use float_cmp::{ApproxEq, F64Margin};
@@ -370,6 +370,33 @@ mod db_types {
     }
 }
 
+impl MultiPolygon {
+    /// The polygons of a feature, named as recommended by the `GeoArrow` specification
+    fn arrow_polygons_field() -> FieldRef {
+        non_null_element_field("polygons", Self::arrow_polygon_data_type())
+    }
+
+    /// The rings of a polygon, named as recommended by the `GeoArrow` specification
+    fn arrow_rings_field() -> FieldRef {
+        non_null_element_field("rings", Self::arrow_ring_data_type())
+    }
+
+    /// The vertices of a ring, named as recommended by the `GeoArrow` specification
+    fn arrow_vertices_field() -> FieldRef {
+        non_null_element_field("vertices", Coordinate2D::arrow_data_type())
+    }
+
+    /// The data type of a single polygon
+    pub(crate) fn arrow_polygon_data_type() -> DataType {
+        DataType::List(Self::arrow_rings_field())
+    }
+
+    /// The data type of a single ring
+    pub(crate) fn arrow_ring_data_type() -> DataType {
+        DataType::List(Self::arrow_vertices_field())
+    }
+}
+
 impl ArrowTyped for MultiPolygon {
     type ArrowArray = arrow::array::ListArray;
     type ArrowBuilder = arrow::array::ListBuilder<
@@ -379,7 +406,7 @@ impl ArrowTyped for MultiPolygon {
     >;
 
     fn arrow_data_type() -> DataType {
-        MultiLineString::arrow_list_data_type()
+        DataType::List(Self::arrow_polygons_field())
     }
 
     fn estimate_array_memory_size(builder: &mut Self::ArrowBuilder) -> usize {
@@ -410,9 +437,11 @@ impl ArrowTyped for MultiPolygon {
 
     fn arrow_builder(_capacity: usize) -> Self::ArrowBuilder {
         let coordinate_builder = Coordinate2D::arrow_builder(0);
-        let ring_builder = arrow::array::ListBuilder::new(coordinate_builder);
-        let polygon_builder = arrow::array::ListBuilder::new(ring_builder);
-        arrow::array::ListBuilder::new(polygon_builder)
+        let ring_builder = arrow::array::ListBuilder::new(coordinate_builder)
+            .with_field(Self::arrow_vertices_field());
+        let polygon_builder =
+            arrow::array::ListBuilder::new(ring_builder).with_field(Self::arrow_rings_field());
+        arrow::array::ListBuilder::new(polygon_builder).with_field(Self::arrow_polygons_field())
     }
 
     fn from_vec(multi_polygons: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

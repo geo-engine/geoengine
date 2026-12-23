@@ -1,13 +1,12 @@
-use crate::util::arrow::{ArrowTyped, padded_buffer_size};
+use crate::util::arrow::{ArrowTyped, non_null_element_field, padded_buffer_size};
 use arrow::array::{ArrayBuilder, Float64Array, Float64Builder};
-use arrow::datatypes::{DataType, Field};
+use arrow::datatypes::{DataType, FieldRef};
 use arrow::error::ArrowError;
 use float_cmp::ApproxEq;
 
 use postgres_types::{FromSql, ToSql};
 use proj::Coord;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use std::{
     fmt,
     ops::{Add, Div, Mul, Sub},
@@ -210,14 +209,19 @@ impl Coord<f64> for Coordinate2D {
     }
 }
 
+impl Coordinate2D {
+    /// The `x` and `y` values, named as recommended by the `GeoArrow` specification
+    fn arrow_values_field() -> FieldRef {
+        non_null_element_field("xy", DataType::Float64)
+    }
+}
+
 impl ArrowTyped for Coordinate2D {
     type ArrowArray = arrow::array::FixedSizeListArray;
     type ArrowBuilder = arrow::array::FixedSizeListBuilder<Float64Builder>;
 
     fn arrow_data_type() -> DataType {
-        let nullable = true; // TODO: should actually be false, but arrow's builders set it to `true` currently
-
-        DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float64, nullable)), 2)
+        DataType::FixedSizeList(Self::arrow_values_field(), 2)
     }
 
     fn estimate_array_memory_size(builder: &mut Self::ArrowBuilder) -> usize {
@@ -233,6 +237,7 @@ impl ArrowTyped for Coordinate2D {
             2,
             capacity,
         )
+        .with_field(Self::arrow_values_field())
     }
 
     fn from_vec(data: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>
