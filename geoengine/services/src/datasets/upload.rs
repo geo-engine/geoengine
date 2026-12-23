@@ -3,12 +3,13 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::Result;
 use crate::identifier;
-use crate::util::path_with_base_path;
+use crate::util::{path_with_base_path, validate_relative_path};
 use crate::{
     config::{self, get_config_element},
     error,
 };
 use async_trait::async_trait;
+use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
@@ -19,8 +20,9 @@ identifier!(FileId);
 ///
 /// It is exactly one normal path component: not empty, not `.` or `..`,
 /// and without `/`, `\` or NUL characters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSql)]
 #[serde(try_from = "String", into = "String")]
+#[postgres(transparent)]
 pub struct UploadFileName(String);
 
 impl TryFrom<String> for UploadFileName {
@@ -61,6 +63,21 @@ impl From<UploadFileName> for String {
     }
 }
 
+/// Validates the name like every other way to create one.
+impl FromSql<'_> for UploadFileName {
+    fn from_sql(
+        ty: &postgres_types::Type,
+        raw: &[u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        let file_name = <String as FromSql>::from_sql(ty, raw)?;
+        Ok(Self::try_from(file_name)?)
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        <String as FromSql>::accepts(ty)
+    }
+}
+
 pub trait AdjustFilePath {
     fn adjust_file_path(&self, file_path: &Path) -> Result<PathBuf>;
 }
@@ -70,6 +87,46 @@ pub struct Volume {
     pub name: VolumeName,
     #[schema(value_type  = String)]
     pub path: PathBuf,
+}
+
+impl Volume {
+    /// The path of the file `file_path` of the volume.
+    pub fn file_path(&self, file_path: &VolumeFilePath) -> PathBuf {
+        self.path.join(file_path)
+    }
+}
+
+/// The path of a file in a volume, relative to the volume.
+///
+/// It may contain directories, but is not absolute and has no `.` or `..` components,
+/// so it never leaves the volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeFilePath(String);
+
+impl TryFrom<String> for VolumeFilePath {
+    type Error = error::Error;
+
+    fn try_from(file_path: String) -> Result<Self> {
+        let path = Path::new(&file_path);
+
+        if path.file_name().is_none() || validate_relative_path(Path::new(""), path).is_err() {
+            return Err(error::Error::InvalidVolumeFilePath { file_path });
+        }
+
+        Ok(Self(file_path))
+    }
+}
+
+impl AsRef<Path> for VolumeFilePath {
+    fn as_ref(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+impl From<VolumeFilePath> for String {
+    fn from(file_path: VolumeFilePath) -> Self {
+        file_path.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, ToSchema, Serialize, Hash)]
@@ -170,6 +227,11 @@ impl Default for Volumes {
 
 pub trait UploadRootPath {
     fn root_path(&self) -> Result<PathBuf>;
+
+    /// The path of the file `file_name` in the upload directory.
+    fn file_path(&self, file_name: &UploadFileName) -> Result<PathBuf> {
+        Ok(self.root_path()?.join(file_name))
+    }
 }
 
 impl UploadRootPath for UploadId {
@@ -321,6 +383,40 @@ mod tests {
                 "expected InvalidUploadFileName for {file_name:?}, got {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn it_accepts_only_volume_file_paths_inside_of_the_volume() {
+        for file_path in ["foo.tif", "a/b/foo.tif"] {
+            let file_path = VolumeFilePath::try_from(file_path.to_string()).unwrap();
+            let volume = Volume {
+                name: VolumeName("test".to_string()),
+                path: "./volume".into(),
+            };
+
+            assert_eq!(
+                volume.file_path(&file_path),
+                Path::new("./volume").join(file_path.as_ref())
+            );
+        }
+
+        for file_path in ["", "/abs/x", "../x", "a/../x", "a/..", "./x"] {
+            let result = VolumeFilePath::try_from(file_path.to_string());
+
+            assert!(
+                matches!(result, Err(error::Error::InvalidVolumeFilePath { .. })),
+                "expected InvalidVolumeFilePath for {file_path:?}, got {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn it_validates_upload_file_names_from_the_database() {
+        let from_sql =
+            |raw: &str| UploadFileName::from_sql(&postgres_types::Type::TEXT, raw.as_bytes());
+
+        assert_eq!(from_sql("foo.tif").unwrap().as_ref(), Path::new("foo.tif"));
+        assert!(from_sql("../foo.tif").is_err());
     }
 
     #[test]

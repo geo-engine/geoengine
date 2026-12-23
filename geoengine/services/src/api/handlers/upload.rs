@@ -6,7 +6,6 @@ use crate::datasets::upload::{
 use crate::error::Result;
 use crate::error::{self, Error};
 use crate::util::extractors::Path;
-use crate::util::path_with_base_path;
 use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
@@ -90,9 +89,7 @@ async fn upload_handler<C: ApplicationContext>(
 
     fs::create_dir_all(&root).await.context(error::Io)?;
 
-    if let Err(error) =
-        store_upload(&app_ctx.session_context(session), upload_id, &root, body).await
-    {
+    if let Err(error) = store_upload(&app_ctx.session_context(session), upload_id, body).await {
         remove_upload_dir(&root).await;
         return Err(error);
     }
@@ -100,11 +97,11 @@ async fn upload_handler<C: ApplicationContext>(
     Ok(axum::Json(IdResponse::from(upload_id)))
 }
 
-/// Writes the files of the multipart `body` into `root` and registers them as upload `upload_id`.
+/// Writes the files of the multipart `body` into the directory of the upload `upload_id` and
+/// registers the upload.
 async fn store_upload<S: SessionContext>(
     session_ctx: &S,
     upload_id: UploadId,
-    root: &std::path::Path,
     mut body: Multipart,
 ) -> Result<()> {
     let mut files: Vec<FileUpload> = vec![];
@@ -115,7 +112,7 @@ async fn store_upload<S: SessionContext>(
                 .ok_or(error::Error::UploadFieldMissingFileName)?
                 .to_owned(),
         )?;
-        let file_path = path_with_base_path(root, file_name.as_ref())?;
+        let file_path = upload_id.file_path(&file_name)?;
 
         let file_id = FileId::new();
         let mut file = fs::File::create(file_path).await.context(error::Io)?;
@@ -228,7 +225,7 @@ async fn list_upload_file_layers_handler<C: ApplicationContext>(
         .db()
         .load_upload(upload_id)
         .await?;
-    let file_path = path_with_base_path(&upload.id.root_path()?, file_name.as_ref())?;
+    let file_path = upload.id.file_path(&file_name)?;
 
     let layers = crate::util::spawn_blocking(move || {
         let dataset = gdal_open_dataset(&file_path)?;

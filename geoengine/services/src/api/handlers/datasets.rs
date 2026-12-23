@@ -18,7 +18,9 @@ use crate::{
     datasets::{
         DatasetName,
         listing::{DatasetListOptions, DatasetListing, DatasetProvider},
-        storage::{AutoCreateDataset, DatasetStore, SuggestMetaData},
+        storage::{
+            AutoCreateDataset, DatasetStore, MainFile, MetaDataSuggestionRequest, SuggestMetaData,
+        },
         upload::{AdjustFilePath, Upload, UploadDb, UploadId, UploadRootPath, VolumeName, Volumes},
     },
     error::{self, Error, Result},
@@ -845,7 +847,7 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
     let db = app_ctx.session_context(session).db();
     let upload = db.load_upload(create.upload).await?;
 
-    let main_file_path = upload.id.root_path()?.join(&create.main_file);
+    let main_file_path = upload.id.file_path(&create.main_file)?;
     let meta_data = auto_detect_vector_meta_data_definition(&main_file_path, &create.layer_name)?;
     let meta_data = crate::datasets::storage::MetaDataDefinition::OgrMetaData(meta_data);
 
@@ -956,63 +958,52 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
 pub async fn suggest_meta_data_handler<C: ApplicationContext>(
     session: C::Session,
     State(AppState { app_ctx, .. }): State<AppState<C>>,
-    Json(suggest): Json<SuggestMetaData>,
+    Json(suggest): Json<MetaDataSuggestionRequest>,
 ) -> Result<impl IntoResponse> {
-    let (root_path, main_file) = match suggest.data_path {
-        DataPath::Upload(upload) => {
+    let (root_path, main_file, main_file_path) = match suggest.main_file {
+        MainFile::Upload { upload, file_name } => {
             let upload = app_ctx
                 .session_context(session)
                 .db()
                 .load_upload(upload)
                 .await?;
 
-            let main_file = suggest
-                .main_file
-                .or_else(|| suggest_main_file(&upload))
-                .ok_or(error::Error::NoMainFileCandidateFound)?;
+            let file_name = match file_name {
+                Some(file_name) => file_name,
+                None => suggest_main_file(&upload)
+                    .ok_or(error::Error::NoMainFileCandidateFound)?
+                    .try_into()?,
+            };
+            let main_file_path = upload.id.file_path(&file_name)?;
 
-            let root_path = upload.id.root_path()?;
-
-            (Some(root_path), main_file)
+            (
+                Some(upload.id.root_path()?),
+                file_name.into(),
+                main_file_path,
+            )
         }
-        DataPath::Volume(volume) => {
-            let main_file = suggest
-                .main_file
-                .ok_or(error::Error::NoMainFileCandidateFound)?;
-
+        MainFile::Volume { volume, file_path } => {
             let volumes = Volumes::default();
 
-            let root_path = volumes.volumes.iter().find(|v| v.name == volume).ok_or(
+            let volume = volumes.volumes.iter().find(|v| v.name == volume).ok_or(
                 crate::error::Error::UnknownVolumeName {
                     volume_name: volume.0,
                 },
             )?;
 
-            (Some(root_path.path.clone()), main_file)
+            let main_file_path = volume.file_path(&file_path);
+
+            (Some(volume.path.clone()), file_path.into(), main_file_path)
         }
-        DataPath::External => {
-            let main_file = suggest
-                .main_file
-                .ok_or(error::Error::NoMainFileCandidateFound)?;
-
-            // Validate that the file path is a valid external path (GDAL VSI path)
-            DataPath::External
-                .validate_file_path(std::path::Path::new(&main_file))
-                .map_err(|_| error::Error::InvalidPath)?;
-
+        MainFile::External { url } => {
             // For external data, the file path is already absolute; no root path to resolve against
-            (None, main_file)
+            let main_file_path = std::path::PathBuf::from(&url);
+
+            (None, url, main_file_path)
         }
     };
 
     let layer_name = suggest.layer_name;
-
-    let main_file_path = if let Some(ref root_path) = root_path {
-        path_with_base_path(root_path, std::path::Path::new(&main_file))?
-    } else {
-        // For external data, the file path is already absolute
-        std::path::Path::new(&main_file).to_path_buf()
-    };
 
     let dataset = gdal_open_dataset(&main_file_path)?;
 
@@ -3003,6 +2994,28 @@ mod tests {
               }
             })
         );
+
+        let req = TestRequest::post()
+            .uri("/dataset/suggest")
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(SuggestMetaData {
+                data_path: DataPath::Upload(upload.id),
+                layer_name: None,
+                main_file: Some("../test.json".to_string()),
+            });
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let expected = Error::InvalidUploadFileName {
+            file_name: "../test.json".to_string(),
+        };
+        ProblemDetails::assert_with_causes(
+            res,
+            400,
+            "invalid-body",
+            "The request body is invalid",
+            &[&expected.to_string()],
+        )
+        .await;
 
         let req = TestRequest::post()
             .uri("/dataset/suggest")
