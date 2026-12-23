@@ -50,6 +50,7 @@ pub(crate) use footprint::test_util as footprint_test_util;
 mod initialized_sources;
 mod operator;
 mod operator_impl;
+mod owned_query_result_stream;
 mod processing_graph_path;
 mod query;
 mod typed_operators;

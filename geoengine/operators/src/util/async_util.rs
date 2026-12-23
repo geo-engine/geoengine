@@ -147,14 +147,10 @@ where
     T: Future + Send + 'static,
     T::Output: Send + 'static,
 {
-    let current_span = span!(Level::TRACE, "spawn");
+    // `or_current`: without TRACE, the span is disabled and spans in `future` would lose their parent
+    let current_span = span!(Level::TRACE, "spawn").or_current();
 
-    tokio::task::spawn(async move {
-        // TODO: check if we need to move a span into here
-        let _entered_span = current_span.enter();
-
-        future.await
-    })
+    tokio::task::spawn(future.instrument(current_span))
 }
 
 /// execute a future that consumes a query and abort it using the trigger if the abort future completes
@@ -256,6 +252,39 @@ mod tests {
 
     fn query_ctx() -> Box<dyn QueryContext> {
         Box::new(MockExecutionContext::test_default().mock_query_context_test_default())
+    }
+
+    #[test]
+    fn it_leaves_the_span_of_a_spawned_task_while_the_task_waits() {
+        // both tasks share the thread
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        tracing::subscriber::with_default(tracing_subscriber::registry(), || {
+            runtime.block_on(async {
+                let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+                let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+
+                let task = tracing::error_span!("caller").in_scope(|| {
+                    spawn(async move {
+                        started_tx.send(tracing::Span::current()).unwrap();
+                        finish_rx.await.unwrap();
+                        tracing::Span::current()
+                    })
+                });
+
+                let span_of_task = started_rx.await.unwrap();
+                assert!(!span_of_task.is_none());
+                assert!(
+                    tracing::Span::current().is_none(),
+                    "the span of the waiting task is still entered"
+                );
+
+                finish_tx.send(()).unwrap();
+                assert_eq!(task.await.unwrap(), span_of_task);
+            });
+        });
     }
 
     #[tokio::test]

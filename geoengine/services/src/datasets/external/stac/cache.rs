@@ -320,7 +320,8 @@ impl StacQueryCache {
             time
         });
 
-        if let Some(last) = *self.last_collection_time_lock() {
+        let last_collection_time = *self.last_collection_time_lock();
+        if let Some(last) = last_collection_time {
             return last.into();
         }
         refresh.await.map_or_else(

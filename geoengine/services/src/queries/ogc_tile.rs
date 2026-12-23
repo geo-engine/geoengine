@@ -551,6 +551,10 @@ mod tests {
 
     /// The layer graph is initialized once per tile, and once more only to read an overview level
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the test runs on a single thread"
+    )]
     async fn it_initializes_the_graph_once_per_tile() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let processing_graph = ProcessingGraph {
