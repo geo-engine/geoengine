@@ -504,7 +504,7 @@ mod tests {
     use crate::processing_graphs::processing_graph::ProcessingGraph;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::users::UserAuth;
-    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body};
+    use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body, read_body_json_as};
     use crate::util::tests::{
         add_land_cover_to_datasets, admin_login, check_allowed_http_methods, read_body_string,
         register_ndvi_processing_graph_helper,
@@ -1276,6 +1276,203 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Uploads `test_conv_overlap.onnx` and registers it: a window of 4×4, a tile of 2×2 and a
+    /// halo of one, to 2×2, the sums of the window's rows, up to 1020. The upload lives as long as
+    /// the returned guard.
+    async fn add_halo_model(
+        app_ctx: &PostgresContext<NoTls>,
+        session: &crate::users::UserSession,
+    ) -> (
+        geoengine_datatypes::machine_learning::MlModelName,
+        crate::util::tests::TestDataUploads,
+    ) {
+        use crate::api::model::responses::IdResponse;
+        use crate::datasets::upload::UploadId;
+        use crate::machine_learning::{MlModel, MlModelDb};
+        use crate::util::tests::{SetMultipartBody, TestDataUploads};
+        use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
+        use geoengine_datatypes::raster::RasterDataType;
+        use geoengine_operators::machine_learning::{
+            MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelMetadata,
+            MlModelOutputNoDataHandling,
+        };
+
+        let req = TestRequest::post()
+            .uri("/upload")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_multipart(vec![(
+                "model.onnx",
+                include_bytes!("../../../../test_data/ml/onnx/test_conv_overlap.onnx").as_slice(),
+            )]);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
+        let model = app_ctx
+            .session_context(session.clone())
+            .db()
+            .add_model(MlModel {
+                name: MlModelName::new_unchecked(None, "test_conv_overlap"),
+                display_name: "test_conv_overlap".to_string(),
+                description: String::new(),
+                upload: upload.id,
+                file_name: "model.onnx".to_string(),
+                metadata: MlModelMetadata {
+                    input_type: RasterDataType::F32,
+                    output_type: RasterDataType::F32,
+                    input_shape: MlTensorShape3D::new_y_x_bands(4, 4, 1),
+                    output_shape: MlTensorShape3D::new_y_x_bands(2, 2, 1),
+                    input_no_data_handling: MlModelInputNoDataHandling::EncodedNoData {
+                        no_data_value: 0.,
+                    },
+                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    output_measurement: Default::default(),
+                    input_dim_order: MlModelInputDimOrder::BandsLast,
+                    resolution_independent: false,
+                },
+            })
+            .await
+            .unwrap()
+            .name;
+        let mut uploads = TestDataUploads::default();
+        uploads.uploads.push(upload.id);
+        (model, uploads)
+    }
+
+    /// `model` over `data`, converted to F32.
+    fn onnx_over_f32(
+        model: geoengine_datatypes::machine_learning::MlModelName,
+        data: geoengine_datatypes::dataset::NamedData,
+    ) -> geoengine_operators::engine::TypedOperator {
+        use geoengine_datatypes::raster::RasterDataType;
+        use geoengine_operators::engine::{SingleRasterSource, TypedOperator};
+        use geoengine_operators::machine_learning::onnx::{Onnx, OnnxParams};
+        use geoengine_operators::processing::{RasterTypeConversion, RasterTypeConversionParams};
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let onnx = Onnx {
+            params: OnnxParams::new(model),
+            sources: SingleRasterSource {
+                raster: RasterTypeConversion {
+                    params: RasterTypeConversionParams {
+                        output_data_type: RasterDataType::F32,
+                    },
+                    sources: SingleRasterSource {
+                        raster: GdalSource {
+                            params: GdalSourceParameters::new(data),
+                        }
+                        .typed(),
+                    },
+                }
+                .typed(),
+            },
+        };
+        TypedOperator::Raster(onnx.typed())
+    }
+
+    /// A model with a halo over the NDVI in tiles of 1024 renders as over the NDVI in tiles of 512,
+    /// on the NDVI's pixel grid and half a pixel off.
+    #[ge_context::test]
+    async fn it_renders_a_model_with_a_halo_over_a_dataset_of_another_tile_size(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::util::tests::add_ndvi_to_datasets_with_tile_size;
+
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+        let (model, _uploads) = add_halo_model(&app_ctx, &session).await;
+
+        let mut ids = vec![];
+        for source_size in [512, 1024] {
+            let (_, data) = add_ndvi_to_datasets_with_tile_size(
+                &app_ctx,
+                TileSize::new_unchecked(source_size, source_size),
+            )
+            .await;
+            let id = ctx
+                .db()
+                .register_processing_graph(ProcessingGraph {
+                    operator: onnx_over_f32(model.clone(), data),
+                })
+                .await
+                .unwrap();
+            ids.push((source_size, id));
+        }
+
+        let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
+            r#type: Default::default(),
+            band: 0,
+            band_colorizer: Colorizer::linear_gradient(
+                vec![
+                    (0.0, RgbaColor::white()).try_into().unwrap(),
+                    (1020.0, RgbaColor::black()).try_into().unwrap(),
+                ],
+                RgbaColor::transparent(),
+                RgbaColor::white(),
+                RgbaColor::black(),
+            )
+            .unwrap()
+            .into(),
+        });
+        let style = format!(
+            "custom:{}",
+            serde_json::to_string(&raster_colorizer).unwrap()
+        );
+
+        // 32 × 32 pixels of the NDVI (0.1°) from (10°, 52.8°), across the border of the tiles of
+        // 512 at 51.2°, which is no border of the tiles of 1024; on the pixel grid and half a pixel
+        // to the south-east
+        for offset in [0., 0.05] {
+            let (west, north) = (10. + offset, 52.8 - offset);
+            let bbox = format!("{},{west},{north},{}", north - 3.2, west + 3.2);
+            let mut images = vec![];
+            for (source_size, id) in &ids {
+                let params = &[
+                    ("request", "GetMap"),
+                    ("service", "WMS"),
+                    ("version", "1.3.0"),
+                    ("layers", &id.to_string()),
+                    ("bbox", &bbox),
+                    ("width", "32"),
+                    ("height", "32"),
+                    ("crs", "EPSG:4326"),
+                    ("styles", &style),
+                    ("format", "image/png"),
+                    ("time", "2014-04-01T12:00:00.0Z"),
+                ];
+                let req = TestRequest::get()
+                    .uri(&format!(
+                        "/wms/{id}?{}",
+                        serde_urlencoded::to_string(params).unwrap()
+                    ))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+                let res = send_test_request(req, app_ctx.clone()).await;
+                assert_eq!(res.status(), 200, "{source_size}");
+                assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
+                images.push(read_body(res).await);
+            }
+            assert!(
+                geoengine_datatypes::util::image_has_data(
+                    &images[0],
+                    geoengine_datatypes::util::ImageFormat::Png
+                ),
+                "offset {offset}: the image over 512 has no data"
+            );
+            assert!(
+                images[1] == images[0],
+                "offset {offset}: the image over 1024 differs"
+            );
         }
     }
 
