@@ -16,8 +16,8 @@
 //!   It also turns error responses that no classified error produced (unknown routes, disallowed
 //!   methods, errors of the middleware) into problems ([`Problem::unclassified`]).
 //! - The `operator` of a problem is the operator of the processing graph in which the error
-//!   occurred, if it occurred in one ([`failed_operator`]): its name, e.g. `GdalSource`, its path,
-//!   and the operators above it ([`ProblemOperator`]).
+//!   occurred, if it occurred in one ([`failed_operator`]): its name, e.g. `GdalSource`, and the
+//!   operators above it ([`ProblemOperator`]).
 //!   It is set for all kinds, also for internal errors: the user sent the processing graph, so
 //!   its operators reveal nothing, and it tells which operator failed when the detail is neutral.
 //!   It always refers to the submitted graph: an error in a graph that the server derived from it,
@@ -165,13 +165,11 @@ enum Detail {
 /// `operator` of the problem details ([`FailedOperator`]).
 ///
 /// Users read it as a breadcrumb of the operators from the root operator down to it, e.g.
-/// `RasterTypeConversion → Expression → GdalSource`; its path is for machines.
+/// `RasterTypeConversion → Expression → GdalSource`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemOperator {
     /// The operator itself, with the number of its input if a sibling has the same name.
     pub level: BreadcrumbLevel,
-    /// The indices of the sources on the way from the root operator.
-    pub path: Vec<u8>,
     /// The operators from the root operator down to the parent of the operator.
     pub ancestors: Vec<BreadcrumbLevel>,
 }
@@ -184,7 +182,6 @@ impl ProblemOperator {
         let path = context.submitted_path()?;
         Some(Self {
             level: context.level(),
-            path: path.indices(),
             ancestors: path.ancestors()?,
         })
     }
@@ -223,7 +220,6 @@ impl From<&ProblemOperator> for FailedOperator {
         Self {
             name: operator.level.name.to_string(),
             input: input_of(&operator.level),
-            path: operator.path.clone(),
             ancestors: operator
                 .ancestors
                 .iter()
@@ -899,7 +895,6 @@ mod tests {
         let expected_operator = FailedOperator {
             name: "GdalSource".to_string(),
             input: None,
-            path: vec![0, 0],
             ancestors: vec![
                 OperatorAncestor {
                     name: "RasterTypeConversion".to_string(),
@@ -978,7 +973,6 @@ mod tests {
             Some(&serde_json::json!({
                 "name": "GdalSource",
                 "input": 2,
-                "path": [1],
                 "ancestors": [{ "name": "RasterStacker" }]
             }))
         );
@@ -1008,7 +1002,6 @@ mod tests {
             Some(FailedOperator {
                 name: "Expression".to_string(),
                 input: None,
-                path: vec![],
                 ancestors: vec![],
             })
         );
@@ -1092,7 +1085,6 @@ mod tests {
                 name: "GdalSource",
                 input_number: Some(2),
             },
-            path: vec![0, 1],
             ancestors: vec![
                 BreadcrumbLevel {
                     name: "RasterTypeConversion",

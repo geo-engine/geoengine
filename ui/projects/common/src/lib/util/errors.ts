@@ -168,7 +168,7 @@ export class GeoEngineError extends Error {
      * The root operator is the one that the user edits or submits, so naming it adds nothing.
      */
     get failedOperatorLine(): string | undefined {
-        if (!this.operator?.path.length) return undefined;
+        if (!this.operator?.ancestors.length) return undefined;
         return `Failed operator: ${operatorBreadcrumb(this.operator)}`;
     }
 

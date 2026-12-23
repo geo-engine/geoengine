@@ -9070,10 +9070,9 @@
       },
       "FailedOperator": {
         "type": "object",
-        "description": "The operator of the submitted processing graph in which an error occurred.\n\nA human-readable form names the operators from the root operator down to it, e.g.\n`RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is\nnot unique among the inputs of its parent is followed by the number of its input.",
+        "description": "The operator of the submitted processing graph in which an error occurred.\n\nA human-readable form names the operators from the root operator down to it, e.g.\n`RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is\nnot unique among the inputs of its parent is followed by the number of its input.\nSo the names and numbers identify the operator in the graph.",
         "required": [
           "name",
-          "path",
           "ancestors"
         ],
         "properties": {
@@ -9090,15 +9089,6 @@
             "description": "The 1-based number of the input of its parent at which the operator is, in the order in\nwhich the inputs are written. Only present if another input of the parent has an operator\nof the same name, so that the name alone does not tell which input failed.",
             "minimum": 1
           },
-          "path": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            },
-            "description": "The position of the operator: the indices of the sources on the way from the root\noperator, e.g. `[0, 1]` for the second source of the first source of the root operator,\nand `[]` for the root operator."
-          },
           "ancestors": {
             "type": "array",
             "items": {
@@ -9109,10 +9099,6 @@
         },
         "example": {
           "name": "GdalSource",
-          "path": [
-            0,
-            1
-          ],
           "ancestors": [
             {
               "name": "RasterTypeConversion"
@@ -13279,10 +13265,6 @@
           "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
           "operator": {
             "name": "GdalSource",
-            "path": [
-              0,
-              1
-            ],
             "ancestors": [
               {
                 "name": "RasterTypeConversion"

@@ -69,7 +69,6 @@ describe('ErrorMessageComponent', () => {
                 operator: {
                     name: 'GdalSource',
                     input: 2,
-                    path: [0, 1],
                     ancestors: [{name: 'RasterTypeConversion'}, {name: 'RasterStacker'}],
                 },
             }),
@@ -84,7 +83,7 @@ describe('ErrorMessageComponent', () => {
 
     it('names no operator if the root operator failed', () => {
         const host = render(
-            GeoEngineError.fromProblem({...problem(400, 'Unknown band nir'), operator: {name: 'Expression', path: [], ancestors: []}}),
+            GeoEngineError.fromProblem({...problem(400, 'Unknown band nir'), operator: {name: 'Expression', ancestors: []}}),
         );
 
         expect(host.textContent?.trim()).toBe('Unknown band nir');

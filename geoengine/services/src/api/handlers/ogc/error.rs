@@ -248,7 +248,6 @@ mod tests {
             operator: Some(FailedOperator {
                 name: "GdalSource".to_string(),
                 input: Some(2),
-                path: vec![0, 1],
                 ancestors: vec![
                     OperatorAncestor {
                         name: "RasterTypeConversion".to_string(),

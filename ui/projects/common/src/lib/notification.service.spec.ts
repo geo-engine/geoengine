@@ -87,11 +87,11 @@ describe('NotificationService', () => {
     it('names a failed operator below the root of the processing graph, but not the root operator', async () => {
         const nested = GeoEngineError.fromProblem({
             ...problem(400, 'Unknown band nir'),
-            operator: {name: 'GdalSource', path: [0, 0], ancestors: [{name: 'RasterTypeConversion'}, {name: 'Expression'}]},
+            operator: {name: 'GdalSource', ancestors: [{name: 'RasterTypeConversion'}, {name: 'Expression'}]},
         });
         const root = GeoEngineError.fromProblem({
             ...problem(400, 'Unknown band nir'),
-            operator: {name: 'Expression', path: [], ancestors: []},
+            operator: {name: 'Expression', ancestors: []},
         });
 
         await notificationService.errorOf(nested, 'Unknown error');

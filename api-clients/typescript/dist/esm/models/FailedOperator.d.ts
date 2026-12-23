@@ -15,6 +15,7 @@ import type { OperatorAncestor } from './OperatorAncestor';
  * A human-readable form names the operators from the root operator down to it, e.g.
  * `RasterTypeConversion → RasterStacker → GdalSource (input 2)`, where an operator whose name is
  * not unique among the inputs of its parent is followed by the number of its input.
+ * So the names and numbers identify the operator in the graph.
  * @export
  * @interface FailedOperator
  */
@@ -29,12 +30,6 @@ export interface FailedOperator {
      * of the same name, so that the name alone does not tell which input failed.
      */
     input?: number | null;
-    /**
-     * The position of the operator: the indices of the sources on the way from the root
-     * operator, e.g. `[0, 1]` for the second source of the first source of the root operator,
-     * and `[]` for the root operator.
-     */
-    path: Array<number>;
     /**
      * The operators from the root operator down to the parent of the operator, empty for the
      * root operator.

@@ -24,8 +24,6 @@ const OperatorAncestor_1 = require("./OperatorAncestor");
 function instanceOfFailedOperator(value) {
     if (!('name' in value) || value['name'] === undefined)
         return false;
-    if (!('path' in value) || value['path'] === undefined)
-        return false;
     if (!('ancestors' in value) || value['ancestors'] === undefined)
         return false;
     return true;
@@ -40,7 +38,6 @@ function FailedOperatorFromJSONTyped(json, ignoreDiscriminator) {
     return {
         'name': json['name'],
         'input': json['input'] === undefined ? undefined : json['input'] === null ? null : json['input'],
-        'path': json['path'],
         'ancestors': (json['ancestors'].map(OperatorAncestor_1.OperatorAncestorFromJSON)),
     };
 }
@@ -54,7 +51,6 @@ function FailedOperatorToJSONTyped(value, ignoreDiscriminator = false) {
     return {
         'name': value['name'],
         'input': value['input'],
-        'path': value['path'],
         'ancestors': (value['ancestors'].map(OperatorAncestor_1.OperatorAncestorToJSON)),
     };
 }

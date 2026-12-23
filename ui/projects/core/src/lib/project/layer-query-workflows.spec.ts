@@ -18,7 +18,6 @@ const failedSource = (...wrappingOperators: Array<string>): GeoEngineError =>
     new GeoEngineError('unknown-dataset-name', 'Unknown dataset', {
         operator: {
             name: 'OgrSource',
-            path: wrappingOperators.map(() => 0),
             ancestors: wrappingOperators.map((name) => ({name})),
         },
     });
@@ -28,23 +27,20 @@ describe('layer query workflows', () => {
         const {processingGraph, wrapping} = createClusteredPointLayerQueryWorkflow(layerGraph, metadata, WGS84, 1);
 
         expect(processingGraph.operator.type).toBe('VisualPointClustering');
-        expect(wrapping.operators).toEqual([{name: 'VisualPointClustering', sourceIndex: 0}]);
+        expect(wrapping.operators).toEqual([{name: 'VisualPointClustering'}]);
 
         const unwrapped = (await wrapping.unwrapError(failedSource('VisualPointClustering'))) as GeoEngineError;
-        expect(unwrapped.operator).toEqual({name: 'OgrSource', path: [], ancestors: []});
+        expect(unwrapped.operator).toEqual({name: 'OgrSource', ancestors: []});
     });
 
     it('describe the reprojection below the clustering for another projection of the map', async () => {
         const {processingGraph, wrapping} = createClusteredPointLayerQueryWorkflow(layerGraph, metadata, WEB_MERCATOR, 1);
 
         expect(processingGraph.operator.type).toBe('VisualPointClustering');
-        expect(wrapping.operators).toEqual([
-            {name: 'VisualPointClustering', sourceIndex: 0},
-            {name: 'Reprojection', sourceIndex: 0},
-        ]);
+        expect(wrapping.operators).toEqual([{name: 'VisualPointClustering'}, {name: 'Reprojection'}]);
 
         const unwrapped = (await wrapping.unwrapError(failedSource('VisualPointClustering', 'Reprojection'))) as GeoEngineError;
-        expect(unwrapped.operator).toEqual({name: 'OgrSource', path: [], ancestors: []});
+        expect(unwrapped.operator).toEqual({name: 'OgrSource', ancestors: []});
     });
 
     it('describe the simplification on top of the processing graph of the layer', () => {

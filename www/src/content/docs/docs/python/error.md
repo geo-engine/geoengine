@@ -89,9 +89,6 @@ The name of the operator in the processing graph that failed, e.g. `GdalSource`,
 operator_input : int | None
 The 1-based number of the input of its parent at which the failed operator is.
 Only set if another input of the parent has an operator of the same name.
-operator_path : list[int] | None
-The position of the failed operator: the indices of the sources on the way from the root operator,
-`[]` for the root operator.
 operator_ancestors : list[OperatorLevel]
 The operators from the root operator down to the parent of the failed operator.
 

@@ -325,7 +325,6 @@ mod tests {
 
         let operator = problem.operator.expect("the GdalSource should fail");
         assert_eq!(operator.name, "GdalSource");
-        assert_eq!(operator.path, vec![0]);
         assert_eq!(
             operator
                 .ancestors
