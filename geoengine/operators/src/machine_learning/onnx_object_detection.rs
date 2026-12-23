@@ -6,16 +6,17 @@ use futures::{StreamExt, TryStreamExt, stream};
 use geoengine_datatypes::collections::{MultiPolygonCollection, VectorDataType};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
-    BandSelection, BoundingBox2D, ColumnSelection, Coordinate2D, FeatureData, FeatureDataType,
-    Measurement, MultiPolygon, RasterQueryRectangle, SpatialResolution, VectorQueryRectangle,
+    BandSelection, BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureData,
+    FeatureDataType, Measurement, MultiPolygon, RasterQueryRectangle, SpatialResolution,
+    VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{
-    GridBounds, GridIntersection, GridSize, RasterDataType, RasterTile2D, TileInformation,
-    TileSize, TilingStrategy,
+    GridBounds, GridIntersection, GridShape2D, GridSize, RasterDataType, RasterTile2D,
+    TileInformation, TileSize, TilingStrategy,
 };
-use ort::session::Session;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
+use std::sync::Arc;
 
 use crate::adapters::{FeatureCollectionStreamExt, RasterSubQueryAdapter};
 use crate::engine::{
@@ -28,13 +29,11 @@ use crate::engine::{
 use crate::error;
 use crate::machine_learning::{
     MlModelLoadingInfo,
-    detection_decoder::{Detection, decode_yolo, nms, num_channels},
-    ensure_at_most_max_tile_size,
-    error::{InputResolutionMismatch, UnsupportedDetectionOutputShape},
-    onnx_util::{
-        OrtEnvironment, check_model_input, load_onnx_model, model_input, run_model_blocking,
-        window_bands,
-    },
+    detection_decoder::{Detection, decode_yolo, nms, num_channels, output_fits},
+    error::{InputResolutionMismatch, InputTypeMismatch, UnsupportedDetectionOutputShape},
+    inference::{InferenceEnvironment, RemoteModel},
+    model_checks::{check_model_input_features, check_model_shape_limits},
+    onnx::{ModelInput, model_input, window_bands},
 };
 use crate::optimization::OptimizationError;
 use crate::processing::ReTileSubQuery;
@@ -103,7 +102,11 @@ impl VectorOperator for OnnxObjectDetection {
         let in_descriptor = source.result_descriptor();
         let model_loading_info = context.ml_model_loading_info(&params.model).await?;
         let metadata = &model_loading_info.metadata;
-        ensure_at_most_max_tile_size(metadata.input_shape)?;
+        // shortcut: the candidates of the output count as columns, which rejects exports of more than the largest tile, e.g. YOLO's 8400; drop when the metadata describes detections
+        check_model_shape_limits(
+            metadata,
+            context.tiling_specification().max_tile_size_pixels,
+        )?;
 
         // the cores between the overlaps must not be empty
         let core = TileSize::new(
@@ -173,7 +176,21 @@ impl VectorOperator for OnnxObjectDetection {
                 ),
             }
         );
-        check_model_input(metadata, in_descriptor)?;
+        check_model_input_features(
+            metadata,
+            GridShape2D::new([
+                metadata.input_shape.y as usize,
+                metadata.input_shape.x as usize,
+            ]),
+            in_descriptor.bands.count(),
+        )?;
+        ensure!(
+            metadata.input_type == in_descriptor.data_type,
+            InputTypeMismatch {
+                model_input_type: metadata.input_type,
+                source_type: in_descriptor.data_type,
+            }
+        );
         // detectors export `[channels, N]` or `[1, channels, N]`, both `y = channels, x = N`;
         // other channels would decode garbage
         let expected_channels = num_channels(params.num_classes as usize, params.objectness);
@@ -181,7 +198,13 @@ impl VectorOperator for OnnxObjectDetection {
             metadata.output_shape.y as usize == expected_channels
                 && metadata.output_shape.bands == 1,
             UnsupportedDetectionOutputShape {
-                shape: metadata.output_shape,
+                shape: [
+                    metadata.output_shape.y,
+                    metadata.output_shape.x,
+                    metadata.output_shape.bands,
+                ]
+                .map(i64::from)
+                .to_vec(),
                 expected_channels,
             }
         );
@@ -220,7 +243,7 @@ impl VectorOperator for OnnxObjectDetection {
             source_operator,
             model_loading_info,
             core,
-            ort_environment: context.ort_environment().clone(),
+            inference_environment: context.inference_environment().clone(),
         }))
     }
 
@@ -237,9 +260,10 @@ pub struct InitializedOnnxObjectDetection {
     source_operator: TypedRasterOperator,
     model_loading_info: MlModelLoadingInfo,
     core: TileSize,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
 }
 
+#[async_trait]
 impl InitializedVectorOperator for InitializedOnnxObjectDetection {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         &self.result_descriptor
@@ -258,7 +282,7 @@ impl InitializedVectorOperator for InitializedOnnxObjectDetection {
                 model_loading_info: self.model_loading_info.clone(),
                 params: self.params.clone(),
                 core: self.core,
-                ort_environment: self.ort_environment.clone(),
+                inference_environment: self.inference_environment.clone(),
             }
             .boxed(),
         ))
@@ -276,7 +300,7 @@ impl InitializedVectorOperator for InitializedOnnxObjectDetection {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         _target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
@@ -296,41 +320,47 @@ pub struct OnnxObjectDetectionProcessor {
     model_loading_info: MlModelLoadingInfo,
     params: OnnxObjectDetectionParams,
     core: TileSize,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
 }
 
 impl OnnxObjectDetectionProcessor {
     /// Runs the model on the window of all `bands` and returns the detections it keeps, if any.
     async fn detect(
         &self,
-        session: Session,
+        remote_model: &RemoteModel,
         bands: Vec<RasterTile2D<f32>>,
         query_bounds: BoundingBox2D,
-    ) -> Result<(Option<MultiPolygonCollection>, Session)> {
+    ) -> Result<Option<MultiPolygonCollection>> {
         let core = &bands[0];
         let time = core.time;
         let window = TileInformation::new(core.tile_position, self.core, core.global_geo_transform)
             .global_pixel_bounds()
             .grown_by(self.params.overlap.map(|overlap| overlap as usize));
-        let metadata = &self.model_loading_info.metadata;
-        let input = model_input(
-            &bands,
-            window.axis_size(),
-            metadata
-                .input_no_data_handling
-                .no_data_value_encoding()
-                .unwrap_or(0.),
-        )?;
-        if !input.valid.iter().any(|&valid| valid) {
-            return Ok((None, session));
-        }
+        let cache_hint = bands
+            .iter()
+            .fold(CacheHint::max_duration(), |mut cache_hint, band| {
+                cache_hint.merge_with(&band.cache_hint);
+                cache_hint
+            });
 
-        let params = self.params.clone();
-        let (detections, session) =
-            run_model_blocking(session, input.data.into_dyn(), move |raw| {
-                Ok(decode(&params, raw))
-            })
-            .await?;
+        let metadata = self.model_loading_info.metadata.clone();
+        let (core_shape, overlap) = (
+            self.core.grid_shape(),
+            self.params.overlap.map(|overlap| overlap as usize),
+        );
+        let no_data = metadata
+            .input_no_data_handling
+            .no_data_value_encoding()
+            .unwrap_or(0.);
+        let input = crate::util::spawn_blocking(move || {
+            model_input(&bands, &metadata, core_shape, overlap, no_data)
+        })
+        .await?;
+        let Some(ModelInput { shape, pixels, .. }) = input else {
+            return Ok(None);
+        };
+
+        let detections = self.run_model(remote_model, &shape, pixels).await?;
 
         // pixels of the window: the core starts at the overlap
         let [overlap_y, overlap_x] = self.params.overlap.map(|overlap| overlap as f32);
@@ -386,7 +416,7 @@ impl OnnxObjectDetectionProcessor {
         }
 
         if geometries.is_empty() {
-            return Ok((None, session));
+            return Ok(None);
         }
         let collection = MultiPolygonCollection::from_data(
             geometries,
@@ -395,19 +425,52 @@ impl OnnxObjectDetectionProcessor {
                 ("class".to_string(), FeatureData::Category(classes)),
                 ("score".to_string(), FeatureData::Float(scores)),
             ]),
-            input.cache_hint,
+            cache_hint,
         )?;
-        Ok((Some(collection), session))
+        Ok(Some(collection))
     }
-}
 
-/// Decodes the model output, applies the confidence threshold and the non-maximum suppression.
-fn decode(params: &OnnxObjectDetectionParams, raw: &[f32]) -> Vec<Detection> {
-    let detections = decode_yolo(raw, params.num_classes as usize, params.objectness)
-        .into_iter()
-        .filter(|detection| detection.score >= params.conf_threshold)
-        .collect::<Vec<_>>();
-    nms(&detections, params.iou_threshold)
+    /// Runs the model on one window and returns its decoded detections above the confidence
+    /// threshold, after the non-maximum suppression.
+    async fn run_model(
+        &self,
+        remote_model: &RemoteModel,
+        shape: &[i64],
+        pixels: Vec<f32>,
+    ) -> Result<Vec<Detection>> {
+        let outputs = self
+            .inference_environment
+            .infer(
+                remote_model,
+                &self.model_loading_info,
+                shape,
+                pixels,
+                &[remote_model.output_name.as_str()],
+            )
+            .await?;
+        let output = &outputs[0];
+        let (num_classes, objectness) = (self.params.num_classes as usize, self.params.objectness);
+        let expected_channels = num_channels(num_classes, objectness);
+        // a dynamic channel dimension passes the model checks
+        ensure!(
+            output_fits(&output.shape, expected_channels),
+            UnsupportedDetectionOutputShape {
+                shape: output.shape.clone(),
+                expected_channels,
+            }
+        );
+        let raw = output.values::<f32>()?;
+        let (conf_threshold, iou_threshold) =
+            (self.params.conf_threshold, self.params.iou_threshold);
+        Ok(crate::util::spawn_blocking(move || {
+            let detections = decode_yolo(&raw, num_classes, objectness)
+                .into_iter()
+                .filter(|detection| detection.score >= conf_threshold)
+                .collect::<Vec<_>>();
+            nms(&detections, iou_threshold)
+        })
+        .await?)
+    }
 }
 
 #[async_trait]
@@ -438,12 +501,17 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
             return Ok(stream::empty().boxed());
         };
 
-        let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
+        // pushes the model to the worker, if it does not have it yet, as `Onnx` does
+        let remote_model = Arc::new(
+            self.inference_environment
+                .model(&self.model_loading_info)
+                .await?,
+        );
         let query_bounds = query.spatial_bounds();
 
         // the model windows, all bands of each, in the order time, tile, band
         let bands = source_descriptor.bands.count();
-        let windows = RasterSubQueryAdapter::<'a, f32, _, _, _>::new(
+        Ok(RasterSubQueryAdapter::<'a, f32, _, _, _>::new(
             &self.source,
             RasterQueryRectangle::new(
                 visited,
@@ -456,19 +524,19 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
             self.source.time_query(query.time_interval(), ctx).await?,
         )
         .chunks(bands as usize)
-        .boxed();
-        Ok(stream::try_unfold(
-            (session, windows),
-            move |(session, mut windows)| async move {
-                let Some(chunk) = windows.next().await else {
-                    return Ok(None);
-                };
-                let (detections, session) = self
-                    .detect(session, window_bands(chunk, bands as usize)?, query_bounds)
-                    .await?;
-                Ok(Some((detections, (session, windows))))
-            },
-        )
+        .map(move |chunk| {
+            let remote_model = remote_model.clone();
+            async move {
+                self.detect(
+                    &remote_model,
+                    window_bands(chunk, bands as usize)?,
+                    query_bounds,
+                )
+                .await
+            }
+        })
+        // the windows' round trips to the worker overlap; `buffered` keeps their order
+        .buffered(self.inference_environment.requests_per_query())
         .try_filter_map(|collection| async move { Ok(collection) })
         .merge_chunks(ctx.chunk_byte_size().into())
         .boxed())
@@ -487,22 +555,22 @@ mod window_tests {
         MockExecutionContext, ProcessingGraphOperatorPath, RasterQueryProcessor,
         SingleRasterSource, TypedRasterOperator, VectorOperator, VectorQueryProcessor,
     };
+    use crate::machine_learning::inference::test_worker_environment;
     use crate::machine_learning::onnx::window_tests::{
         RecordingProcessor, model_name, source, source_at, t0,
     };
     use crate::machine_learning::{
-        MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
+        MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         MlModelOutputNoDataHandling,
     };
     use crate::util::Result;
-    use crate::util::test::test_ort_environment;
     use futures::TryStreamExt;
     use geoengine_datatypes::collections::{
         FeatureCollectionInfos, IntoGeometryIterator, MultiPolygonCollection,
     };
     use geoengine_datatypes::machine_learning::MlTensorShape3D;
     use geoengine_datatypes::primitives::{
-        BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureDataRef,
+        BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureDataRef, Measurement,
         MultiPolygonAccess, TimeInterval, VectorQueryRectangle,
     };
     use geoengine_datatypes::raster::{RasterDataType, TileIdx, TileSize};
@@ -527,10 +595,13 @@ mod window_tests {
                     output_shape: MlTensorShape3D::new_y_x_bands(6, 64, 1),
                     input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    output_measurement: Measurement::Unitless,
+                    input_dim_order: MlModelInputDimOrder::BandsLast,
                     resolution_independent: false,
                 },
             },
         );
+        exe_ctx.inference_environment = test_worker_environment();
         exe_ctx
     }
 
@@ -1037,7 +1108,7 @@ mod window_tests {
             model_loading_info: exe_ctx.ml_models[&model_name()].clone(),
             params: params(2),
             core: TileSize::new_unchecked(4, 4),
-            ort_environment: test_ort_environment(),
+            inference_environment: exe_ctx.inference_environment.clone(),
         };
 
         let found: Vec<MultiPolygonCollection> = processor

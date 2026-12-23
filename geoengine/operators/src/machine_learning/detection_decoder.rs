@@ -25,6 +25,12 @@ pub fn num_channels(num_classes: usize, objectness: bool) -> usize {
     4 + usize::from(objectness) + num_classes
 }
 
+/// Whether an output of `shape` is `[channels, N]` after leading dimensions of 1.
+pub fn output_fits(shape: &[i64], channels: usize) -> bool {
+    matches!(shape, [.., c, _] if *c == channels as i64)
+        && shape.iter().rev().skip(2).all(|&dimension| dimension == 1)
+}
+
 /// Decodes every candidate whose box and score are finite, with its best class.
 pub fn decode_yolo(output: &[f32], num_classes: usize, objectness: bool) -> Vec<Detection> {
     let candidates = output.len() / num_channels(num_classes, objectness);
@@ -109,6 +115,15 @@ mod tests {
             x2: x1 + 50.0,
             y2: 125.0,
         }
+    }
+
+    #[test]
+    fn it_fits_outputs_of_channels_after_leading_ones() {
+        assert!(output_fits(&[6, 64], 6));
+        assert!(output_fits(&[1, 6, 64], 6));
+        assert!(!output_fits(&[2, 6, 64], 6));
+        assert!(!output_fits(&[1, 64, 6], 6));
+        assert!(!output_fits(&[64], 6));
     }
 
     #[test]
