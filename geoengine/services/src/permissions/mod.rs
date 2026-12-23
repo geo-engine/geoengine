@@ -1,6 +1,7 @@
 use crate::error::{self, Error, Result};
 use crate::identifier;
 use crate::layers::listing::LayerCollectionId;
+use crate::layers::storage::DEFAULT_LAYER_COLLECTION_IDS;
 use crate::machine_learning::MlModelId;
 use crate::projects::ProjectId;
 use crate::users::UserId;
@@ -57,6 +58,66 @@ impl Role {
     pub fn is_admin(&self) -> bool {
         self.id == Self::admin_role_id()
     }
+
+    /// The roles that every database has from its creation on.
+    ///
+    /// Code and migrations rely on them, so they cannot be removed.
+    pub fn default_role_ids() -> [RoleId; 3] {
+        [
+            Self::admin_role_id(),
+            Self::registered_user_role_id(),
+            Self::anonymous_role_id(),
+        ]
+    }
+
+    /// Whether the role is one of the [`Self::default_role_ids`].
+    pub fn is_default_role(role_id: RoleId) -> bool {
+        Self::default_role_ids().contains(&role_id)
+    }
+}
+
+/// A permission that every database has on each of the default layer collections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultCollectionPermission {
+    pub role_id: RoleId,
+    pub permission: Permission,
+}
+
+impl DefaultCollectionPermission {
+    /// The admin owns the default layer collections, and registered and anonymous users can read them.
+    pub fn all() -> [Self; 3] {
+        [
+            Self {
+                role_id: Role::admin_role_id(),
+                permission: Permission::Owner,
+            },
+            Self {
+                role_id: Role::registered_user_role_id(),
+                permission: Permission::Read,
+            },
+            Self {
+                role_id: Role::anonymous_role_id(),
+                permission: Permission::Read,
+            },
+        ]
+    }
+}
+
+fn is_default_permission(role_id: RoleId, resource: &ResourceId, permission: &Permission) -> bool {
+    is_default_layer_collection(resource)
+        && DefaultCollectionPermission::all().contains(&DefaultCollectionPermission {
+            role_id,
+            permission: permission.clone(),
+        })
+}
+
+fn is_default_layer_collection(resource: &ResourceId) -> bool {
+    let ResourceId::LayerCollection(collection) = resource else {
+        return false;
+    };
+
+    Uuid::from_str(&collection.0)
+        .is_ok_and(|collection_id| DEFAULT_LAYER_COLLECTION_IDS.contains(&collection_id))
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, Hash, ToSchema, ToSql, FromSql)]
@@ -228,6 +289,20 @@ pub enum PermissionDbError {
         "Cannot grant Owner permission, because there can only be one owner."
     )]
     CannotGrantOwnerPermission,
+    #[error(
+        invalid_input,
+        "Cannot revoke permission {permission} of role {role_id} for resource {resource_id}, because it is a default permission."
+    )]
+    CannotRevokeDefaultPermission {
+        role_id: RoleId,
+        resource_id: ResourceId,
+        permission: Permission,
+    },
+    #[error(
+        invalid_input,
+        "Cannot revoke all permissions for resource {resource_id}, because it has default permissions."
+    )]
+    CannotRevokeDefaultPermissions { resource_id: ResourceId },
     #[error(not_found, "Role with id {role_id} does not exist.")]
     RoleIdDoesNotExist { role_id: RoleId },
     #[error(invalid_input, "Resource Id {resource_id} is not a valid Uuid.")]

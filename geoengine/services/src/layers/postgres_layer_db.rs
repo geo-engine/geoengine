@@ -9,8 +9,8 @@ use super::listing::{
     SearchType, SearchTypes,
 };
 use super::storage::{
-    INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb, LayerProviderListing,
-    LayerProviderListingOptions,
+    DEFAULT_LAYER_COLLECTION_IDS, INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb,
+    LayerProviderListing, LayerProviderListingOptions, UNSORTED_COLLECTION_ID,
 };
 use crate::contexts::PostgresDb;
 use crate::error::Error::{
@@ -1327,13 +1327,16 @@ pub async fn delete_layer_collection(
     transaction: &Transaction<'_>,
     collection: &LayerCollectionId,
 ) -> Result<()> {
-    let collection =
+    let collection_id =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),
         })?;
 
-    if collection == INTERNAL_LAYER_DB_ROOT_COLLECTION_ID {
-        return Err(LayerDbError::CannotRemoveRootCollection.into());
+    if DEFAULT_LAYER_COLLECTION_IDS.contains(&collection_id) {
+        return Err(LayerDbError::CannotRemoveDefaultCollection {
+            collection: collection.clone(),
+        }
+        .into());
     }
 
     // delete the collection!
@@ -1346,7 +1349,7 @@ pub async fn delete_layer_collection(
         )
         .await?;
     transaction
-        .execute(&remove_layer_collection_stmt, &[&collection])
+        .execute(&remove_layer_collection_stmt, &[&collection_id])
         .await?;
 
     #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
@@ -1415,6 +1418,17 @@ pub async fn delete_layer_collection_from_parent(
         Uuid::from_str(&parent.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: parent.0.clone(),
         })?;
+
+    // layers from directories go into the unsorted collection, so it must stay reachable
+    if collection_uuid == UNSORTED_COLLECTION_ID
+        && parent_collection_uuid == INTERNAL_LAYER_DB_ROOT_COLLECTION_ID
+    {
+        return Err(LayerDbError::CannotDetachDefaultCollection {
+            collection: collection.clone(),
+            parent: parent.clone(),
+        }
+        .into());
+    }
 
     let remove_layer_collection_stmt = transaction
         .prepare(

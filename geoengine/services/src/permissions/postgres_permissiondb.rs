@@ -5,8 +5,9 @@ use super::{
 use crate::contexts::PostgresDb;
 use crate::error::Result;
 use crate::permissions::{
-    CannotGrantOwnerPermission, CannotRevokeOwnPermission, MustBeAdmin, PermissionDenied,
-    ResourceNotFound, Role,
+    CannotGrantOwnerPermission, CannotRevokeDefaultPermission, CannotRevokeDefaultPermissions,
+    CannotRevokeOwnPermission, MustBeAdmin, PermissionDenied, ResourceNotFound, Role,
+    is_default_layer_collection, is_default_permission,
 };
 use crate::util::postgres::postgres_error_is_foreign_key_violation;
 use async_trait::async_trait;
@@ -332,6 +333,15 @@ where
             CannotRevokeOwnPermission,
         );
 
+        ensure!(
+            !is_default_permission(role, &resource, &permission),
+            CannotRevokeDefaultPermission {
+                role_id: role,
+                resource_id: resource.clone(),
+                permission,
+            }
+        );
+
         let stmt = tx
             .prepare(&format!(
                 "
@@ -356,6 +366,13 @@ where
 
         self.ensure_permission_in_tx(resource.clone(), Permission::Owner, tx)
             .await?;
+
+        ensure!(
+            !is_default_layer_collection(&resource),
+            CannotRevokeDefaultPermissions {
+                resource_id: resource.clone(),
+            }
+        );
 
         let stmt = tx
             .prepare(&format!(

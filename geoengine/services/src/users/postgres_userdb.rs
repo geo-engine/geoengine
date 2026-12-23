@@ -10,7 +10,8 @@ use crate::{
         UserRegistration, UserSession,
         oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
-            Bb8, CannotRevokeRoleThatIsNotAssigned, PermissionDb, Postgres, RoleDb, RoleDbError,
+            Bb8, CannotRemoveDefaultRole, CannotRevokeDefaultRole,
+            CannotRevokeRoleThatIsNotAssigned, PermissionDb, Postgres, RoleDb, RoleDbError,
             RoleIdDoesNotExist, UserAuth,
         },
     },
@@ -1117,6 +1118,43 @@ where
     }
 }
 
+/// The role that the user got on creation and must keep, or `None` if there is no such user.
+///
+/// The admin user keeps the admin role, so that there is always an admin.
+/// Registered and anonymous users keep the role of their kind of user, which gives them access to shared data.
+async fn default_role_of_user(
+    user_id: &UserId,
+    tx: &Transaction<'_>,
+) -> Result<Option<RoleId>, RoleDbError> {
+    if RoleId::from(*user_id) == Role::admin_role_id() {
+        return Ok(Some(Role::admin_role_id()));
+    }
+
+    // OIDC users have no email in `users`, only in `external_users`
+    let row = tx
+        .query_opt(
+            "
+            SELECT
+                email IS NOT NULL
+                OR EXISTS (SELECT 1 FROM external_users WHERE external_users.id = users.id)
+            FROM users
+            WHERE id = $1;
+            ",
+            &[user_id],
+        )
+        .await
+        .context(Postgres)?;
+
+    Ok(row.map(|row| {
+        let is_registered: bool = row.get(0);
+        if is_registered {
+            Role::registered_user_role_id()
+        } else {
+            Role::anonymous_role_id()
+        }
+    }))
+}
+
 #[async_trait]
 impl<Tls> RoleDb for PostgresDb<Tls>
 where
@@ -1175,6 +1213,11 @@ where
 
         self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
+        ensure!(
+            !Role::is_default_role(*role_id),
+            CannotRemoveDefaultRole { role_id: *role_id }
+        );
+
         let deleted = tx
             .execute("DELETE FROM roles WHERE id = $1;", &[&role_id])
             .await
@@ -1220,6 +1263,14 @@ where
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
+
+        ensure!(
+            default_role_of_user(user_id, &tx).await? != Some(*role_id),
+            CannotRevokeDefaultRole {
+                role_id: *role_id,
+                user_id: *user_id,
+            }
+        );
 
         let deleted = tx
             .execute(

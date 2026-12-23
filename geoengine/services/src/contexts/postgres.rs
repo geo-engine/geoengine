@@ -834,7 +834,6 @@ mod tests {
         },
         ge_context,
         layers::{
-            add_from_directory::UNSORTED_COLLECTION_ID,
             layer::{
                 AddLayer, AddLayerCollection, CollectionItem, LayerCollection,
                 LayerCollectionListOptions, LayerCollectionListing, LayerListing,
@@ -842,12 +841,15 @@ mod tests {
             },
             listing::{LayerCollectionId, LayerCollectionProvider, SearchParameters, SearchType},
             storage::{
-                INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb, LayerProviderListing,
-                LayerProviderListingOptions,
+                DEFAULT_LAYER_COLLECTION_IDS, INTERNAL_PROVIDER_ID, LayerDb, LayerProviderDb,
+                LayerProviderListing, LayerProviderListingOptions, UNSORTED_COLLECTION_ID,
             },
         },
         machine_learning::{MlModel, MlModelDb, MlModelIdAndName},
-        permissions::{Permission, PermissionDb, PermissionDbError, Role, RoleDescription, RoleId},
+        permissions::{
+            DefaultCollectionPermission, Permission, PermissionDb, PermissionDbError, Role,
+            RoleDescription, RoleId,
+        },
         processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
         projects::{
             CreateProject, LayerUpdate, LoadVersion, OrderBy, PlotUpdate, PointSymbology,
@@ -903,7 +905,9 @@ mod tests {
     use oauth2::{AccessToken, RefreshToken};
     use openidconnect::SubjectIdentifier;
     use serde_json::json;
+    use std::collections::HashSet;
     use std::str::FromStr;
+    use uuid::Uuid;
 
     #[ge_context::test]
     async fn it_clears_operator_cache_even_if_gdal_clearance_fails(
@@ -4263,6 +4267,177 @@ mod tests {
                     limit: 20,
                 },
             )
+            .await
+            .unwrap();
+    }
+
+    /// The checks use the constants, so an entry that is only added to the schema would not be protected.
+    #[ge_context::test]
+    async fn it_populates_exactly_the_default_entries(app_ctx: PostgresContext<NoTls>) {
+        async fn ids(conn: &tokio_postgres::Client, query: &str) -> HashSet<Uuid> {
+            let rows = conn.query(query, &[]).await.unwrap();
+            rows.iter().map(|row| row.get(0)).collect()
+        }
+
+        let conn = app_ctx.pool.get().await.unwrap();
+
+        assert_eq!(
+            ids(&conn, "SELECT id FROM roles").await,
+            HashSet::from(Role::default_role_ids().map(|role_id| role_id.0))
+        );
+        assert_eq!(
+            ids(&conn, "SELECT id FROM layer_collections").await,
+            HashSet::from(DEFAULT_LAYER_COLLECTION_IDS)
+        );
+
+        let user_roles: Vec<(RoleId, RoleId)> = conn
+            .query("SELECT user_id, role_id FROM user_roles", &[])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        assert_eq!(user_roles, [(Role::admin_role_id(), Role::admin_role_id())]);
+
+        let permissions: HashSet<(RoleId, Permission, Option<Uuid>)> = conn
+            .query(
+                "SELECT role_id, permission, layer_collection_id FROM permissions",
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.get(0), row.get(1), row.get(2)))
+            .collect();
+        let default_permissions = DEFAULT_LAYER_COLLECTION_IDS
+            .into_iter()
+            .flat_map(|collection_id| {
+                DefaultCollectionPermission::all()
+                    .map(|default| (default.role_id, default.permission, Some(collection_id)))
+            })
+            .collect();
+        assert_eq!(permissions, default_permissions);
+    }
+
+    #[ge_context::test]
+    async fn it_keeps_the_registered_user_role_of_oidc_users(app_ctx: PostgresContext<NoTls>) {
+        let oidc_session = app_ctx
+            .login_external(
+                UserClaims {
+                    external_id: SubjectIdentifier::new("Foo bar Id".into()),
+                    email: "foo@bar.de".into(),
+                    real_name: "Foo Bar".into(),
+                },
+                tokens_from_duration(Duration::minutes(10)),
+            )
+            .await
+            .unwrap();
+        let user_id = oidc_session.user.id;
+
+        let admin_session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(admin_session).db();
+
+        let error = db
+            .revoke_role(&Role::registered_user_role_id(), &user_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::users::RoleDbError::CannotRevokeDefaultRole { .. }
+            ),
+            "unexpected error: {error:?}"
+        );
+
+        db.assign_role(&Role::anonymous_role_id(), &user_id)
+            .await
+            .unwrap();
+        db.revoke_role(&Role::anonymous_role_id(), &user_id)
+            .await
+            .unwrap();
+    }
+
+    #[ge_context::test]
+    async fn it_keeps_the_default_collections_and_their_permissions(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+
+        let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let unsorted_collection_id = LayerCollectionId(UNSORTED_COLLECTION_ID.to_string());
+
+        let error = db
+            .remove_layer_collection(&unsorted_collection_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::error::Error::LayerDb {
+                    source: crate::layers::LayerDbError::CannotRemoveDefaultCollection { .. }
+                }
+            ),
+            "unexpected error: {error:?}"
+        );
+
+        let error = db
+            .remove_layer_collection_from_parent(&unsorted_collection_id, &root_collection_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::error::Error::LayerDb {
+                    source: crate::layers::LayerDbError::CannotDetachDefaultCollection { .. }
+                }
+            ),
+            "unexpected error: {error:?}"
+        );
+
+        // it can be removed from other collections
+        let other_collection_id = db
+            .add_layer_collection(
+                AddLayerCollection {
+                    name: "other".to_string(),
+                    description: String::new(),
+                    properties: vec![],
+                },
+                &root_collection_id,
+            )
+            .await
+            .unwrap();
+        db.add_collection_to_parent(&unsorted_collection_id, &other_collection_id)
+            .await
+            .unwrap();
+        db.remove_layer_collection_from_parent(&unsorted_collection_id, &other_collection_id)
+            .await
+            .unwrap();
+
+        for collection_id in [&root_collection_id, &unsorted_collection_id] {
+            let error = db
+                .remove_permission(
+                    Role::anonymous_role_id(),
+                    collection_id.clone(),
+                    Permission::Read,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    crate::permissions::PermissionDbError::CannotRevokeDefaultPermission { .. }
+                ),
+                "unexpected error: {error:?}"
+            );
+        }
+
+        // other permissions on the default collections can be revoked
+        let role_id = db.add_role("foo").await.unwrap();
+        db.add_permission(role_id, unsorted_collection_id.clone(), Permission::Read)
+            .await
+            .unwrap();
+        db.remove_permission(role_id, unsorted_collection_id, Permission::Read)
             .await
             .unwrap();
     }
