@@ -95,6 +95,23 @@ impl Default for QueryParallelism {
     }
 }
 
+/// The parallelism of `GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY`, or 1 if unset,
+/// so that CI runs the tests again with parallel sub-queries.
+impl TestDefault for QueryParallelism {
+    fn test_default() -> Self {
+        let available_per_query =
+            std::env::var("GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY").map_or(
+                NonZeroUsize::MIN,
+                |value| {
+                    value.parse().expect(
+                        "GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY must be a number above 0",
+                    )
+                },
+            );
+        Self::new(available_per_query)
+    }
+}
+
 impl ChunkByteSize {
     pub const MIN: ChunkByteSize = ChunkByteSize(usize::MIN);
     pub const MAX: ChunkByteSize = ChunkByteSize(usize::MAX);
@@ -310,7 +327,7 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool,
-            parallelism: QueryParallelism::default(),
+            parallelism: QueryParallelism::test_default(),
             cache: None,
             quota_checker: None,
             quota_tracking: None,
@@ -342,7 +359,7 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(0),
-            parallelism: QueryParallelism::default(),
+            parallelism: QueryParallelism::test_default(),
             cache,
             quota_checker,
             quota_tracking,
@@ -372,7 +389,7 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(num_threads),
-            parallelism: QueryParallelism::default(),
+            parallelism: QueryParallelism::test_default(),
             gdal_process_pool,
             cache: None,
             quota_checker: None,

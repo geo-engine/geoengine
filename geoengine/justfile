@@ -118,6 +118,20 @@ test-coverage output_path="lcov.info":
     	--lcov \
     	--output-path {{ output_path }}
 
+# Run the operator and service tests again with 4 parallel sub-queries, after `test-coverage`, reusing its instrumented build and keeping its `lcov.info`.
+[group("ci")]
+test-parallel:
+    service postgresql start
+    GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY=4 cargo llvm-cov \
+    	--no-report \
+    	--no-clean \
+    	--locked \
+    	--all-features \
+    	--profile ci \
+    	--package geoengine-operators \
+    	--package geoengine-services \
+    	--lib
+
 [group("ci")]
 test-coverage-services filter="": common::_clear
     cargo llvm-cov \
