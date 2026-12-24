@@ -1,0 +1,97 @@
+{
+  "type": "Collection",
+  "stac_version": "1.1.0",
+  "stac_extensions": [
+    "https://stac-extensions.github.io/eo/v2.0.0/schema.json",
+    "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v2.0.0/schema.json"
+  ],
+  "id": "sentinel-2-l1c",
+  "title": "Sentinel-2 Level-1C (10 m bands + TCI)",
+  "description": "Locally curated Sentinel-2 L1C subset for the ship-detection notebook: tiles 34VEN (2022-06-24) and 34WFT (2022-06-27), 10 m bands B02/B03/B04/B08 (uint16) and the native 8-bit TCI, streamed from the public AWS S3 bucket.",
+  "license": "CC-BY-4.0",
+  "extent": {
+    "spatial": {
+      "bbox": [[-180, -90, 180, 90]]
+    },
+    "temporal": {
+      "interval": [["2022-06-24T00:00:00Z", "2022-06-27T23:59:59Z"]]
+    }
+  },
+  "item_assets": {
+    "B02_10m": {
+      "title": "B02",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B02",
+          "eo:common_name": "blue"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B03_10m": {
+      "title": "B03",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B03",
+          "eo:common_name": "green"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B04_10m": {
+      "title": "B04",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B04",
+          "eo:common_name": "red"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B08_10m": {
+      "title": "B08",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B08",
+          "eo:common_name": "nir"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "TCI_10m": {
+      "title": "TCI",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B04",
+          "eo:common_name": "red"
+        },
+        {
+          "name": "B03",
+          "eo:common_name": "green"
+        },
+        {
+          "name": "B02",
+          "eo:common_name": "blue"
+        }
+      ],
+      "data_type": "uint8",
+      "gsd": 10,
+      "roles": ["data", "visual"]
+    }
+  },
+  "links": []
+}
