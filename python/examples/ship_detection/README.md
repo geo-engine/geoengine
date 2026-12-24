@@ -28,7 +28,6 @@ using Geo Engine's `OnnxObjectDetection` operator on Sentinel-2 L1C imagery
    GEOENGINE__CACHE__ENABLED=true \
    GEOENGINE__CACHE__ENABLE_NEW_RASTER_CACHE=true \
    GEOENGINE__CACHE__DEFAULT_TTL_SECONDS=3600 \
-   GEOENGINE__GDAL_PROCESS_POOL__MAX_DATASET_PROCESSES=1 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__GDAL_CONFIG_OPTIONS__CPL_VSIL_CURL_CHUNK_SIZE=65536 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__GDAL_CONFIG_OPTIONS__GDAL_INGESTED_BYTES_AT_OPEN=1048576 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__ENVIRONMENT__LD_LIBRARY_PATH=/opt/openjpeg-plt/lib \
@@ -38,8 +37,9 @@ using Geo Engine's `OnnxObjectDetection` operator on Sentinel-2 L1C imagery
 
    **Do not leave out the cache and GDAL settings.** JPEG 2000 files of 2022 have no index of their tiles, so GDAL
    scans a file from its start to the tile it needs, in every worker process and, without the raster cache, again and
-   again. The first true-colour image of notebook 02 alone read 650 MB with the default settings,
-   the whole notebook reads 40 MB with these, measured with another Sentinel-2 file without an index, served locally.
+   again. The first true-colour image of notebook 02 alone read 650 MB with the default settings, measured with
+   another Sentinel-2 file without an index, served locally. See the results below for what the notebooks read with
+   these settings.
 
    The last two settings load the patched OpenJPEG of `geoengine-container`, here installed in `/opt/openjpeg-plt/lib`,
    into the GDAL workers and let it search for the tiles. Without this library, GDAL scans the files as described above.
@@ -60,7 +60,7 @@ The notebooks are stored without outputs, as they need the model and the remote 
 
 Run on the files in the public bucket on 2026-12-25, with a confidence threshold of 0.05 and
 the patched OpenJPEG, with these settings in place of
-those above: up to 8 GDAL processes per dataset (the default), `min_block_ttl_seconds` = 3600 instead of
+those above: `min_block_ttl_seconds` = 3600 instead of
 `default_ttl_seconds`, `CPL_VSIL_CURL_CACHE_SIZE` = 128 MB and `GDAL_CACHEMAX` = 64 MB.
 Notebook 02 ran after 01 on the same server, so bands that both read came from the cache.
 A vessel is hit if a detection is within 200 m of its annotation:
