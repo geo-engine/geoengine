@@ -154,8 +154,11 @@ mod tests {
         util::tests::{SetMultipartBody, TestDataUploads, send_test_request},
     };
     use axum::http::header;
-    use geoengine_datatypes::{machine_learning::MlTensorShape3D, raster::RasterDataType};
+    use geoengine_datatypes::{
+        machine_learning::MlTensorShape3D, primitives::Measurement, raster::RasterDataType,
+    };
     use geoengine_operators::machine_learning::{
+        DetectionColumn, DetectionCoordinates, DetectionOutput, MlModelDetection,
         MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelMetadata,
         MlModelOutputNoDataHandling,
     };
@@ -244,6 +247,7 @@ mod tests {
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -331,6 +335,7 @@ mod tests {
                 output_measurement: Default::default(),
                 input_dim_order,
                 resolution_independent: false,
+                detection: None,
             },
         };
         let add = |model: crate::machine_learning::MlModel| {
@@ -370,5 +375,155 @@ mod tests {
         assert_eq!(res.status(), 200);
         let res_model: MlModel = read_body_json_as(res).await;
         assert_eq!(bands_first, res_model.into());
+    }
+
+    /// A detection model of an 8×8 window in the file `<file>.onnx` of `upload`.
+    fn detection_model(
+        name: MlModelName,
+        upload: UploadId,
+        file: &str,
+        detection: MlModelDetection,
+        output_measurement: Measurement,
+    ) -> crate::machine_learning::MlModel {
+        crate::machine_learning::MlModel {
+            display_name: name.name.clone(),
+            name,
+            description: "Detections".to_string(),
+            upload,
+            file_name: format!("{file}.onnx"),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::U8,
+                input_shape: MlTensorShape3D::new_y_x_bands(8, 8, 1),
+                // not used for a detection model, neither as a tile size
+                output_shape: MlTensorShape3D::new_y_x_bands(84, 8400, 1),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement,
+                input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
+                detection: Some(detection),
+            },
+        }
+    }
+
+    /// Detections in the outputs `boxes`, with the given columns, and `scores`.
+    fn detection_boxes(columns: &[DetectionColumn], count: Option<&str>) -> MlModelDetection {
+        MlModelDetection::Boxes {
+            coordinates: DetectionCoordinates::Normalized,
+            outputs: vec![
+                DetectionOutput {
+                    name: "boxes".to_string(),
+                    columns: columns.to_vec(),
+                },
+                DetectionOutput {
+                    name: "scores".to_string(),
+                    columns: vec![DetectionColumn::Score],
+                },
+            ],
+            count: count.map(str::to_string),
+        }
+    }
+
+    #[ge_context::test]
+    async fn it_checks_detection_descriptions_at_upload(app_ctx: PostgresContext<NoTls>) {
+        use DetectionColumn::{Cx, X1, X2, Y1, Y2};
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+        let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let authorization = (header::AUTHORIZATION, Bearer::new(session.id().to_string()));
+
+        let body = [
+            "test_detection_three_outputs.onnx",
+            "test_detection_pixels.onnx",
+        ]
+        .map(|file| {
+            let path = geoengine_datatypes::test_data!("ml/onnx").join(file);
+            (file, std::fs::read(path).unwrap())
+        });
+        let req = TestRequest::post()
+            .uri("/upload")
+            .append_header(authorization.clone())
+            .set_multipart(body.to_vec());
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
+        test_data.uploads.push(upload.id);
+
+        let yolo = MlModelDetection::Yolo {
+            objectness: false,
+            angle: false,
+            coordinates: DetectionCoordinates::Pixels,
+        };
+        let classes = Measurement::classification(
+            "objects".to_string(),
+            [(0, "object".to_string()), (1, "other".to_string())].into(),
+        );
+        let corners = [X1, Y1, X2, Y2];
+        let (boxes_file, yolo_file) = ("test_detection_three_outputs", "test_detection_pixels");
+        // the file, the description, the measurement and a part of the error, if it is rejected
+        let cases = [
+            (
+                boxes_file,
+                detection_boxes(&corners, Some("labels")),
+                Measurement::Unitless,
+                None,
+            ),
+            (yolo_file, yolo.clone(), classes, None),
+            (
+                boxes_file,
+                detection_boxes(&[X1, Y1, X2, Cx], None),
+                Measurement::Unitless,
+                Some("exactly once"),
+            ),
+            (
+                boxes_file,
+                detection_boxes(&corners, Some("num_detections")),
+                Measurement::Unitless,
+                Some("no output `num_detections`"),
+            ),
+            (
+                yolo_file,
+                yolo,
+                Measurement::Unitless,
+                Some("classification"),
+            ),
+        ];
+        for (case, (file, detection, measurement, rejection)) in cases.into_iter().enumerate() {
+            let name =
+                MlModelName::try_new(Some(session.user.id.to_string()), format!("model_{case}"))
+                    .unwrap();
+            let model = detection_model(name, upload.id, file, detection, measurement);
+            let api_model = MlModel::from(model.clone());
+            let req = TestRequest::post()
+                .uri("/ml/models")
+                .append_header(authorization.clone())
+                .set_json(&api_model);
+            let res = send_test_request(req, app_ctx.clone()).await;
+            if let Some(rejection) = rejection {
+                assert_eq!(res.status(), 400, "case {case}");
+                let error: serde_json::Value = read_body_json_as(res).await;
+                let detail = error["detail"].as_str().unwrap();
+                assert!(detail.contains(rejection), "case {case}: {error}");
+                continue;
+            }
+            assert_eq!(res.status(), 200, "case {case}");
+
+            let req = TestRequest::get()
+                .uri(&format!("/ml/models/{}", api_model.name))
+                .append_header(authorization.clone());
+            let stored: MlModel =
+                read_body_json_as(send_test_request(req, app_ctx.clone()).await).await;
+            assert_eq!(model, stored.into(), "case {case}");
+        }
     }
 }

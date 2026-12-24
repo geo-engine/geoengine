@@ -67,6 +67,65 @@ pub struct MlModelMetadata {
     /// The model also gives meaningful results on coarser pixels than its training data, so it
     /// may run on overview levels.
     pub resolution_independent: bool,
+    /// How the outputs of a detection model are read into boxes; `None` for raster models
+    pub detection: Option<MlModelDetection>,
+}
+
+/// How the outputs of a detection model are read into boxes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MlModelDetection {
+    /// Raw YOLO candidates of one output: `cx cy w h`, an objectness if `objectness`, one score per
+    /// class of the output measurement, and an angle in radians if `angle`.
+    Yolo {
+        objectness: bool,
+        angle: bool,
+        coordinates: DetectionCoordinates,
+    },
+    /// Rows of finished detections, their columns spread over the `outputs`. The first value of
+    /// the output `count`, if any, says how many rows are valid.
+    Boxes {
+        coordinates: DetectionCoordinates,
+        outputs: Vec<DetectionOutput>,
+        count: Option<String>,
+    },
+}
+
+impl MlModelDetection {
+    pub fn coordinates(&self) -> DetectionCoordinates {
+        match self {
+            Self::Yolo { coordinates, .. } | Self::Boxes { coordinates, .. } => *coordinates,
+        }
+    }
+}
+
+/// Whether the boxes are in pixels of the model input or normalized to 0..1 of it.
+#[derive(PartialEq, Eq, Debug, Copy, Clone, ToSql, FromSql)]
+pub enum DetectionCoordinates {
+    Pixels,
+    Normalized,
+}
+
+/// An output of a detection model, read by its name, and the meaning of its columns.
+#[derive(PartialEq, Eq, Debug, Clone, ToSql, FromSql)]
+pub struct DetectionOutput {
+    pub name: String,
+    pub columns: Vec<DetectionColumn>,
+}
+
+/// The meaning of a column of a detection output.
+#[derive(PartialEq, Eq, Debug, Copy, Clone, ToSql, FromSql)]
+pub enum DetectionColumn {
+    X1,
+    Y1,
+    X2,
+    Y2,
+    Cx,
+    Cy,
+    W,
+    H,
+    Score,
+    Class,
+    Ignore,
 }
 
 /// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:

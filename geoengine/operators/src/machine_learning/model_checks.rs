@@ -1,16 +1,20 @@
 use crate::machine_learning::{
-    MachineLearningError, MlModelInputDimOrder, MlModelMetadata,
+    DetectionColumn, DetectionOutput, MachineLearningError, MlModelDetection, MlModelInputDimOrder,
+    MlModelMetadata,
     error::{
-        AsymmetricModelHalo, InvalidInputTensorShape, MetadataModelInputShapeMismatch,
+        AsymmetricModelHalo, DetectionWithoutClasses, DuplicateDetectionOutput,
+        InvalidDetectionColumns, InvalidInputTensorShape, MetadataModelInputShapeMismatch,
         MetadataModelInputTypeMismatch, MetadataModelOutputShapeMismatch,
-        MetadataModelOutputTypeMismatch, MissingTensorOutput, ModelOutputLargerThanInput,
-        ModelShapeTooLarge, SingleOutputPixelNotSupported, UnsupportedNumberOfOutputAttributes,
+        MetadataModelOutputTypeMismatch, MissingDetectionOutput, MissingTensorOutput,
+        ModelOutputLargerThanInput, ModelShapeTooLarge, SingleOutputPixelNotSupported,
+        UnsupportedDetectionOutputShape, UnsupportedNumberOfOutputAttributes,
     },
     inference::{ModelMetadata, TensorMetadata},
 };
 use crate::util::Result;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
+    primitives::Measurement,
     raster::{GridShape2D, GridSize, RasterDataType, TileSize},
 };
 use snafu::ensure;
@@ -66,7 +70,12 @@ pub fn check_model_shape_limits(
     model_metadata: &MlModelMetadata,
     max_tile_size: NonZeroUsize,
 ) -> Result<(), MachineLearningError> {
-    for shape in [model_metadata.input_shape, model_metadata.output_shape] {
+    // a detection model's output is no raster
+    let output = model_metadata
+        .detection
+        .is_none()
+        .then_some(model_metadata.output_shape);
+    for shape in std::iter::once(model_metadata.input_shape).chain(output) {
         ensure!(
             shape.y as usize <= max_tile_size.get() && shape.x as usize <= max_tile_size.get(),
             ModelShapeTooLarge {
@@ -201,12 +210,116 @@ pub fn check_model_matches_metadata(
         model_metadata.input_type,
         model_metadata.input_dim_order,
     )?;
-    check_model_output_matches_metadata(
-        &model.outputs,
-        model_metadata.output_shape,
-        model_metadata.output_type,
-        model_metadata.input_dim_order,
-    )
+    match &model_metadata.detection {
+        None => check_model_output_matches_metadata(
+            &model.outputs,
+            model_metadata.output_shape,
+            model_metadata.output_type,
+            model_metadata.input_dim_order,
+        ),
+        Some(detection) => {
+            check_detection_matches_model(detection, &model_metadata.output_measurement, model)
+        }
+    }
+}
+
+/// The class values of a YOLO model's class channels, in order: those of its classification.
+pub fn yolo_classes(output_measurement: &Measurement) -> Result<Vec<u8>, MachineLearningError> {
+    match output_measurement {
+        Measurement::Classification(classification) if !classification.classes.is_empty() => {
+            Ok(classification.classes.keys().copied().collect())
+        }
+        _ => DetectionWithoutClasses.fail(),
+    }
+}
+
+/// Checks the description of the detections against the outputs of the model.
+fn check_detection_matches_model(
+    detection: &MlModelDetection,
+    output_measurement: &Measurement,
+    model: &ModelMetadata,
+) -> Result<(), MachineLearningError> {
+    let outputs = match detection {
+        MlModelDetection::Yolo {
+            objectness, angle, ..
+        } => {
+            let channels = 4
+                + usize::from(*objectness)
+                + yolo_classes(output_measurement)?.len()
+                + usize::from(*angle);
+            let output = model.outputs.first().ok_or(MissingTensorOutput.build())?;
+            // the channel axis is found at run time, a dynamic one fits any count
+            ensure!(
+                output
+                    .shape
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .any(|&dimension| dimension == -1 || dimension == channels as i64),
+                UnsupportedDetectionOutputShape {
+                    shape: output.shape.clone(),
+                    expected_channels: channels,
+                }
+            );
+            return Ok(());
+        }
+        MlModelDetection::Boxes { outputs, count, .. } => {
+            check_detection_columns(outputs)?;
+            outputs
+                .iter()
+                .map(|output| output.name.as_str())
+                .chain(count.as_deref())
+                .collect::<Vec<_>>()
+        }
+    };
+    for (index, name) in outputs.iter().enumerate() {
+        ensure!(
+            !outputs[..index].contains(name),
+            DuplicateDetectionOutput { name: *name }
+        );
+        ensure!(
+            model.outputs.iter().any(|output| output.name == *name),
+            MissingDetectionOutput {
+                name: *name,
+                available: model
+                    .outputs
+                    .iter()
+                    .map(|output| output.name.clone())
+                    .collect::<Vec<_>>(),
+            }
+        );
+    }
+    Ok(())
+}
+
+/// Checks that the columns describe one box, one score and at most one class.
+fn check_detection_columns(outputs: &[DetectionOutput]) -> Result<(), MachineLearningError> {
+    use DetectionColumn::{Class, Cx, Cy, H, Score, W, X1, X2, Y1, Y2};
+    let count = |column: DetectionColumn| {
+        outputs
+            .iter()
+            .flat_map(|output| &output.columns)
+            .filter(|&&other| other == column)
+            .count()
+    };
+    let exactly_once =
+        |columns: &[DetectionColumn]| columns.iter().all(|&column| count(column) == 1);
+    let absent = |columns: &[DetectionColumn]| columns.iter().all(|&column| count(column) == 0);
+    let (corners, centre) = ([X1, Y1, X2, Y2], [Cx, Cy, W, H]);
+    ensure!(
+        ((exactly_once(&corners) && absent(&centre))
+            || (exactly_once(&centre) && absent(&corners)))
+            && count(Score) == 1
+            && count(Class) <= 1
+            && outputs.iter().all(|output| !output.columns.is_empty()),
+        InvalidDetectionColumns {
+            columns: outputs
+                .iter()
+                .map(|output| output.columns.clone())
+                .collect::<Vec<_>>(),
+        }
+    );
+    Ok(())
 }
 
 pub fn check_model_input_features(
@@ -276,6 +389,7 @@ mod tests {
             output_measurement: Measurement::Unitless,
             input_dim_order: MlModelInputDimOrder::BandsLast,
             resolution_independent: false,
+            detection: None,
         };
         let tile_size = model_tile_size(
             &metadata,
@@ -321,6 +435,42 @@ mod tests {
             "{}",
             error(512, 511)
         );
+    }
+
+    #[test]
+    fn it_checks_the_columns_of_detection_outputs() {
+        use DetectionColumn::{Class, Cx, Cy, H, Ignore, Score, W, X1, X2, Y1, Y2};
+        let check = |outputs: &[&[DetectionColumn]]| {
+            check_detection_columns(
+                &outputs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, columns)| DetectionOutput {
+                        name: index.to_string(),
+                        columns: columns.to_vec(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .is_ok()
+        };
+        assert!(check(&[&[X1, Y1, X2, Y2, Score, Class]]));
+        assert!(check(&[
+            &[Y1, X1, Y2, X2],
+            &[Score],
+            &[Class],
+            &[Ignore, Ignore]
+        ]));
+        assert!(check(&[&[Cx, Cy, W, H, Score]]));
+        // a box of both kinds, an incomplete box, none
+        assert!(!check(&[&[X1, Y1, X2, Y2, Cx, Score]]));
+        assert!(!check(&[&[X1, Y1, X2, Score]]));
+        assert!(!check(&[&[Score]]));
+        // two scores, none, two classes
+        assert!(!check(&[&[X1, Y1, X2, Y2, Score], &[Score]]));
+        assert!(!check(&[&[X1, Y1, X2, Y2]]));
+        assert!(!check(&[&[X1, Y1, X2, Y2, Score, Class], &[Class]]));
+        // an output without columns
+        assert!(!check(&[&[X1, Y1, X2, Y2, Score], &[]]));
     }
 
     #[test]

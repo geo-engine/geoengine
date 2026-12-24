@@ -598,6 +598,7 @@ mod window_tests {
                     output_measurement: Measurement::Unitless,
                     input_dim_order: MlModelInputDimOrder::BandsLast,
                     resolution_independent: false,
+                    detection: None,
                 },
             },
         );

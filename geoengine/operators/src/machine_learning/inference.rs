@@ -399,6 +399,23 @@ impl InferenceOutput {
         bytemuck::cast_slice_mut(&mut values).copy_from_slice(&self.data);
         Ok(values)
     }
+
+    /// The values of an output of `f32`, `i64` or `i32`, as `f32`, e.g. class labels of either type.
+    pub fn values_as_f32(&self) -> Result<Vec<f32>, MachineLearningError> {
+        Ok(match self.datatype.as_str() {
+            "INT64" => self
+                .values::<i64>()?
+                .into_iter()
+                .map(|v| v as f32)
+                .collect(),
+            "INT32" => self
+                .values::<i32>()?
+                .into_iter()
+                .map(|v| v as f32)
+                .collect(),
+            _ => self.values::<f32>()?,
+        })
+    }
 }
 
 /// Reads an answer in the binary tensor format into its outputs, which must be the `requested` ones.
@@ -621,6 +638,7 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
         let pixels = [0.1f32, 0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.1];
@@ -673,6 +691,7 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
         let model = environment.model(&loading_info).await.unwrap();
@@ -752,6 +771,7 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
         let model = RemoteModel {

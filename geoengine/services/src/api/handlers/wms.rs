@@ -1331,6 +1331,7 @@ mod tests {
                     output_measurement: Default::default(),
                     input_dim_order: MlModelInputDimOrder::BandsLast,
                     resolution_independent: false,
+                    detection: None,
                 },
             })
             .await

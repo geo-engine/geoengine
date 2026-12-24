@@ -9,7 +9,7 @@ use crate::{
     error,
     machine_learning::{
         MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
-        error::InputTypeMismatch,
+        error::{DetectionModelInOnnx, InputTypeMismatch},
         inference::InferenceEnvironment,
         model_checks::{check_model_input_features, model_tile_size},
     },
@@ -76,6 +76,10 @@ impl RasterOperator for Onnx {
         let in_descriptor = source.result_descriptor();
 
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
+        ensure!(
+            model_loading_info.metadata.detection.is_none(),
+            DetectionModelInOnnx
+        );
 
         let tile_size = model_tile_size(
             &model_loading_info.metadata,
@@ -758,6 +762,7 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             };
             model_input(&tiles, &metadata, shape, metadata.halo(), -1.).unwrap()
         };
@@ -939,6 +944,7 @@ mod tests {
                 output_measurement: output_measurement.clone(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -1176,6 +1182,7 @@ mod tests {
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -1298,6 +1305,7 @@ mod tests {
                     output_measurement: Default::default(),
                     input_dim_order: MlModelInputDimOrder::BandsFirst,
                     resolution_independent: false,
+                    detection: None,
                 },
             },
         );
@@ -1441,6 +1449,7 @@ mod tests {
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -1585,6 +1594,7 @@ pub(crate) mod window_tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         }
     }
@@ -2078,6 +2088,7 @@ pub(crate) mod window_tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -2113,8 +2124,35 @@ pub(crate) mod window_tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent,
+                detection: None,
             },
         }
+    }
+
+    #[tokio::test]
+    async fn it_rejects_a_detection_model() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let mut model = pixel_model("test_classification", 1, false);
+        model.metadata.input_type = RasterDataType::U8;
+        model.metadata.detection = Some(crate::machine_learning::MlModelDetection::Yolo {
+            objectness: false,
+            angle: false,
+            coordinates: crate::machine_learning::DetectionCoordinates::Pixels,
+        });
+        exe_ctx.ml_models.insert(model_name(), model);
+        let gdal = GdalSource {
+            params: GdalSourceParameters::new(ndvi),
+        }
+        .typed();
+
+        let Err(error) = onnx(gdal)
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+        else {
+            panic!("a detection model must be rejected");
+        };
+        assert!(error.to_string().contains("OnnxObjectDetection"), "{error}");
     }
 
     #[tokio::test]

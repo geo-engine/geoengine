@@ -1176,6 +1176,44 @@ CREATE TYPE "MlModelInputDimOrder" AS ENUM (
     'BandsFirst'
 );
 
+CREATE TYPE "DetectionCoordinates" AS ENUM (
+    'Pixels',
+    'Normalized'
+);
+
+CREATE TYPE "DetectionColumn" AS ENUM (
+    'X1',
+    'Y1',
+    'X2',
+    'Y2',
+    'Cx',
+    'Cy',
+    'W',
+    'H',
+    'Score',
+    'Class',
+    'Ignore'
+);
+
+CREATE TYPE "DetectionOutput" AS (
+    name text,
+    columns "DetectionColumn" []
+);
+
+CREATE TYPE "MlModelDetectionDecoder" AS ENUM (
+    'Yolo',
+    'Boxes'
+);
+
+CREATE TYPE "MlModelDetection" AS (
+    decoder "MlModelDetectionDecoder",
+    coordinates "DetectionCoordinates",
+    objectness boolean,
+    angle boolean,
+    outputs "DetectionOutput" [],
+    count text
+);
+
 CREATE TYPE "MlModelMetadata" AS (
     input_type "RasterDataType",
     output_type "RasterDataType",
@@ -1185,7 +1223,8 @@ CREATE TYPE "MlModelMetadata" AS (
     output_no_data_handling "MlModelOutputNoDataHandling",
     output_measurement "Measurement",
     input_dim_order "MlModelInputDimOrder",
-    resolution_independent boolean
+    resolution_independent boolean,
+    detection "MlModelDetection"
 );
 
 CREATE TYPE "MlModelName" AS (namespace text, name text);

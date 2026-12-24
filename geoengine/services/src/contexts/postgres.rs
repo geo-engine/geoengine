@@ -5696,6 +5696,7 @@ mod tests {
                 input_dim_order:
                     geoengine_operators::machine_learning::MlModelInputDimOrder::BandsFirst,
                 resolution_independent: true,
+                detection: None,
             },
             name: MlModelName::try_new(None::<&str>, "myUnrealModel").unwrap(),
             upload: upload_id,
