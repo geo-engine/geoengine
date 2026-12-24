@@ -280,12 +280,14 @@ pub fn nms(detections: &[Detection], iou_threshold: f32) -> Vec<Detection> {
     let mut order: Vec<usize> = (0..detections.len()).collect();
     order.sort_by(|&a, &b| detections[b].score.total_cmp(&detections[a].score));
     order.truncate(MAX_NMS_CANDIDATES);
+    // once per box, not per pair
+    let bounds = detections.iter().map(Detection::bounds).collect::<Vec<_>>();
 
     let mut keep: Vec<usize> = Vec::new();
     for i in order {
         let suppressed = keep.iter().any(|&k| {
             detections[k].class == detections[i].class
-                && iou(&detections[k], &detections[i]) > iou_threshold
+                && iou(&detections[k], bounds[k], &detections[i], bounds[i]) > iou_threshold
         });
         if !suppressed {
             keep.push(i);
@@ -295,9 +297,13 @@ pub fn nms(detections: &[Detection], iou_threshold: f32) -> Vec<Detection> {
     keep.into_iter().map(|i| detections[i]).collect()
 }
 
-/// Intersection-over-union of two boxes, rotated or not.
-fn iou(a: &Detection, b: &Detection) -> f32 {
-    let ([a_min, a_max], [b_min, b_max]) = (a.bounds(), b.bounds());
+/// Intersection-over-union of two boxes, rotated or not, with their [`Detection::bounds`].
+fn iou(
+    a: &Detection,
+    [a_min, a_max]: [Coord<f32>; 2],
+    b: &Detection,
+    [b_min, b_max]: [Coord<f32>; 2],
+) -> f32 {
     let enclosing = (a_max.x.min(b_max.x) - a_min.x.max(b_min.x)).max(0.)
         * (a_max.y.min(b_max.y) - a_min.y.max(b_min.y)).max(0.);
     let intersection = if (a.angle == 0. && b.angle == 0.) || enclosing == 0. {
@@ -327,6 +333,10 @@ mod tests {
             height: 50.,
             angle: 0.,
         }
+    }
+
+    fn overlap(a: &Detection, b: &Detection) -> f32 {
+        iou(a, a.bounds(), b, b.bounds())
     }
 
     fn output(shape: &[i64], values: &[f32]) -> OutputValues {
@@ -550,15 +560,15 @@ mod tests {
 
     #[test]
     fn iou_disjoint_is_zero() {
-        assert!(iou(&detection(0, 1.0, 0.0), &detection(0, 1.0, 100.0)).abs() < 1e-9);
+        assert!(overlap(&detection(0, 1.0, 0.0), &detection(0, 1.0, 100.0)).abs() < 1e-9);
     }
 
     #[test]
     fn iou_identical_is_one() {
         let a = detection(0, 1.0, 0.0);
-        assert!((iou(&a, &a) - 1.0).abs() < 1e-4);
+        assert!((overlap(&a, &a) - 1.0).abs() < 1e-4);
         let rotated = Detection { angle: 0.3, ..a };
-        assert!((iou(&rotated, &rotated) - 1.0).abs() < 1e-4);
+        assert!((overlap(&rotated, &rotated) - 1.0).abs() < 1e-4);
     }
 
     #[test]
@@ -574,9 +584,9 @@ mod tests {
         };
         // 4 of 20 + 20 - 4
         assert!(
-            (iou(&long, &across) - 4. / 36.).abs() < 1e-4,
+            (overlap(&long, &across) - 4. / 36.).abs() < 1e-4,
             "{}",
-            iou(&long, &across)
+            overlap(&long, &across)
         );
     }
 
@@ -613,8 +623,8 @@ mod tests {
                 ..detection
             }
         };
-        assert!(iou(&axis_aligned(along), &axis_aligned(neighbour)) > 0.5);
-        assert!(iou(&along, &neighbour).abs() < 1e-6);
+        assert!(overlap(&axis_aligned(along), &axis_aligned(neighbour)) > 0.5);
+        assert!(overlap(&along, &neighbour).abs() < 1e-6);
         assert_eq!(nms(&[along, neighbour], 0.5), vec![along, neighbour]);
     }
 }

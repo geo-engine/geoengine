@@ -2092,9 +2092,9 @@ impl TryFrom<Onnx> for OperatorsOnnx {
 ///
 /// Boxes with an angle are written as rotated rectangles, turned around their centre from the
 /// x axis of the pixels towards their y axis, as the reference code of YOLO-OBB does; the
-/// direction was taken from that code and not checked on real images. Suppression compares
-/// rotated boxes by the area of their intersection. Upright boxes are cut at the window, rotated
-/// ones are not.
+/// direction was taken from that code and checked with a `YOLOv8`-OBB model on a drawn image, but
+/// not on real images. Suppression compares rotated boxes by the area of their intersection.
+/// Upright boxes are cut at the window, rotated ones are not.
 ///
 /// The model runs on windows of its input size. Each window reaches `overlap` pixels beyond its
 /// core on each side, so neighbouring windows share 2 × `overlap` pixels; the cores tile the raster. A
