@@ -883,6 +883,7 @@ mod tests {
                         cache_ttl: Some(CacheTtlSeconds::new(0)),
                     },
                 ],
+                tile_size: None,
             }
         );
     }
@@ -1084,6 +1085,7 @@ mod tests {
                         cache_ttl: Some(CacheTtlSeconds::new(0)),
                     }
                 ],
+                tile_size: None,
             }
         );
     }

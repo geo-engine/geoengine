@@ -490,7 +490,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [0, 4]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -645,7 +646,7 @@ mod tests {
                 TimeInterval::new_unchecked(0, 10),
             ),
             result_descriptor
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .generate_data_tiling_strategy(),
         );
 
@@ -674,7 +675,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 4]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -757,7 +759,7 @@ mod tests {
                 TimeInterval::new_unchecked(0, 10),
             ),
             result_descriptor
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .generate_data_tiling_strategy(),
         );
 
@@ -777,7 +779,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: vec![
                 RasterBandDescriptor::new("mrs1 band1".to_string(), Measurement::Unitless),
                 RasterBandDescriptor::new("mrs1 band2".to_string(), Measurement::Unitless),
@@ -793,7 +796,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: vec![
                 RasterBandDescriptor::new("mrs2 band1".to_string(), Measurement::Unitless),
                 RasterBandDescriptor::new("mrs2 band2".to_string(), Measurement::Unitless),
@@ -1035,7 +1039,7 @@ mod tests {
                 TimeInterval::new_unchecked(0, 10),
             ),
             result_descriptor_1
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .generate_data_tiling_strategy(),
         );
 
@@ -1071,7 +1075,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
 
             bands: vec![
                 RasterBandDescriptor::new("mrs1 band1".to_string(), Measurement::Unitless),
@@ -1088,7 +1093,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: vec![
                 RasterBandDescriptor::new("mrs2 band1".to_string(), Measurement::Unitless),
                 RasterBandDescriptor::new("mrs2 band2".to_string(), Measurement::Unitless),
@@ -1330,7 +1336,7 @@ mod tests {
                 TimeInterval::new_unchecked(0, 10),
             ),
             result_descriptor_1
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .generate_data_tiling_strategy(),
         );
 
@@ -1597,7 +1603,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: vec![
                 RasterBandDescriptor::new("mrs1 band1".to_string(), Measurement::Unitless),
                 RasterBandDescriptor::new("mrs1 band2".to_string(), Measurement::Unitless),
@@ -1614,7 +1621,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: vec![RasterBandDescriptor::new(
                 "mrs2 band2".to_string(),
                 Measurement::Unitless,
@@ -1630,7 +1638,8 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::test_default(),
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
-            ),
+            )
+            .with_tile_size(TileSize::new_unchecked(2, 2)),
             bands: vec![
                 RasterBandDescriptor::new("mrs3 band1".to_string(), Measurement::Unitless),
                 RasterBandDescriptor::new("mrs3 band2".to_string(), Measurement::Unitless),
@@ -1991,7 +2000,7 @@ mod tests {
                 TimeInterval::new_unchecked(0, 10),
             ),
             result_descriptor_1
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .generate_data_tiling_strategy(),
         );
 

@@ -1,12 +1,12 @@
 use crate::{
     collections::FeatureCollectionError,
     primitives::{BoundingBox2D, Coordinate2D, PrimitivesError, TimeInstance, TimeInterval},
-    raster::RasterDataType,
+    raster::{RasterDataType, TileSize},
     spatial_reference::{self, SpatialReference},
 };
 use geoengine_error::{ErrorSource, classified_error};
 use snafu::{ErrorCompat, IntoError, prelude::*};
-use std::{convert::Infallible, path::PathBuf};
+use std::{convert::Infallible, num::NonZeroUsize, path::PathBuf};
 use strum::IntoStaticStr;
 
 use crate::util::Result;
@@ -207,6 +207,15 @@ pub enum Error {
         "Invalid tile size {y_size}x{x_size}: both axes must be non-zero."
     )]
     InvalidTileSize { y_size: usize, x_size: usize },
+    #[error(
+        invalid_input,
+        "Tile size {tile_size} is outside the limits of {min} to {max} pixels per axis."
+    )]
+    TileSizeOutOfLimits {
+        tile_size: TileSize,
+        min: NonZeroUsize,
+        max: NonZeroUsize,
+    },
     #[error(
         invalid_input,
         "InvalidSpatialReferenceString: {}",

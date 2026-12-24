@@ -391,6 +391,23 @@ class DatasetsTests(unittest.TestCase):
                 "Land Cover 3",  # Now the third value, replaced with new dataset
             )
 
+    def test_multiband_gdal_meta_data_has_a_tile_size(self):
+        """The tile size of a `MultiBandGdalSource` dataset is part of its meta data."""
+
+        def tile_size(size: tuple[int, int] | None) -> list[int] | None:
+            meta_data = ge.GdalMultiBandMetaData(
+                bands=[RasterBandDescriptor("band 0", ge.UnitlessMeasurement())],
+                data_type=ge.RasterDataType.U8,
+                spatial_reference="EPSG:4326",
+                grid_or_geo_transform=ge.GeoTransform(x_min=0.0, y_max=0.0, x_pixel_size=1.0, y_pixel_size=-1.0),
+                tile_size=size,
+            ).to_api_dict()
+            assert isinstance(meta_data.actual_instance, geoengine_api_client.GdalMultiBand)
+            return meta_data.actual_instance.tile_size
+
+        self.assertEqual(tile_size((1024, 2048)), [1024, 2048])
+        self.assertIsNone(tile_size(None))
+
     def test_add_multiband_gdal_source(self):
         """Test creating a MultiBandGdalSource dataset, adding tiles and querying it."""
 

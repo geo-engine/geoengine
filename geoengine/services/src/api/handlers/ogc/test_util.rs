@@ -263,6 +263,7 @@ pub async fn session_and_ndvi_multi_band_layer_id(
                 geoengine_operators::source::GdalMultiBand {
                     result_descriptor,
                     cache_ttl: None,
+                    tile_size: None,
                 },
             ),
             Some(crate::api::model::services::DataPath::Volume(

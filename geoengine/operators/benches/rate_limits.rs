@@ -134,6 +134,7 @@ fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str
             params,
             result_descriptor,
             cache_ttl: None,
+            tile_size: None,
         }),
     )
 }
@@ -151,7 +152,7 @@ async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Dura
         .unwrap();
         let scene = processor
             .result_descriptor()
-            .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
+            .tiling_grid_definition()
             .tiling_grid_bounds();
         let TypedRasterQueryProcessor::U16(processor) = processor.query_processor().unwrap() else {
             panic!("the bench data is u16");

@@ -63,7 +63,8 @@ use geoengine_operators::{
         RasterVectorJoinParams as OperatorsRasterVectorJoinParameters,
         Rasterization as OperatorsRasterization,
         RasterizationParams as OperatorsRasterizationParameters,
-        RasterizationTime as OperatorsRasterizationTime, Reflectance as OperatorsReflectance,
+        RasterizationTime as OperatorsRasterizationTime, ReTile as OperatorsReTile,
+        ReTileParams as OperatorsReTileParameters, Reflectance as OperatorsReflectance,
         ReflectanceParams as OperatorsReflectanceParameters, Reprojection as OperatorsReprojection,
         ReprojectionParams as OperatorsReprojectionParameters, ScalingMode as OperatorsScalingMode,
         SlopeOffsetSelection as OperatorsSlopeOffsetSelection, Temperature as OperatorsTemperature,
@@ -694,13 +695,66 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
     }
 }
 
+/// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
+///
+/// Each output pixel is the input pixel at the same position (identity).
+///
+/// ## Inputs
+///
+/// The `ReTile` operator expects exactly one _raster_ input.
+#[api_operator(
+    title = "ReTile",
+    examples(json!({
+        "type": "ReTile",
+        "params": {
+            "tileSize": [512, 512]
+        },
+        "sources": {
+            "raster": {
+                "type": "GdalSource",
+                "params": { "data": "example" }
+            }
+        }
+    }))
+)]
+pub struct ReTile {
+    pub params: ReTileParameters,
+    pub sources: Box<SingleRasterSource>,
+}
+
+/// Parameters for the `ReTile` operator.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReTileParameters {
+    /// The output tile size.
+    /// A size that is not a multiple of the input's reads input tiles once per output tile that overlaps them.
+    #[schema(examples(json!([1024, 1024])))]
+    pub tile_size: crate::api::model::datatypes::TileSize,
+}
+
+impl TryFrom<ReTile> for OperatorsReTile {
+    type Error = anyhow::Error;
+
+    fn try_from(value: ReTile) -> Result<Self, Self::Error> {
+        Ok(OperatorsReTile {
+            params: OperatorsReTileParameters {
+                tile_size: value.params.tile_size.into(),
+            },
+            sources: (*value.sources).try_into()?,
+        })
+    }
+}
+
 /// The `RasterStacker` stacks all of its inputs into a single raster time series.
 /// It queries all inputs and combines them by band, space, and then time.
 ///
 /// The output raster has as many bands as the sum of all input bands.
 /// Tiles are automatically temporally aligned.
 ///
-/// All inputs must have the same data type and spatial reference.
+/// All inputs must have the same data type and spatial reference, and the same resolution and pixel
+/// grid: resample an input with a `Warp` otherwise.
+/// The output has the largest tile size of the inputs on each axis, e.g. `[128, 128]` for inputs of
+/// `[64, 128]` and `[128, 64]`; the tiles of the inputs are re-tiled to it.
 ///
 #[api_operator(
     title = "Raster Stacker",
@@ -3527,6 +3581,7 @@ impl TryFrom<VectorExpression> for OperatorsVectorExpression {
 
 #[cfg(test)]
 mod tests {
+    use geoengine_datatypes::raster::TileSize;
 
     use super::*;
     use crate::api::model::{
@@ -3574,6 +3629,28 @@ mod tests {
         );
         assert!(ops.params.output_band.is_none());
         assert!(ops.params.map_no_data);
+    }
+
+    #[test]
+    fn it_converts_retile_parameters() {
+        let api = ReTile {
+            r#type: Default::default(),
+            params: ReTileParameters {
+                tile_size: TileSize::new_unchecked(4, 8).into(),
+            },
+            sources: Box::new(SingleRasterSource {
+                raster: RasterOperator::GdalSource(GdalSource {
+                    r#type: Default::default(),
+                    params: GdalSourceParameters {
+                        data: NamedData::with_system_name("example_data"),
+                    },
+                }),
+            }),
+        };
+
+        let operators = OperatorsReTile::try_from(api).expect("conversion failed");
+
+        assert_eq!(operators.params.tile_size, TileSize::new_unchecked(4, 8));
     }
 
     #[test]

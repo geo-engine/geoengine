@@ -254,18 +254,34 @@ impl ConfigElement for ProjectService {
 pub struct TilingSpecification {
     pub tile_shape_pixels_x: NonZeroUsize,
     pub tile_shape_pixels_y: NonZeroUsize,
+    /// The smallest tile size per axis a user may set
+    pub min_tile_size_pixels: NonZeroUsize,
+    /// The largest tile size per axis a user may set
+    pub max_tile_size_pixels: NonZeroUsize,
 }
 
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
     fn from(ts: TilingSpecification) -> geoengine_datatypes::raster::TilingSpecification {
         geoengine_datatypes::raster::TilingSpecification {
             tile_size: TileSize::new_typed(ts.tile_shape_pixels_y, ts.tile_shape_pixels_x),
+            min_tile_size_pixels: ts.min_tile_size_pixels,
+            max_tile_size_pixels: ts.max_tile_size_pixels,
         }
     }
 }
 
 impl ConfigElement for TilingSpecification {
     const KEY: &'static str = "raster.tiling_specification";
+}
+
+/// Checks tile sizes that a user set for a dataset against the limits of the settings.
+pub fn check_tile_size_limits(tile_sizes: impl IntoIterator<Item = TileSize>) -> Result<()> {
+    let tiling_specification: geoengine_datatypes::raster::TilingSpecification =
+        get_config_element::<TilingSpecification>()?.into();
+    for tile_size in tile_sizes {
+        tiling_specification.check_limits(tile_size)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]

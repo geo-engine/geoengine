@@ -56,8 +56,8 @@ use geoengine_operators::{
     cache::new_raster_cache::NewRasterCacheEnum,
     call_on_generic_raster_processor,
     engine::{
-        ExecutionContext, ProcessingGraphOperatorPath, RasterBandDescriptor, RasterBandDescriptors,
-        RasterOperator, SingleRasterSource, StaticMetaData, TypedRasterOperator,
+        ProcessingGraphOperatorPath, RasterBandDescriptor, RasterBandDescriptors, RasterOperator,
+        SingleRasterSource, StaticMetaData, TypedRasterOperator,
     },
     processing::{BandFilter, BandFilterParams, BandsByNameOrIndex},
     source::{
@@ -404,7 +404,7 @@ async fn render_tile(
     let grid_bounds = wrapped
         .result_descriptor
         .spatial_grid_descriptor()
-        .tiling_grid_definition(exec_ctx.tiling_specification())
+        .tiling_grid_definition()
         .tiling_spatial_grid_definition()
         .spatial_bounds_to_compatible_spatial_grid(bounds)
         .grid_bounds();
@@ -646,6 +646,7 @@ fn map_tile(c: &mut Criterion) {
         params: gdal_parameters_from_dataset(&dataset, 1, &cog, None, None).unwrap(),
         result_descriptor: raster_descriptor_from_dataset(&dataset, 1).unwrap(),
         cache_ttl: None,
+        tile_size: None,
     };
     drop(dataset);
     let source = TypedRasterOperator::from(GdalSource {

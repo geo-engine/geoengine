@@ -99,7 +99,10 @@ class TestGdalMetaDataStatic(unittest.TestCase):
                             name = '', 
                             measurement = null, )
                         ], ),
-                cache_ttl = 0
+                cache_ttl = 0,
+                tile_size = [
+                    1
+                    ]
             )
         else:
             return GdalMetaDataStatic(

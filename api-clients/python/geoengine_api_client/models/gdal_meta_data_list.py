@@ -18,7 +18,8 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from geoengine_api_client.models.gdal_loading_info_temporal_slice import GdalLoadingInfoTemporalSlice
 from geoengine_api_client.models.raster_result_descriptor import RasterResultDescriptor
 from typing import Optional, Set
@@ -32,7 +33,8 @@ class GdalMetaDataList(BaseModel):
     type: StrictStr
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     params: List[GdalLoadingInfoTemporalSlice]
-    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params"]
+    tile_size: Optional[Annotated[List[Annotated[int, Field(strict=True, ge=1)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The dataset's tile size. If absent, the configured default tile size is used.", alias="tileSize")
+    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "params", "tileSize"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -89,6 +91,11 @@ class GdalMetaDataList(BaseModel):
             for _item_params in self.params:
                 _items.append(_item_params.to_dict() if _item_params is not None else None)
             _dict['params'] = _items
+        # set to None if tile_size (nullable) is None
+        # and model_fields_set contains the field
+        if self.tile_size is None and "tile_size" in self.model_fields_set:
+            _dict['tileSize'] = None
+
         return _dict
 
     @classmethod
@@ -103,7 +110,8 @@ class GdalMetaDataList(BaseModel):
         _obj = cls.model_validate({
             "type": obj.get("type"),
             "resultDescriptor": RasterResultDescriptor.from_dict(obj["resultDescriptor"]) if obj.get("resultDescriptor") is not None else None,
-            "params": [GdalLoadingInfoTemporalSlice.from_dict(_item) for _item in obj["params"]] if obj.get("params") is not None else None
+            "params": [GdalLoadingInfoTemporalSlice.from_dict(_item) for _item in obj["params"]] if obj.get("params") is not None else None,
+            "tileSize": obj.get("tileSize")
         })
         return _obj
 

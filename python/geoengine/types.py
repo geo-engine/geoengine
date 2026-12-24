@@ -85,10 +85,10 @@ class BoundingBox2D(SpatialBounds):
 
     def intersection(self, other: BoundingBox2D) -> BoundingBox2D:
         return BoundingBox2D(
-            min(self.xmin, other.xmin),
-            min(self.ymin, other.ymin),
-            max(self.xmax, other.xmax),
-            max(self.ymax, other.ymax),
+            max(self.xmin, other.xmin),
+            max(self.ymin, other.ymin),
+            min(self.xmax, other.xmax),
+            min(self.ymax, other.ymax),
         )
 
     @staticmethod

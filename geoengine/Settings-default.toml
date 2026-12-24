@@ -55,14 +55,21 @@ clear_database_on_start = false
 [raster.tiling_specification]
 tile_shape_pixels_x = 512
 tile_shape_pixels_y = 512
+# The smallest and largest tile size per axis that a user may set for a dataset or in a `ReTile`
+# operator. A tile of 2048 x 2048 pixels of type F32 takes 20 MB, one of 4096 x 4096 pixels 80 MB, and
+# an operator holds at least one tile per input. Datasets that already exist are not checked again.
+min_tile_size_pixels = 64
+max_tile_size_pixels = 2048
 
 [query_context]
 chunk_byte_size = 1048576 # TODO: find reasonable default
 # threads of the Rayon pool for the CPU-heavy work of operators; 0 = one per core
 rayon_threads = 0
-# GDAL tile reads a GdalSource query keeps in flight
+# GDAL tile reads a GdalSource query keeps in flight, for tiles of the size in
+# `[raster.tiling_specification]`. For datasets with larger tiles there are fewer, e.g. a quarter for
+# four times the side length, as each one takes more memory.
 gdal_source_read_ahead = 8
-# GDAL tile reads a MultiBandGdalSource query keeps in flight
+# the same for a MultiBandGdalSource query
 multi_band_gdal_source_read_ahead = 16
 # A footprint tells for one time step of a raster (one interval of its time dimension) where it may
 # have data, as rectangles ("boxes") in its pixel space; outside of them there is none. The term is
@@ -160,7 +167,8 @@ allow_headers = ["Authorization", "Content-Type"]
 allow_methods = ["GET", "OPTIONS", "HEAD"]
 
 [wcs]
-# max number of tiles to be produced for generating output tiff
+# max size of an output tiff: the pixels of this many tiles of the tile size of `[raster.tiling_specification]`,
+# over all bands and time steps
 tile_limit = 4
 # request_timeout_seconds = 3600
 

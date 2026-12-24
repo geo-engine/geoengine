@@ -876,7 +876,7 @@ mod tests {
             FeatureDataType, Measurement, RasterQueryRectangle, TimeGranularity, TimeInstance,
             TimeInterval, TimeStep, VectorQueryRectangle,
         },
-        raster::{GeoTransform, GridBoundingBox2D, RasterDataType},
+        raster::{GeoTransform, GridBoundingBox2D, RasterDataType, TileSize},
         spatial_reference::{SpatialReference, SpatialReferenceOption},
         test_data,
         util::Identifier,
@@ -2160,6 +2160,7 @@ mod tests {
                 step: 0,
             },
             cache_ttl: None,
+            tile_size: None,
         };
 
         let id = db
@@ -2174,11 +2175,13 @@ mod tests {
 
         assert!(meta.is_ok());
 
+        let tile_size = Some(TileSize::new_unchecked(256, 128));
         let meta = GdalMetaDataStatic {
             time: None,
             params: gdal_params.clone(),
             result_descriptor: raster_descriptor.clone(),
             cache_ttl: None,
+            tile_size,
         };
 
         let id = db
@@ -2187,15 +2190,15 @@ mod tests {
             .unwrap()
             .id;
 
-        let meta: geoengine_operators::util::Result<
-            Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>>,
-        > = db.meta_data(&id.into()).await;
+        let meta: Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>> =
+            db.meta_data(&id.into()).await.unwrap();
 
-        assert!(meta.is_ok());
+        assert_eq!(meta.tile_size(), tile_size);
 
         let meta = GdalMetaDataList {
             result_descriptor: raster_descriptor.clone(),
             params: vec![],
+            tile_size: None,
         };
 
         let id = db
@@ -2221,6 +2224,7 @@ mod tests {
             },
             band_offset: 0,
             cache_ttl: None,
+            tile_size: None,
         };
 
         let id = db

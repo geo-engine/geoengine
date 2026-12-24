@@ -453,6 +453,7 @@ async fn create_dataset_api(
                     bands: RasterBandDescriptors::new(bands).context("Invalid band descriptors")?,
                 },
                 cache_ttl: None,
+                tile_size: dataset.tile_size.map(Into::into),
             }),
         },
     };
@@ -1375,7 +1376,7 @@ mod tests {
     use crate::datasets::external::stac::StacAssetBand;
     use float_cmp::approx_eq;
     use geoengine_datatypes::primitives::SpatialResolution;
-    use geoengine_datatypes::raster::RasterDataType;
+    use geoengine_datatypes::raster::{RasterDataType, TileSize};
 
     fn code_de_test_item() -> stac::Item {
         let items: stac::ItemCollection = serde_json::from_str(include_str!(
@@ -1560,6 +1561,7 @@ mod tests {
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
             ),
             bands: vec![],
+            tile_size: None,
         };
 
         let name = dataset_name_for_harvest(collection, &dataset);
@@ -1786,6 +1788,7 @@ mod tests {
                     asset_title: "Blue - 10m".to_string(),
                     band_name: Some("blue".to_string()),
                 })],
+                tile_size: None,
             }],
             query_timeout_secs: 60,
             page_limit: 10,
@@ -1903,6 +1906,9 @@ mod tests {
                         && value["definition"]["metaData"]["resultDescriptor"]["time"]["dimension"]
                             ["step"]["granularity"]
                             == serde_json::json!("years")
+                        // the tile size of the mapping's dataset
+                        && value["definition"]["metaData"]["tileSize"]
+                            == serde_json::json!([1024, 2048])
                 })),
             ])
             .times(1)
@@ -1932,6 +1938,7 @@ mod tests {
                 GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([0, 0])).unwrap(),
             ),
             bands: vec![],
+            tile_size: Some(TileSize::new_unchecked(1024, 2048)),
         };
 
         // A yearly time dimension, as used for BioIS imperviousness data.

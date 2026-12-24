@@ -320,7 +320,7 @@ impl PlotQueryProcessor for BoxPlotRasterQueryProcessor {
             &query,
             BandSelection::new(self.bands.iter().map(|band| band.index).collect())?,
             result_descriptor
-                .tiling_grid_definition(ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_geo_transform(),
         );
         let query_bounds = raster_query_rect.spatial_bounds();

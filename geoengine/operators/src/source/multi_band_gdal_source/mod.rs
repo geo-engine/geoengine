@@ -33,7 +33,7 @@ use geoengine_datatypes::{
     },
     raster::{
         GridBoundingBox2D, GridIntersection, Pixel, RasterDataType, RasterTile2D,
-        SpatialGridDefinition, TilingSpatialGridDefinition, TilingSpecification,
+        SpatialGridDefinition, TilingSpatialGridDefinition,
     },
 };
 
@@ -176,7 +176,6 @@ where
     T: Pixel,
 {
     pub produced_result_descriptor: RasterResultDescriptor,
-    pub tiling_specification: TilingSpecification,
     pub meta_data: Box<dyn MultiBandGdalMetaData>,
     pub overview_level: NonZeroU32,
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
@@ -238,7 +237,7 @@ where
             P::TYPE,
             &query
         );
-        // this is the result descriptor of the operator. It already incorporates the overview level AND shifts the origin to the tiling origin
+        // this is the result descriptor of the operator. It already incorporates the overview level
         let result_descriptor = self.result_descriptor();
 
         let grid_produced_by_source_desc = result_descriptor.spatial_grid;
@@ -260,8 +259,7 @@ where
 
         // The data origin is not neccessarily the origin of the tileing we want to use.
         // TODO: maybe derive tilling origin reference from the data projection
-        let produced_tiling_grid =
-            grid_produced_by_source_desc.tiling_grid_definition(self.tiling_specification);
+        let produced_tiling_grid = grid_produced_by_source_desc.tiling_grid_definition();
 
         let tiling_strategy = produced_tiling_grid.generate_data_tiling_strategy();
 
@@ -301,7 +299,10 @@ where
         }
 
         let gdal_worker = ctx.get_gdal_worker();
-        let read_ahead = ctx.gdal_read_ahead().multi_band_gdal_source;
+        let read_ahead = ctx.tiling_specification().read_ahead(
+            ctx.gdal_read_ahead().multi_band_gdal_source,
+            tiling_strategy.tile_size,
+        );
         let blocks = BlockIo::from_query_context(ctx);
         let bands = query.attributes().clone().as_vec();
         let spatial_tiles = tiling_strategy
@@ -370,7 +371,7 @@ where
         let tiling_grid = self
             .result_descriptor()
             .spatial_grid
-            .tiling_grid_definition(self.tiling_specification);
+            .tiling_grid_definition();
         let geo_transform = tiling_grid.tiling_geo_transform();
         let query_bounds = query.spatial_bounds();
 
@@ -432,7 +433,7 @@ impl RasterOperator for MultiBandGdalSource {
         );
         debug!("GdalSource path: {:?}", path);
 
-        let meta_data_result_descriptor = meta_data.result_descriptor().await?;
+        let mut meta_data_result_descriptor = meta_data.result_descriptor().await?;
 
         if let Some(overview_level) = self.params.overview_level {
             ensure_overview_level_exists(
@@ -444,6 +445,12 @@ impl RasterOperator for MultiBandGdalSource {
             )?;
         }
 
+        meta_data_result_descriptor.spatial_grid =
+            meta_data_result_descriptor.spatial_grid.with_tile_size(
+                meta_data
+                    .tile_size()
+                    .unwrap_or_else(|| context.tiling_specification().tile_size),
+            );
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
             InitializedGdalSourceOperator::initialize_original_resolution(
@@ -452,7 +459,6 @@ impl RasterOperator for MultiBandGdalSource {
                 self.params.data,
                 meta_data,
                 meta_data_result_descriptor,
-                context.tiling_specification(),
                 context.default_cache_ttl(),
             )
         } else {
@@ -463,7 +469,6 @@ impl RasterOperator for MultiBandGdalSource {
                 self.params.data,
                 meta_data,
                 meta_data_result_descriptor,
-                context.tiling_specification(),
                 self.params.overview_level.unwrap_or(NonZeroU32::MIN),
                 context.default_cache_ttl(),
             )
@@ -481,7 +486,6 @@ pub struct InitializedGdalSourceOperator {
     data_name: NamedData,
     pub meta_data: Box<dyn MultiBandGdalMetaData>,
     pub produced_result_descriptor: RasterResultDescriptor,
-    pub tiling_specification: TilingSpecification,
     // the overview level to use. 0/1 means the highest resolution
     pub overview_level: NonZeroU32,
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
@@ -497,7 +501,6 @@ impl InitializedGdalSourceOperator {
         data_name: NamedData,
         meta_data: Box<dyn MultiBandGdalMetaData>,
         result_descriptor: RasterResultDescriptor,
-        tiling_specification: TilingSpecification,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
         InitializedGdalSourceOperator {
@@ -507,7 +510,6 @@ impl InitializedGdalSourceOperator {
             max_overview_level: result_descriptor.spatial_grid.max_overview_level(),
             produced_result_descriptor: result_descriptor,
             meta_data,
-            tiling_specification,
             overview_level: NonZeroU32::MIN,
             original_resolution_spatial_grid: None,
             default_cache_ttl,
@@ -521,7 +523,6 @@ impl InitializedGdalSourceOperator {
         data_name: NamedData,
         meta_data: Box<dyn MultiBandGdalMetaData>,
         result_descriptor: RasterResultDescriptor,
-        tiling_specification: TilingSpecification,
         overview_level: NonZeroU32,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
@@ -537,7 +538,8 @@ impl InitializedGdalSourceOperator {
                 overview_level,
             ) {
             let ovr_res = RasterResultDescriptor {
-                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid),
+                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid)
+                    .with_tile_size(result_descriptor.spatial_grid.tile_size()),
                 ..result_descriptor
             };
             (ovr_res, Some(source_resolution_spatial_grid))
@@ -551,7 +553,6 @@ impl InitializedGdalSourceOperator {
             data_name,
             produced_result_descriptor: result_descriptor,
             meta_data,
-            tiling_specification,
             overview_level,
             original_resolution_spatial_grid: original_grid,
             max_overview_level,
@@ -564,7 +565,6 @@ impl InitializedGdalSourceOperator {
     fn processor<P: Pixel>(&self) -> GdalSourceProcessor<P> {
         GdalSourceProcessor {
             produced_result_descriptor: self.produced_result_descriptor.clone(),
-            tiling_specification: self.tiling_specification,
             meta_data: self.meta_data.clone(),
             overview_level: self.overview_level,
             original_resolution_spatial_grid: self.original_resolution_spatial_grid,
@@ -680,8 +680,7 @@ mod tests {
     use super::*;
     use crate::engine::FootprintDetail;
     use crate::engine::{
-        ExecutionContext, MockExecutionContext, RasterBandDescriptor, StaticMetaData,
-        TimeDescriptor,
+        MockExecutionContext, RasterBandDescriptor, StaticMetaData, TimeDescriptor,
     };
     use crate::source::gdal_read::assemble_tile;
     use crate::source::gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig};
@@ -698,7 +697,7 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridIdx2D, GridSize, RasterDataType, TileIdx, TileSize,
     };
     use geoengine_datatypes::raster::{RasterPropertiesEntryType, RasterPropertiesKey};
-    use geoengine_datatypes::raster::{TileInformation, TilingStrategy};
+    use geoengine_datatypes::raster::{TileInformation, TilingSpecification, TilingStrategy};
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::Identifier;
     use geoengine_datatypes::util::test::{TestDefault, assert_eq_two_list_of_tiles};
@@ -1414,7 +1413,7 @@ mod tests {
         let tiling_grid = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(execution_context.tiling_specification());
+            .tiling_grid_definition();
         let geo_transform = tiling_grid.tiling_geo_transform();
         let query_bounds = tiling_grid
             .tiling_spatial_grid_definition()
@@ -1515,12 +1514,10 @@ mod tests {
 
         let processor = initialized.query_processor()?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -1619,12 +1616,10 @@ mod tests {
 
         let processor = initialized.query_processor()?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -1749,12 +1744,10 @@ mod tests {
 
         let processor = initialized.query_processor()?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -1929,12 +1922,10 @@ mod tests {
 
         let processor = initialized.query_processor()?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -2162,12 +2153,10 @@ mod tests {
 
         let processor = initialized.query_processor()?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -2270,12 +2259,10 @@ mod tests {
 
         let processor = initialized.query_processor()?.get_u16().unwrap();
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -2972,5 +2959,36 @@ mod tests {
             panic!("the optimized operator should be a multi-band GDAL source, was {optimized:?}");
         };
         assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_has_the_tile_size_of_the_tiling_specification() {
+        let tile_size = TileSize::new_unchecked(256, 1024);
+        let mut exe_ctx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
+        let time_steps = vec![TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+        )];
+        let files = tiles_by_file_name(&["2025-01-01_tile_x0_y0_b0.tif"]);
+        let data = add_multi_tile_dataset(&mut exe_ctx, files, time_steps);
+
+        for overview_level in [None, NonZeroU32::new(2)] {
+            let initialized = MultiBandGdalSource {
+                params: GdalSourceParameters {
+                    data: data.clone(),
+                    overview_level,
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+            assert_eq!(
+                initialized.result_descriptor().spatial_grid.tile_size(),
+                tile_size,
+                "{overview_level:?}"
+            );
+        }
     }
 }

@@ -1,4 +1,5 @@
 use crate::api::model::services::SECRET_REPLACEMENT;
+use crate::config::check_tile_size_limits;
 use crate::contexts::GeoEngineDb;
 use crate::datasets::listing::ProvenanceOutput;
 use crate::layers::external::{DataProvider, DataProviderDefinition, TypedDataProviderDefinition};
@@ -294,6 +295,9 @@ pub struct StacProviderDataset {
     pub projection: SpatialReference,
     pub spatial_grid: SpatialGridDescriptor, // TODO: this could be fetched from STAC, however it is dependent on the projection and the STAC collection API does not include this information for all projections but only the first one. so we would have to probe the items API...
     pub bands: Vec<StacProviderDatasetBand>,
+    /// The size of the tiles the dataset is read in, `None` means the configured default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<geoengine_datatypes::raster::TileSize>,
 }
 
 /// A band inside a STAC asset.
@@ -482,6 +486,10 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
     {
         Ok(match new {
             TypedDataProviderDefinition::StacDataProviderDefinition(mut new) => {
+                check_tile_size_limits(
+                    new.datasets.iter().filter_map(|dataset| dataset.tile_size),
+                )?;
+
                 if let (Some(current_s3), Some(new_s3)) = (&self.s3_config, &mut new.s3_config) {
                     if new_s3.access_key.as_deref() == Some(SECRET_REPLACEMENT) {
                         new_s3.access_key.clone_from(&current_s3.access_key);

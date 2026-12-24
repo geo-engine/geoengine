@@ -38,7 +38,7 @@ use geoengine_datatypes::primitives::{
     Coordinate2D, SpatialResolution, find_next_best_overview_level_resolution,
 };
 use geoengine_datatypes::raster::{
-    DynamicRasterDataType, GeoTransform, NearestNeighbor, RasterDataType, TilingSpecification,
+    DynamicRasterDataType, GeoTransform, NearestNeighbor, RasterDataType,
 };
 use geoengine_datatypes::spatial_reference::CrsMetadataLookup;
 use geoengine_datatypes::spatial_reference::{DefaultCoordinateProjector, SpatialReference};
@@ -358,7 +358,6 @@ pub struct InitializedWarp<O: InitializedRasterOperator> {
     crs_metadata: Arc<dyn CrsMetadataLookup>,
     /// the largest error in input pixels of the approximate projection, 0 to project exactly
     approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
-    tiling_specification: TilingSpecification,
 }
 
 impl<O: InitializedRasterOperator> InitializedWarp<O> {
@@ -411,7 +410,6 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
         out_grid: SpatialGridDescriptor,
         context: &dyn ExecutionContext,
     ) -> Result<Self> {
-        let tiling_specification = context.tiling_specification();
         let approximation_error = params
             .approximation_error_threshold
             .unwrap_or_else(|| context.reprojection_approximation_error());
@@ -446,10 +444,10 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
         let state = TileReprojectionSubqueryGridInfo {
             in_spatial_grid: in_descriptor
                 .spatial_grid_descriptor()
-                .tiling_grid_definition(tiling_specification)
+                .tiling_grid_definition()
                 .tiling_spatial_grid_definition(),
             out_spatial_grid: out_grid
-                .tiling_grid_definition(tiling_specification)
+                .tiling_grid_definition()
                 .tiling_spatial_grid_definition(),
             poles,
         };
@@ -492,7 +490,6 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             mode_memory_budget: context.warp_mode_max_memory_per_tile(),
             crs_metadata: context.crs_metadata().clone(),
             approximation_error,
-            tiling_specification,
         };
         warp.ensure_mode_fits_memory_budget(context.thread_pool().current_num_threads())?;
         Ok(warp)
@@ -519,7 +516,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                 (out_resolution.y() / in_resolution.y()).get(),
                 (out_resolution.x() / in_resolution.x()).get(),
             ),
-            self.tiling_specification.tile_size,
+            self.result_descriptor.spatial_grid.tile_size(),
             threads,
         );
         kernels::ensure_mode_fits_memory_budget(&estimate, budget, data_type)
@@ -644,10 +641,9 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                 InterploationProcessor::<_, _, NearestNeighbor>::new(
                     p,
                     descriptor,
-                    self.tiling_specification,
                 ).boxed().into()
             } else {
-                DownsampleProcessor::new(p, descriptor, self.tiling_specification).boxed().into()
+                DownsampleProcessor::new(p, descriptor).boxed().into()
             }
         })
     }
@@ -672,10 +668,12 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         let in_descriptor = self.source.result_descriptor();
         let out_data_type = self.result_descriptor.data_type;
 
-        // the same grid: nothing to warp
+        // the same grid and tile size: nothing to warp
         if !self.reproject
             && in_descriptor.spatial_grid.as_parts().1
                 == self.result_descriptor.spatial_grid.as_parts().1
+            && in_descriptor.spatial_grid.tile_size()
+                == self.result_descriptor.spatial_grid.tile_size()
         {
             return Ok(converted_processor(
                 source,
@@ -831,7 +829,7 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, Pixel, RasterTile2D,
     };
     use geoengine_datatypes::raster::{
-        GridContains, GridIdx2D, GridIntersection, TileSize, grid_idx_iter_2d,
+        GridContains, GridIdx2D, GridIntersection, TileSize, TilingSpecification, grid_idx_iter_2d,
     };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::Identifier;
@@ -1178,6 +1176,64 @@ mod tests {
         assert_raster_tiles_eq_ascii(&tiles, &input());
     }
 
+    /// A `Warp` onto its input's grid with another tile size re-tiles instead of forwarding.
+    #[tokio::test]
+    async fn it_re_tiles_the_source_on_the_same_grid_with_another_tile_size() {
+        let exe_ctx = mock_exe_ctx();
+        let source = input()
+            .mock_raster_source::<u8>()
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let tile_size = TileSize::new_unchecked(2, 2);
+        let out_grid = source
+            .result_descriptor()
+            .spatial_grid
+            .with_tile_size(tile_size);
+        let params = resample_params(SpatialResolution::new_unchecked(1., 1.));
+        let warp = InitializedWarp::with_output_grid(
+            WarpOrigin {
+                name: CanonicOperatorName::from(&Warp {
+                    params,
+                    sources: SingleRasterSource {
+                        raster: input().mock_raster_source::<u8>().typed(),
+                    },
+                }),
+                path: ProcessingGraphOperatorPath::initialize_root(),
+                operator_name: Warp::TYPE_NAME,
+                always_reproject: false,
+            },
+            source,
+            params,
+            out_grid,
+            &exe_ctx,
+        )
+        .await
+        .unwrap();
+
+        let processor = warp.query_processor().unwrap().get_u8().unwrap();
+        let tiles: Vec<_> = processor
+            .raster_query(
+                RasterQueryRectangle::new(
+                    out_grid.as_parts().1.grid_bounds(),
+                    TimeInterval::new_unchecked(0, 10),
+                    BandSelection::first(),
+                ),
+                &exe_ctx.mock_query_context(TestDefault::test_default()),
+            )
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+            .await;
+
+        assert_eq!(tiles.len(), 9);
+        for tile in &tiles {
+            assert_eq!(tile.tile_information().tile_size, tile_size);
+        }
+    }
+
     /// 2014-04-01 of the NDVI test data
     fn ndvi_time() -> TimeInterval {
         TimeInterval::new_unchecked(1_396_303_200_000, 1_396_389_600_000)
@@ -1300,7 +1356,7 @@ mod tests {
             let [y, x] = initialized
                 .result_descriptor()
                 .spatial_grid
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .tiling_geo_transform()
                 .coordinate_to_grid_idx_2d((1_113_195., 6_446_276.).into())
                 .0;
@@ -1436,7 +1492,7 @@ mod tests {
             .unwrap()
             .result_descriptor()
             .spatial_grid
-            .tiling_grid_definition(exe_ctx.tiling_specification)
+            .tiling_grid_definition()
             .tiling_grid_bounds();
         let [center_y, center_x] = [0, 1].map(|axis| {
             (grid.min_index().0[axis] + grid.max_index().0[axis]).div_euclid(2 * 512) * 512
@@ -1513,7 +1569,7 @@ mod tests {
                 .unwrap()
                 .result_descriptor()
                 .spatial_grid
-                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_grid_definition()
                 .tiling_geo_transform();
             let pole =
                 tiling_geo_transform.coordinate_to_grid_idx_2d((2_000_000., 2_000_000.).into());
@@ -1598,7 +1654,7 @@ mod tests {
                     .unwrap()
                     .result_descriptor()
                     .spatial_grid
-                    .tiling_grid_definition(exe_ctx.tiling_specification)
+                    .tiling_grid_definition()
                     .tiling_spatial_grid_definition();
                 let bounds = grid.spatial_partition();
                 let pole_y = if sign > 0. {
@@ -2313,6 +2369,7 @@ mod tests {
                     .unwrap(),
                 result_descriptor: raster_descriptor_from_dataset(&input_dataset, 1).unwrap(),
                 cache_ttl: None,
+                tile_size: None,
             }),
         );
         (exe_ctx, name)
@@ -2363,7 +2420,7 @@ mod tests {
         let out_geo_transform = initialized
             .result_descriptor()
             .spatial_grid
-            .tiling_grid_definition(exe_ctx.tiling_specification)
+            .tiling_grid_definition()
             .tiling_geo_transform();
         let [min_y, min_x] = out_geo_transform
             .coordinate_to_grid_idx_2d(

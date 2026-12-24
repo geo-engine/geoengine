@@ -4,7 +4,9 @@ use snafu::ResultExt;
 use crate::util::Result;
 use crate::{error, optimization::OptimizationError};
 use async_trait::async_trait;
-use geoengine_datatypes::{dataset::NamedData, primitives::SpatialResolution, util::ByteSize};
+use geoengine_datatypes::{
+    dataset::NamedData, primitives::SpatialResolution, raster::TileSize, util::ByteSize,
+};
 
 use super::{
     CreateSpan, ExecutionContext, PlotResultDescriptor, ProcessingGraphOperatorPath,
@@ -223,11 +225,18 @@ pub trait InitializedVectorOperator: Send + Sync {
 /// A canonic name for an operator and its sources
 /// We use a byte representation of the operator json
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CanonicOperatorName(Vec<u8>);
+pub struct CanonicOperatorName {
+    json: Vec<u8>,
+    /// see [`Self::with_tile_size`]
+    tile_size: Option<TileSize>,
+}
 
 impl CanonicOperatorName {
     pub fn new<T: Serialize>(value: &T) -> Result<Self> {
-        Ok(CanonicOperatorName(serde_json::to_vec(&value)?))
+        Ok(CanonicOperatorName {
+            json: serde_json::to_vec(&value)?,
+            tile_size: None,
+        })
     }
 
     ///
@@ -236,13 +245,22 @@ impl CanonicOperatorName {
     /// if the value cannot be serialized as json
     ///
     pub fn new_unchecked<T: Serialize>(value: &T) -> Self {
-        CanonicOperatorName(serde_json::to_vec(&value).expect("it should be checked by the caller"))
+        Self::new(value).expect("it should be checked by the caller")
+    }
+
+    /// This name for the tiles of `tile_size`, for caches that must keep tiles of other sizes apart
+    #[must_use]
+    pub fn with_tile_size(self, tile_size: TileSize) -> Self {
+        Self {
+            tile_size: Some(tile_size),
+            ..self
+        }
     }
 }
 
 impl ByteSize for CanonicOperatorName {
     fn heap_byte_size(&self) -> usize {
-        self.0.heap_byte_size()
+        self.json.heap_byte_size()
     }
 }
 
@@ -257,8 +275,11 @@ where
 
 impl std::fmt::Display for CanonicOperatorName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = String::from_utf8_lossy(&self.0);
-        write!(f, "{s}")
+        write!(f, "{}", String::from_utf8_lossy(&self.json))?;
+        if let Some(tile_size) = self.tile_size {
+            write!(f, " in tiles of {tile_size}")?;
+        }
+        Ok(())
     }
 }
 
@@ -479,10 +500,10 @@ mod tests {
     #[test]
     fn op_name_byte_size() {
         let op = CanonicOperatorName::new_unchecked(&json!({"foo": "bar"}));
-        assert_eq!(op.byte_size(), 37);
+        assert_eq!(op.byte_size(), 53);
 
         let op = CanonicOperatorName::new_unchecked(&json!({"foo": {"bar": [1,2,3]}}));
-        assert_eq!(op.byte_size(), 47);
+        assert_eq!(op.byte_size(), 63);
     }
 
     /// The serialized form is persisted and hashed for processing graph ids, so it must stay stable.

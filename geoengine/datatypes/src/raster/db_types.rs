@@ -2,7 +2,7 @@ use postgres_types::{FromSql, ToSql};
 
 use crate::delegate_from_to_sql;
 
-use super::GridBoundingBox2D;
+use super::{GridBoundingBox2D, TileSize};
 
 #[derive(Debug, PartialEq, ToSql, FromSql)]
 #[postgres(name = "GridBoundingBox2D")]
@@ -37,3 +37,31 @@ impl From<GridBoundingBox2DDbType> for GridBoundingBox2D {
 }
 
 delegate_from_to_sql!(GridBoundingBox2D, GridBoundingBox2DDbType);
+
+#[derive(Debug, PartialEq, ToSql, FromSql)]
+#[postgres(name = "TileSize")]
+pub struct TileSizeDbType {
+    y: i64,
+    x: i64,
+}
+
+impl From<&TileSize> for TileSizeDbType {
+    fn from(value: &TileSize) -> Self {
+        Self {
+            y: value.axis_size_y() as i64,
+            x: value.axis_size_x() as i64,
+        }
+    }
+}
+
+impl TryFrom<TileSizeDbType> for TileSize {
+    type Error = crate::error::Error;
+
+    fn try_from(value: TileSizeDbType) -> Result<Self, Self::Error> {
+        // a negative axis is as invalid as zero
+        let axis = |size: i64| usize::try_from(size).unwrap_or(0);
+        TileSize::new(axis(value.y), axis(value.x))
+    }
+}
+
+delegate_from_to_sql!(TileSize, TileSizeDbType);

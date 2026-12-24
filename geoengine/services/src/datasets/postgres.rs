@@ -1,7 +1,7 @@
 use crate::api::handlers::datasets::AddDatasetTile;
 use crate::api::model::datatypes::SpatialPartition2D;
 use crate::api::model::services::{DataPath, UpdateDataset};
-use crate::config::{DatasetService, get_config_element};
+use crate::config::{DatasetService, check_tile_size_limits, get_config_element};
 use crate::contexts::PostgresDb;
 use crate::datasets::listing::Provenance;
 use crate::datasets::listing::{DatasetListOptions, DatasetListing, DatasetProvider};
@@ -738,8 +738,8 @@ where
 
         let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
 
-        let (result_descriptor, dataset_cache_ttl) = match meta_data {
-            MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl),
+        let (result_descriptor, dataset_cache_ttl, tile_size) = match meta_data {
+            MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl, b.tile_size),
             _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
         };
 
@@ -756,6 +756,7 @@ where
             dataset_id: id,
             result_descriptor,
             dataset_cache_ttl,
+            tile_size,
             data_path,
             part_steps,
             db: self.clone(),
@@ -774,6 +775,7 @@ where
     dataset_id: DatasetId,
     result_descriptor: RasterResultDescriptor,
     dataset_cache_ttl: Option<geoengine_datatypes::primitives::CacheTtlSeconds>,
+    tile_size: Option<geoengine_datatypes::raster::TileSize>,
     data_path: DataPath,
     /// The most time steps of one answer, see `loading_info_part_steps` in the settings.
     part_steps: usize,
@@ -992,6 +994,10 @@ where
         &self,
     ) -> Result<RasterResultDescriptor, geoengine_operators::error::Error> {
         Ok(self.result_descriptor.clone())
+    }
+
+    fn tile_size(&self) -> Option<geoengine_datatypes::raster::TileSize> {
+        self.tile_size
     }
 
     async fn time_steps(
@@ -1303,6 +1309,7 @@ where
         );
 
         self.check_dataset_namespace(&name)?;
+        check_tile_size_limits(meta_data.tile_size())?;
 
         // TODO: check `data_path` exists?
 
@@ -1407,6 +1414,8 @@ where
         dataset: DatasetId,
         meta_data: &MetaDataDefinition,
     ) -> Result<()> {
+        check_tile_size_limits(meta_data.tile_size())?;
+
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;

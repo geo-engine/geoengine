@@ -1444,10 +1444,12 @@ mod tests {
         primitives::{
             CacheTtlSeconds, Coordinate2D, SpatialPartition2D, SpatialResolution, TimeInterval,
         },
-        raster::GeoTransform,
+        raster::{GeoTransform, TileSize},
         util::{Identifier, NonZeroFiniteF64},
     };
-    use geoengine_operators::source::GdalDatasetGeoTransform;
+    use geoengine_operators::source::{
+        GdalDatasetGeoTransform, GdalLoadingInfoTemporalSlice, GdalMultiBand,
+    };
     use tokio_postgres::NoTls;
 
     use super::*;
@@ -1597,6 +1599,75 @@ mod tests {
                     x_pixel_size: NonZeroFiniteF64::new_unchecked(0.25),
                     y_pixel_size: NonZeroFiniteF64::new_unchecked(-0.25),
                 }],
+            )
+            .await;
+
+            // every GDAL meta data keeps its tile size, set or not
+            let mut regular = geoengine_operators::util::gdal::create_ndvi_meta_data();
+            // the descriptor's tile size is a placeholder that is not stored
+            regular.result_descriptor.spatial_grid = regular
+                .result_descriptor
+                .spatial_grid
+                .with_tile_size(TileSize::default_512());
+            let tile_sizes = [None, Some(TileSize::new_unchecked(1024, 2048))];
+            assert_sql_type(
+                &pool,
+                "GdalMetaDataRegular",
+                tile_sizes.map(|tile_size| GdalMetaDataRegular {
+                    tile_size,
+                    ..regular.clone()
+                }),
+            )
+            .await;
+            assert_sql_type(
+                &pool,
+                "GdalMetaDataStatic",
+                tile_sizes.map(|tile_size| GdalMetaDataStatic {
+                    time: Some(regular.data_time),
+                    params: regular.params.clone(),
+                    result_descriptor: regular.result_descriptor.clone(),
+                    cache_ttl: regular.cache_ttl,
+                    tile_size,
+                }),
+            )
+            .await;
+            assert_sql_type(
+                &pool,
+                "GdalMetadataNetCdfCf",
+                tile_sizes.map(|tile_size| GdalMetadataNetCdfCf {
+                    result_descriptor: regular.result_descriptor.clone(),
+                    params: regular.params.clone(),
+                    start: regular.data_time.start(),
+                    end: regular.data_time.end(),
+                    step: regular.step,
+                    band_offset: 0,
+                    cache_ttl: regular.cache_ttl,
+                    tile_size,
+                }),
+            )
+            .await;
+            assert_sql_type(
+                &pool,
+                "GdalMetaDataList",
+                tile_sizes.map(|tile_size| GdalMetaDataList {
+                    result_descriptor: regular.result_descriptor.clone(),
+                    params: vec![GdalLoadingInfoTemporalSlice {
+                        time: regular.data_time,
+                        params: Some(regular.params.clone()),
+                        cache_ttl: regular.cache_ttl,
+                    }],
+                    tile_size,
+                }),
+            )
+            .await;
+            assert_sql_type(
+                &pool,
+                "GdalMultiBand",
+                tile_sizes.map(|tile_size| GdalMultiBand {
+                    result_descriptor: regular.result_descriptor.clone(),
+                    cache_ttl: regular.cache_ttl,
+                    tile_size,
+                }),
             )
             .await;
         })

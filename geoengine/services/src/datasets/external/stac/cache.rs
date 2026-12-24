@@ -733,6 +733,7 @@ mod tests {
                 asset_title: "a".into(),
                 band_name: None,
             })],
+            tile_size: None,
         }
     }
 

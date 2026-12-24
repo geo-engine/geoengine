@@ -20,8 +20,7 @@ use geoengine_datatypes::util::Identifier;
 use geoengine_error::ErrorSource;
 use geoengine_operators::call_on_generic_raster_processor_gdal_types;
 use geoengine_operators::engine::{
-    ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
-    RasterResultDescriptor, TimeDescriptor,
+    InitializedRasterOperator, ProcessingGraphOperatorPath, RasterResultDescriptor, TimeDescriptor,
 };
 use geoengine_operators::source::{
     GdalLoadingInfoTemporalSlice, GdalMetaDataList, GdalMetaDataStatic,
@@ -129,13 +128,12 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
             .await?;
 
-        let tiling_spec = exe_ctx.tiling_specification();
         let result_descriptor = initialized_operator.result_descriptor();
 
         let query_rect = if let Some(sq) = self.info.query {
             let grid_bounds = result_descriptor
                 .spatial_grid_descriptor()
-                .tiling_grid_definition(tiling_spec)
+                .tiling_grid_definition()
                 .tiling_geo_transform()
                 .spatial_to_grid_bounds(&sq.spatial_bounds.into());
 
@@ -146,7 +144,7 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             )
         } else {
             let grid_bounds = result_descriptor
-                .tiling_grid_definition(tiling_spec)
+                .tiling_grid_definition()
                 .tiling_grid_bounds();
 
             let qt = result_descriptor.time.bounds.ok_or(
@@ -320,10 +318,7 @@ async fn create_dataset<C: SessionContext>(
         .end();
     let result_time_interval = TimeInterval::new(first_start, last_end)?;
 
-    let exe_ctx = ctx.execution_context()?;
-
-    let source_tiling_spatial_grid =
-        origin_result_descriptor.tiling_grid_definition(exe_ctx.tiling_specification());
+    let source_tiling_spatial_grid = origin_result_descriptor.tiling_grid_definition();
     let query_tiling_spatial_grid =
         source_tiling_spatial_grid.with_other_bounds(query_rectangle.spatial_bounds());
     let result_descriptor_bounds = origin_result_descriptor
@@ -361,11 +356,13 @@ async fn create_dataset<C: SessionContext>(
             params,
             result_descriptor,
             cache_ttl,
+            tile_size: None,
         })
     } else {
         MetaDataDefinition::GdalMetaDataList(GdalMetaDataList {
             result_descriptor,
             params: slice_info,
+            tile_size: None,
         })
     };
 

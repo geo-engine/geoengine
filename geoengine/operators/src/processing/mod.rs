@@ -18,6 +18,7 @@ mod raster_type_conversion;
 mod raster_vector_join;
 mod rasterization;
 mod reprojection;
+mod retile;
 mod temporal_raster_aggregation;
 mod time_projection;
 mod time_shift;
@@ -80,6 +81,7 @@ pub use rasterization::{DensityParams, Rasterization, RasterizationParams};
 pub use reprojection::{
     DeriveOutRasterSpecsSource, InitializedVectorReprojection, Reprojection, ReprojectionParams,
 };
+pub use retile::{ReTile, ReTileParams};
 pub use temporal_raster_aggregation::{
     Aggregation, TemporalRasterAggregation, TemporalRasterAggregationParameters,
 };

@@ -1048,6 +1048,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
                     params: Some(gdal_params.into()),
                     cache_ttl: None,
                 }],
+                tile_size: None,
             }),
         }))
     }
@@ -2074,9 +2075,7 @@ mod tests {
     }
 
     fn ctx_tiling_spec_600x600() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test(tiling_spec = "ctx_tiling_spec_600x600")]
@@ -3473,9 +3472,7 @@ mod tests {
 
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn create_dataset_tiling_specification() -> TilingSpecification {
-        TilingSpecification {
-            tile_size: TileSize::new_unchecked(600, 600),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test(tiling_spec = "create_dataset_tiling_specification")]
@@ -3766,6 +3763,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -3998,6 +3996,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -4298,12 +4297,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -4395,12 +4392,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -4501,12 +4496,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -4633,12 +4626,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -4863,12 +4854,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -5090,12 +5079,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -5187,12 +5174,10 @@ mod tests {
 
         let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
 
-        let tiling_spec = execution_context.tiling_specification();
-
         let tiling_spatial_grid_definition = processor
             .result_descriptor()
             .spatial_grid_descriptor()
-            .tiling_grid_definition(tiling_spec);
+            .tiling_grid_definition();
 
         let query_tiling_pixel_grid = tiling_spatial_grid_definition
             .tiling_spatial_grid_definition()
@@ -5260,6 +5245,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5358,6 +5344,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(false).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5456,6 +5443,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5527,6 +5515,143 @@ mod tests {
         Ok(())
     }
 
+    fn tiled_ndvi_dataset(tile_size: geoengine_datatypes::raster::TileSize) -> CreateDataset {
+        CreateDataset {
+            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
+            definition: DatasetDefinition {
+                properties: AddDataset {
+                    name: None,
+                    display_name: "ndvi (tiled)".to_string(),
+                    description: "ndvi".to_string(),
+                    source_operator: "MultiBandGdalSource".to_string(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                meta_data: MetaDataDefinition::GdalMultiBand(GdalMultiBand {
+                    r#type: Default::default(),
+                    result_descriptor: create_ndvi_result_descriptor(true).into(),
+                    cache_ttl: None,
+                    tile_size: Some(tile_size.into()),
+                }),
+            },
+        }
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_a_dataset_with_too_large_tiles(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        // over the largest tile size of the settings, when it is created and when it is changed
+        let too_large = tiled_ndvi_dataset(geoengine_datatypes::raster::TileSize::new_unchecked(
+            4096, 1024,
+        ));
+        let error = "Tile size 4096x1024 is outside the limits of 64 to 2048 pixels per axis.";
+        let req = TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(&too_large);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        ProblemDetails::assert_with_causes(
+            res,
+            400,
+            "tile-size-out-of-limits",
+            "Cannot create dataset",
+            &[error],
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(tiled_ndvi_dataset(
+                geoengine_datatypes::raster::TileSize::default_512(),
+            ));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
+
+        let req = TestRequest::put()
+            .uri(&format!("/dataset/{dataset_name}/loadingInfo"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(&too_large.definition.meta_data);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        ProblemDetails::assert(res, 400, "tile-size-out-of-limits", error).await;
+    }
+
+    #[ge_context::test]
+    async fn it_reads_a_multi_band_dataset_in_the_tile_size_of_its_meta_data(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let tile_size = geoengine_datatypes::raster::TileSize::new_unchecked(1024, 1024);
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        let req = TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(tiled_ndvi_dataset(tile_size));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
+
+        let req = TestRequest::post()
+            .uri(&format!("/dataset/{dataset_name}/tiles"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_json(create_ndvi_tiles());
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200, "response: {res:?}");
+
+        let operator = MultiBandGdalSource {
+            r#type: Default::default(),
+            params: GdalSourceParameters {
+                data: dataset_name.into(),
+            },
+        };
+        let execution_context = ctx.execution_context()?;
+        let initialized = OperatorsMultiBandGdalSource::try_from(operator)
+            .unwrap()
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await?;
+        let processor = initialized.query_processor()?;
+        let spatial_grid = processor.result_descriptor().spatial_grid_descriptor();
+        assert_eq!(spatial_grid.tile_size(), tile_size);
+        let tiling = spatial_grid.tiling_grid_definition();
+
+        let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
+        let query_rect = RasterQueryRectangle::new(
+            tiling
+                .tiling_spatial_grid_definition()
+                .spatial_bounds_to_compatible_spatial_grid(SpatialPartition2D::new_unchecked(
+                    (-180., 90.).into(),
+                    (180.0, -90.).into(),
+                ))
+                .grid_bounds(),
+            TimeInterval::new_instant(TimeInstance::from_str("2014-01-01T00:00:00Z").unwrap())
+                .unwrap(),
+            BandSelection::first(),
+        );
+        let tiles = processor
+            .get_u8()
+            .unwrap()
+            .query(query_rect, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await?;
+
+        // 3600 × 1800 pixels in tiles of 1024 that start at (0, 0)
+        assert_eq!(tiles.len(), 4 * 2);
+        for tile in tiles {
+            assert_eq!(tile.tile_information().tile_size, tile_size);
+        }
+
+        Ok(())
+    }
+
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_extends_dataset_bounds_when_inserting_new_tiles(
@@ -5583,6 +5708,7 @@ mod tests {
                         .unwrap(),
                     },
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };

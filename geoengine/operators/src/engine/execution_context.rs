@@ -27,7 +27,7 @@ use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
     CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
 };
-use geoengine_datatypes::raster::TilingSpecification;
+use geoengine_datatypes::raster::{TileSize, TilingSpecification};
 use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
 use geoengine_datatypes::util::test::TestDefault;
 use rayon::ThreadPool;
@@ -124,6 +124,11 @@ where
 {
     async fn loading_info(&self, query: Q) -> Result<L>;
     async fn result_descriptor(&self) -> Result<R>;
+
+    /// The dataset's tile size override, `None` means the configured default tile size.
+    fn tile_size(&self) -> Option<TileSize> {
+        None
+    }
 
     fn box_clone(&self) -> Box<dyn MetaData<L, R, Q>>;
 }

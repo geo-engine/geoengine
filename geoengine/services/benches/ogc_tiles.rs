@@ -198,7 +198,7 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
             let grid_bounds = wrapped
                 .result_descriptor
                 .spatial_grid_descriptor()
-                .tiling_grid_definition(exec_ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_spatial_grid_definition()
                 .spatial_bounds_to_compatible_spatial_grid(bounds)
                 .grid_bounds();

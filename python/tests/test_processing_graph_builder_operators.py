@@ -475,6 +475,27 @@ class OperatorsTests(unittest.TestCase):
             {"type": "MultiBandGdalSource", "params": {"data": "multi_tile"}},
         )
 
+    def test_retile(self):
+        source_operator = wb.operators.GdalSource("ndvi")
+
+        processing_graph = wb.operators.ReTile(
+            source_operator=source_operator,
+            tile_size=(640, 640),
+        )
+
+        self.assertEqual(
+            processing_graph.to_dict(),
+            {
+                "type": "ReTile",
+                "params": {"tileSize": [640, 640]},
+                "sources": {"raster": {"type": "GdalSource", "params": {"data": "ndvi"}}},
+            },
+        )
+
+        self.assertEqual(
+            wb.operators.ReTile.from_operator_dict(processing_graph.to_dict()).to_dict(), processing_graph.to_dict()
+        )
+
     def test_band_filter_by_names(self):
         source_operator = wb.operators.MultiBandGdalSource("multi_tile")
 
