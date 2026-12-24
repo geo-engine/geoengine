@@ -29,7 +29,6 @@ Each pixel gets one of the classes 0 UNDEFINED, 1 CLEAR, 2 CLOUD_SHADOW, 3 SEMI_
    GEOENGINE__CACHE__ENABLED=true \
    GEOENGINE__CACHE__ENABLE_NEW_RASTER_CACHE=true \
    GEOENGINE__CACHE__DEFAULT_TTL_SECONDS=3600 \
-   GEOENGINE__GDAL_PROCESS_POOL__MAX_DATASET_PROCESSES=1 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__GDAL_CONFIG_OPTIONS__CPL_VSIL_CURL_CHUNK_SIZE=65536 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__GDAL_CONFIG_OPTIONS__GDAL_INGESTED_BYTES_AT_OPEN=1048576 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__ENVIRONMENT__LD_LIBRARY_PATH=/opt/openjpeg-plt/lib \
@@ -39,8 +38,8 @@ Each pixel gets one of the classes 0 UNDEFINED, 1 CLEAR, 2 CLOUD_SHADOW, 3 SEMI_
 
    **Do not leave out the cache and GDAL settings.** JPEG 2000 files of 2022 have no index of their tiles, so GDAL
    scans a file from its start to the tile it needs, in every worker process and, without the raster cache, again and
-   again. The one query of the cloud mask read 29.5 GB with the default settings and 0.14 GB
-   with these, measured with other Sentinel-2 files without an index, served locally.
+   again. The one query of the cloud mask read 29.5 GB with the default settings, measured with other Sentinel-2 files
+   without an index, served locally. See the results below for what it reads with these settings.
 
    The last two settings load the patched OpenJPEG of `geoengine-container`, here installed in `/opt/openjpeg-plt/lib`,
    into the GDAL workers and let it search for the tiles. Without this library, GDAL scans the files as described above.
@@ -59,7 +58,7 @@ The notebooks are stored without outputs, as they need the model and the remote 
 ## Results
 
 Run on the files in the public bucket on 2026-12-25, with the patched OpenJPEG, with these settings in place of
-those above: up to 8 GDAL processes per dataset (the default), `min_block_ttl_seconds` = 3600 instead of
+those above: `min_block_ttl_seconds` = 3600 instead of
 `default_ttl_seconds`, `CPL_VSIL_CURL_CACHE_SIZE` = 128 MB and `GDAL_CACHEMAX` = 64 MB.
 The notebook took 38 s, its query 23 s, and it downloaded 360 MB. Pixels per class:
 
