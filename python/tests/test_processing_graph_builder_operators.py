@@ -402,7 +402,6 @@ class OperatorsTests(unittest.TestCase):
             source=wb.operators.GdalSource("ndvi"),
             model="yolo",
             expected_resolution=0.1,
-            num_classes=80,
             overlap=(32, 16),
         )
 
@@ -414,8 +413,6 @@ class OperatorsTests(unittest.TestCase):
                     "model": "yolo",
                     "expectedResolution": 0.1,
                     "resolutionEpsilon": 0.01,
-                    "objectness": False,
-                    "numClasses": 80,
                     "confThreshold": 0.5,
                     "iouThreshold": 0.5,
                     "overlap": [32, 16],
@@ -429,7 +426,7 @@ class OperatorsTests(unittest.TestCase):
         )
 
         without_overlap = wb.operators.OnnxObjectDetection(
-            source=wb.operators.GdalSource("ndvi"), model="yolo", expected_resolution=0.1, num_classes=1
+            source=wb.operators.GdalSource("ndvi"), model="yolo", expected_resolution=0.1
         )
         self.assertEqual(without_overlap.to_dict()["params"]["overlap"], [0, 0])
 

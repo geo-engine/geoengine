@@ -1500,9 +1500,7 @@ class OnnxObjectDetection(VectorOperator):
     source: RasterOperator
     model: str
     expected_resolution: float
-    num_classes: int
     resolution_epsilon: float
-    objectness: bool
     conf_threshold: float
     iou_threshold: float
     overlap: tuple[int, int]
@@ -1513,26 +1511,22 @@ class OnnxObjectDetection(VectorOperator):
         source: RasterOperator,
         model: str,
         expected_resolution: float,
-        num_classes: int,
         resolution_epsilon: float = 0.01,
-        objectness: bool = False,
         conf_threshold: float = 0.5,
         iou_threshold: float = 0.5,
         overlap: tuple[int, int] = (0, 0),
     ):
         """Creates a new OnnxObjectDetection operator.
 
-        The model outputs raw YOLO boxes `[4 (+1) + classes, candidates]`; `objectness` is `True` for
-        YOLOv5/v6/v7 and `False` for YOLOv8/v9/11. Exports with built-in NMS (e.g. the end-to-end
-        export of YOLOv10) are not supported. `overlap` `(rows, columns)` is how far each model window reaches beyond
-        its core on each side; neighbouring windows share twice as many pixels.
+        The metadata of the model must describe its boxes in `detection`. `conf_threshold` applies to every model,
+        `iou_threshold` only to those with the `yolo` decoder, whose overlapping boxes are suppressed.
+        `overlap` `(rows, columns)` is how far each model window reaches beyond its core on each side; neighbouring
+        windows share twice as many pixels.
         """
         self.source = source
         self.model = model
         self.expected_resolution = expected_resolution
-        self.num_classes = num_classes
         self.resolution_epsilon = resolution_epsilon
-        self.objectness = objectness
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
         self.overlap = overlap
@@ -1545,8 +1539,6 @@ class OnnxObjectDetection(VectorOperator):
             "model": self.model,
             "expectedResolution": self.expected_resolution,
             "resolutionEpsilon": self.resolution_epsilon,
-            "objectness": self.objectness,
-            "numClasses": self.num_classes,
             "confThreshold": self.conf_threshold,
             "iouThreshold": self.iou_threshold,
             "overlap": list(self.overlap),
@@ -1563,9 +1555,7 @@ class OnnxObjectDetection(VectorOperator):
             source=RasterOperator.from_operator_dict(operator_dict["sources"]["raster"]),
             model=params["model"],
             expected_resolution=params["expectedResolution"],
-            num_classes=params["numClasses"],
             resolution_epsilon=params["resolutionEpsilon"],
-            objectness=params["objectness"],
             conf_threshold=params["confThreshold"],
             iou_threshold=params["iouThreshold"],
             overlap=tuple(params.get("overlap", (0, 0))),

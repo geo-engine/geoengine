@@ -6,7 +6,9 @@ from pathlib import Path
 import numpy as np
 import onnx
 from geoengine_api_client.models import (
+    ClassificationMeasurement,
     Measurement,
+    MlModelDetection,
     MlModelInputDimOrder,
     MlModelInputNoDataHandling,
     MlModelInputNoDataHandlingVariant,
@@ -16,6 +18,7 @@ from geoengine_api_client.models import (
     MlTensorShape3D,
     RasterDataType,
     UnitlessMeasurement,
+    YoloDetection,
 )
 from onnx import TensorShapeProto as TSP
 from skl2onnx import to_onnx
@@ -273,17 +276,22 @@ class MlModelTests(unittest.TestCase):
                     metadata=MlModelMetadata(
                         input_type=RasterDataType.F32,
                         output_type=RasterDataType.F32,
-                        # one 8 × 8 window to 6 values of each of 64 boxes
                         input_shape=MlTensorShape3D(y=8, x=8, bands=1),
-                        output_shape=MlTensorShape3D(y=6, x=64, bands=1),
+                        # not used for a detection model
+                        output_shape=MlTensorShape3D(y=1, x=1, bands=1),
                         input_no_data_handling=MlModelInputNoDataHandling(
                             variant=MlModelInputNoDataHandlingVariant.SKIPIFNODATA
                         ),
                         output_no_data_handling=MlModelOutputNoDataHandling(
                             variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
                         ),
-                        output_measurement=Measurement(UnitlessMeasurement(type="unitless")),
+                        output_measurement=Measurement(
+                            ClassificationMeasurement(
+                                type="classification", measurement="objects", classes={"0": "object", "1": "other"}
+                            )
+                        ),
                         input_dim_order=MlModelInputDimOrder.BANDSLAST,
+                        detection=MlModelDetection(YoloDetection(decoder="yolo")),
                     ),
                     display_name="Test Detection",
                     description="An 8 × 8 window to 64 boxes of 2 classes",
@@ -294,7 +302,6 @@ class MlModelTests(unittest.TestCase):
                 RasterTypeConversion(GdalSource("ndvi"), "F32"),
                 model=model_name,
                 expected_resolution=0.1,
-                num_classes=2,
                 overlap=(1, 1),
             )
             processing_graph = ge.register_processing_graph(detection)
