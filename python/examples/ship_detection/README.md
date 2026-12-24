@@ -30,6 +30,9 @@ using Geo Engine's `OnnxObjectDetection` operator on Sentinel-2 L1C imagery
    GEOENGINE__CACHE__DEFAULT_TTL_SECONDS=3600 \
    GEOENGINE__GDAL_PROCESS_POOL__MAX_DATASET_PROCESSES=1 \
    GEOENGINE__GDAL_PROCESS_POOL__WORKER__GDAL_CONFIG_OPTIONS__CPL_VSIL_CURL_CHUNK_SIZE=65536 \
+   GEOENGINE__GDAL_PROCESS_POOL__WORKER__GDAL_CONFIG_OPTIONS__GDAL_INGESTED_BYTES_AT_OPEN=1048576 \
+   GEOENGINE__GDAL_PROCESS_POOL__WORKER__ENVIRONMENT__LD_LIBRARY_PATH=/opt/openjpeg-plt/lib \
+   GEOENGINE__GDAL_PROCESS_POOL__WORKER__ENVIRONMENT__OPJ_TILE_SEARCH=YES \
    just backend run
    ```
 
@@ -37,6 +40,13 @@ using Geo Engine's `OnnxObjectDetection` operator on Sentinel-2 L1C imagery
    scans a file from its start to the tile it needs, in every worker process and, without the raster cache, again and
    again. The first true-colour image of notebook 02 alone read 650 MB with the default settings,
    the whole notebook reads 40 MB with these, measured with another Sentinel-2 file without an index, served locally.
+
+   The last two settings load the patched OpenJPEG of `geoengine-container`, here installed in `/opt/openjpeg-plt/lib`,
+   into the GDAL workers and let it search for the tiles. Without this library, GDAL scans the files as described above.
+   A wrong path gives no error: the workers then use the OpenJPEG of the system. So check after the first query that
+   `grep libopenjp2 /proc/<pid of a gdalsource-process>/maps` shows the patched library.
+   Set `OPJ_TILE_SEARCH` only for files you trust, see `[gdal_process_pool.worker.environment]` in
+   `geoengine/Settings-default.toml`. The same settings can be in `geoengine/Settings.toml`.
 
 2. Create the datasets (existing ones are skipped, `--force` recreates them): `python setup_datasets.py`. They stream
    tiles 34VEN (2022-06-24) and 34WFT (2022-06-27) from the public bucket `sentinel-s2-l1c` without credentials.
@@ -48,13 +58,19 @@ The notebooks are stored without outputs, as they need the model and the remote 
 
 ## Results
 
-Measured with an earlier version of `OnnxObjectDetection` (September 2026), with a confidence threshold of 0.05.
+Run on the files in the public bucket on 2026-12-25, with a confidence threshold of 0.05 and
+the patched OpenJPEG, with these settings in place of
+those above: up to 8 GDAL processes per dataset (the default), `min_block_ttl_seconds` = 3600 instead of
+`default_ttl_seconds`, `CPL_VSIL_CURL_CACHE_SIZE` = 128 MB and `GDAL_CACHEMAX` = 64 MB.
+Notebook 02 ran after 01 on the same server, so bands that both read came from the cache.
 A vessel is hit if a detection is within 200 m of its annotation:
 
-| Notebook | Vessels hit | Detections |
-| -------- | ----------- | ---------- |
-| 01       | 18 of 34    | 767        |
-| 02       | 34 of 34    | 63         |
+| Notebook | Vessels hit | Detections | Time | Download |
+| -------- | ----------- | ---------- | ---- | -------- |
+| 01       | 16 of 34    | 495        | 52 s | 148 MB   |
+| 02       | 33 of 34    | 52         | 93 s | 207 MB   |
+
+With a confidence threshold of 0.01, notebook 02 finds all 34 vessels with 65 detections.
 
 ## License & attribution
 
