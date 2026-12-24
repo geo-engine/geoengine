@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt, stream};
+use geo::Coord;
 use geoengine_datatypes::collections::{MultiPolygonCollection, VectorDataType};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
@@ -15,7 +16,7 @@ use geoengine_datatypes::raster::{
     TileInformation, TileSize, TilingStrategy,
 };
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{OptionExt, ensure};
 use std::sync::Arc;
 
 use crate::adapters::{FeatureCollectionStreamExt, RasterSubQueryAdapter};
@@ -28,11 +29,14 @@ use crate::engine::{
 };
 use crate::error;
 use crate::machine_learning::{
-    MlModelLoadingInfo,
-    detection_decoder::{Detection, decode_yolo, nms, num_channels, output_fits},
-    error::{InputResolutionMismatch, InputTypeMismatch, UnsupportedDetectionOutputShape},
+    DetectionCoordinates, MachineLearningError, MlModelDetection, MlModelLoadingInfo,
+    detection_decoder::{Detection, OutputValues, decode_boxes, decode_yolo, nms},
+    error::{
+        DetectionClassOutOfRange, DetectionDescriptionMissing, InputResolutionMismatch,
+        InputTypeMismatch,
+    },
     inference::{InferenceEnvironment, RemoteModel},
-    model_checks::{check_model_input_features, check_model_shape_limits},
+    model_checks::{check_model_input_features, check_model_shape_limits, yolo_classes},
     onnx::{ModelInput, model_input, window_bands},
 };
 use crate::optimization::OptimizationError;
@@ -50,15 +54,9 @@ pub struct OnnxObjectDetectionParams {
     /// Relative tolerance for the resolution check, not negative. A source is accepted when
     /// `|actual - expected| / expected <= resolution_epsilon`.
     pub resolution_epsilon: f64,
-    /// Whether the model's raw output `[4 (+1) + classes, candidates]` has an objectness score at
-    /// channel 4 (YOLOv5/v6/v7) or starts with the class scores there (YOLOv8/v9/11). Exports
-    /// with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not supported.
-    pub objectness: bool,
-    /// Number of object classes the model can predict, 1 to 256.
-    pub num_classes: u32,
     /// Confidence threshold applied to decoded detections, in [0, 1].
     pub conf_threshold: f32,
-    /// `IoU` threshold for non-maximum suppression, in [0, 1].
+    /// `IoU` threshold for the non-maximum suppression of the `yolo` decoder, in [0, 1].
     pub iou_threshold: f32,
     /// How far each model window reaches beyond its core on each side, in pixels `[y, x]`;
     /// neighbouring windows share twice as many.
@@ -102,7 +100,6 @@ impl VectorOperator for OnnxObjectDetection {
         let in_descriptor = source.result_descriptor();
         let model_loading_info = context.ml_model_loading_info(&params.model).await?;
         let metadata = &model_loading_info.metadata;
-        // shortcut: the candidates of the output count as columns, which rejects exports of more than the largest tile, e.g. YOLO's 8400; drop when the metadata describes detections
         check_model_shape_limits(
             metadata,
             context.tiling_specification().max_tile_size_pixels,
@@ -120,16 +117,14 @@ impl VectorOperator for OnnxObjectDetection {
             ),
         })?;
 
-        // class ids are stored as `u8`
-        ensure!(
-            (1..=256).contains(&params.num_classes),
-            error::InvalidOperatorSpec {
-                reason: format!(
-                    "The number of classes must be 1 to 256, found {}.",
-                    params.num_classes
-                ),
-            }
-        );
+        let detection = metadata
+            .detection
+            .clone()
+            .context(DetectionDescriptionMissing)?;
+        let classes = match detection {
+            MlModelDetection::Yolo { .. } => yolo_classes(&metadata.output_measurement)?,
+            MlModelDetection::Boxes { .. } => Vec::new(),
+        };
         ensure!(
             (0. ..=1.).contains(&params.conf_threshold)
                 && (0. ..=1.).contains(&params.iou_threshold),
@@ -167,12 +162,11 @@ impl VectorOperator for OnnxObjectDetection {
         );
 
         ensure!(
-            metadata.input_type == RasterDataType::F32
-                && metadata.output_type == RasterDataType::F32,
+            metadata.input_type == RasterDataType::F32,
             error::InvalidOperatorSpec {
                 reason: format!(
-                    "A detection model must have f32 input and output, found {:?} and {:?}.",
-                    metadata.input_type, metadata.output_type
+                    "A detection model must have f32 input, found {:?}.",
+                    metadata.input_type
                 ),
             }
         );
@@ -191,30 +185,16 @@ impl VectorOperator for OnnxObjectDetection {
                 source_type: in_descriptor.data_type,
             }
         );
-        // detectors export `[channels, N]` or `[1, channels, N]`, both `y = channels, x = N`;
-        // other channels would decode garbage
-        let expected_channels = num_channels(params.num_classes as usize, params.objectness);
-        ensure!(
-            metadata.output_shape.y as usize == expected_channels
-                && metadata.output_shape.bands == 1,
-            UnsupportedDetectionOutputShape {
-                shape: [
-                    metadata.output_shape.y,
-                    metadata.output_shape.x,
-                    metadata.output_shape.bands,
-                ]
-                .map(i64::from)
-                .to_vec(),
-                expected_channels,
-            }
-        );
-
+        let class_measurement = match &metadata.output_measurement {
+            classification @ Measurement::Classification(_) => classification.clone(),
+            _ => Measurement::Unitless,
+        };
         let columns = HashMap::from([
             (
                 "class".to_string(),
                 VectorColumnInfo {
                     data_type: FeatureDataType::Category,
-                    measurement: Measurement::Unitless,
+                    measurement: class_measurement,
                 },
             ),
             (
@@ -242,6 +222,8 @@ impl VectorOperator for OnnxObjectDetection {
             source,
             source_operator,
             model_loading_info,
+            detection,
+            classes,
             core,
             inference_environment: context.inference_environment().clone(),
         }))
@@ -259,6 +241,8 @@ pub struct InitializedOnnxObjectDetection {
     /// the source as given: the model has a fixed `expected_resolution`, so it is never optimized
     source_operator: TypedRasterOperator,
     model_loading_info: MlModelLoadingInfo,
+    detection: MlModelDetection,
+    classes: Vec<u8>,
     core: TileSize,
     inference_environment: InferenceEnvironment,
 }
@@ -280,6 +264,8 @@ impl InitializedVectorOperator for InitializedOnnxObjectDetection {
                 source,
                 result_descriptor: self.result_descriptor.clone(),
                 model_loading_info: self.model_loading_info.clone(),
+                detection: self.detection.clone(),
+                classes: self.classes.clone(),
                 params: self.params.clone(),
                 core: self.core,
                 inference_environment: self.inference_environment.clone(),
@@ -318,6 +304,9 @@ pub struct OnnxObjectDetectionProcessor {
     source: BoxRasterQueryProcessor<f32>,
     result_descriptor: VectorResultDescriptor,
     model_loading_info: MlModelLoadingInfo,
+    detection: MlModelDetection,
+    /// the class values of the `yolo` decoder's class channels
+    classes: Vec<u8>,
     params: OnnxObjectDetectionParams,
     core: TileSize,
     inference_environment: InferenceEnvironment,
@@ -381,37 +370,48 @@ impl OnnxObjectDetectionProcessor {
 
         let (mut geometries, mut classes, mut scores) = (Vec::new(), Vec::new(), Vec::new());
         for detection in detections {
-            // an unclipped box can be larger than the window, its centre would depend on the query
-            let (x1, y1) = (detection.x1.max(0.), detection.y1.max(0.));
-            let (x2, y2) = (
-                detection.x2.min(window_width),
-                detection.y2.min(window_height),
+            let corners = if detection.angle == 0. {
+                // an unclipped box can be larger than the window, its centre would depend on the query
+                let [upper_left, lower_right] = detection.bounds();
+                let (x1, y1) = (upper_left.x.max(0.), upper_left.y.max(0.));
+                let (x2, y2) = (
+                    lower_right.x.min(window_width),
+                    lower_right.y.min(window_height),
+                );
+                if x1 >= x2 || y1 >= y2 {
+                    continue;
+                }
+                [(x1, y1), (x2, y1), (x2, y2), (x1, y2)].map(|(x, y)| Coord { x, y })
+            } else {
+                // shortcut: rotated boxes are not cut at the window, so a query misses one that reaches it from more than half a window away; cut them with `geo` when objects are that large
+                detection.corners()
+            };
+            let (centre_x, centre_y) = (
+                f32::midpoint(corners[0].x, corners[2].x),
+                f32::midpoint(corners[0].y, corners[2].y),
             );
-            if x1 >= x2 || y1 >= y2 {
-                continue;
-            }
-            let (centre_x, centre_y) = (f32::midpoint(x1, x2), f32::midpoint(y1, y2));
             let in_core = (overlap_x..overlap_x + core_width).contains(&centre_x)
                 && (overlap_y..overlap_y + core_height).contains(&centre_y);
             if !in_core {
                 continue;
             }
 
-            let (upper_left, lower_right) = (world(x1, y1), world(x2, y2));
-            let bounds = BoundingBox2D::new_upper_left_lower_right(upper_left, lower_right)?;
+            let mut ring = corners.map(|corner| world(corner.x, corner.y)).to_vec();
+            ring.push(ring[0]);
+            let bounds =
+                BoundingBox2D::from_coord_ref_iter(&ring).expect("a ring has five corners");
             if !bounds.intersects_bbox(&query_bounds) {
                 continue;
             }
 
-            let ring = vec![
-                upper_left,
-                (lower_right.x, upper_left.y).into(),
-                lower_right,
-                (upper_left.x, lower_right.y).into(),
-                upper_left,
-            ];
             geometries.push(MultiPolygon::new(vec![vec![ring]])?);
-            classes.push(detection.class_id as u8);
+            classes.push(
+                u8::try_from(detection.class)
+                    .ok()
+                    .context(DetectionClassOutOfRange {
+                        class: detection.class,
+                    })?,
+            );
             scores.push(f64::from(detection.score));
         }
 
@@ -438,38 +438,73 @@ impl OnnxObjectDetectionProcessor {
         shape: &[i64],
         pixels: Vec<f32>,
     ) -> Result<Vec<Detection>> {
-        let outputs = self
+        let names = match &self.detection {
+            MlModelDetection::Yolo { .. } => vec![remote_model.output_name.as_str()],
+            MlModelDetection::Boxes { outputs, count, .. } => outputs
+                .iter()
+                .map(|output| output.name.as_str())
+                .chain(count.as_deref())
+                .collect(),
+        };
+        let mut outputs = self
             .inference_environment
             .infer(
                 remote_model,
                 &self.model_loading_info,
                 shape,
                 pixels,
-                &[remote_model.output_name.as_str()],
+                &names,
             )
-            .await?;
-        let output = &outputs[0];
-        let (num_classes, objectness) = (self.params.num_classes as usize, self.params.objectness);
-        let expected_channels = num_channels(num_classes, objectness);
-        // a dynamic channel dimension passes the model checks
-        ensure!(
-            output_fits(&output.shape, expected_channels),
-            UnsupportedDetectionOutputShape {
-                shape: output.shape.clone(),
-                expected_channels,
-            }
-        );
-        let raw = output.values::<f32>()?;
+            .await?
+            .into_iter()
+            .map(|output| {
+                Ok(OutputValues {
+                    values: output.values_as_f32()?,
+                    shape: output.shape,
+                })
+            })
+            .collect::<Result<Vec<_>, MachineLearningError>>()?;
+
+        let input_shape = self.model_loading_info.metadata.input_shape;
+        let scale = match self.detection.coordinates() {
+            DetectionCoordinates::Pixels => Coord { x: 1., y: 1. },
+            // shortcut: the angle of normalized boxes is taken as one in pixels, scale it when a model has it normalized on an input that is not square
+            DetectionCoordinates::Normalized => Coord {
+                x: input_shape.x as f32,
+                y: input_shape.y as f32,
+            },
+        };
+        let (detection, classes) = (self.detection.clone(), self.classes.clone());
         let (conf_threshold, iou_threshold) =
             (self.params.conf_threshold, self.params.iou_threshold);
         Ok(crate::util::spawn_blocking(move || {
-            let detections = decode_yolo(&raw, num_classes, objectness)
+            let decoded = match &detection {
+                MlModelDetection::Yolo {
+                    objectness, angle, ..
+                } => decode_yolo(&outputs[0], &classes, *objectness, *angle)?,
+                MlModelDetection::Boxes {
+                    outputs: description,
+                    count,
+                    ..
+                } => {
+                    let count = count
+                        .as_ref()
+                        .and_then(|_| outputs.pop())
+                        .map(|count| count.values.first().copied().unwrap_or(0.));
+                    decode_boxes(description, &outputs, count)?
+                }
+            };
+            let detections = decoded
                 .into_iter()
                 .filter(|detection| detection.score >= conf_threshold)
+                .map(|detection| detection.scaled(scale))
                 .collect::<Vec<_>>();
-            nms(&detections, iou_threshold)
+            Ok::<_, MachineLearningError>(match detection {
+                MlModelDetection::Yolo { .. } => nms(&detections, iou_threshold),
+                MlModelDetection::Boxes { .. } => detections,
+            })
         })
-        .await?)
+        .await??)
     }
 }
 
@@ -560,6 +595,7 @@ mod window_tests {
         RecordingProcessor, model_name, source, source_at, t0,
     };
     use crate::machine_learning::{
+        DetectionColumn, DetectionCoordinates, DetectionOutput, MlModelDetection,
         MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         MlModelOutputNoDataHandling,
     };
@@ -595,10 +631,14 @@ mod window_tests {
                     output_shape: MlTensorShape3D::new_y_x_bands(6, 64, 1),
                     input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
-                    output_measurement: Measurement::Unitless,
+                    output_measurement: two_classes(),
                     input_dim_order: MlModelInputDimOrder::BandsLast,
                     resolution_independent: false,
-                    detection: None,
+                    detection: Some(MlModelDetection::Yolo {
+                        objectness: false,
+                        angle: false,
+                        coordinates: DetectionCoordinates::Pixels,
+                    }),
                 },
             },
         );
@@ -606,13 +646,18 @@ mod window_tests {
         exe_ctx
     }
 
+    fn two_classes() -> Measurement {
+        Measurement::classification(
+            "objects".to_string(),
+            [(0, "object".to_string()), (1, "other".to_string())].into(),
+        )
+    }
+
     fn params(overlap: u32) -> OnnxObjectDetectionParams {
         OnnxObjectDetectionParams {
             model: model_name(),
             expected_resolution: 1.,
             resolution_epsilon: 0.01,
-            objectness: false,
-            num_classes: 2,
             conf_threshold: 0.5,
             iou_threshold: 0.5,
             overlap: [overlap, overlap],
@@ -868,19 +913,172 @@ mod window_tests {
         }
     }
 
+    /// [`exe_ctx`] with another model file of the same input, and its description.
+    fn layout_ctx(
+        file: &str,
+        detection: MlModelDetection,
+        output_measurement: Measurement,
+    ) -> MockExecutionContext {
+        let mut exe_ctx = exe_ctx(4);
+        let model = exe_ctx.ml_models.get_mut(&model_name()).unwrap();
+        model.storage_path = test_data!("ml/onnx").join(format!("{file}.onnx"));
+        model.metadata.detection = Some(detection);
+        model.metadata.output_measurement = output_measurement;
+        exe_ctx
+    }
+
+    fn output(name: &str, columns: &[DetectionColumn]) -> DetectionOutput {
+        DetectionOutput {
+            name: name.to_string(),
+            columns: columns.to_vec(),
+        }
+    }
+
+    /// The models of `build_test_detection_layouts.py`, which find the same 3×3 box as
+    /// `test_detection_pixels.onnx`.
     #[tokio::test]
-    async fn it_rejects_invalid_classes_and_thresholds() {
-        for (num_classes, conf_threshold, iou_threshold) in [
-            (0, 0.5, 0.5),
-            (257, 0.5, 0.5),
-            (2, f32::NAN, 0.5),
-            (2, 1.5, 0.5),
-            (2, 0.5, -0.1),
-            (2, 0.5, f32::INFINITY),
+    async fn it_reads_the_layouts_of_several_model_families() {
+        use DetectionColumn::{Class, Score, X1, X2, Y1, Y2};
+        let described = |coordinates, outputs, count: Option<&str>| MlModelDetection::Boxes {
+            coordinates,
+            outputs,
+            count: count.map(str::to_string),
+        };
+        // the file, its description, its measurement, the confidence threshold and the class
+        let cases = [
+            (
+                "test_detection_packed",
+                described(
+                    DetectionCoordinates::Pixels,
+                    vec![output("output", &[X1, Y1, X2, Y2, Score, Class])],
+                    None,
+                ),
+                two_classes(),
+                0.5,
+                1,
+            ),
+            // without a classification, the label is the class; even columns have label 1
+            (
+                "test_detection_three_outputs",
+                described(
+                    DetectionCoordinates::Pixels,
+                    vec![
+                        output("labels", &[Class]),
+                        output("boxes", &[X1, Y1, X2, Y2]),
+                        output("scores", &[Score]),
+                    ],
+                    None,
+                ),
+                Measurement::Unitless,
+                0.5,
+                1,
+            ),
+            // the padded rows of score 0 are beyond the count
+            (
+                "test_detection_normalized",
+                described(
+                    DetectionCoordinates::Normalized,
+                    vec![
+                        output("detection_boxes", &[Y1, X1, Y2, X2]),
+                        output("detection_scores", &[Score]),
+                        output("detection_classes", &[Class]),
+                    ],
+                    Some("num_detections"),
+                ),
+                two_classes(),
+                0.,
+                1,
+            ),
+            (
+                "test_detection_candidates_first",
+                MlModelDetection::Yolo {
+                    objectness: true,
+                    angle: false,
+                    coordinates: DetectionCoordinates::Pixels,
+                },
+                two_classes(),
+                0.5,
+                0,
+            ),
+        ];
+        for (file, detection, measurement, conf_threshold, class) in cases {
+            let found = detect_with(
+                objects(&[t0()], &[(t0(), 3, 4)]),
+                OnnxObjectDetectionParams {
+                    conf_threshold,
+                    ..params(2)
+                },
+                &layout_ctx(file, detection, measurement),
+                everything(),
+                t0(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(boxes(&found), vec![([2., 5., 3., 6.], t0())], "{file}");
+            assert_eq!(classes_and_scores(&found), vec![(class, 1.)], "{file}");
+        }
+    }
+
+    #[tokio::test]
+    async fn it_rotates_the_boxes_of_a_model_with_an_angle() {
+        // a 3×1 box at pixel (3, 4), turned by 90° to 1×3
+        let exe_ctx = layout_ctx(
+            "test_detection_angle",
+            MlModelDetection::Yolo {
+                objectness: false,
+                angle: true,
+                coordinates: DetectionCoordinates::Pixels,
+            },
+            Measurement::classification("objects".to_string(), [(0, "object".to_string())].into()),
+        );
+        let found = detect_with(
+            objects(&[t0()], &[(t0(), 3, 4)]),
+            params(2),
+            &exe_ctx,
+            everything(),
+            t0(),
+        )
+        .await
+        .unwrap();
+        let ring = found[0].geometries().next().unwrap().polygons()[0][0].to_vec();
+        let expected = [(5., -2.), (5., -5.), (4., -5.), (4., -2.), (5., -2.)];
+        assert_eq!(ring.len(), expected.len());
+        for (corner, (x, y)) in ring.iter().zip(expected) {
+            assert!(
+                (corner.x - x).abs() < 1e-5 && (corner.y - y).abs() < 1e-5,
+                "{ring:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn it_names_the_classes_of_the_model() {
+        let operator = OnnxObjectDetection {
+            params: params(0),
+            sources: SingleRasterSource {
+                raster: objects(&[t0()], &[]),
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
+        .await
+        .unwrap();
+        assert_eq!(
+            operator.result_descriptor().columns["class"].measurement,
+            two_classes()
+        );
+    }
+
+    #[tokio::test]
+    async fn it_rejects_invalid_thresholds() {
+        for (conf_threshold, iou_threshold) in [
+            (f32::NAN, 0.5),
+            (1.5, 0.5),
+            (0.5, -0.1),
+            (0.5, f32::INFINITY),
         ] {
             let result = OnnxObjectDetection {
                 params: OnnxObjectDetectionParams {
-                    num_classes,
                     conf_threshold,
                     iou_threshold,
                     ..params(0)
@@ -892,23 +1090,27 @@ mod window_tests {
             .typed()
             .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
             .await;
-            assert!(
-                result.is_err(),
-                "{num_classes}, {conf_threshold}, {iou_threshold}"
-            );
+            assert!(result.is_err(), "{conf_threshold}, {iou_threshold}");
         }
     }
 
     /// The model emits 6 channels for 2 classes: another class count would decode garbage.
     #[tokio::test]
-    async fn it_rejects_a_num_classes_that_disagrees_with_the_model() {
+    async fn it_rejects_classes_that_disagree_with_the_model() {
+        let mut exe_ctx = exe_ctx(4);
+        exe_ctx
+            .ml_models
+            .get_mut(&model_name())
+            .unwrap()
+            .metadata
+            .output_measurement = Measurement::classification(
+            "objects".to_string(),
+            (0..5).map(|class| (class, class.to_string())).collect(),
+        );
         let result = detect_with(
             objects(&[t0()], &[(t0(), 6, 6)]),
-            OnnxObjectDetectionParams {
-                num_classes: 5,
-                ..params(0)
-            },
-            &exe_ctx(4),
+            params(0),
+            &exe_ctx,
             everything(),
             t0(),
         )
@@ -916,7 +1118,34 @@ mod window_tests {
         let Err(error) = result else {
             panic!("the class count must be rejected")
         };
-        assert!(error.to_string().contains("numClasses"), "{error}");
+        assert!(error.to_string().contains("9 channels"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn it_rejects_a_yolo_model_without_classes_and_a_model_without_detection() {
+        for case in 0..2 {
+            let mut exe_ctx = exe_ctx(4);
+            let metadata = &mut exe_ctx.ml_models.get_mut(&model_name()).unwrap().metadata;
+            if case == 0 {
+                metadata.output_measurement = Measurement::Unitless;
+            } else {
+                metadata.detection = None;
+            }
+            let result = OnnxObjectDetection {
+                params: params(0),
+                sources: SingleRasterSource {
+                    raster: objects(&[t0()], &[]),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await;
+            let Err(error) = result else {
+                panic!("case {case} must be rejected")
+            };
+            let expected = ["classification", "`detection`"][case];
+            assert!(error.to_string().contains(expected), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -946,19 +1175,16 @@ mod window_tests {
             |_, _, _, _| Some(0.),
             |_| CacheHint::no_cache(),
         );
-        let (f32, u8) = (RasterDataType::F32, RasterDataType::U8);
-        // the source, the model input and output types
+        // the source and the model input type
         let cases = [
             // the model reads one band
-            (two_bands, f32, f32),
-            (objects(&[t0()], &[]), u8, f32),
-            (objects(&[t0()], &[]), f32, u8),
+            (two_bands, RasterDataType::F32),
+            (objects(&[t0()], &[]), RasterDataType::U8),
         ];
-        for (case, (source, input_type, output_type)) in cases.into_iter().enumerate() {
+        for (case, (source, input_type)) in cases.into_iter().enumerate() {
             let mut exe_ctx = exe_ctx(4);
             let metadata = &mut exe_ctx.ml_models.get_mut(&model_name()).unwrap().metadata;
             metadata.input_type = input_type;
-            metadata.output_type = output_type;
             let result = OnnxObjectDetection {
                 params: params(0),
                 sources: SingleRasterSource { raster: source },
@@ -1107,6 +1333,12 @@ mod window_tests {
             .boxed(),
             result_descriptor: operator.result_descriptor().clone(),
             model_loading_info: exe_ctx.ml_models[&model_name()].clone(),
+            detection: exe_ctx.ml_models[&model_name()]
+                .metadata
+                .detection
+                .clone()
+                .unwrap(),
+            classes: vec![0, 1],
             params: params(2),
             core: TileSize::new_unchecked(4, 4),
             inference_environment: exe_ctx.inference_environment.clone(),
