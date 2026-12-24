@@ -64,7 +64,10 @@ def validate_model_config(onnx_model: ModelProto,
                           output_type: RasterDataType,
                           input_shape: MlTensorShape3D,
                           out_shape: MlTensorShape3D,
-                          bands_first: bool = False)
+                          bands_first: bool = False,
+                          is_detection: bool = False)
 ```
 
-Validates the model config. Raises an exception if the model config is invalid
+Validates the model config. Raises an exception if the model config is invalid.
+
+The outputs of a detection model are no rasters, the server checks them against its `detection` description.

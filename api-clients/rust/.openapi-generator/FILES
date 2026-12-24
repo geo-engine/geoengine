@@ -41,6 +41,7 @@ docs/BandwiseExpressionParameters.md
 docs/BoundingBox2D.md
 docs/BoxPlot.md
 docs/BoxPlotParameters.md
+docs/BoxesDetection.md
 docs/Breakpoint.md
 docs/CacheApi.md
 docs/ClassHistogram.md
@@ -87,6 +88,9 @@ docs/DensityParams.md
 docs/DeriveOutRasterSpecsSource.md
 docs/DerivedColor.md
 docs/DerivedNumber.md
+docs/DetectionColumn.md
+docs/DetectionCoordinates.md
+docs/DetectionOutput.md
 docs/Downsampling.md
 docs/DownsamplingMethod.md
 docs/DownsamplingParameters.md
@@ -175,6 +179,7 @@ docs/MetaDataDefinition.md
 docs/MetaDataSuggestion.md
 docs/MlApi.md
 docs/MlModel.md
+docs/MlModelDetection.md
 docs/MlModelInputDimOrder.md
 docs/MlModelInputNoDataHandling.md
 docs/MlModelInputNoDataHandlingVariant.md
@@ -484,6 +489,7 @@ docs/WmsResponseFormat.md
 docs/WmsService.md
 docs/WmsVersion.md
 docs/WrappedPlotOutput.md
+docs/YoloDetection.md
 git_push.sh
 src/apis/cache_api.rs
 src/apis/configuration.rs
@@ -545,6 +551,7 @@ src/models/bandwise_expression_parameters.rs
 src/models/bounding_box2_d.rs
 src/models/box_plot.rs
 src/models/box_plot_parameters.rs
+src/models/boxes_detection.rs
 src/models/breakpoint.rs
 src/models/class_histogram.rs
 src/models/class_histogram_parameters.rs
@@ -589,6 +596,9 @@ src/models/density_params.rs
 src/models/derive_out_raster_specs_source.rs
 src/models/derived_color.rs
 src/models/derived_number.rs
+src/models/detection_column.rs
+src/models/detection_coordinates.rs
+src/models/detection_output.rs
 src/models/downsampling.rs
 src/models/downsampling_method.rs
 src/models/downsampling_parameters.rs
@@ -674,6 +684,7 @@ src/models/measurement.rs
 src/models/meta_data_definition.rs
 src/models/meta_data_suggestion.rs
 src/models/ml_model.rs
+src/models/ml_model_detection.rs
 src/models/ml_model_input_dim_order.rs
 src/models/ml_model_input_no_data_handling.rs
 src/models/ml_model_input_no_data_handling_variant.rs
@@ -971,3 +982,4 @@ src/models/wms_response_format.rs
 src/models/wms_service.rs
 src/models/wms_version.rs
 src/models/wrapped_plot_output.rs
+src/models/yolo_detection.rs

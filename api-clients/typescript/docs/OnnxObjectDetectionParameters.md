@@ -9,8 +9,6 @@ Name | Type
 `model` | string
 `expectedResolution` | number
 `resolutionEpsilon` | number
-`objectness` | boolean
-`numClasses` | number
 `confThreshold` | number
 `iouThreshold` | number
 `overlap` | Array&lt;number&gt;
@@ -25,8 +23,6 @@ const example = {
   "model": null,
   "expectedResolution": null,
   "resolutionEpsilon": null,
-  "objectness": null,
-  "numClasses": null,
   "confThreshold": null,
   "iouThreshold": null,
   "overlap": null,

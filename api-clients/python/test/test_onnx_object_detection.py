@@ -40,8 +40,6 @@ class TestOnnxObjectDetection(unittest.TestCase):
                     model = null, 
                     expected_resolution = 1.337, 
                     resolution_epsilon = 1.337, 
-                    objectness = True, 
-                    num_classes = 0, 
                     conf_threshold = 1.337, 
                     iou_threshold = 1.337, 
                     overlap = [
@@ -57,8 +55,6 @@ class TestOnnxObjectDetection(unittest.TestCase):
                     model = null, 
                     expected_resolution = 1.337, 
                     resolution_epsilon = 1.337, 
-                    objectness = True, 
-                    num_classes = 0, 
                     conf_threshold = 1.337, 
                     iou_threshold = 1.337, 
                     overlap = [

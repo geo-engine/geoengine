@@ -15,6 +15,7 @@ Name | Type
 `outputMeasurement` | [Measurement](Measurement.md)
 `inputDimOrder` | [MlModelInputDimOrder](MlModelInputDimOrder.md)
 `resolutionIndependent` | boolean
+`detection` | [MlModelDetection](MlModelDetection.md)
 
 ## Example
 
@@ -32,6 +33,7 @@ const example = {
   "outputMeasurement": null,
   "inputDimOrder": null,
   "resolutionIndependent": null,
+  "detection": null,
 } satisfies MlModelMetadata
 
 console.log(example)

@@ -32,22 +32,13 @@ export interface OnnxObjectDetectionParameters {
      */
     resolutionEpsilon: number;
     /**
-     * Whether the model's raw YOLO output, channel-major `[4 (+1) + classes, candidates]`, has an
-     * objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there
-     * (YOLOv8/v9/11). Exports with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not
-     * supported.
-     */
-    objectness: boolean;
-    /**
-     * Number of object classes the model can predict, 1 to 256.
-     */
-    numClasses: number;
-    /**
-     * Confidence threshold applied to decoded detections, in [0, 1].
+     * Confidence threshold applied to the decoded detections of every decoder, in [0, 1]. It also
+     * removes the filler rows of models that always return as many rows.
      */
     confThreshold: number;
     /**
-     * `IoU` threshold for non-maximum suppression, in [0, 1].
+     * `IoU` threshold for the non-maximum suppression, in [0, 1]. Only the `yolo` decoder
+     * suppresses; for `boxes`, it is not used.
      */
     iouThreshold: number;
     /**
@@ -65,8 +56,6 @@ export function instanceOfOnnxObjectDetectionParameters(value: object): value is
     if (!('model' in value) || value['model'] === undefined) return false;
     if (!('expectedResolution' in value) || value['expectedResolution'] === undefined) return false;
     if (!('resolutionEpsilon' in value) || value['resolutionEpsilon'] === undefined) return false;
-    if (!('objectness' in value) || value['objectness'] === undefined) return false;
-    if (!('numClasses' in value) || value['numClasses'] === undefined) return false;
     if (!('confThreshold' in value) || value['confThreshold'] === undefined) return false;
     if (!('iouThreshold' in value) || value['iouThreshold'] === undefined) return false;
     return true;
@@ -85,8 +74,6 @@ export function OnnxObjectDetectionParametersFromJSONTyped(json: any, ignoreDisc
         'model': json['model'],
         'expectedResolution': json['expectedResolution'],
         'resolutionEpsilon': json['resolutionEpsilon'],
-        'objectness': json['objectness'],
-        'numClasses': json['numClasses'],
         'confThreshold': json['confThreshold'],
         'iouThreshold': json['iouThreshold'],
         'overlap': json['overlap'] == null ? undefined : json['overlap'],
@@ -107,8 +94,6 @@ export function OnnxObjectDetectionParametersToJSONTyped(value?: OnnxObjectDetec
         'model': value['model'],
         'expectedResolution': value['expectedResolution'],
         'resolutionEpsilon': value['resolutionEpsilon'],
-        'objectness': value['objectness'],
-        'numClasses': value['numClasses'],
         'confThreshold': value['confThreshold'],
         'iouThreshold': value['iouThreshold'],
         'overlap': value['overlap'],

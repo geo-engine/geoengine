@@ -27,10 +27,6 @@ function instanceOfOnnxObjectDetectionParameters(value) {
         return false;
     if (!('resolutionEpsilon' in value) || value['resolutionEpsilon'] === undefined)
         return false;
-    if (!('objectness' in value) || value['objectness'] === undefined)
-        return false;
-    if (!('numClasses' in value) || value['numClasses'] === undefined)
-        return false;
     if (!('confThreshold' in value) || value['confThreshold'] === undefined)
         return false;
     if (!('iouThreshold' in value) || value['iouThreshold'] === undefined)
@@ -48,8 +44,6 @@ function OnnxObjectDetectionParametersFromJSONTyped(json, ignoreDiscriminator) {
         'model': json['model'],
         'expectedResolution': json['expectedResolution'],
         'resolutionEpsilon': json['resolutionEpsilon'],
-        'objectness': json['objectness'],
-        'numClasses': json['numClasses'],
         'confThreshold': json['confThreshold'],
         'iouThreshold': json['iouThreshold'],
         'overlap': json['overlap'] == null ? undefined : json['overlap'],
@@ -66,8 +60,6 @@ function OnnxObjectDetectionParametersToJSONTyped(value, ignoreDiscriminator = f
         'model': value['model'],
         'expectedResolution': value['expectedResolution'],
         'resolutionEpsilon': value['resolutionEpsilon'],
-        'objectness': value['objectness'],
-        'numClasses': value['numClasses'],
         'confThreshold': value['confThreshold'],
         'iouThreshold': value['iouThreshold'],
         'overlap': value['overlap'],

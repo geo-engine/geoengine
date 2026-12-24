@@ -33,6 +33,9 @@ pub struct MlModelMetadata {
     /// The model also gives meaningful results on coarser pixels than its training data, so it may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
     #[serde(rename = "resolutionIndependent", skip_serializing_if = "Option::is_none")]
     pub resolution_independent: Option<bool>,
+    /// How the outputs of a detection model are read into boxes, for `OnnxObjectDetection`. A model with it is no raster model: `outputShape` and `outputType` are not used, and `Onnx` rejects it.
+    #[serde(rename = "detection", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub detection: Option<Option<Box<models::MlModelDetection>>>,
 }
 
 impl MlModelMetadata {
@@ -47,6 +50,7 @@ impl MlModelMetadata {
             output_measurement: Box::new(output_measurement),
             input_dim_order,
             resolution_independent: None,
+            detection: None,
         }
     }
 }

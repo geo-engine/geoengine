@@ -53,7 +53,8 @@ class TestMlModelMetadata(unittest.TestCase):
                     no_data_value = 1.337, ),
                 output_measurement = None,
                 input_dim_order = 'bandsLast',
-                resolution_independent = True
+                resolution_independent = True,
+                detection = None
             )
         else:
             return MlModelMetadata(

@@ -28,22 +28,13 @@ export interface OnnxObjectDetectionParameters {
      */
     resolutionEpsilon: number;
     /**
-     * Whether the model's raw YOLO output, channel-major `[4 (+1) + classes, candidates]`, has an
-     * objectness score at channel 4 (YOLOv5/v6/v7) or starts with the class scores there
-     * (YOLOv8/v9/11). Exports with built-in NMS (e.g. the end-to-end export of `YOLOv10`) are not
-     * supported.
-     */
-    objectness: boolean;
-    /**
-     * Number of object classes the model can predict, 1 to 256.
-     */
-    numClasses: number;
-    /**
-     * Confidence threshold applied to decoded detections, in [0, 1].
+     * Confidence threshold applied to the decoded detections of every decoder, in [0, 1]. It also
+     * removes the filler rows of models that always return as many rows.
      */
     confThreshold: number;
     /**
-     * `IoU` threshold for non-maximum suppression, in [0, 1].
+     * `IoU` threshold for the non-maximum suppression, in [0, 1]. Only the `yolo` decoder
+     * suppresses; for `boxes`, it is not used.
      */
     iouThreshold: number;
     /**

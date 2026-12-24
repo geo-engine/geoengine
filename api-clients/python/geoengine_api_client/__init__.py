@@ -84,6 +84,7 @@ __all__ = [
     "BoundingBox2D",
     "BoxPlot",
     "BoxPlotParameters",
+    "BoxesDetection",
     "Breakpoint",
     "ClassHistogram",
     "ClassHistogramParameters",
@@ -128,6 +129,9 @@ __all__ = [
     "DeriveOutRasterSpecsSource",
     "DerivedColor",
     "DerivedNumber",
+    "DetectionColumn",
+    "DetectionCoordinates",
+    "DetectionOutput",
     "Downsampling",
     "DownsamplingMethod",
     "DownsamplingParameters",
@@ -213,6 +217,7 @@ __all__ = [
     "MetaDataDefinition",
     "MetaDataSuggestion",
     "MlModel",
+    "MlModelDetection",
     "MlModelInputDimOrder",
     "MlModelInputNoDataHandling",
     "MlModelInputNoDataHandlingVariant",
@@ -509,6 +514,7 @@ __all__ = [
     "WmsService",
     "WmsVersion",
     "WrappedPlotOutput",
+    "YoloDetection",
 ]
 
 # import apis into sdk package
@@ -582,6 +588,7 @@ from geoengine_api_client.models.bandwise_expression_parameters import BandwiseE
 from geoengine_api_client.models.bounding_box2_d import BoundingBox2D as BoundingBox2D
 from geoengine_api_client.models.box_plot import BoxPlot as BoxPlot
 from geoengine_api_client.models.box_plot_parameters import BoxPlotParameters as BoxPlotParameters
+from geoengine_api_client.models.boxes_detection import BoxesDetection as BoxesDetection
 from geoengine_api_client.models.breakpoint import Breakpoint as Breakpoint
 from geoengine_api_client.models.class_histogram import ClassHistogram as ClassHistogram
 from geoengine_api_client.models.class_histogram_parameters import ClassHistogramParameters as ClassHistogramParameters
@@ -626,6 +633,9 @@ from geoengine_api_client.models.density_params import DensityParams as DensityP
 from geoengine_api_client.models.derive_out_raster_specs_source import DeriveOutRasterSpecsSource as DeriveOutRasterSpecsSource
 from geoengine_api_client.models.derived_color import DerivedColor as DerivedColor
 from geoengine_api_client.models.derived_number import DerivedNumber as DerivedNumber
+from geoengine_api_client.models.detection_column import DetectionColumn as DetectionColumn
+from geoengine_api_client.models.detection_coordinates import DetectionCoordinates as DetectionCoordinates
+from geoengine_api_client.models.detection_output import DetectionOutput as DetectionOutput
 from geoengine_api_client.models.downsampling import Downsampling as Downsampling
 from geoengine_api_client.models.downsampling_method import DownsamplingMethod as DownsamplingMethod
 from geoengine_api_client.models.downsampling_parameters import DownsamplingParameters as DownsamplingParameters
@@ -711,6 +721,7 @@ from geoengine_api_client.models.measurement import Measurement as Measurement
 from geoengine_api_client.models.meta_data_definition import MetaDataDefinition as MetaDataDefinition
 from geoengine_api_client.models.meta_data_suggestion import MetaDataSuggestion as MetaDataSuggestion
 from geoengine_api_client.models.ml_model import MlModel as MlModel
+from geoengine_api_client.models.ml_model_detection import MlModelDetection as MlModelDetection
 from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder as MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling as MlModelInputNoDataHandling
 from geoengine_api_client.models.ml_model_input_no_data_handling_variant import MlModelInputNoDataHandlingVariant as MlModelInputNoDataHandlingVariant
@@ -1007,4 +1018,5 @@ from geoengine_api_client.models.wms_response_format import WmsResponseFormat as
 from geoengine_api_client.models.wms_service import WmsService as WmsService
 from geoengine_api_client.models.wms_version import WmsVersion as WmsVersion
 from geoengine_api_client.models.wrapped_plot_output import WrappedPlotOutput as WrappedPlotOutput
+from geoengine_api_client.models.yolo_detection import YoloDetection as YoloDetection
 

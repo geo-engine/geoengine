@@ -784,9 +784,7 @@ Runs an object-detection ONNX model on a raster and outputs the boxes as polygon
 def __init__(source: RasterOperator,
              model: str,
              expected_resolution: float,
-             num_classes: int,
              resolution_epsilon: float = 0.01,
-             objectness: bool = False,
              conf_threshold: float = 0.5,
              iou_threshold: float = 0.5,
              overlap: tuple[int, int] = (0, 0))
@@ -794,10 +792,10 @@ def __init__(source: RasterOperator,
 
 Creates a new OnnxObjectDetection operator.
 
-The model outputs raw YOLO boxes `[4 (+1) + classes, candidates]`; `objectness` is `True` for
-YOLOv5/v6/v7 and `False` for YOLOv8/v9/11. Exports with built-in NMS (e.g. the end-to-end
-export of YOLOv10) are not supported. `overlap` `(rows, columns)` is how far each model window reaches beyond
-its core on each side; neighbouring windows share twice as many pixels.
+The metadata of the model must describe its boxes in `detection`. `conf_threshold` applies to every model,
+`iou_threshold` only to those with the `yolo` decoder, whose overlapping boxes are suppressed.
+`overlap` `(rows, columns)` is how far each model window reaches beyond its core on each side; neighbouring
+windows share twice as many pixels.
 
 ## PolygonRasterizationValue Objects
 
