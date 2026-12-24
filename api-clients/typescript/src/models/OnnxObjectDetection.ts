@@ -43,10 +43,12 @@ import {
  * ## Inputs
  * 
  * The `OnnxObjectDetection` operator expects exactly one _raster_ input of data type `F32`, with
- * as many bands as the model reads. It may have any tile size. The model gets all bands as one
- * NHWC `float32` tensor `[1, rows, columns, bands]` and must output `float32`; its input may have
- * at most 4096 rows and columns. No-data pixels, also those of a window outside the input's data,
- * get the model's no-data value, or 0 if it has none.
+ * as many bands as the model reads. It may have any tile size. The model gets all bands of a window
+ * as one `float32` tensor in the dimension order of its metadata and must output `float32`; its
+ * input and output may have at most as many rows and columns as the largest tile size of the
+ * server (`max_tile_size_pixels`, 2048 by default). No-data pixels, also those of a window outside
+ * the input's data, get the model's no-data value, or 0 if it has none. Whether a window is
+ * skipped follows the model's no-data handling, judged by the pixels of its core.
  * 
  * The input's spatial resolution must match the resolution the model was trained at; it is not
  * resampled, also not when zoomed out.
