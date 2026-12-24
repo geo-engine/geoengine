@@ -37,7 +37,7 @@ use geoengine_datatypes::{
 };
 use geoengine_operators::{
     cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
-    engine::{ChunkByteSize, GdalReadAhead},
+    engine::{ChunkByteSize, GdalReadAhead, QueryParallelism},
     machine_learning::inference::InferenceEnvironment,
     meta::quota::QuotaChecker,
     processing::ExpressionEnvironment,
@@ -47,7 +47,7 @@ use geoengine_operators::{
 use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 use tokio_postgres::error::SqlState;
 use tracing::{info, instrument};
 
@@ -75,6 +75,7 @@ where
     tile_cache: Arc<SharedCache>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     default_cache_ttl: CacheTtlSeconds,
+    available_parallelism_per_query: NonZeroUsize,
     provider_registry: Arc<DataConnectorRegistry>,
     stac_request_registry: StacRequestRegistry,
     gdal_process_pool: Arc<GdalProcessPool>,
@@ -188,6 +189,9 @@ where
         // tests run the new raster cache and block reads when the settings enable them
         let cache_config = get_config_element::<Cache>()?;
         cache_config.validate()?;
+        let available_parallelism_per_query =
+            get_config_element::<crate::config::QueryContext>()?.available_parallelism_per_query;
+        cache_config.validate_query_parallelism(available_parallelism_per_query)?;
         let new_raster_cache = cache_config.new_raster_cache();
 
         Ok(PostgresContext {
@@ -206,6 +210,7 @@ where
             tile_cache: Arc::new(SharedCache::test_default()),
             new_raster_cache,
             default_cache_ttl: CacheTtlSeconds::new(0),
+            available_parallelism_per_query,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
@@ -238,6 +243,9 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
+        let available_parallelism_per_query =
+            get_config_element::<crate::config::QueryContext>()?.available_parallelism_per_query;
+        cache_config.validate_query_parallelism(available_parallelism_per_query)?;
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
         let pool = Pool::builder().build(pg_mgr).await?;
@@ -293,6 +301,7 @@ where
             ),
             new_raster_cache,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
+            available_parallelism_per_query,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
@@ -334,6 +343,9 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
+        let query_context_config = get_config_element::<crate::config::QueryContext>()?;
+        cache_config
+            .validate_query_parallelism(query_context_config.available_parallelism_per_query)?;
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
         let pool = Pool::builder().build(pg_mgr).await?;
@@ -389,6 +401,7 @@ where
             ),
             new_raster_cache,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
+            available_parallelism_per_query: query_context_config.available_parallelism_per_query,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
@@ -648,6 +661,7 @@ where
             self.context.thread_pool.clone(),
             self.context.gdal_process_pool.clone(),
             self.context.default_cache_ttl,
+            QueryParallelism::new(self.context.available_parallelism_per_query),
             Some(self.context.tile_cache.clone()),
             self.context.new_raster_cache.clone(),
             Some(self.context.quota.create_quota_tracking(

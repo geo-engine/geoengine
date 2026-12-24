@@ -16,6 +16,9 @@ just backend prefetch-build-downloads || exit 1
 print_headline "Run Tests & Generate Code Coverage"
 just backend test-coverage || exit 1
 
+print_headline "Run Tests with Parallel Sub-Queries"
+just backend test-parallel || exit 1
+
 print_headline "Run Doctests"
 # cf. https://github.com/taiki-e/cargo-llvm-cov/issues/2
 just backend test-doc || exit 1
