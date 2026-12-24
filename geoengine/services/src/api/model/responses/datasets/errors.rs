@@ -6,6 +6,7 @@ use geoengine_operators::source::GdalProcessPoolError;
 use geoengine_operators::source::gdal_worker_process::process_common::{
     IpcProcessError, IpcProcessGdalErrorKind,
 };
+use geoengine_operators::source::level_reader::LevelReadError;
 use std::fmt;
 use strum::IntoStaticStr;
 
@@ -97,7 +98,7 @@ pub enum AddDatasetTilesError {
     TileFileMustBeExternalPath { file_path: String },
     #[error(with = tile_file_classification)]
     CannotOpenTileFile {
-        source: geoengine_operators::source::GdalProcessPoolError,
+        source: LevelReadError,
         file_path: String,
     },
     #[error(invalid_input)]
@@ -106,11 +107,18 @@ pub enum AddDatasetTilesError {
         found: geoengine_datatypes::raster::RasterDataType,
         file_path: String,
     },
-    #[error(invalid_input)]
+    #[error(
+        invalid_input,
+        "Tile file {file_path} has the spatial reference {}, not the dataset's {}{hint}",
+        spatial_reference_name(*found),
+        spatial_reference_name(*expected)
+    )]
     TileFileSpatialReferenceMismatch {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         found: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         file_path: String,
+        /// why `found` may be wrong, or empty
+        hint: &'static str,
     },
     #[error(invalid_input)]
     TileFileBandDoesNotExist {
@@ -134,9 +142,22 @@ pub enum AddDatasetTilesError {
     },
 }
 
+/// The name of a spatial reference in a message, or "none": `Unreferenced` displays as nothing.
+fn spatial_reference_name(
+    spatial_reference: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
+) -> String {
+    use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
+    match spatial_reference {
+        SpatialReferenceOption::SpatialReference(spatial_reference) => {
+            spatial_reference.to_string()
+        }
+        SpatialReferenceOption::Unreferenced => "none".to_string(),
+    }
+}
+
 /// A tile file that cannot be opened is invalid input if the file is to blame (see
-/// [`is_bad_tile_file`]), and a failure of the worker pool otherwise.
-fn tile_file_classification(source: &GdalProcessPoolError) -> ErrorLevel<'_> {
+/// [`is_bad_tile_file`]), and a failure of the reader otherwise.
+fn tile_file_classification(source: &LevelReadError) -> ErrorLevel<'_> {
     if is_bad_tile_file(source) {
         Classification::invalid_input().caused_by(source)
     } else {
@@ -144,12 +165,15 @@ fn tile_file_classification(source: &GdalProcessPoolError) -> ErrorLevel<'_> {
     }
 }
 
-/// Whether the GDAL worker could not open a tile file because the file is missing, not
-/// accessible or not a valid dataset, which the request is to blame for, in contrast to a failure
-/// of the worker pool itself.
-fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
+/// Whether a tile file could not be opened because the file is missing, not accessible or not a
+/// valid dataset, which the request is to blame for, in contrast to a failure of the reader
+/// itself. A file the native reader declines without workers to read it instead is the server's.
+fn is_bad_tile_file(error: &LevelReadError) -> bool {
     match error {
-        GdalProcessPoolError::IpcProcessError { source } => {
+        LevelReadError::NotFound { .. } | LevelReadError::Denied { .. } => true,
+        LevelReadError::Workers {
+            source: GdalProcessPoolError::IpcProcessError { source },
+        } => {
             source.is_file_not_found()
                 || matches!(
                     source,
@@ -160,9 +184,16 @@ fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
                     }
                 )
         }
-        GdalProcessPoolError::IpcError { .. }
-        | GdalProcessPoolError::WorkerPanic
-        | GdalProcessPoolError::CacheClearTimeout => false,
+        LevelReadError::Workers {
+            source:
+                GdalProcessPoolError::IpcError { .. }
+                | GdalProcessPoolError::WorkerPanic
+                | GdalProcessPoolError::CacheClearTimeout
+                | GdalProcessPoolError::NoWorkers,
+        }
+        | LevelReadError::MissingLevel { .. }
+        | LevelReadError::Declined { .. }
+        | LevelReadError::Failed { .. } => false,
     }
 }
 

@@ -1,6 +1,7 @@
 use geoengine_error::classified_error;
 use std::io;
 
+use crate::source::level_reader::LevelReadError;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use ipc_channel::IpcError;
 
@@ -43,10 +44,24 @@ pub enum GdalSourceError {
 
     #[error(label)]
     GdalProcessPoolError { source: GdalProcessPoolError },
+
+    /// A raster file was not read, by the GDAL workers or by the native reader.
+    #[error(wrapping, "{source}")]
+    RasterRead { source: LevelReadError },
 }
 
 impl From<GdalProcessPoolError> for GdalSourceError {
     fn from(source: GdalProcessPoolError) -> Self {
         GdalSourceError::GdalProcessPoolError { source }
+    }
+}
+
+/// An error of the workers keeps its own variant; one of another source is a read error.
+impl From<LevelReadError> for GdalSourceError {
+    fn from(source: LevelReadError) -> Self {
+        match source {
+            LevelReadError::Workers { source } => source.into(),
+            source => GdalSourceError::RasterRead { source },
+        }
     }
 }

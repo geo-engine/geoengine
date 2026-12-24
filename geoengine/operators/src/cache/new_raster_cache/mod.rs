@@ -208,7 +208,7 @@ impl NewRasterCacheEnum {
     }
 
     /// The reads of block units that callers share: tiles that miss the same unit read it once.
-    pub(crate) fn block_reads(&self) -> &SingleRead<BlockKey, UnitRead> {
+    pub(crate) fn block_reads(&self) -> &SingleRead<UnitKey, UnitRead> {
         match self {
             NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
                 &cache.store.block_reads
@@ -726,7 +726,7 @@ pub struct InMemoryCacheStore<SF, ES> {
     /// callers that got the same result, store it once. Never locked together with the others.
     storing: DashSet<Arc<CacheKey>>,
     /// See [`NewRasterCacheEnum::block_reads`].
-    block_reads: SingleRead<BlockKey, UnitRead>,
+    block_reads: SingleRead<UnitKey, UnitRead>,
     counters: CacheCounters,
 }
 
@@ -820,9 +820,26 @@ pub struct BlockKey {
     pub file: Arc<str>,
     /// the level is this many times coarser than the full resolution
     pub factor: NonZeroUsize,
-    /// block index, y then x
+    /// block index, y then x, in the grid of `piece_size`
     pub block: [usize; 2],
+    /// the size of the cached pieces of the level, y then x: the grid the index is in. Headers of
+    /// the same file read by different sources may cut a level into different pieces.
+    pub piece_size: [usize; 2],
     pub data_type: RasterDataType,
+}
+
+/// A read of a whole unit of blocks, which concurrent block reads of the unit share. Headers of
+/// one file read by different sources may group its blocks into units of different sizes, so a
+/// read joins only a read of the same window by the same source.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnitKey {
+    /// the file, level and data type, with the unit's index (in the grid of units) as block
+    pub unit: BlockKey,
+    /// y then x
+    pub unit_size: [usize; 2],
+    /// Whether the native reader reads it, else the GDAL workers. A read that a late refusal
+    /// sent to the workers does not join a native read of the unit still in flight.
+    pub native: bool,
 }
 
 fn cache_key_byte_size(key: &CacheKey) -> usize {

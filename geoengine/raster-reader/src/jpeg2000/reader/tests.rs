@@ -1,0 +1,1260 @@
+//! The JPEG 2000 reader against GDAL: the levels it lists, and the pixels of every level.
+
+use super::Jp2;
+use super::index::{self, MainHeader, Parse};
+use crate::bytes::{ByteSourceConfig, Fetch};
+use crate::test_data::{
+    Log, difference, gdal_levels, gdal_window, location, pool, serve, write_jpeg2000,
+};
+use crate::{
+    BlockGrid, BlockRead, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result,
+};
+use gdal::Dataset;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+const KIB: u64 = 1024;
+
+/// Chunks of 16 KiB; opening fetches 16 KiB, misses read ahead 16 KiB.
+fn store() -> RasterStore {
+    RasterStore::new(RasterStoreConfig {
+        bytes: ByteSourceConfig {
+            chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
+            ..ByteSourceConfig::default()
+        },
+        jp2: Fetch {
+            open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
+            miss_bytes: 16 * KIB,
+        },
+        ..RasterStoreConfig::default()
+    })
+}
+
+/// A JPEG 2000 file of `width` by `height` written by GDAL, losslessly, with packet lengths.
+fn write(dir: &Path, name: &str, size: (usize, usize), bands: usize, options: &[&str]) -> PathBuf {
+    // poorly compressible, so tiles differ in size
+    let value = |x: usize, y: usize| ((y * size.0 + x) * 2_654_435_761 % 4096) as u16;
+    let options = [options, &["PLT=YES"]].concat();
+    write_jpeg2000(dir, name, size, bands, value, &options)
+}
+
+#[tokio::test]
+async fn it_lists_the_levels_gdal_does_with_the_tiles_as_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "a.jp2",
+            (300, 260),
+            ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
+        ),
+        (
+            "b.jp2",
+            (600, 520),
+            ["BLOCKXSIZE=256", "BLOCKYSIZE=256", "RESOLUTIONS=3"],
+        ),
+        (
+            "c.jp2",
+            (1000, 700),
+            ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=5"],
+        ),
+        (
+            "d.jp2",
+            (100, 90),
+            ["BLOCKXSIZE=64", "BLOCKYSIZE=64", "RESOLUTIONS=3"],
+        ),
+        // tiles of 75 by 65 pixels at the third level: GDAL lists no further one
+        (
+            "f.jp2",
+            (600, 520),
+            ["BLOCKXSIZE=300", "BLOCKYSIZE=260", "RESOLUTIONS=5"],
+        ),
+        // smaller than its one tile: the level is the block
+        (
+            "e.jp2",
+            (300, 200),
+            ["BLOCKXSIZE=2048", "BLOCKYSIZE=2048", "RESOLUTIONS=3"],
+        ),
+        // one tile over 1024 pixels, which GDAL reads in other blocks
+        (
+            "g.jp2",
+            (1100, 1100),
+            ["BLOCKXSIZE=1100", "BLOCKYSIZE=1100", "RESOLUTIONS=4"],
+        ),
+    ];
+    let paths: Vec<PathBuf> = cases
+        .iter()
+        .map(|(name, size, options)| write(dir.path(), name, *size, 1, options))
+        .collect();
+    let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+    let store = store();
+    for path in &paths {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+        let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
+        let levels = &jp2.header().levels;
+        let sizes: Vec<_> = levels.iter().map(|l| (l.width, l.height)).collect();
+        let gdal = gdal_levels(&Dataset::open(path).unwrap()).unwrap();
+        let gdal: Vec<_> = gdal.into_iter().map(|(w, h, _, _)| (w, h)).collect();
+        assert_eq!(sizes, gdal, "{name}");
+        let (tile_width, tile_height) = (
+            u64::from(jp2.main.tile.width.get()),
+            u64::from(jp2.main.tile.height.get()),
+        );
+        for (n, level) in levels.iter().enumerate() {
+            let tile = (tile_width.div_ceil(1 << n), tile_height.div_ceil(1 << n));
+            let block = (level.block.width.get(), level.block.height.get());
+            assert_eq!(block, (tile.0.min(level.width), tile.1.min(level.height)));
+        }
+        assert_eq!(jp2.header().data_type, crate::DataType::U16, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn it_opens_a_small_file_with_one_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "a.jp2",
+        (300, 260),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "TLM=YES"],
+    );
+    let (_served, server) = serve(&[&path]);
+    Jp2::open(&store(), &location(&server, "a.jp2"))
+        .await
+        .unwrap();
+    assert_eq!(server.totals().0, 1);
+}
+
+#[tokio::test]
+async fn it_refuses_what_it_does_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // a file the reader reads
+    let readable = write(dir.path(), "readable.jp2", (600, 600), 1, &[]);
+    let (_served_readable, readable_server) = serve(&[&readable]);
+    let readable = location(&readable_server, "readable.jp2");
+    Jp2::open(&store(), &readable).await.unwrap();
+    // tiles of more pixels than the limit: GDAL reads the file, it is no limit of one read
+    let small_tiles = RasterStore::new(RasterStoreConfig {
+        limits: HeaderLimits {
+            max_block_pixels: 100,
+            ..HeaderLimits::default()
+        },
+        ..RasterStoreConfig::default()
+    });
+    let error = Jp2::open(&small_tiles, &readable).await.unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+}
+
+/// The codestream's main header and the tile-parts of `file` in file order: tile, index and
+/// range in the file.
+fn tile_parts_of(file: &[u8]) -> (MainHeader, Vec<(u16, u8, Range<usize>)>) {
+    fn done<T>(parsed: Result<Parse<T>>) -> T {
+        match parsed.unwrap() {
+            Parse::Done(value) => value,
+            Parse::Need(n) => panic!("the whole file should be enough, not {n} bytes"),
+        }
+    }
+    let start = done(index::codestream("file", file, file.len() as u64)).start;
+    let header = done(index::main_header(
+        "file",
+        file,
+        0,
+        start,
+        HeaderLimits::default(),
+    ));
+    let mut parts = Vec::new();
+    let mut at = usize::try_from(header.first_tile_part).unwrap();
+    while file[at..at + 2] == [0xFF, 0x90] {
+        let part = done(index::tile_part(
+            "file",
+            file,
+            0,
+            at as u64,
+            file.len() as u64 - 2,
+        ));
+        let end = at + part.length as usize;
+        parts.push((part.tile, part.part_index, at..end));
+        at = end;
+    }
+    assert_eq!(file[at..at + 2], [0xFF, 0xD9], "the codestream ends");
+    (header, parts)
+}
+
+/// Rewrites the file at `path` so that no tile-part states how many parts its tile has.
+fn drop_part_counts(path: &Path) {
+    let mut file = std::fs::read(path).unwrap();
+    for (_, _, range) in tile_parts_of(&file).1 {
+        // TNsot, the last byte of the SOT marker segment
+        file[range.start + 11] = 0;
+    }
+    std::fs::write(path, file).unwrap();
+}
+
+/// Rewrites the file at `path` so that the tile-parts of its tiles are interleaved: the first
+/// parts of all tiles, then their second parts, and so on. A tile index is rewritten with them.
+fn interleave_parts(path: &Path) {
+    let file = std::fs::read(path).unwrap();
+    let (header, mut parts) = tile_parts_of(&file);
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let end = parts.last().unwrap().2.end;
+    parts.sort_by_key(|&(tile, index, _)| (index, tile));
+
+    let mut out = file[..first].to_vec();
+    for (_, _, range) in &parts {
+        out.extend_from_slice(&file[range.clone()]);
+    }
+    out.extend_from_slice(&file[end..]);
+
+    // the marker segments of the main header, after SOC
+    let mut at = usize::try_from(header.segments[0].start).unwrap();
+    while at < first {
+        let length = usize::from(u16::from_be_bytes([out[at + 2], out[at + 3]]));
+        if out[at..at + 2] == [0xFF, 0x55] {
+            // Stlm: the bytes of an entry's tile number and of its length
+            let (tile_bytes, length_bytes) = (
+                usize::from((out[at + 5] >> 4) & 3),
+                if out[at + 5] & 0x40 == 0 { 2 } else { 4 },
+            );
+            assert!(tile_bytes > 0, "entries that name their tile");
+            let entry = tile_bytes + length_bytes;
+            let entries = &mut out[at + 6..at + 2 + length];
+            assert_eq!(entries.len(), parts.len() * entry, "one TLM marker for all");
+            for (entry, (tile, _, range)) in entries.chunks_mut(entry).zip(&parts) {
+                entry[..tile_bytes].copy_from_slice(&tile.to_be_bytes()[2 - tile_bytes..]);
+                let length = u32::try_from(range.len()).unwrap().to_be_bytes();
+                entry[tile_bytes..].copy_from_slice(&length[4 - length_bytes..]);
+            }
+        }
+        at += 2 + length;
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+/// Without packet lengths, a tile index or a stated number of parts, nothing tells whether a
+/// tile goes on elsewhere in the file. Parts that are interleaved are only found with an index.
+#[tokio::test]
+async fn it_refuses_tiles_whose_parts_it_cannot_find() {
+    let dir = tempfile::tempdir().unwrap();
+    let tiles = ["BLOCKXSIZE=128", "BLOCKYSIZE=128"];
+    let value = |x: usize, y: usize| ((y * 300 + x) * 997 % 4096) as u16;
+    let open_ended = write_jpeg2000(dir.path(), "open.jp2", (300, 260), 1, value, &tiles);
+    drop_part_counts(&open_ended);
+    let interleaved = write(
+        dir.path(),
+        "interleaved.jp2",
+        (300, 260),
+        1,
+        &[&tiles[..], &["RESOLUTIONS=4", "TILEPARTS=RESOLUTIONS"]].concat(),
+    );
+    interleave_parts(&interleaved);
+    let (_, parts) = tile_parts_of(&std::fs::read(&interleaved).unwrap());
+    assert_eq!(parts.len(), 9 * 4, "four parts per tile");
+    assert_eq!(
+        (parts[1].0, parts[1].1),
+        (1, 0),
+        "the next tile's first part"
+    );
+
+    let (_served, server) = serve(&[&open_ended, &interleaved]);
+    let store = store();
+    for name in ["open.jp2", "interleaved.jp2"] {
+        let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
+        let error = jp2
+            .read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::Unsupported { .. }),
+            "{name}: {error}"
+        );
+    }
+}
+
+/// A tile index lists four parts of a tile whose parts say that they are five: the read would
+/// end with the four and decode a tile that misses packets.
+#[tokio::test]
+async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "BLOCKXSIZE=128",
+        "BLOCKYSIZE=128",
+        "RESOLUTIONS=4",
+        "TILEPARTS=RESOLUTIONS",
+        "TLM=YES",
+    ];
+    let path = write(dir.path(), "parts.jp2", (300, 300), 1, &options);
+    let mut file = std::fs::read(&path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_some(), "a file with a tile index");
+    for (_, _, part) in parts.iter().filter(|(tile, _, _)| *tile == 0) {
+        // TNsot, the number of the tile's parts, is the last byte of the part's 12
+        assert_eq!(file[part.start + 11], 4);
+        file[part.start + 11] = 5;
+    }
+    std::fs::write(&path, file).unwrap();
+
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let jp2 = Jp2::open(&store, &location(&server, "parts.jp2"))
+        .await
+        .unwrap();
+    let error = jp2
+        .read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("number of tile-parts"),
+        "{error}"
+    );
+}
+
+/// Adds a comment segment (COM) to the main header of the file at `path`, which has no tile
+/// index, holding what looks like the start of a tile-part of `tile` that ends beyond the bytes an
+/// open fetches.
+fn add_false_tile_part(path: &Path, tile: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, _) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let mut sot = vec![0xFF, 0x90, 0x00, 0x0A];
+    sot.extend_from_slice(&tile.to_be_bytes());
+    sot.extend_from_slice(&(512 * 1024_u32).to_be_bytes());
+    sot.extend_from_slice(&[0, 1]);
+    // Lcom, then Rcom 0: binary
+    let mut com = vec![0xFF, 0x64];
+    com.extend_from_slice(&u16::try_from(4 + sot.len()).unwrap().to_be_bytes());
+    com.extend_from_slice(&[0, 0]);
+    com.extend_from_slice(&sot);
+    let mut out = [&file[..first], &com, &file[first..]].concat();
+    grow_codestream_box(&mut out, com.len());
+    std::fs::write(path, out).unwrap();
+}
+
+/// Grows the box of the codestream (jp2c) of `file` by `added` bytes, unless it states no length.
+fn grow_codestream_box(file: &mut [u8], added: usize) {
+    let start = match index::codestream("file", file, file.len() as u64).unwrap() {
+        Parse::Done(codestream) => usize::try_from(codestream.start).unwrap(),
+        Parse::Need(_) => unreachable!("the whole file"),
+    };
+    assert_eq!(
+        &file[start - 4..start],
+        b"jp2c",
+        "a box of 8 bytes before the codestream"
+    );
+    let length = u32::from_be_bytes(file[start - 8..start - 4].try_into().unwrap());
+    if length != 0 {
+        let grown = length + u32::try_from(added).unwrap();
+        file[start - 8..start - 4].copy_from_slice(&grown.to_be_bytes());
+    }
+}
+
+/// Rewrites the file at `path`, which has no tile index, so that its tile `moved` is at the end.
+fn move_tile_to_end(path: &Path, moved: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let end = parts.last().unwrap().2.end;
+    let mut out = file[..first].to_vec();
+    let (others, last): (Vec<_>, Vec<_>) = parts.iter().partition(|(tile, _, _)| *tile != moved);
+    for (_, _, range) in others.into_iter().chain(last) {
+        out.extend_from_slice(&file[range.clone()]);
+    }
+    out.extend_from_slice(&file[end..]);
+    std::fs::write(path, out).unwrap();
+}
+
+/// Rewrites the file at `path`, which has no tile index, so that tiles `a` and `b` swap places.
+fn swap_tiles(path: &Path, a: u16, b: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let end = parts.last().unwrap().2.end;
+    let range_of = |tile: u16| parts.iter().find(|p| p.0 == tile).unwrap().2.clone();
+    let mut out = file[..first].to_vec();
+    for (tile, _, range) in &parts {
+        let range = match *tile {
+            t if t == a => range_of(b),
+            t if t == b => range_of(a),
+            _ => range.clone(),
+        };
+        out.extend_from_slice(&file[range]);
+    }
+    out.extend_from_slice(&file[end..]);
+    std::fs::write(path, out).unwrap();
+}
+
+/// Adds a comment segment (COM) to the header of the tile-part of `tile` in the file at `path`,
+/// which has no tile index, holding what looks like the start of a tile-part of `claimed` that ends
+/// near the file's end, as bytes of packet lengths may.
+fn add_false_tile_part_to_tile(path: &Path, tile: u16, claimed: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let at = parts.iter().find(|p| p.0 == tile).unwrap().2.start;
+    // Lcom, Rcom 0 (binary), then the false SOT segment
+    let mut com = vec![0xFF, 0x64, 0x00, 0x10, 0x00, 0x00, 0xFF, 0x90, 0x00, 0x0A];
+    com.extend_from_slice(&claimed.to_be_bytes());
+    let false_length = u32::try_from(file.len() - at - 100).unwrap();
+    com.extend_from_slice(&false_length.to_be_bytes());
+    com.extend_from_slice(&[0, 1]);
+    // after the tile-part's SOT segment, whose length grows with it
+    let mut out = [&file[..at + 12], &com, &file[at + 12..]].concat();
+    let length = u32::from_be_bytes(out[at + 6..at + 10].try_into().unwrap());
+    let grown = length + u32::try_from(com.len()).unwrap();
+    out[at + 6..at + 10].copy_from_slice(&grown.to_be_bytes());
+    grow_codestream_box(&mut out, com.len());
+    std::fs::write(path, out).unwrap();
+}
+
+/// Without a tile index, the tiles must be in order. A search for a tile out of order gives up
+/// after a few windows of the file, and does not read through it.
+#[tokio::test]
+async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = |x: usize, y: usize| ((y * 1000 + x) * 997 % 4096) as u16;
+    let path = write_jpeg2000(
+        dir.path(),
+        "moved.jp2",
+        (1000, 900),
+        1,
+        value,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+    );
+    // tile 35 of 8 by 8: column 3, row 4
+    move_tile_to_end(&path, 35);
+    let size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let jp2 = Jp2::open(&store, &location(&server, "moved.jp2"))
+        .await
+        .unwrap();
+    let error = jp2
+        .read_blocks(&store, pool(), 0, 0, 3..4, 4..5)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+    let read = server.totals().1;
+    assert!(read < size / 2, "{read} of {size} bytes read");
+}
+
+/// The 9/7 wavelet is read only with `wavelet_9_7`: decoders round its floating point results
+/// differently, so this checks that every pixel of every level is within 1 of GDAL's.
+#[tokio::test]
+async fn it_reads_the_9_7_wavelet_only_when_asked_within_1_of_gdal() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "REVERSIBLE=NO",
+        "BLOCKXSIZE=256",
+        "BLOCKYSIZE=256",
+        "RESOLUTIONS=3",
+    ];
+    let path = write(dir.path(), "irreversible.jp2", (700, 520), 1, &options);
+    let (_served, server) = serve(&[&path]);
+    let location = location(&server, "irreversible.jp2");
+
+    let error = Jp2::open(&RasterStore::new(RasterStoreConfig::default()), &location)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+
+    let store = RasterStore::new(RasterStoreConfig {
+        wavelet_9_7: true,
+        ..RasterStoreConfig::default()
+    });
+    let jp2 = Jp2::open(&store, &location).await.unwrap();
+    let gdal = Dataset::open(&path).unwrap();
+    for (level, info) in jp2.header().levels.iter().enumerate() {
+        let BlockGrid { columns, rows } = info.blocks();
+        let BlockRead { block, .. } = jp2
+            .read_blocks(&store, pool(), 0, level, 0..columns, 0..rows)
+            .await
+            .unwrap();
+        let (gdal_pixels, _) =
+            gdal_window(&gdal, 0, level, (0, 0), (block.width, block.height)).unwrap();
+        let ours = crate::test_data::values(&block.pixels);
+        assert_eq!(ours.len(), gdal_pixels.len(), "level {level}");
+        let most = ours
+            .iter()
+            .zip(&gdal_pixels)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(most <= 1.0, "level {level}: a pixel {most} off GDAL's");
+    }
+}
+
+/// How `block`, a tile of the full resolution of `path` at `origin`, differs from GDAL's
+/// pixels of it.
+fn tile_difference(path: &Path, block: &crate::Block, origin: (u64, u64)) -> Option<String> {
+    let gdal = Dataset::open(path).unwrap();
+    let size = (block.width, block.height);
+    difference(block, &gdal_window(&gdal, 0, 0, origin, size).unwrap())
+}
+
+/// Reads every band and level of `name` whole and compares it with GDAL's pixels and mask.
+async fn assert_levels_equal_gdal(
+    store: &RasterStore,
+    server: &crate::test_server::RangeServer,
+    path: &Path,
+) {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+    let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
+    let gdal = Dataset::open(path).unwrap();
+    for band in 0..jp2.header().bands.get() {
+        for (level, info) in jp2.header().levels.iter().enumerate() {
+            let BlockGrid { columns, rows } = info.blocks();
+            let BlockRead { block, .. } = jp2
+                .read_blocks(store, pool(), band, level, 0..columns, 0..rows)
+                .await
+                .unwrap();
+            assert_eq!(
+                (block.width as u64, block.height as u64),
+                (info.width, info.height)
+            );
+            let size = (block.width, block.height);
+            let want = gdal_window(&gdal, band, level, (0, 0), size).unwrap();
+            let place = format!("{name} band {band} level {level}");
+            assert_eq!(difference(&block, &want), None, "{place}");
+        }
+    }
+}
+
+/// An alpha band, of 8, 16 and of 1 bit, is a band and the mask of the others, as in GDAL.
+#[tokio::test]
+async fn it_reads_alpha_bands_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    // zero in places, so that the mask has holes
+    let value = |x: usize, y: usize| ((x * 7 + y * 13) % 23) as u8;
+    let tiles = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PLT=YES", "ALPHA=YES"];
+    let alpha = write_jpeg2000(dir.path(), "alpha.jp2", (300, 260), 4, value, &tiles);
+    let one_bit = write_jpeg2000(
+        dir.path(),
+        "one_bit.jp2",
+        (300, 260),
+        4,
+        value,
+        &[&tiles[..], &["1BIT_ALPHA=YES"]].concat(),
+    );
+    let wide = |x: usize, y: usize| ((x * 7 + y * 13) % 23) as u16 * 1000;
+    let sixteen = write_jpeg2000(dir.path(), "sixteen.jp2", (300, 260), 2, wide, &tiles);
+    let (_served, server) = serve(&[&alpha, &one_bit, &sixteen]);
+    let store = store();
+    for path in [&alpha, &one_bit, &sixteen] {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+        let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
+        assert!(jp2.header().mask_is_alpha, "{name}");
+        assert_levels_equal_gdal(&store, &server, path).await;
+    }
+}
+
+/// A last tile-part may state no length; it runs to the end of the codestream.
+#[tokio::test]
+async fn it_reads_a_last_tile_part_without_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "open_ended.jp2",
+        (300, 260),
+        1,
+        &["BLOCKXSIZE=512", "BLOCKYSIZE=512"],
+    );
+    let mut file = std::fs::read(&path).unwrap();
+    let (_, parts) = tile_parts_of(&file);
+    let [(_, _, part)] = &parts[..] else {
+        panic!("one tile-part, not {}", parts.len());
+    };
+    // Psot, after the marker, its length and the tile's number
+    file[part.start + 6..part.start + 10].fill(0);
+    std::fs::write(&path, &file).unwrap();
+    let (_served, server) = serve(&[&path]);
+    assert_levels_equal_gdal(&store(), &server, &path).await;
+}
+
+#[tokio::test]
+async fn it_reads_every_level_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let tiles = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=4"];
+    let indexed = write(
+        dir.path(),
+        "indexed.jp2",
+        (700, 520),
+        1,
+        &[&tiles[..], &["TLM=YES"]].concat(),
+    );
+    let plain = write(dir.path(), "plain.jp2", (700, 520), 1, &tiles);
+    // resolution first, so a level needs the first packets also with several layers
+    let rpcl = write(
+        dir.path(),
+        "rpcl.jp2",
+        (700, 520),
+        3,
+        &[&tiles[..], &["PROGRESSION=RPCL", "QUALITY=50,100"]].concat(),
+    );
+    let rlcp = write(
+        dir.path(),
+        "rlcp.jp2",
+        (700, 520),
+        1,
+        &[&tiles[..], &["PROGRESSION=RLCP", "QUALITY=20,50,100"]].concat(),
+    );
+    let pcrl = write(
+        dir.path(),
+        "pcrl.jp2",
+        (700, 520),
+        1,
+        &[
+            &tiles[..],
+            &[
+                "PROGRESSION=PCRL",
+                "QUALITY=50,100",
+                // one precinct per resolution, GDAL's are 512 pixels
+                "PRECINCTS={1024,1024}",
+            ],
+        ]
+        .concat(),
+    );
+    // the packets of a resolution are not together in these: their tiles are read whole
+    let scattered = write(
+        dir.path(),
+        "scattered.jp2",
+        (700, 520),
+        3,
+        &[&tiles[..], &["PROGRESSION=PCRL", "PLT=YES"]].concat(),
+    );
+    let layers = write(
+        dir.path(),
+        "layers.jp2",
+        (700, 520),
+        1,
+        &[&tiles[..], &["QUALITY=50,100", "PLT=YES"]].concat(),
+    );
+    let big_tile = write(
+        dir.path(),
+        "big_tile.jp2",
+        (1100, 1100),
+        1,
+        &["BLOCKXSIZE=1100", "BLOCKYSIZE=1100", "RESOLUTIONS=4"],
+    );
+    let small_tiles = write(
+        dir.path(),
+        "small_tiles.jp2",
+        (250, 200),
+        1,
+        &["BLOCKXSIZE=16", "BLOCKYSIZE=16", "BLOCKSIZE_STRICT=YES"],
+    );
+    // markers after each packet header: such tiles are read whole
+    let eph = ["PLT=YES", "EPH=YES", "PROGRESSION=RPCL"];
+    let eph_parts = write(
+        dir.path(),
+        "eph_parts.jp2",
+        (700, 520),
+        1,
+        &[&tiles[..], &eph[..], &["TILEPARTS=RESOLUTIONS"]].concat(),
+    );
+    let eph_whole = write(
+        dir.path(),
+        "eph_whole.jp2",
+        (700, 520),
+        1,
+        &[&tiles[..], &eph[..]].concat(),
+    );
+    let files: [&Path; 11] = [
+        &indexed,
+        &plain,
+        &rpcl,
+        &rlcp,
+        &pcrl,
+        &eph_parts,
+        &eph_whole,
+        &scattered,
+        &layers,
+        &small_tiles,
+        &big_tile,
+    ];
+    let (_served, server) = serve(&files);
+    let store = store();
+    for path in files {
+        assert_levels_equal_gdal(&store, &server, path).await;
+    }
+}
+
+/// Several precincts per resolution: a level's packets are more than one per layer.
+#[tokio::test]
+async fn it_reads_every_level_of_a_file_with_several_precincts_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "BLOCKXSIZE=128",
+        "BLOCKYSIZE=128",
+        "RESOLUTIONS=4",
+        "PROGRESSION=RPCL",
+        "PLT=YES",
+        "PRECINCTS={64,64},{32,32}",
+    ];
+    let path = write(dir.path(), "precincts.jp2", (700, 520), 1, &options);
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    assert_levels_equal_gdal(&store, &server, &path).await;
+}
+
+/// Files of three components, as Sentinel-2's true colour image: every band of every level
+/// equals GDAL's, with and without the colour transform and the tile index.
+#[tokio::test]
+async fn it_reads_every_band_of_rgb_files_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = |x: usize, y: usize| ((x * 7 + y * 13) % 251) as u8;
+    let tiles = [
+        "BLOCKXSIZE=128",
+        "BLOCKYSIZE=128",
+        "RESOLUTIONS=3",
+        "PLT=YES",
+    ];
+    let files = [
+        ("ycc.jp2", vec!["YCC=YES", "TLM=YES"], 1),
+        ("rgb.jp2", vec!["YCC=NO"], 0),
+    ];
+    let mut paths = Vec::new();
+    for (name, options, mct) in &files {
+        let options = [&tiles[..], options].concat();
+        let path = write_jpeg2000(dir.path(), name, (300, 260), 3, value, &options);
+        // the multiple component transform flag of COD
+        let file = std::fs::read(&path).unwrap();
+        let (header, _) = tile_parts_of(&file);
+        let cod = header
+            .segments
+            .iter()
+            .find(|segment| {
+                file[segment.start as usize..segment.start as usize + 2] == [0xFF, 0x52]
+            })
+            .unwrap()
+            .start as usize;
+        assert_eq!(file[cod + 8], *mct, "{name}");
+        paths.push(path);
+    }
+    let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+    let store = store();
+    for path in &paths {
+        assert_levels_equal_gdal(&store, &server, path).await;
+    }
+}
+
+/// The reads of the three bands of a tile at once decode it once; without the cache of decoded
+/// tiles, once each. So do the reads of the windows of a file of one band and one tile. The log
+/// counts the decodes by their spans.
+#[tokio::test]
+async fn it_decodes_a_tile_once_for_the_reads_that_share_it() {
+    let log = Log::default();
+    let _recording = log.record();
+    let dir = tempfile::tempdir().unwrap();
+    let value = |x: usize, y: usize| ((x * 7 + y * 13) % 251) as u8;
+    let options = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PLT=YES", "YCC=YES"];
+    let rgb = write_jpeg2000(dir.path(), "rgb.jp2", (300, 260), 3, value, &options);
+    let one_tile = ["BLOCKXSIZE=300", "BLOCKYSIZE=260", "PLT=YES"];
+    let gray = write_jpeg2000(dir.path(), "gray.jp2", (300, 260), 1, value, &one_tile);
+    let (_served, server) = serve(&[rgb.as_path(), gray.as_path()]);
+    for (cache_bytes, per_tile) in [(64 << 20, 1), (0, 3)] {
+        let before = log.decodes();
+        let decodes = || log.decodes() - before;
+        let store = RasterStore::new(RasterStoreConfig {
+            decoded_bytes: std::num::NonZeroU64::new(cache_bytes),
+            ..RasterStoreConfig::default()
+        });
+        let jp2 = Jp2::open(&store, &location(&server, "rgb.jp2"))
+            .await
+            .unwrap();
+        let (r, g, b) = tokio::join!(
+            jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1),
+            jp2.read_blocks(&store, pool(), 1, 0, 0..1, 0..1),
+            jp2.read_blocks(&store, pool(), 2, 0, 0..1, 0..1),
+        );
+        assert_ne!(
+            r.unwrap().block.pixels,
+            g.unwrap().block.pixels,
+            "bands differ"
+        );
+        b.unwrap();
+        assert_eq!(decodes(), per_tile, "cache of {cache_bytes} bytes");
+        jp2.read_blocks(&store, pool(), 0, 0, 1..2, 0..1)
+            .await
+            .unwrap();
+        assert_eq!(decodes(), per_tile + 1, "cache of {cache_bytes} bytes");
+    }
+
+    let before = log.decodes();
+    let store = RasterStore::new(RasterStoreConfig::default());
+    let jp2 = Jp2::open(&store, &location(&server, "gray.jp2"))
+        .await
+        .unwrap();
+    // the windows of a view, at once and after each other
+    let windows = (0..4).map(|_| jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1));
+    futures::future::try_join_all(windows).await.unwrap();
+    jp2.read_blocks(&store, pool(), 0, 0, 0..1, 0..1)
+        .await
+        .unwrap();
+    assert_eq!(log.decodes() - before, 1);
+    let kept = store.decoded.as_ref().unwrap();
+    kept.run_pending_tasks().await;
+    assert_eq!(kept.entry_count(), 1);
+}
+
+/// Reads single tiles of the full resolution of `name`, from the far end first,
+/// and compares each with GDAL's pixels of the tile.
+async fn assert_tiles_equal_gdal(
+    store: &RasterStore,
+    server: &crate::test_server::RangeServer,
+    path: &Path,
+) {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+    let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
+    let level = &jp2.header().levels[0];
+    let BlockGrid { columns, rows } = level.blocks();
+    for ty in (0..rows).rev() {
+        for tx in (0..columns).rev().step_by(3) {
+            let BlockRead { block, .. } = jp2
+                .read_blocks(store, pool(), 0, 0, tx..tx + 1, ty..ty + 1)
+                .await
+                .unwrap();
+            let place = format!("{name} tile {tx}, {ty}");
+            let origin = (tx * level.block.width.get(), ty * level.block.height.get());
+            assert_eq!(tile_difference(path, &block, origin), None, "{place}");
+        }
+    }
+}
+
+/// Without a tile index, single tiles are found from the far end first, and each matches
+/// GDAL's pixels of the tile.
+#[tokio::test]
+async fn it_finds_tiles_without_an_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "plain.jp2",
+        (1000, 900),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
+    );
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    assert_tiles_equal_gdal(&store, &server, &path).await;
+}
+
+/// Without a tile index, tile-parts longer than a search window are found, too: the window
+/// grows until it shows a whole part.
+#[tokio::test]
+async fn it_finds_tiles_longer_than_a_search_window() {
+    let dir = tempfile::tempdir().unwrap();
+    // 3 by 2 tiles of noise, longer than a search window of 256 KiB
+    let noise = |x: usize, y: usize| {
+        (((y * 1536 + x) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as u16
+    };
+    let path = write_jpeg2000(
+        dir.path(),
+        "long.jp2",
+        (1536, 1024),
+        1,
+        noise,
+        &["BLOCKXSIZE=512", "BLOCKYSIZE=512", "PLT=YES"],
+    );
+    let (_served, server) = serve(&[&path]);
+    let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
+    assert!(parts.iter().all(|part| part.2.len() > 300_000));
+    let store = store();
+    assert_tiles_equal_gdal(&store, &server, &path).await;
+}
+
+/// A tile out of order leaves the search for the tiles in order between the known ones intact:
+/// a tile found after it in the file is still searched for, and read as GDAL does.
+#[tokio::test]
+async fn it_finds_tiles_next_to_a_tile_out_of_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "swapped.jp2",
+        (1000, 900),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+    );
+    // tiles of 8 by 8; tile 20 lies where tile 40 was
+    swap_tiles(&path, 20, 40);
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let jp2 = Jp2::open(&store, &location(&server, "swapped.jp2"))
+        .await
+        .unwrap();
+    // the search for tile 40 (column 0, row 5) finds tile 20 among tiles 37 to 43
+    let _ = jp2.read_blocks(&store, pool(), 0, 0, 0..1, 5..6).await;
+    // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
+    // nearest known tile above
+    let BlockRead { block, .. } = jp2
+        .read_blocks(&store, pool(), 0, 0, 1..2, 3..4)
+        .await
+        .unwrap();
+    assert_eq!(
+        tile_difference(&path, &block, (128, 3 * 128)),
+        None,
+        "tile 25"
+    );
+}
+
+/// Bytes of a tile-part's header that look like a tile-part whose end the window does not show
+/// are not taken for one.
+#[tokio::test]
+async fn it_finds_no_tile_parts_in_a_tile_part_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "comment.jp2",
+        (1000, 900),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+    );
+    add_false_tile_part_to_tile(&path, 10, 50);
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let jp2 = Jp2::open(&store, &location(&server, "comment.jp2"))
+        .await
+        .unwrap();
+    // a search window that starts in the header of tile 10's tile-part, before the comment
+    let file = std::fs::read(&path).unwrap();
+    let (_, parts) = tile_parts_of(&file);
+    let from = parts.iter().find(|p| p.0 == 10).unwrap().2.start + 2;
+    jp2.scan("comment.jp2", &file[from..from + 64 * 1024], from as u64)
+        .unwrap();
+    // tile 11, which the window found, then tile 50, which it did not
+    for (tx, ty) in [(3, 1), (2, 6)] {
+        let BlockRead { block, .. } = jp2
+            .read_blocks(&store, pool(), 0, 0, tx..tx + 1, ty..ty + 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            tile_difference(&path, &block, (tx * 128, ty * 128)),
+            None,
+            "tile {tx}, {ty}"
+        );
+    }
+}
+
+/// Bytes of the main header that look like a tile-part are not taken for one.
+#[tokio::test]
+async fn it_finds_no_tile_parts_in_the_main_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "comment.jp2",
+        (1000, 900),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
+    );
+    add_false_tile_part(&path, 0);
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    assert_tiles_equal_gdal(&store, &server, &path).await;
+}
+
+const PARTS: [&str; 4] = [
+    "BLOCKXSIZE=128",
+    "BLOCKYSIZE=128",
+    "RESOLUTIONS=4",
+    "TILEPARTS=RESOLUTIONS",
+];
+
+/// Tiles of one tile-part per resolution: with a tile index, also if the parts of the tiles
+/// are interleaved; without one, where the parts of a tile follow each other.
+#[tokio::test]
+async fn it_reads_tiles_of_several_parts_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let size = (1000, 900);
+    let indexed = write(
+        dir.path(),
+        "indexed.jp2",
+        size,
+        1,
+        &[&PARTS[..], &["TLM=YES"]].concat(),
+    );
+    let interleaved = write(
+        dir.path(),
+        "interleaved.jp2",
+        size,
+        1,
+        &[&PARTS[..], &["TLM=YES"]].concat(),
+    );
+    interleave_parts(&interleaved);
+    let plain = write(dir.path(), "plain.jp2", size, 1, &PARTS);
+    for path in [&indexed, &interleaved, &plain] {
+        let (_, parts) = tile_parts_of(&std::fs::read(path).unwrap());
+        assert_eq!(parts.len(), 8 * 8 * 4, "four parts per tile");
+    }
+
+    let (_served, server) = serve(&[&indexed, &interleaved, &plain]);
+    for path in [&indexed, &interleaved, &plain] {
+        // a store of its own, so that single tiles are searched for in a file not yet read
+        let tiles = store();
+        assert_tiles_equal_gdal(&tiles, &server, path).await;
+        let levels = store();
+        assert_levels_equal_gdal(&levels, &server, path).await;
+    }
+}
+
+/// Without a stated number of parts, the packet lengths tell that a tile is complete: for
+/// tiles of one part and of several.
+#[tokio::test]
+async fn it_reads_tiles_that_do_not_state_their_number_of_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let single = write(
+        dir.path(),
+        "single.jp2",
+        (700, 520),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=4"],
+    );
+    let several = write(dir.path(), "several.jp2", (700, 520), 1, &PARTS);
+    drop_part_counts(&single);
+    drop_part_counts(&several);
+
+    let (_served, server) = serve(&[&single, &several]);
+    let store = store();
+    assert_levels_equal_gdal(&store, &server, &single).await;
+    assert_levels_equal_gdal(&store, &server, &several).await;
+}
+
+/// A coarse level needs only the first parts of a tile, so it downloads a fraction of the
+/// tile. With a tile index, full resolution fetches all parts of a tile with one request;
+/// without, with at most one per part.
+#[tokio::test]
+async fn it_reads_only_the_parts_a_level_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "BLOCKXSIZE=512",
+        "BLOCKYSIZE=512",
+        "RESOLUTIONS=4",
+        "TILEPARTS=RESOLUTIONS",
+    ];
+    let indexed = write(
+        dir.path(),
+        "indexed.jp2",
+        (1000, 900),
+        1,
+        &[&options[..], &["TLM=YES"]].concat(),
+    );
+    let plain = write(dir.path(), "plain.jp2", (1000, 900), 1, &options);
+    let (_served, server) = serve(&[&indexed, &plain]);
+    // the cost of a tile of a level, in a store of its own, so that nothing is cached
+    let cost = |name: &'static str, level: usize, tile: u64| {
+        let location = location(&server, name);
+        async move {
+            let store = store();
+            let jp2 = Jp2::open(&store, &location).await.unwrap();
+            let BlockRead { stats, .. } = jp2
+                .read_blocks(&store, pool(), 0, level, tile..tile + 1, tile..tile + 1)
+                .await
+                .unwrap();
+            stats
+        }
+    };
+
+    // the last tile is not in what opening the file fetched
+    let (coarse, full) = (
+        cost("indexed.jp2", 3, 1).await,
+        cost("indexed.jp2", 0, 1).await,
+    );
+    assert_eq!((coarse.requests, full.requests), (1, 1));
+    assert!(coarse.bytes * 3 <= full.bytes, "{coarse:?} of {full:?}");
+
+    // the first tile's first part comes with the header
+    let (coarse, full) = (cost("plain.jp2", 3, 0).await, cost("plain.jp2", 0, 0).await);
+    assert_eq!(coarse.requests, 0);
+    assert!((1..=4).contains(&full.requests), "{full:?}");
+}
+
+/// A file without a tile index of 512 tiles, of which the first half hold next to nothing: a
+/// tile's place is not where tiles of one size would put it.
+#[tokio::test]
+async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let uneven = |x: usize, y: usize| {
+        if y < 4096 {
+            0
+        } else {
+            (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8
+        }
+    };
+    let path = write_jpeg2000(
+        dir.path(),
+        "uneven.jp2",
+        (4096, 8192),
+        1,
+        uneven,
+        &["BLOCKXSIZE=256", "BLOCKYSIZE=256", "TLM=NO"],
+    );
+    let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
+    assert_eq!(parts.len(), 512);
+    let (_served, server) = serve(&[&path]);
+
+    for (column, row) in [
+        (8, 24),
+        (15, 31),
+        (3, 5),
+        (0, 17),
+        (12, 20),
+        (5, 28),
+        (0, 16),
+    ] {
+        let store = store();
+        let jp2 = Jp2::open(&store, &location(&server, "uneven.jp2"))
+            .await
+            .unwrap();
+        let BlockRead { stats, .. } = jp2
+            .read_blocks(&store, pool(), 0, 0, column..column + 1, row..row + 1)
+            .await
+            .unwrap();
+        assert!(stats.requests <= 5, "tile {column}, {row}: {stats:?}");
+    }
+}
+
+/// Tiles of noise, which does not compress, in a file without a tile index: their parts lie far
+/// apart, so that each search for one reads its own windows.
+fn write_noise_without_tile_index(dir: &Path, name: &str) -> PathBuf {
+    let noise = |x: usize, y: usize| (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8;
+    write_jpeg2000(
+        dir,
+        name,
+        (2048, 2048),
+        1,
+        noise,
+        &["BLOCKXSIZE=512", "BLOCKYSIZE=512", "TLM=NO", "PLT=YES"],
+    )
+}
+
+/// The limit per read holds for the sum of its requests: the searches for all tiles of a level
+/// and the reads of their parts, each of them well within it.
+#[tokio::test]
+async fn it_bounds_the_bytes_of_a_jpeg_2000_read_over_all_its_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_noise_without_tile_index(dir.path(), "noise.jp2");
+    let size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = || {
+        RasterStore::new(RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
+                // one request per range, so that no request of the read comes near the limit
+                merge_gap: 0,
+                max_bytes_per_read: size / 2,
+                ..ByteSourceConfig::default()
+            },
+            jp2: Fetch {
+                open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
+                miss_bytes: 16 * KIB,
+            },
+            ..RasterStoreConfig::default()
+        })
+    };
+    let place = location(&server, "noise.jp2");
+
+    let store_of_level = store();
+    let jp2 = Jp2::open(&store_of_level, &place).await.unwrap();
+    let coarsest = jp2.header().levels.len() - 1;
+    let BlockGrid { columns, rows } = jp2.header().levels[coarsest].blocks();
+    let result = jp2
+        .read_blocks(&store_of_level, pool(), 0, coarsest, 0..columns, 0..rows)
+        .await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{:?} of a file of {size} bytes",
+        result.map(|read| read.stats)
+    );
+
+    let store_of_tile = store();
+    let jp2 = Jp2::open(&store_of_tile, &place).await.unwrap();
+    let BlockRead { stats, .. } = jp2
+        .read_blocks(&store_of_tile, pool(), 0, 0, 2..3, 1..2)
+        .await
+        .unwrap();
+    assert!(stats.bytes < size / 2, "{stats:?}");
+}
+
+/// A read of more tiles than the limit fails before any request or decode.
+#[tokio::test]
+async fn it_refuses_a_read_of_more_tiles_than_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "tiles.jp2",
+        (256, 256),
+        1,
+        &["BLOCKXSIZE=64", "BLOCKYSIZE=64"],
+    );
+    let (_served, server) = serve(&[&path]);
+    let store = RasterStore::new(RasterStoreConfig {
+        limits: HeaderLimits {
+            max_tiles_per_read: 3,
+            ..HeaderLimits::default()
+        },
+        ..RasterStoreConfig::default()
+    });
+    let jp2 = Jp2::open(&store, &location(&server, "tiles.jp2"))
+        .await
+        .unwrap();
+    store.source.clear();
+    let gets = server.gets();
+    let result = jp2.read_blocks(&store, pool(), 0, 0, 0..2, 0..2).await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{result:?}"
+    );
+    assert_eq!(server.gets(), gets);
+}
+
+/// The tile searches of a read go in groups, each with a budget of its own: a level whose
+/// searches together need more than the limit reads, as each group needs less.
+#[tokio::test]
+async fn it_searches_for_the_tiles_in_groups_each_within_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let noise = |x: usize, y: usize| {
+        let v = (x * 73_856_093) ^ (y * 19_349_663);
+        ((v ^ (v >> 13)).wrapping_mul(0x5bd1_e995) >> 16) as u16
+    };
+    let path = write_jpeg2000(
+        dir.path(),
+        "groups.jp2",
+        (4096, 4096),
+        1,
+        noise,
+        &[
+            "BLOCKXSIZE=256",
+            "BLOCKYSIZE=256",
+            "RESOLUTIONS=5",
+            "PLT=YES",
+        ],
+    );
+    let size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = RasterStore::new(RasterStoreConfig {
+        bytes: ByteSourceConfig {
+            chunk_size: std::num::NonZeroU64::new(16 * KIB).unwrap(),
+            // a whole level's searches need nearly all of the file, a group's about half
+            max_bytes_per_read: size * 3 / 4,
+            ..ByteSourceConfig::default()
+        },
+        jp2: Fetch {
+            open_bytes: std::num::NonZeroU64::new(16 * KIB).unwrap(),
+            miss_bytes: 16 * KIB,
+        },
+        ..RasterStoreConfig::default()
+    });
+    let jp2 = Jp2::open(&store, &location(&server, "groups.jp2"))
+        .await
+        .unwrap();
+    assert!(jp2.main.tile_parts.is_none(), "a tile index");
+    assert_eq!(
+        jp2.header().levels[4].blocks(),
+        BlockGrid {
+            columns: 16,
+            rows: 16
+        }
+    );
+    jp2.read_blocks(&store, pool(), 0, 4, 0..16, 0..16)
+        .await
+        .unwrap();
+}

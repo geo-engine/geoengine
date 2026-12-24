@@ -5,7 +5,7 @@
 //! at most `GEOENGINE_BENCH_RATE_LIMIT` requests per second (default 20, bursts of twice that)
 //! and the others with HTTP 429, like an object store under load.
 //!
-//! A round reads, like map clients, every 512 px tile of `LIMITED_FILES` files from the limited
+//! A round reads, like map clients, every 512 px tile of `limited_files` files from the limited
 //! server, each tile a query in its own task, as for requests to the server. Each file is its own
 //! dataset, like the items of a STAC collection, so that together they can hold all active
 //! workers of the pool. `UNLIMITED_DELAY` later, it reads all tiles of a file from the other
@@ -21,6 +21,12 @@
 //! - `GEOENGINE_BENCH_ROUNDS`: the number of rounds, default 3. Before each round, the GDAL
 //!   workers are cleared and the bucket of the limited server fills up again.
 //!
+//! - `GEOENGINE_BENCH_MODE`: `gdal` (default) reads with the GDAL workers; `native` reads with the
+//!   native raster reader and the raster cache, as block reads do, both empty before each round.
+//!
+//! - `GEOENGINE_BENCH_LIMITED_FILES`: `limited_files`, default 4. The native reader reads a file
+//!   with about 2 requests, so the default stays below the limit's burst; 64 files reach it.
+//!
 //! The bench uses no criterion measurement: a round depends on the state of the rate limit, so
 //! the rounds are reported one by one, with their median.
 
@@ -34,10 +40,7 @@
 
 mod common;
 
-use common::{
-    Env,
-    range_server::{RangeServer, RateLimit},
-};
+use common::Env;
 use futures::{StreamExt, future::join_all};
 use gdal::{DriverManager, raster::Buffer, raster::RasterCreationOptions, spatial_ref::SpatialRef};
 use geoengine_datatypes::{
@@ -46,6 +49,8 @@ use geoengine_datatypes::{
     raster::{GridBoundingBox2D, GridBoundingBoxExt, GridBounds},
     util::Identifier,
 };
+use geoengine_operators::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
+use geoengine_operators::source::native_read::NativeRasterReader;
 use geoengine_operators::{
     engine::{
         InitializedRasterOperator, ProcessingGraphOperatorPath, QueryProcessor, RasterOperator,
@@ -56,6 +61,7 @@ use geoengine_operators::{
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
+use geoengine_raster_reader::test_server::{RangeServer, RateLimit};
 use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
@@ -65,7 +71,6 @@ use std::{
 
 const FILE_SIZE: usize = 2_048;
 const TILE_SIZE: isize = 512;
-const LIMITED_FILES: usize = 4;
 const UNLIMITED_DELAY: Duration = Duration::from_millis(500);
 
 fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -139,7 +144,12 @@ fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str
 }
 
 /// The time until each tile of the queries ended, from `start`, with one task per query.
-async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Duration> {
+async fn read_all(
+    env: &Env,
+    datasets: &[NamedData],
+    start: Instant,
+    native: Option<&(Arc<NewRasterCacheEnum>, Arc<NativeRasterReader>)>,
+) -> Vec<Duration> {
     let mut tasks = Vec::new();
     for data in datasets {
         let processor = GdalSource {
@@ -167,7 +177,11 @@ async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Dura
             .unwrap()
             .shift_by_offset(scene.min_index());
             let processor = processor.clone();
-            let query_ctx = env.new_query_ctx();
+            let mut query_ctx = env.new_query_ctx();
+            if let Some((cache, reader)) = native {
+                query_ctx.raster_io.raster_cache = Some(cache.clone());
+                query_ctx.raster_io.native = Some(reader.clone());
+            }
             tasks.push(tokio::spawn(async move {
                 let query = RasterQueryRectangle::new(
                     window,
@@ -213,12 +227,16 @@ fn main() {
         burst: requests_per_second.saturating_mul(NonZeroU32::new(2).unwrap()),
     };
     let rounds = env_number("GEOENGINE_BENCH_ROUNDS", 3_usize);
+    let mode = std::env::var("GEOENGINE_BENCH_MODE").unwrap_or_else(|_| "gdal".to_string());
+    assert!(["gdal", "native"].contains(&mode.as_str()), "mode {mode}");
+    let native_reader = (mode == "native").then(common::native_reader);
+    let limited_files = env_number("GEOENGINE_BENCH_LIMITED_FILES", 4_usize);
 
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rate_limits");
     std::fs::create_dir_all(&directory).unwrap();
     let cog = directory.join("cog.tif");
     generate_cog(&cog);
-    let files: Vec<String> = (0..=LIMITED_FILES)
+    let files: Vec<String> = (0..=limited_files)
         .map(|i| format!("file_{i}.tif"))
         .collect();
     for file in &files {
@@ -230,7 +248,7 @@ fn main() {
 
     let limited_server = RangeServer::start_rate_limited(directory.clone(), latency, limit);
     let unlimited_server = RangeServer::start(directory.clone(), latency);
-    let limited: Vec<NamedData> = files[..LIMITED_FILES]
+    let limited: Vec<NamedData> = files[..limited_files]
         .iter()
         .map(|file| add_dataset(&mut env, &limited_server, &directory, file))
         .collect();
@@ -238,10 +256,10 @@ fn main() {
         &mut env,
         &unlimited_server,
         &directory,
-        &files[LIMITED_FILES],
+        &files[limited_files],
     )];
     println!(
-        "rate limit {requests_per_second} requests/s (bursts of {}), latency {latency:?}, {LIMITED_FILES} limited files of {} tiles",
+        "mode {mode}, rate limit {requests_per_second} requests/s (bursts of {}), latency {latency:?}, {limited_files} limited files of {} tiles",
         limit.burst,
         (FILE_SIZE as isize / TILE_SIZE).pow(2),
     );
@@ -253,13 +271,25 @@ fn main() {
         std::thread::sleep(limit.refill_time());
         limited_server.reset();
         unlimited_server.reset();
+        // an empty raster cache and an empty reader per round
+        let native = native_reader.as_ref().map(|reader| {
+            reader.clear();
+            (
+                Arc::new(
+                    NewRasterCacheEnum::new_lru(1024 * 1024 * 1024)
+                        .with_block_read_mode(BlockReadMode::Auto),
+                ),
+                reader.clone(),
+            )
+        });
+        let native = native.as_ref();
 
         let start = Instant::now();
         let (limited_times, unlimited_times) = env.runtime.block_on(async {
-            let limited_reads = read_all(&env, &limited, start);
+            let limited_reads = read_all(&env, &limited, start, native);
             let unlimited_reads = async {
                 tokio::time::sleep(UNLIMITED_DELAY).await;
-                read_all(&env, &unlimited, Instant::now()).await
+                read_all(&env, &unlimited, Instant::now(), native).await
             };
             futures::join!(limited_reads, unlimited_reads)
         });

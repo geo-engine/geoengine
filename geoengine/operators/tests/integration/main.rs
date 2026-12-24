@@ -4,4 +4,5 @@
 //! this package has integration tests, and the GDAL tests in operators and services run it.
 
 mod gdalsource_process;
+mod native_read;
 mod streams;

@@ -12,6 +12,11 @@ use geoengine_operators::cache::new_raster_cache::{
 };
 use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
+use geoengine_operators::source::gdal_worker_process::WorkerRetryConfig;
+use geoengine_operators::source::native_read::{
+    self, ByteSourceConfig, Fetch, HeaderLimits, NativeFormat, NativeReaderConfig, PacePer,
+    RasterStoreConfig, Retries,
+};
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
 use serde::Deserialize;
@@ -622,7 +627,6 @@ impl ConfigElement for Gdal {
 /// - `number_of_processes`: The total number of GDAL worker processes to spawn and maintain in the pool.
 /// - `max_active_processes`: The maximum number of active (in-flight) requests allowed across all datasets at any given time.
 /// - `max_dataset_processes`: The maximum number of active requests allowed concurrently for the same dataset, enforcing per-dataset concurrency limits.
-/// - `header_cache_entries`: The number of file headers kept for reads through cached blocks.
 /// - `worker`: Configuration passed to each GDAL worker process at spawn time.
 #[derive(Debug, Deserialize)]
 #[allow(clippy::struct_field_names)]
@@ -630,8 +634,6 @@ pub struct GdalProcessPool {
     pub number_of_processes: u64,
     pub max_active_processes: u64,
     pub max_dataset_processes: u64,
-    /// 0 is rejected when the settings are read
-    pub header_cache_entries: NonZeroUsize,
     #[serde(default)]
     pub worker: GdalProcessPoolWorkerConfig,
     pub throttling: GdalProcessPoolThrottling,
@@ -650,19 +652,55 @@ pub struct GdalProcessPoolThrottling {
 }
 
 impl GdalProcessPool {
-    /// Rejects sizes of 0, with which GDAL reads would never be dispatched. Limits above the
+    /// Rejects limits of 0, with which GDAL reads would never be dispatched. Limits above the
     /// number of processes are allowed: they just have no effect.
-    pub fn validate(&self) -> Result<()> {
-        if self.number_of_processes == 0
-            || self.max_active_processes == 0
-            || self.max_dataset_processes == 0
-        {
-            return Err(crate::error::Error::InvalidConfig {
-                reason: format!(
-                    "gdal_process_pool sizes must be at least 1, got number_of_processes = {}, max_active_processes = {}, max_dataset_processes = {}",
-                    self.number_of_processes, self.max_active_processes, self.max_dataset_processes
-                ),
-            });
+    ///
+    /// No processes at all are allowed only if the native reader can read without them: through
+    /// block reads, which need the new raster cache, and with a listed format.
+    ///
+    /// The native reader follows a dataset's GDAL config options and some of the workers', but no
+    /// environment: the workers' options it does not follow and the environment variables of the
+    /// workers and of the server, which the workers inherit, with which GDAL may read otherwise
+    /// are named in a warning.
+    pub fn validate(&self, cache: &Cache, native: &NativeRasterReader) -> Result<()> {
+        let invalid = |reason: String| Err(crate::error::Error::InvalidConfig { reason });
+        if self.max_active_processes == 0 || self.max_dataset_processes == 0 {
+            return invalid(format!(
+                "gdal_process_pool limits must be at least 1, got max_active_processes = {}, max_dataset_processes = {}",
+                self.max_active_processes, self.max_dataset_processes
+            ));
+        }
+        let block_reads = cache.enabled
+            && cache.enable_new_raster_cache
+            && cache.block_reads != BlockReadMode::Off;
+        if self.number_of_processes == 0 && (!block_reads || native.formats.is_empty()) {
+            return invalid(
+                "gdal_process_pool.number_of_processes = 0 needs block reads ([cache] enabled, enable_new_raster_cache and block_reads other than \"off\") and a format in [raster.native_reader] formats"
+                    .to_string(),
+            );
+        }
+        if native.formats.is_empty() {
+            return Ok(());
+        }
+        let server: Vec<(String, String)> = std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .collect();
+        let options = native_read::NativeRasterReader::ignored_server_settings(
+            self.worker.gdal_config_options.iter().flatten(),
+            false,
+        );
+        // the workers inherit the server's environment
+        let variables = native_read::NativeRasterReader::ignored_server_settings(
+            (self.worker.environment.iter().flatten()).chain(server.iter().map(|(k, v)| (k, v))),
+            true,
+        );
+        if !options.is_empty() || !variables.is_empty() {
+            // the names only: values may hold secrets
+            tracing::warn!(
+                ?options,
+                ?variables,
+                "the native raster reader ignores these GDAL config options of the GDAL workers and environment variables, with which GDAL may reach or read files otherwise than the native reader for datasets that do not state them; such options belong in the datasets' GDAL config options"
+            );
         }
         Ok(())
     }
@@ -682,7 +720,7 @@ pub struct GdalProcessPoolWorkerConfig {
     #[serde(default)]
     pub open_telemetry: OpenTelemetryConfig,
     #[serde(default)]
-    pub retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig,
+    pub retry: WorkerRetryConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -924,6 +962,234 @@ impl ConfigElement for OpenTelemetry {
     const KEY: &'static str = "open_telemetry";
 }
 
+/// Reads remote rasters for block reads without the GDAL workers (`[raster.native_reader]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeRasterReader {
+    /// the formats of the remote files read without GDAL, e.g. `["tif"]`; empty: none
+    pub formats: Vec<NativeFormat>,
+    /// decodes in flight at once, over all reads; `None` is one per core. Each uses threads of the
+    /// query's rayon pool (`[query_context] rayon_threads`).
+    pub max_decodes: Option<NonZeroUsize>,
+    /// how long a decode may take once it runs; a decode over it fails the read
+    pub max_decode_seconds: NonZeroU64,
+    /// decoded blocks that several reads need, kept so that they are decoded once; 0 keeps none
+    pub decoded_cache_mb: u64,
+    /// how long a file the reader cannot read is read with GDAL before it is tried again
+    pub fallback_ttl_seconds: u64,
+    /// whether it also reads local files, which block reads send it with `block_reads = "on"`
+    pub local_files: bool,
+    /// files the reader turned down that it remembers
+    pub remembered_files: NonZeroU64,
+    pub cache: NativeReaderCache,
+    pub requests: NativeReaderRequests,
+    pub limits: NativeReaderLimits,
+    pub tif: NativeReaderTif,
+    pub jp2: NativeReaderJp2,
+}
+
+/// The cache of downloaded bytes (`[raster.native_reader.cache]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderCache {
+    pub size_in_mb: u64,
+    /// the unit of the cache and of sharing downloads
+    pub chunk_kb: NonZeroU64,
+    /// how long a file's version is trusted before it is checked again
+    pub version_check_seconds: u64,
+    /// how long a host and its store clients are kept after their last request, at least as long
+    /// as a request may wait for its turns; with 0, every request would get a host of its own and
+    /// no connection limit
+    pub idle_host_seconds: NonZeroU64,
+    /// memory for the headers of files, per format
+    pub headers_in_mb: NonZeroU64,
+}
+
+/// The requests to the stores (`[raster.native_reader.requests]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderRequests {
+    /// requests to one host at the same time, e.g. a provider's connection limit
+    pub connections_per_host: NonZeroUsize,
+    /// which requests to an endpoint a rate limit paces together
+    pub pace_per: PaceRequestsPer,
+    /// missing ranges closer than this are fetched with one request
+    pub merge_gap_kb: u64,
+    /// the most one request asks for
+    pub max_size_in_mb: NonZeroU64,
+    /// retries of a failed request
+    pub retries: usize,
+    /// the time after which a request is not retried any more
+    pub retry_timeout_seconds: u64,
+    /// how long a request that the host rate limits is sent again
+    pub rate_limit_retry_seconds: u64,
+    /// the first pause of a rate limited request
+    pub rate_limit_pause_ms: u64,
+}
+
+/// Which requests to an endpoint a rate limit paces together (`requests.pace_per`).
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PaceRequestsPer {
+    /// those of one access key
+    Credentials,
+    /// those of all keys
+    Endpoint,
+}
+
+/// What bounds the reader's memory (`[raster.native_reader.limits]`).
+#[derive(Debug, Deserialize, Clone)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "every limit is a maximum, and the settings should say so"
+)]
+pub struct NativeReaderLimits {
+    /// megabytes of all requests under way together; requests beyond it wait
+    pub max_download_mb: NonZeroU64,
+    /// the most one read may need of its files: each chunk it needs counts once, cached or not;
+    /// read-ahead does not count
+    pub max_read_mb: NonZeroU64,
+    /// the most megabytes one read may decode to
+    pub max_decoded_mb_per_read: NonZeroU64,
+    /// the most blocks (tiles) one read may read
+    pub max_tiles_per_read: NonZeroU64,
+    /// the most pixels a block of a file may have
+    pub max_block_pixels: NonZeroU64,
+    /// the most values the tags of a TIFF's header may have together
+    pub max_header_values: NonZeroU64,
+}
+
+/// How TIFF files are read (`[raster.native_reader.tif]`).
+#[derive(Debug, Deserialize, Clone, Copy)]
+pub struct NativeReaderTif {
+    /// what an open fetches of a file's start, where its header is
+    pub header_kb: NonZeroU64,
+    /// the least a miss of a read downloads
+    pub fetch_kb: NonZeroU64,
+}
+
+/// To scale settings in KiB and MiB that cannot be zero.
+const KIB: NonZeroU64 = NonZeroU64::new(1024).expect("not zero");
+const MIB: NonZeroU64 = NonZeroU64::new(1024 * 1024).expect("not zero");
+
+/// What the reads of a format fetch.
+fn fetch(header_kb: NonZeroU64, fetch_kb: NonZeroU64) -> Fetch {
+    Fetch {
+        open_bytes: header_kb.saturating_mul(KIB),
+        miss_bytes: fetch_kb.get() * 1024,
+    }
+}
+
+/// How JPEG 2000 files are read (`[raster.native_reader.jp2]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderJp2 {
+    // not a flattened struct shared with the TIFF files: serde's flatten does not take numbers from environment
+    // variables, which are strings
+    /// what an open fetches of a file's start, where its main header and tile index are
+    pub header_kb: NonZeroU64,
+    /// the least a miss of a read downloads
+    pub fetch_kb: NonZeroU64,
+    /// whether files of the 9/7 wavelet are read, whose pixels may differ from GDAL's by 1
+    pub wavelet_9_7: bool,
+}
+
+impl ConfigElement for NativeRasterReader {
+    const KEY: &'static str = "raster.native_reader";
+}
+
+impl NativeRasterReader {
+    /// Rejects settings with which a listed format could not be read: a cache chunk larger than a
+    /// request or than all downloads together. Without a listed
+    /// format, nothing is checked. The settings that must be at least 1 are `NonZero*`, so a 0
+    /// fails when they are read.
+    pub fn validate(&self) -> Result<()> {
+        if self.formats.is_empty() {
+            return Ok(());
+        }
+        let invalid = |reason: String| {
+            Err(crate::error::Error::InvalidConfig {
+                reason: format!("raster.native_reader.{reason}"),
+            })
+        };
+        let chunk_kb = self.cache.chunk_kb.get();
+        for (name, mb) in [
+            ("requests.max_size_in_mb", self.requests.max_size_in_mb),
+            ("limits.max_download_mb", self.limits.max_download_mb),
+        ] {
+            if mb.get().saturating_mul(1024) < chunk_kb {
+                return invalid(format!(
+                    "{name} ({mb} MB) must hold a chunk of cache.chunk_kb ({chunk_kb} KB)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The reader, or `None` if no format is listed. It retries as the GDAL `worker`s do and
+    /// follows some of their GDAL config options.
+    pub fn reader(
+        &self,
+        worker: &GdalProcessPoolWorkerConfig,
+    ) -> Option<Arc<native_read::NativeRasterReader>> {
+        const MB: u64 = 1024 * 1024;
+        if self.formats.is_empty() {
+            return None;
+        }
+        let config = NativeReaderConfig {
+            formats: self.formats.clone(),
+            store: RasterStoreConfig {
+                bytes: ByteSourceConfig {
+                    chunk_size: self.cache.chunk_kb.saturating_mul(KIB),
+                    merge_gap: self.requests.merge_gap_kb * 1024,
+                    max_request_size: self.requests.max_size_in_mb.get() * MB,
+                    cache_size: self.cache.size_in_mb * MB,
+                    connections_per_host: self.requests.connections_per_host,
+                    pace_per: match self.requests.pace_per {
+                        PaceRequestsPer::Credentials => PacePer::Credentials,
+                        PaceRequestsPer::Endpoint => PacePer::Endpoint,
+                    },
+                    max_bytes_in_flight: self.limits.max_download_mb.saturating_mul(MIB),
+                    max_bytes_per_read: self.limits.max_read_mb.get() * MB,
+                    version_check: Duration::from_secs(self.cache.version_check_seconds),
+                    // a host forgotten while its requests wait for their turns would meet the
+                    // next reads unpaced, with a second connection limit
+                    idle_host: Duration::from_secs(self.cache.idle_host_seconds.get().max(
+                        self.requests.rate_limit_retry_seconds
+                            + self.requests.retry_timeout_seconds,
+                    )),
+                    retries: Retries {
+                        max_retry_count: self.requests.retries,
+                        timeout: Duration::from_secs(self.requests.retry_timeout_seconds),
+                        rate_limit_timeout: Duration::from_secs(
+                            self.requests.rate_limit_retry_seconds,
+                        ),
+                        rate_limit_pause: Duration::from_millis(self.requests.rate_limit_pause_ms),
+                    },
+                },
+                tiff: fetch(self.tif.header_kb, self.tif.fetch_kb),
+                jp2: fetch(self.jp2.header_kb, self.jp2.fetch_kb),
+                limits: HeaderLimits {
+                    max_block_pixels: self.limits.max_block_pixels.get(),
+                    max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read.get() * MB,
+                    max_tiles_per_read: self.limits.max_tiles_per_read.get(),
+                    max_header_values: self.limits.max_header_values.get(),
+                },
+                header_cache_bytes: self.cache.headers_in_mb.get() * MB,
+                max_decodes: self.max_decodes,
+                max_decode_seconds: self.max_decode_seconds,
+                // 0 in the settings, as the default file sets it and an override cannot unset it
+                decoded_bytes: NonZeroU64::new(self.decoded_cache_mb * MB),
+                wavelet_9_7: self.jp2.wavelet_9_7,
+            },
+            fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
+            remembered_files: self.remembered_files.get(),
+            local_files: self.local_files,
+            // as the workers retry; each read takes the dataset's number of retries
+            retry: worker.retry.backoff(),
+        };
+        let reader = native_read::NativeRasterReader::new(&config)
+            .with_worker_options(worker.gdal_config_options.iter().flatten());
+        Some(Arc::new(reader))
+    }
+}
+
 #[derive(Debug, Deserialize, Clone)]
 pub struct Cache {
     pub enabled: bool,
@@ -945,6 +1211,8 @@ pub struct Cache {
     pub block_reads: BlockReadMode,
     /// With block reads, the least time file blocks and headers stay cached
     pub min_block_ttl_seconds: u32,
+    /// With block reads, the number of file headers kept; 0 is rejected when the settings are read
+    pub header_cache_entries: NonZeroUsize,
 }
 
 impl Cache {
@@ -1039,6 +1307,8 @@ impl TestDefault for Cache {
             default_ttl_seconds: 0,
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
+            header_cache_entries:
+                geoengine_operators::source::level_reader::DEFAULT_HEADER_CACHE_ENTRIES,
         }
     }
 }
@@ -1162,6 +1432,7 @@ impl ConfigElement for Wildlive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_operators::source::native_read::NativeFormat;
 
     /// `Settings-default.toml` alone, without the overrides of `Settings-test.toml`
     fn default_settings() -> Config {
@@ -1264,8 +1535,6 @@ mod tests {
             number_of_processes,
             max_active_processes,
             max_dataset_processes,
-            header_cache_entries:
-                geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
             throttling: GdalProcessPoolThrottling {
                 status_expiry: Duration::from_secs(30),
@@ -1273,23 +1542,215 @@ mod tests {
         }
     }
 
+    /// Validates `pool` with the default cache and native reader settings.
+    fn validate(pool: &GdalProcessPool) -> Result<()> {
+        pool.validate(
+            &Cache::test_default(),
+            &get_config_element::<NativeRasterReader>().unwrap(),
+        )
+    }
+
     #[test]
     fn it_accepts_valid_pool_sizes() {
-        assert!(pool(32, 16, 8).validate().is_ok());
-        assert!(pool(2, 2, 2).validate().is_ok());
+        assert!(validate(&pool(32, 16, 8)).is_ok());
+        assert!(validate(&pool(2, 2, 2)).is_ok());
     }
 
     #[test]
     fn it_rejects_zero_pool_sizes() {
-        assert!(pool(0, 0, 0).validate().is_err());
-        assert!(pool(32, 0, 0).validate().is_err());
-        assert!(pool(32, 16, 0).validate().is_err());
+        assert!(validate(&pool(0, 0, 0)).is_err());
+        assert!(validate(&pool(32, 0, 0)).is_err());
+        assert!(validate(&pool(32, 16, 0)).is_err());
     }
 
     #[test]
     fn it_accepts_limits_above_the_number_of_processes() {
-        assert!(pool(8, 16, 8).validate().is_ok());
-        assert!(pool(32, 8, 16).validate().is_ok());
+        assert!(validate(&pool(8, 16, 8)).is_ok());
+        assert!(validate(&pool(32, 8, 16)).is_ok());
+    }
+
+    #[test]
+    fn it_runs_without_workers_only_with_block_reads_and_the_native_reader() {
+        let block_reads = Cache {
+            enabled: true,
+            enable_new_raster_cache: true,
+            block_reads: BlockReadMode::Auto,
+            ..Cache::test_default()
+        };
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
+        assert!(pool(0, 16, 8).validate(&block_reads, &native).is_ok());
+
+        assert!(validate(&pool(0, 16, 8)).is_err(), "the defaults");
+        let off = Cache {
+            block_reads: BlockReadMode::Off,
+            ..block_reads.clone()
+        };
+        assert!(pool(0, 16, 8).validate(&off, &native).is_err());
+        native.formats.clear();
+        assert!(pool(0, 16, 8).validate(&block_reads, &native).is_err());
+    }
+
+    /// The native reader takes none of the server's GDAL settings: worker GDAL config options
+    /// and environment variables with which GDAL may read otherwise do not stop the start, they
+    /// are named in a warning.
+    #[test]
+    fn it_starts_with_server_gdal_settings_the_native_reader_ignores() {
+        let mut with_proxy = pool(2, 2, 2);
+        with_proxy.worker.gdal_config_options = Some(
+            [
+                ("GDAL_HTTP_HEADERS".to_string(), "X: secret".to_string()),
+                ("GDAL_HTTP_PROXY".to_string(), "secret:3128".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        with_proxy.worker.environment = Some(
+            [("aws_access_key_id".to_string(), "secret-key".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
+        assert!(with_proxy.validate(&Cache::test_default(), &native).is_ok());
+        let ignored = native_read::NativeRasterReader::ignored_server_settings;
+
+        let default = get_config_element::<GdalProcessPool>().unwrap();
+        assert!(default.validate(&Cache::test_default(), &native).is_ok());
+        let worker = &default.worker;
+        assert!(
+            ignored(worker.gdal_config_options.iter().flatten(), false).is_empty()
+                && ignored(worker.environment.iter().flatten(), true).is_empty(),
+            "the default worker settings warn of nothing"
+        );
+    }
+
+    /// The reader follows the workers' GDAL config options after the dataset's, as GDAL does,
+    /// and never the environment: a remote file needs `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`,
+    /// an S3 file also an endpoint and credentials.
+    #[test]
+    fn it_follows_the_worker_gdal_config_options_after_the_datasets() {
+        use geoengine_operators::source::{
+            FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+        };
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
+        let options = |s3: bool| {
+            let mut options = vec![("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")];
+            if s3 {
+                options.extend([
+                    ("AWS_S3_ENDPOINT", "s3.example.com"),
+                    ("AWS_ACCESS_KEY_ID", "key"),
+                    ("AWS_SECRET_ACCESS_KEY", "secret"),
+                ]);
+            }
+            options
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let params = |path: &str, gdal_config_options| GdalDatasetParameters {
+            file_path: path.into(),
+            rasterband_channel: 1,
+            geo_transform: GdalDatasetGeoTransform {
+                origin_coordinate: (0., 0.).into(),
+                x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(1.),
+                y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(-1.),
+            },
+            width: 1,
+            height: 1,
+            file_not_found_handling: FileNotFoundHandling::NoData,
+            no_data_value: None,
+            properties_mapping: None,
+            gdal_open_options: None,
+            gdal_config_options,
+            allow_alphaband_as_mask: false,
+            retry: None,
+        };
+        let readdir = |value: &str| {
+            Some(vec![(
+                "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
+                value.to_string(),
+            )])
+        };
+        for (path, s3) in [
+            ("https://example.com/a.tif", false),
+            ("/vsis3/bucket/a.tif", true),
+        ] {
+            let in_worker_options = GdalProcessPoolWorkerConfig {
+                gdal_config_options: Some(options(s3).into_iter().collect()),
+                ..GdalProcessPoolWorkerConfig::default()
+            };
+            let reader = native.reader(&in_worker_options).unwrap();
+            assert!(reader.target(&params(path, None)).is_ok(), "{path}");
+            assert!(
+                reader.target(&params(path, readdir("NO"))).is_err(),
+                "{path}: the dataset's value first"
+            );
+
+            let in_environment = GdalProcessPoolWorkerConfig {
+                environment: Some(options(s3).into_iter().collect()),
+                ..GdalProcessPoolWorkerConfig::default()
+            };
+            let reader = native.reader(&in_environment).unwrap();
+            assert!(reader.target(&params(path, None)).is_err(), "{path}");
+            assert!(
+                reader.target(&params(path, Some(options(s3)))).is_ok(),
+                "{path}: in the dataset's options"
+            );
+        }
+    }
+
+    /// The native reader's settings from `Settings-default.toml` and the environment variables
+    /// `GEOENGINE__RASTER__NATIVE_READER__{name}`.
+    fn native_settings(
+        variables: &[(&str, &str)],
+    ) -> std::result::Result<NativeRasterReader, config::ConfigError> {
+        let variables = variables
+            .iter()
+            .map(|(name, value)| {
+                let name = format!("GEOENGINE__RASTER__NATIVE_READER__{name}");
+                (name, (*value).to_string())
+            })
+            .collect();
+        Config::builder()
+            .add_source(default_settings())
+            .add_source(
+                Environment::with_prefix("geoengine")
+                    .separator("__")
+                    .source(Some(variables)),
+            )
+            .build()?
+            .get(NativeRasterReader::KEY)
+    }
+
+    /// Every fetch size of the native reader can be set by an environment variable, which gives
+    /// the number as a string.
+    #[test]
+    fn it_takes_the_native_fetch_sizes_from_environment_variables() {
+        let reader = native_settings(&[
+            ("JP2__FETCH_KB", "512"),
+            ("JP2__HEADER_KB", "32"),
+            ("TIF__FETCH_KB", "256"),
+        ])
+        .unwrap();
+        assert_eq!(
+            (reader.jp2.fetch_kb.get(), reader.jp2.header_kb.get()),
+            (512, 32)
+        );
+        assert_eq!(reader.tif.fetch_kb.get(), 256);
+    }
+
+    /// The native reader paces per credentials by default, per endpoint if set so.
+    #[test]
+    fn it_reads_how_the_native_reader_paces_rate_limited_requests() {
+        let pace_per =
+            |variables: &[(&str, &str)]| native_settings(variables).unwrap().requests.pace_per;
+        assert_eq!(pace_per(&[]), PaceRequestsPer::Credentials);
+        assert_eq!(
+            pace_per(&[("REQUESTS__PACE_PER", "endpoint")]),
+            PaceRequestsPer::Endpoint
+        );
     }
 
     /// The worker config from `Settings-default.toml`, a `Settings.toml` with `local`, and the
@@ -1336,8 +1797,6 @@ mod tests {
 
     #[test]
     fn it_reads_the_worker_retry_limits() {
-        use geoengine_operators::source::gdal_worker_process::WorkerRetryConfig;
-
         let retry = |local: Option<&str>, env: Option<&str>| {
             worker_config(local, "RETRY__MAX_DURATION_SECONDS", env).retry
         };
@@ -1573,6 +2032,8 @@ mod tests {
                 block_reads: BlockReadMode::Auto,
                 default_ttl_seconds,
                 min_block_ttl_seconds,
+                header_cache_entries:
+                    geoengine_operators::source::level_reader::DEFAULT_HEADER_CACHE_ENTRIES,
                 ..Cache::test_default()
             };
         assert!(cache(true, true, 0, 60).blocks_outlive_default_ttl());
@@ -1605,11 +2066,60 @@ mod tests {
     }
 
     #[test]
+    fn it_rejects_native_reader_sizes_it_cannot_read_with() {
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        assert!(settings.validate().is_ok(), "the default settings");
+        settings.cache.chunk_kb = NonZeroU64::new(32 * 1024).unwrap();
+        assert!(settings.validate().is_ok(), "off, so nothing is checked");
+
+        settings.formats = vec![NativeFormat::Tif];
+        assert!(
+            settings.validate().is_err(),
+            "a chunk larger than a request"
+        );
+        settings.cache.chunk_kb = NonZeroU64::new(64).unwrap();
+        assert!(settings.validate().is_ok());
+    }
+
+    /// A 0 where at least 1 is needed stops the start. The `config` crate names the section, not
+    /// the setting.
+    #[test]
+    fn it_rejects_a_native_reader_setting_of_zero_that_needs_at_least_one() {
+        let error = native_settings(&[("LIMITS__MAX_READ_MB", "0")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected a nonzero u64") && error.contains("raster.native_reader"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn it_builds_the_native_reader_only_with_formats() {
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        assert!(settings.formats.is_empty(), "off by default");
+        assert!(
+            settings
+                .reader(&GdalProcessPoolWorkerConfig::default())
+                .is_none()
+        );
+
+        settings.formats = vec![NativeFormat::Tif];
+        assert!(
+            settings
+                .reader(&GdalProcessPoolWorkerConfig::default())
+                .is_some()
+        );
+    }
+
+    #[test]
     fn it_gives_the_new_raster_cache_the_block_settings() {
         let cache = Cache {
             enabled: true,
             enable_new_raster_cache: true,
             min_block_ttl_seconds: 7,
+            header_cache_entries:
+                geoengine_operators::source::level_reader::DEFAULT_HEADER_CACHE_ENTRIES,
             ..Cache::test_default()
         };
         let raster_cache = cache.new_raster_cache().unwrap();
