@@ -571,6 +571,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
         let pixels = [0.1f32, 0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.1];
@@ -634,6 +635,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
         let model = RemoteModel {

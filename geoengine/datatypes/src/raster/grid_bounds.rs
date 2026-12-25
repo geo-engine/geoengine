@@ -113,6 +113,16 @@ impl GridBoundingBox2D {
     pub fn new_min_max(y_min: isize, y_max: isize, x_min: isize, x_max: isize) -> Result<Self> {
         Self::new([y_min, x_min], [y_max, x_max])
     }
+
+    /// The bounds grown by `[y, x]` pixels on each side.
+    #[must_use]
+    pub fn grown_by(&self, [y, x]: [usize; 2]) -> Self {
+        let [y, x] = [y as isize, x as isize];
+        Self::new_unchecked(
+            [self.y_min() - y, self.x_min() - x],
+            [self.y_max() + y, self.x_max() + x],
+        )
+    }
 }
 
 impl GridSize for GridBoundingBox<[isize; 1]> {
@@ -563,6 +573,16 @@ impl Hash for GridBoundingBox2D {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_grows_by_pixels_per_axis() {
+        assert_eq!(
+            GridBoundingBox2D::new_min_max(-1, 2, 3, 4)
+                .unwrap()
+                .grown_by([1, 2]),
+            GridBoundingBox2D::new_min_max(-2, 3, 1, 6).unwrap()
+        );
+    }
 
     #[test]
     fn grid_bounding_box_new_1d() {

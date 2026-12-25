@@ -81,7 +81,7 @@ pub use rasterization::{DensityParams, Rasterization, RasterizationParams};
 pub use reprojection::{
     DeriveOutRasterSpecsSource, InitializedVectorReprojection, Reprojection, ReprojectionParams,
 };
-pub use retile::{ReTile, ReTileParams};
+pub use retile::{ReTile, ReTileParams, ReTileSubQuery};
 pub use temporal_raster_aggregation::{
     Aggregation, TemporalRasterAggregation, TemporalRasterAggregationParameters,
 };

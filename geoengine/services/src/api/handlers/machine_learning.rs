@@ -3,7 +3,7 @@ use crate::util::server::routes;
 use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
-    engine::ExecutionContext, machine_learning::model_checks::check_input_output_mapping_supported,
+    engine::ExecutionContext, machine_learning::model_checks::check_model_shape_limits,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -63,9 +63,11 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
 
     // This call also checks that the file is available!
     let ml_model_metadata = model.loading_info()?;
-    // tile shapes are source-specific, so only the shape-independent part is checked here;
-    // the `Onnx` operator checks the shapes against its input's tiles
-    check_input_output_mapping_supported(&ml_model_metadata.metadata)?;
+    // the other shape checks depend on the input's tiles, the `Onnx` operator does them
+    check_model_shape_limits(
+        &ml_model_metadata.metadata,
+        exe_context.tiling_specification().max_tile_size_pixels,
+    )?;
     // pushes the model to the inference worker, which checks that it can run it,
     // and checks the model's inputs and outputs against the metadata
     exe_context
@@ -241,6 +243,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
             },
         };
 
@@ -327,6 +330,7 @@ mod tests {
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
                 output_measurement: Default::default(),
                 input_dim_order,
+                resolution_independent: false,
             },
         };
         let add = |model: crate::machine_learning::MlModel| {

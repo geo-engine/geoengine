@@ -35,7 +35,7 @@ impl Migration for Migration0047MlModelClassesAndDimOrder {
 mod tests {
     use bb8_postgres::{PostgresConnectionManager, bb8::Pool};
     use geoengine_datatypes::primitives::Measurement;
-    use geoengine_operators::machine_learning::{MlModelInputDimOrder, MlModelMetadata};
+    use geoengine_operators::machine_learning::MlModelInputDimOrder;
     use tokio_postgres::NoTls;
 
     use crate::{
@@ -82,12 +82,18 @@ mod tests {
             .unwrap();
         tx.commit().await.unwrap();
 
-        let metadata: MlModelMetadata = conn
-            .query_one("SELECT metadata FROM ml_models", &[])
+        // the attributes only, later migrations add more to the type
+        let row = conn
+            .query_one(
+                "SELECT (metadata).output_measurement, (metadata).input_dim_order FROM ml_models",
+                &[],
+            )
             .await
-            .unwrap()
-            .get(0);
-        assert_eq!(metadata.output_measurement, Measurement::Unitless);
-        assert_eq!(metadata.input_dim_order, MlModelInputDimOrder::BandsLast);
+            .unwrap();
+        assert_eq!(row.get::<_, Measurement>(0), Measurement::Unitless);
+        assert_eq!(
+            row.get::<_, MlModelInputDimOrder>(1),
+            MlModelInputDimOrder::BandsLast
+        );
     }
 }

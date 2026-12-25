@@ -415,12 +415,12 @@ fn output_bounds_of_source_box<P: CoordinateProjection>(
         }
     };
 
-    let bounds = geo_transform.spatial_to_grid_bounds(&area);
-    let grow = error_px + 1;
-    Some(GridBoundingBox2D::new_unchecked(
-        [bounds.y_min() - grow, bounds.x_min() - grow],
-        [bounds.y_max() + grow, bounds.x_max() + grow],
-    ))
+    let grow = error_px as usize + 1;
+    Some(
+        geo_transform
+            .spatial_to_grid_bounds(&area)
+            .grown_by([grow, grow]),
+    )
 }
 
 /// The North and South Pole in `srs`, as far as it can show them; a Mercator projection cannot.

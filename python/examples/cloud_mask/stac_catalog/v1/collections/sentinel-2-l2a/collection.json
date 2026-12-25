@@ -1,0 +1,224 @@
+{
+  "type": "Collection",
+  "stac_version": "1.1.0",
+  "stac_extensions": [
+    "https://stac-extensions.github.io/eo/v2.0.0/schema.json",
+    "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v2.0.0/schema.json"
+  ],
+  "id": "sentinel-2-l2a",
+  "title": "Sentinel-2 Level-2A (11 BOA bands at native GSD + AOT + WVP + TCI + SCL)",
+  "description": "Locally curated Sentinel-2 L2A subset for the KappaMask l2a_unet cloud-mask notebook: tiles 34VEN (2022-06-24) and 34WFT (2022-06-27). The 11 BOA spectral bands (B01-B06, B08, B8A, B09, B11, B12; uint16, reflectance x10000 minus the 1000 DN offset, surface reflectance product) plus the 10 m AOT and WVP atmospheric layers (uint16 DN / 65535) at their native 10/20/60 m ground sample distances, the native 8-bit TCI and the 20 m scene classification (SCL), streamed from the public AWS S3 bucket sentinel-s2-l2a (new layout: R10m/R20m/R60m subfolders, one file per band).",
+  "license": "CC-BY-4.0",
+  "extent": {
+    "spatial": {
+      "bbox": [[-180, -90, 180, 90]]
+    },
+    "temporal": {
+      "interval": [["2022-06-24T00:00:00Z", "2022-06-27T23:59:59Z"]]
+    }
+  },
+  "item_assets": {
+    "AOT_10m": {
+      "title": "AOT",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "AOT"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "atmosphere"]
+    },
+    "WVP_10m": {
+      "title": "WVP",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "WVP"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "atmosphere"]
+    },
+    "B01_60m": {
+      "title": "B01",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B01",
+          "eo:common_name": "cirrus"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 60,
+      "roles": ["data", "reflectance"]
+    },
+    "B02_10m": {
+      "title": "B02",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B02",
+          "eo:common_name": "blue"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B03_10m": {
+      "title": "B03",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B03",
+          "eo:common_name": "green"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B04_10m": {
+      "title": "B04",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B04",
+          "eo:common_name": "red"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B05_20m": {
+      "title": "B05",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B05",
+          "eo:common_name": "red_edge"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 20,
+      "roles": ["data", "reflectance"]
+    },
+    "B06_20m": {
+      "title": "B06",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B06",
+          "eo:common_name": "red_edge"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 20,
+      "roles": ["data", "reflectance"]
+    },
+    "B08_10m": {
+      "title": "B08",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B08",
+          "eo:common_name": "nir"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 10,
+      "roles": ["data", "reflectance"]
+    },
+    "B8A_20m": {
+      "title": "B8A",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B8A",
+          "eo:common_name": "nir"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 20,
+      "roles": ["data", "reflectance"]
+    },
+    "B09_60m": {
+      "title": "B09",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B09",
+          "eo:common_name": "water_vapor"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 60,
+      "roles": ["data", "reflectance"]
+    },
+    "B11_20m": {
+      "title": "B11",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B11",
+          "eo:common_name": "swir"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 20,
+      "roles": ["data", "reflectance"]
+    },
+    "B12_20m": {
+      "title": "B12",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B12",
+          "eo:common_name": "swir"
+        }
+      ],
+      "data_type": "uint16",
+      "gsd": 20,
+      "roles": ["data", "reflectance"]
+    },
+    "TCI_10m": {
+      "title": "TCI",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "B04",
+          "eo:common_name": "red"
+        },
+        {
+          "name": "B03",
+          "eo:common_name": "green"
+        },
+        {
+          "name": "B02",
+          "eo:common_name": "blue"
+        }
+      ],
+      "data_type": "uint8",
+      "gsd": 10,
+      "roles": ["data", "visual"]
+    },
+    "SCL_20m": {
+      "title": "SCL",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "SCL"
+        }
+      ],
+      "data_type": "uint8",
+      "gsd": 20,
+      "roles": ["data", "classification"]
+    }
+  },
+  "links": []
+}

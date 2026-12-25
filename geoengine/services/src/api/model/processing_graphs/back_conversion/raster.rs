@@ -989,9 +989,9 @@ mod tests {
             ),
             (
                 TypedRasterOperator::from(OperatorsOnnx {
-                    params: OperatorsOnnxParameters {
-                        model: MlModelName::try_new(None::<&str>, "test-model").unwrap(),
-                    },
+                    params: OperatorsOnnxParameters::new(
+                        MlModelName::try_new(None::<&str>, "test-model").unwrap(),
+                    ),
                     sources: SingleRasterSource {
                         raster: raster_source(),
                     },
