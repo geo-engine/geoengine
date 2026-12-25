@@ -34,6 +34,7 @@ pub use crate::contexts::migrations::{
     migration_0047_ml_model_classes_and_dim_order::Migration0047MlModelClassesAndDimOrder,
     migration_0048_gdal_tile_size::Migration0048GdalTileSize,
     migration_0049_ml_model_resolution_independent::Migration0049MlModelResolutionIndependent,
+    migration_0050_ml_model_detection::Migration0050MlModelDetection,
 };
 pub use database_migration::{
     DatabaseVersion, Migration, MigrationResult, initialize_database, migrate_database,
@@ -75,6 +76,7 @@ mod migration_0046_wildlive_cache_auth_scope;
 mod migration_0047_ml_model_classes_and_dim_order;
 mod migration_0048_gdal_tile_size;
 mod migration_0049_ml_model_resolution_independent;
+mod migration_0050_ml_model_detection;
 
 #[cfg(test)]
 mod schema_info;
@@ -130,6 +132,7 @@ pub fn all_migrations() -> Vec<Box<dyn Migration>> {
         Box::new(Migration0047MlModelClassesAndDimOrder),
         Box::new(Migration0048GdalTileSize),
         Box::new(Migration0049MlModelResolutionIndependent),
+        Box::new(Migration0050MlModelDetection),
     ]
 }
 

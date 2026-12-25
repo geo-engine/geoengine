@@ -7495,6 +7495,39 @@
           }
         }
       },
+      "BoxesDetection": {
+        "type": "object",
+        "description": "Rows of finished detections, read from the outputs by name, e.g. of torchvision, the\n`TensorFlow` Object Detection API or Ultralytics' end-to-end export. Their columns are spread\nover one or more outputs of `[rows, columns]`, or `[rows]` for one column, with an optional\nbatch of 1. The class value is looked up in the output measurement as it is; without a\n`class` column, every row is class 0.",
+        "required": [
+          "decoder",
+          "outputs"
+        ],
+        "properties": {
+          "decoder": {
+            "type": "string",
+            "enum": [
+              "boxes"
+            ]
+          },
+          "coordinates": {
+            "$ref": "#/components/schemas/DetectionCoordinates"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetectionOutput"
+            },
+            "description": "The outputs and their columns: all of `x1 y1 x2 y2` or all of `cx cy w h` exactly once,\n`score` exactly once, `class` at most once and `ignore` any number of times."
+          },
+          "count": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The output whose first value says how many rows are valid."
+          }
+        }
+      },
       "Breakpoint": {
         "type": "object",
         "required": [
@@ -8640,6 +8673,50 @@
           "defaultValue": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "DetectionColumn": {
+        "type": "string",
+        "description": "The meaning of a column of a detection output.",
+        "enum": [
+          "x1",
+          "y1",
+          "x2",
+          "y2",
+          "cx",
+          "cy",
+          "w",
+          "h",
+          "score",
+          "class",
+          "ignore"
+        ]
+      },
+      "DetectionCoordinates": {
+        "type": "string",
+        "description": "Whether the boxes are in pixels of the model input or normalized to 0..1 of it.",
+        "enum": [
+          "pixels",
+          "normalized"
+        ]
+      },
+      "DetectionOutput": {
+        "type": "object",
+        "description": "An output of a detection model, by its name, and the meaning of its columns.",
+        "required": [
+          "name",
+          "columns"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetectionColumn"
+            }
           }
         }
       },
@@ -11032,6 +11109,24 @@
           }
         }
       },
+      "MlModelDetection": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/YoloDetection"
+          },
+          {
+            "$ref": "#/components/schemas/BoxesDetection"
+          }
+        ],
+        "description": "How the outputs of a detection model are read into boxes, by the decoder `yolo` or `boxes`.",
+        "discriminator": {
+          "propertyName": "decoder",
+          "mapping": {
+            "boxes": "#/components/schemas/BoxesDetection",
+            "yolo": "#/components/schemas/YoloDetection"
+          }
+        }
+      },
       "MlModelInputDimOrder": {
         "type": "string",
         "description": "The order of the dimensions of a model's input and output tensors, after an optional batch dimension:\n`[y, x, bands]` (`bandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`bandsFirst`, e.g. `PyTorch`).\nModels of single pixels always get `[pixels, bands]`.\n\nThe height and width of a model may be dynamic; the input and output shapes of the metadata then\ngive the tile size.",
@@ -11107,6 +11202,17 @@
           "resolutionIndependent": {
             "type": "boolean",
             "description": "The model also gives meaningful results on coarser pixels than its training data, so it\nmay run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution."
+          },
+          "detection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MlModelDetection",
+                "description": "How the outputs of a detection model are read into boxes, for `OnnxObjectDetection`.\nA model with it is no raster model: `outputShape` and `outputType` are not used, and\n`Onnx` rejects it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -12292,6 +12398,105 @@
             }
           }
         ]
+      },
+      "OnnxObjectDetection": {
+        "type": "object",
+        "title": "OnnxObjectDetection",
+        "description": "The `OnnxObjectDetection` operator runs an object-detection model on a raster\nand emits the detections as polygons with a `class` and a `score` column.\n\nThe model's metadata describes how its outputs are read into boxes, in its `detection`\nobject; a model without one is rejected. Two decoders exist:\n\n- `yolo` reads raw YOLO candidates from the model's first output, `[channels, N]`\n  (YOLOv8/11/26) or `[N, channels]` (YOLOv5/v7), after leading dimensions of 1. The channels\n  are the box `cx cy w h`, an objectness if `objectness` is set (YOLOv5/v7), which multiplies\n  the class scores, one score per class, and an angle in radians if `angle` is set (YOLO-OBB).\n  The classes are those of the model's output measurement, which must be a classification:\n  the first class channel is its first class value, and so on. The channel axis is the one\n  whose length is this channel count; if both axes or none have it, the model is rejected.\n  Overlapping boxes of a class are suppressed, the best score first.\n- `boxes` reads rows of finished detections, e.g. of torchvision, the `TensorFlow` Object\n  Detection API or Ultralytics' end-to-end export (`YOLOv10`, YOLO26). Its `outputs` name the\n  model outputs, which may be numbers, and their columns: all of `x1 y1 x2 y2` or all of\n  `cx cy w h` exactly once, `score` exactly once, `class` at most once and `ignore` any number\n  of times. One output may hold all columns, or they are spread over several, each\n  `[rows, columns]`, or `[rows]` for one column, with an optional batch of 1. The class may be\n  a float or an integer; its value is looked up in the output measurement as it is, so\n  labels that start at 1 need no offset. Without a `class` column, every row is class 0. The\n  first value of the optional output `count` says how many rows are valid.\n\n`coordinates` is `pixels` (the default) or `normalized` (0 to 1 of the model input) for both\ndecoders. For example, a `YOLOv8` export and a model of the `TensorFlow` Object Detection API:\n\n```json\n{ \"decoder\": \"yolo\", \"objectness\": false, \"angle\": false, \"coordinates\": \"pixels\" }\n```\n\n```json\n{\n  \"decoder\": \"boxes\",\n  \"coordinates\": \"normalized\",\n  \"outputs\": [\n    { \"name\": \"detection_boxes\", \"columns\": [\"y1\", \"x1\", \"y2\", \"x2\"] },\n    { \"name\": \"detection_scores\", \"columns\": [\"score\"] },\n    { \"name\": \"detection_classes\", \"columns\": [\"class\"] }\n  ],\n  \"count\": \"num_detections\"\n}\n```\n\nBoxes with an angle are written as rotated rectangles, turned around their centre from the\nx axis of the pixels towards their y axis, as the reference code of YOLO-OBB does; the\ndirection was taken from that code and checked with a `YOLOv8`-OBB model on a drawn image, but\nnot on real images. Suppression compares rotated boxes by the area of their intersection.\nUpright boxes are cut at the window, rotated ones are not.\n\nThe model runs on windows of its input size. Each window reaches `overlap` pixels beyond its\ncore on each side, so neighbouring windows share 2 × `overlap` pixels; the cores tile the raster. A\ndetection is kept only by the window whose core contains the centre of its box (after clipping\nthe box to the window), so an object in an overlap is usually reported once: two windows see\ndifferent surroundings and may place its box differently, and there is no non-maximum\nsuppression across windows.\nChoose `overlap` at least half the size of the largest object, so that the window that keeps\nan object sees all of it. Only boxes that intersect the query are returned.\n\n## Inputs\n\nThe `OnnxObjectDetection` operator expects exactly one _raster_ input of data type `F32`, with\nas many bands as the model reads. It may have any tile size. The model gets all bands of a window\nas one `float32` tensor in the dimension order of its metadata; its input may have at most as\nmany rows and columns as the largest tile size of the server (`max_tile_size_pixels`, 2048 by\ndefault). The `outputShape` and `outputType` of its metadata are not used. No-data pixels, also\nthose of a window outside the input's data, get the model's no-data value, or 0 if it has none.\nWhether a window is skipped follows the model's no-data handling, judged by the pixels of its\ncore.\n\nThe input's spatial resolution must match the resolution the model was trained at; it is not\nresampled, also not when zoomed out.\n\n## Outputs\n\nThe output features carry the columns `class` (category, with the classification of the\nmodel's output measurement, if any, which names the classes) and `score` (float), and the\ntime interval of the time step that produced them.",
+        "required": [
+          "type",
+          "params",
+          "sources"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "OnnxObjectDetection"
+            ]
+          },
+          "params": {
+            "$ref": "#/components/schemas/OnnxObjectDetectionParameters"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/SingleRasterSource"
+          }
+        },
+        "examples": [
+          {
+            "type": "OnnxObjectDetection",
+            "params": {
+              "model": "my-detection-model",
+              "expectedResolution": 0.1,
+              "resolutionEpsilon": 0.01,
+              "confThreshold": 0.5,
+              "iouThreshold": 0.5,
+              "overlap": [
+                32,
+                32
+              ]
+            },
+            "sources": {
+              "raster": {
+                "type": "GdalSource",
+                "params": {
+                  "data": "example"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "OnnxObjectDetectionParameters": {
+        "type": "object",
+        "required": [
+          "model",
+          "expectedResolution",
+          "resolutionEpsilon",
+          "confThreshold",
+          "iouThreshold"
+        ],
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/MlModelName",
+            "description": "The object-detection model to run."
+          },
+          "expectedResolution": {
+            "type": "number",
+            "format": "double",
+            "description": "The spatial resolution (in linear units per pixel) the model was trained at, positive."
+          },
+          "resolutionEpsilon": {
+            "type": "number",
+            "format": "double",
+            "description": "Relative tolerance for the resolution check, not negative. A source is accepted when\n`|actual - expected| / expected <= resolution_epsilon`."
+          },
+          "confThreshold": {
+            "type": "number",
+            "format": "float",
+            "description": "Confidence threshold applied to the decoded detections of every decoder, in [0, 1]. It also\nremoves the filler rows of models that always return as many rows."
+          },
+          "iouThreshold": {
+            "type": "number",
+            "format": "float",
+            "description": "`IoU` threshold for the non-maximum suppression, in [0, 1]. Only the `yolo` decoder\nsuppresses; for `boxes`, it is not used."
+          },
+          "overlap": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "examples": [
+                [
+                  32,
+                  32
+                ]
+              ],
+              "minimum": 0
+            },
+            "description": "How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;\nneighbouring windows share twice as many.\nLess than half the model input per axis."
+          }
+        }
       },
       "OnnxParameters": {
         "type": "object",
@@ -18486,6 +18691,9 @@
             "$ref": "#/components/schemas/OgrSource"
           },
           {
+            "$ref": "#/components/schemas/OnnxObjectDetection"
+          },
+          {
             "$ref": "#/components/schemas/PointInPolygonFilter"
           },
           {
@@ -18518,6 +18726,7 @@
             "LineSimplification": "#/components/schemas/LineSimplification",
             "MockPointSource": "#/components/schemas/MockPointSource",
             "OgrSource": "#/components/schemas/OgrSource",
+            "OnnxObjectDetection": "#/components/schemas/OnnxObjectDetection",
             "PointInPolygonFilter": "#/components/schemas/PointInPolygonFilter",
             "RasterVectorJoin": "#/components/schemas/RasterVectorJoin",
             "Reprojection": "#/components/schemas/Reprojection",
@@ -19039,6 +19248,32 @@
           },
           "data": {
             "type": "object"
+          }
+        }
+      },
+      "YoloDetection": {
+        "type": "object",
+        "description": "Raw YOLO candidates of the model's first output, `[channels, N]` (YOLOv8/11/26) or\n`[N, channels]` (YOLOv5/v7), after leading dimensions of 1: the box `cx cy w h`, an\nobjectness if `objectness`, one score per class of the output measurement, which must be a\nclassification, and an angle in radians if `angle`. The channel axis is the one whose length\nis this channel count. The operator suppresses overlapping boxes of a class.",
+        "required": [
+          "decoder"
+        ],
+        "properties": {
+          "decoder": {
+            "type": "string",
+            "enum": [
+              "yolo"
+            ]
+          },
+          "objectness": {
+            "type": "boolean",
+            "description": "One channel after the box whose value multiplies the class scores (YOLOv5/v7)."
+          },
+          "angle": {
+            "type": "boolean",
+            "description": "One last channel with the angle of a rotated box in radians (YOLO-OBB)."
+          },
+          "coordinates": {
+            "$ref": "#/components/schemas/DetectionCoordinates"
           }
         }
       }

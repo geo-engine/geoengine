@@ -4,15 +4,17 @@
 use geoengine_datatypes::{machine_learning::MlTensorShape3D, raster::RasterDataType};
 use geoengine_error::{Classification, ErrorLevel, Transience, classified_error};
 pub use metadata::{
-    MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
-    MlModelOutputNoDataHandling,
+    DetectionColumn, DetectionCoordinates, DetectionOutput, MlModelDetection, MlModelInputDimOrder,
+    MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
 };
 use std::num::NonZeroUsize;
 pub mod db_types;
+pub mod detection_decoder;
 pub mod inference;
 mod metadata;
 pub mod model_checks;
 pub mod onnx;
+pub mod onnx_object_detection;
 
 #[classified_error(module = error)]
 pub enum MachineLearningError {
@@ -145,12 +147,82 @@ pub enum MachineLearningError {
     },
     #[error(
         invalid_input,
+        "Input raster resolution (x {actual_x}, y {actual_y}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsampling` or `Reprojection`) upstream."
+    )]
+    InputResolutionMismatch {
+        expected: f64,
+        actual_x: f64,
+        actual_y: f64,
+        epsilon: f64,
+    },
+    #[error(
+        invalid_input,
         "The model shape {shape:?} has more than {max} rows or columns, the largest tile size."
     )]
     ModelShapeTooLarge {
         shape: MlTensorShape3D,
         max: NonZeroUsize,
     },
+    #[error(
+        invalid_input,
+        "The YOLO output of shape {shape:?} has no single axis of {expected_channels} channels. Set `objectness`, `angle` and the classes of the output measurement to match the model."
+    )]
+    UnsupportedDetectionOutputShape {
+        shape: Vec<i64>,
+        expected_channels: usize,
+    },
+    #[error(
+        invalid_input,
+        "A `yolo` detection model needs a classification with at least one class as its output measurement, which gives its class channels."
+    )]
+    DetectionWithoutClasses,
+    #[error(
+        invalid_input,
+        "The detection outputs need all of `x1 y1 x2 y2` or all of `cx cy w h` exactly once, `score` exactly once, `class` at most once and at least one column each, found {columns:?}."
+    )]
+    InvalidDetectionColumns { columns: Vec<Vec<DetectionColumn>> },
+    #[error(
+        invalid_input,
+        "The model has no output `{name}`, which its detection description names. Its outputs are {available:?}."
+    )]
+    MissingDetectionOutput {
+        name: String,
+        available: Vec<String>,
+    },
+    #[error(
+        invalid_input,
+        "The detection description names the output `{name}` more than once."
+    )]
+    DuplicateDetectionOutput { name: String },
+    #[error(
+        invalid_input,
+        "The detection output `{name}` of shape {shape:?} is not `[rows, {columns}]`, with an optional batch of 1."
+    )]
+    UnsupportedDetectionOutput {
+        name: String,
+        shape: Vec<i64>,
+        columns: usize,
+    },
+    #[error(
+        invalid_input,
+        "The detection outputs have different numbers of rows: {rows:?}."
+    )]
+    DetectionRowsDiffer { rows: Vec<usize> },
+    #[error(
+        invalid_input,
+        "The detection class {class} is not in 0 to 255, which the class column holds."
+    )]
+    DetectionClassOutOfRange { class: i64 },
+    #[error(
+        invalid_input,
+        "The model has no `detection` description, which `OnnxObjectDetection` needs."
+    )]
+    DetectionDescriptionMissing,
+    #[error(
+        invalid_input,
+        "The model describes detections, so `OnnxObjectDetection` runs it, not `Onnx`."
+    )]
+    DetectionModelInOnnx,
 }
 
 impl From<MachineLearningError> for crate::error::Error {

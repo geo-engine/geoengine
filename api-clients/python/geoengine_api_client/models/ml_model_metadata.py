@@ -20,6 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Any, ClassVar, Dict, List, Optional
 from geoengine_api_client.models.measurement import Measurement
+from geoengine_api_client.models.ml_model_detection import MlModelDetection
 from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling
 from geoengine_api_client.models.ml_model_output_no_data_handling import MlModelOutputNoDataHandling
@@ -42,7 +43,8 @@ class MlModelMetadata(BaseModel):
     output_measurement: Measurement = Field(description="The measurement of the output band, e.g. the class names of a classification", alias="outputMeasurement")
     input_dim_order: MlModelInputDimOrder = Field(description="The order of the model's tensor dimensions", alias="inputDimOrder")
     resolution_independent: Optional[StrictBool] = Field(default=None, description="The model also gives meaningful results on coarser pixels than its training data, so it may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.", alias="resolutionIndependent")
-    __properties: ClassVar[List[str]] = ["inputType", "outputType", "inputShape", "outputShape", "inputNoDataHandling", "outputNoDataHandling", "outputMeasurement", "inputDimOrder", "resolutionIndependent"]
+    detection: Optional[MlModelDetection] = Field(default=None, description="How the outputs of a detection model are read into boxes, for `OnnxObjectDetection`. A model with it is no raster model: `outputShape` and `outputType` are not used, and `Onnx` rejects it.")
+    __properties: ClassVar[List[str]] = ["inputType", "outputType", "inputShape", "outputShape", "inputNoDataHandling", "outputNoDataHandling", "outputMeasurement", "inputDimOrder", "resolutionIndependent", "detection"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -98,6 +100,14 @@ class MlModelMetadata(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of output_measurement
         if self.output_measurement:
             _dict['outputMeasurement'] = self.output_measurement.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of detection
+        if self.detection:
+            _dict['detection'] = self.detection.to_dict()
+        # set to None if detection (nullable) is None
+        # and model_fields_set contains the field
+        if self.detection is None and "detection" in self.model_fields_set:
+            _dict['detection'] = None
+
         return _dict
 
     @classmethod
@@ -118,7 +128,8 @@ class MlModelMetadata(BaseModel):
             "outputNoDataHandling": MlModelOutputNoDataHandling.from_dict(obj["outputNoDataHandling"]) if obj.get("outputNoDataHandling") is not None else None,
             "outputMeasurement": Measurement.from_dict(obj["outputMeasurement"]) if obj.get("outputMeasurement") is not None else None,
             "inputDimOrder": obj.get("inputDimOrder"),
-            "resolutionIndependent": obj.get("resolutionIndependent")
+            "resolutionIndependent": obj.get("resolutionIndependent"),
+            "detection": MlModelDetection.from_dict(obj["detection"]) if obj.get("detection") is not None else None
         })
         return _obj
 

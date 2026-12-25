@@ -770,6 +770,33 @@ def __init__(source: RasterOperator, model: str)
 
 Creates a new Onnx operator.
 
+## OnnxObjectDetection Objects
+
+```python
+class OnnxObjectDetection(VectorOperator)
+```
+
+Runs an object-detection ONNX model on a raster and outputs the boxes as polygons.
+
+#### \_\_init\_\_
+
+```python
+def __init__(source: RasterOperator,
+             model: str,
+             expected_resolution: float,
+             resolution_epsilon: float = 0.01,
+             conf_threshold: float = 0.5,
+             iou_threshold: float = 0.5,
+             overlap: tuple[int, int] = (0, 0))
+```
+
+Creates a new OnnxObjectDetection operator.
+
+The metadata of the model must describe its boxes in `detection`. `conf_threshold` applies to every model,
+`iou_threshold` only to those with the `yolo` decoder, whose overlapping boxes are suppressed.
+`overlap` `(rows, columns)` is how far each model window reaches beyond its core on each side; neighbouring
+windows share twice as many pixels.
+
 ## PolygonRasterizationValue Objects
 
 ```python

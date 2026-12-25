@@ -10,7 +10,7 @@ use crate::machine_learning::{
 };
 use base64::Engine;
 use bytes::Bytes;
-use geoengine_datatypes::raster::RasterDataType;
+use geoengine_datatypes::raster::{RasterDataType, StaticRasterDataType};
 use moka::future::Cache;
 use reqwest::{
     StatusCode,
@@ -279,15 +279,16 @@ impl InferenceEnvironment {
         }
     }
 
-    /// Runs the model on `input` of `shape` and returns its first output.
+    /// Runs the model on `input` of `shape` and returns the `outputs` of these names, in their order.
     /// If the worker lost the model, it is pushed again once.
-    pub async fn infer<TIn: bytemuck::Pod + Send, TOut: bytemuck::Pod>(
+    pub async fn infer<TIn: bytemuck::Pod + Send>(
         &self,
         model: &RemoteModel,
         loading_info: &MlModelLoadingInfo,
         shape: &[i64],
         input: Vec<TIn>,
-    ) -> Result<Vec<TOut>, MachineLearningError> {
+        outputs: &[&str],
+    ) -> Result<Vec<InferenceOutput>, MachineLearningError> {
         // header and data are sent as two chunks, so the data is never copied; cloning them for a retry is free
         let data = Bytes::from_owner(PodBytes(input));
         let span = tracing::debug_span!(
@@ -297,18 +298,19 @@ impl InferenceEnvironment {
             output_bytes = tracing::field::Empty,
             requests = tracing::field::Empty,
         );
-        self.infer_in_span(model, loading_info, shape, data)
+        self.infer_in_span(model, loading_info, shape, data, outputs)
             .instrument(span)
             .await
     }
 
-    async fn infer_in_span<TOut: bytemuck::Pod>(
+    async fn infer_in_span(
         &self,
         model: &RemoteModel,
         loading_info: &MlModelLoadingInfo,
         shape: &[i64],
         data: Bytes,
-    ) -> Result<Vec<TOut>, MachineLearningError> {
+        outputs: &[&str],
+    ) -> Result<Vec<InferenceOutput>, MachineLearningError> {
         let mut header = serde_json::json!({
             "inputs": [{
                 "name": model.input_name,
@@ -316,7 +318,10 @@ impl InferenceEnvironment {
                 "datatype": datatype(loading_info.metadata.input_type),
                 "parameters": { "binary_data_size": data.len() },
             }],
-            "outputs": [{ "name": model.output_name, "parameters": { "binary_data": true } }],
+            "outputs": outputs
+                .iter()
+                .map(|name| serde_json::json!({ "name": name, "parameters": { "binary_data": true } }))
+                .collect::<Vec<_>>(),
             // in microseconds, as Triton's; the worker ends the inference when this request times out
             "parameters": { "timeout": u64::try_from(self.request_timeout.as_micros()).unwrap_or(u64::MAX) },
         })
@@ -355,20 +360,69 @@ impl InferenceEnvironment {
             }
         };
 
-        let values: Vec<TOut> = read_answer(response, loading_info.metadata.output_type).await?;
-
-        let span = tracing::Span::current();
-        span.record("output_bytes", size_of_val(values.as_slice()));
-
-        Ok(values)
+        read_answer(response, outputs).await
     }
 }
 
-/// Reads an answer in the binary tensor format into the values of its output.
-async fn read_answer<TOut: bytemuck::Pod>(
-    mut response: reqwest::Response,
-    output_type: RasterDataType,
-) -> Result<Vec<TOut>, MachineLearningError> {
+/// An output of an inference: its name and shape as the worker answered them, and its data.
+#[derive(Debug)]
+pub struct InferenceOutput {
+    pub name: String,
+    pub shape: Vec<i64>,
+    datatype: String,
+    data: Bytes,
+}
+
+impl InferenceOutput {
+    /// The values of the output, which must be of type `T`.
+    pub fn values<T: StaticRasterDataType + bytemuck::Pod>(
+        &self,
+    ) -> Result<Vec<T>, MachineLearningError> {
+        let expected = datatype(T::TYPE);
+        let bytes = self
+            .shape
+            .iter()
+            .try_fold(size_of::<T>(), |product, &dimension| {
+                product.checked_mul(usize::try_from(dimension).ok()?)
+            });
+        snafu::ensure!(
+            self.datatype == expected && bytes == Some(self.data.len()),
+            error::InvalidWorkerAnswer {
+                reason: format!(
+                    "its output `{}` is no {expected} of shape {:?}",
+                    self.name, self.shape
+                ),
+            }
+        );
+        // the data may lie unaligned in the answer
+        let mut values = vec![T::zeroed(); self.data.len() / size_of::<T>()];
+        bytemuck::cast_slice_mut(&mut values).copy_from_slice(&self.data);
+        Ok(values)
+    }
+
+    /// The values of an output of `f32`, `i64` or `i32`, as `f32`, e.g. class labels of either type.
+    pub fn values_as_f32(&self) -> Result<Vec<f32>, MachineLearningError> {
+        Ok(match self.datatype.as_str() {
+            "INT64" => self
+                .values::<i64>()?
+                .into_iter()
+                .map(|v| v as f32)
+                .collect(),
+            "INT32" => self
+                .values::<i32>()?
+                .into_iter()
+                .map(|v| v as f32)
+                .collect(),
+            _ => self.values::<f32>()?,
+        })
+    }
+}
+
+/// Reads an answer in the binary tensor format into its outputs, which must be the `requested` ones.
+async fn read_answer(
+    response: reqwest::Response,
+    requested: &[&str],
+) -> Result<Vec<InferenceOutput>, MachineLearningError> {
     let header_length: usize = response
         .headers()
         .get(INFERENCE_HEADER_CONTENT_LENGTH)
@@ -377,51 +431,54 @@ async fn read_answer<TOut: bytemuck::Pod>(
             reason: "it is not in the binary tensor format",
         })?;
 
-    // the data is copied from the chunks of the answer into the output, without collecting the answer first
-    let data_bytes = response
-        .content_length()
-        .and_then(|length| usize::try_from(length).ok()?.checked_sub(header_length))
-        .unwrap_or(0);
-    let mut answer = Vec::with_capacity(header_length);
-    let mut values = vec![TOut::zeroed(); data_bytes / size_of::<TOut>()];
-    let mut filled = 0;
-    while let Some(mut chunk) = response.chunk().await.context(error::WorkerRequest)? {
-        let header_part = chunk.split_to(chunk.len().min(header_length - answer.len()));
-        answer.extend_from_slice(&header_part);
-
-        let end = filled + chunk.len();
-        if end > size_of_val(values.as_slice()) {
-            values.resize(end.div_ceil(size_of::<TOut>()), TOut::zeroed());
-        }
-        bytemuck::cast_slice_mut::<TOut, u8>(&mut values)[filled..end].copy_from_slice(&chunk);
-        filled = end;
-    }
-    snafu::ensure!(
-        answer.len() == header_length,
-        error::InvalidWorkerAnswer {
-            reason: "it is shorter than its header",
-        }
-    );
-    let answer: InferResponse =
-        serde_json::from_slice(&answer)
-            .ok()
-            .context(error::InvalidWorkerAnswer {
-                reason: "its header is no valid JSON",
-            })?;
-
-    let output_datatype = datatype(output_type);
+    let body = response.bytes().await.context(error::WorkerRequest)?;
+    tracing::Span::current().record("output_bytes", body.len().saturating_sub(header_length));
+    let answer: InferResponse = body
+        .get(..header_length)
+        .and_then(|header| serde_json::from_slice(header).ok())
+        .context(error::InvalidWorkerAnswer {
+            reason: "its header is no valid JSON",
+        })?;
     snafu::ensure!(
         answer
             .outputs
-            .first()
-            .is_some_and(|output| output.datatype == output_datatype)
-            && filled == size_of_val(values.as_slice()),
+            .iter()
+            .map(|output| output.name.as_str())
+            .eq(requested.iter().copied()),
         error::InvalidWorkerAnswer {
-            reason: format!("it has no output of {output_datatype}"),
+            reason: format!("it has not the outputs {requested:?}"),
         }
     );
 
-    Ok(values)
+    let mut start = header_length;
+    let outputs = answer
+        .outputs
+        .into_iter()
+        .map(|output| {
+            let end = start
+                .checked_add(output.parameters.binary_data_size)
+                .filter(|&end| end <= body.len())
+                .context(error::InvalidWorkerAnswer {
+                    reason: "it is shorter than the sizes of its outputs",
+                })?;
+            let data = body.slice(start..end);
+            start = end;
+            Ok(InferenceOutput {
+                name: output.name,
+                shape: output.shape,
+                datatype: output.datatype,
+                data,
+            })
+        })
+        .collect::<Result<Vec<_>, MachineLearningError>>()?;
+    snafu::ensure!(
+        start == body.len(),
+        error::InvalidWorkerAnswer {
+            reason: "it is longer than the sizes of its outputs",
+        }
+    );
+
+    Ok(outputs)
 }
 
 /// The body of `POST /v2/repository/models/{name}/load`, as the worker reads it.
@@ -453,7 +510,8 @@ impl<T: bytemuck::Pod> AsRef<[u8]> for PodBytes<T> {
 pub struct RemoteModel {
     name: String,
     input_name: String,
-    output_name: String,
+    /// The first output, which the metadata describes
+    pub output_name: String,
 }
 
 /// The name of a model file on the worker, from its content, so that servers sharing a worker never mix up models.
@@ -504,7 +562,15 @@ struct InferResponse {
 
 #[derive(Deserialize)]
 struct OutputMetadata {
+    name: String,
     datatype: String,
+    shape: Vec<i64>,
+    parameters: OutputParameters,
+}
+
+#[derive(Deserialize)]
+struct OutputParameters {
+    binary_data_size: usize,
 }
 
 #[derive(Deserialize)]
@@ -572,14 +638,18 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
         let pixels = [0.1f32, 0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.1];
 
         let model = environment.model(&loading_info).await.unwrap();
+        let outputs = [model.output_name.as_str()];
         let labels: Vec<i64> = environment
-            .infer(&model, &loading_info, &[4, 2], pixels.to_vec())
+            .infer(&model, &loading_info, &[4, 2], pixels.to_vec(), &outputs)
             .await
+            .unwrap()[0]
+            .values()
             .unwrap();
         assert_eq!(labels, [33, 33, 42, 42]);
 
@@ -598,10 +668,75 @@ mod tests {
         .unwrap();
 
         let labels: Vec<i64> = environment
-            .infer(&model, &loading_info, &[4, 2], pixels.to_vec())
+            .infer(&model, &loading_info, &[4, 2], pixels.to_vec(), &outputs)
             .await
+            .unwrap()[0]
+            .values()
             .unwrap();
         assert_eq!(labels, [33, 33, 42, 42]);
+    }
+
+    #[tokio::test]
+    async fn it_returns_several_outputs_of_different_types_and_shapes() {
+        let environment = test_worker_environment();
+        let loading_info = MlModelLoadingInfo {
+            storage_path: test_data!("ml/onnx/test_two_outputs.onnx").to_owned(),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_single_pixel_bands(2),
+                output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                output_type: RasterDataType::I64,
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Measurement::Unitless,
+                input_dim_order: MlModelInputDimOrder::BandsLast,
+                resolution_independent: false,
+                detection: None,
+            },
+        };
+        let model = environment.model(&loading_info).await.unwrap();
+
+        // the rows whose first value is greater than the second, and their indices
+        let pixels = [0.2f32, 0.1, 0.1, 0.2, 0.3, 0.1];
+        let outputs = environment
+            .infer(
+                &model,
+                &loading_info,
+                &[3, 2],
+                pixels.to_vec(),
+                &["rows", "indices"],
+            )
+            .await
+            .unwrap();
+        let [rows, indices] = outputs.as_slice() else {
+            panic!("{outputs:?}");
+        };
+        assert_eq!(
+            (rows.name.as_str(), rows.shape.as_slice()),
+            ("rows", [2, 2].as_slice())
+        );
+        assert_eq!(rows.values::<f32>().unwrap(), [0.2, 0.1, 0.3, 0.1]);
+        assert_eq!(
+            (indices.name.as_str(), indices.shape.as_slice()),
+            ("indices", [2].as_slice())
+        );
+        assert_eq!(indices.values::<i64>().unwrap(), [0, 2]);
+        assert!(indices.values::<f64>().is_err());
+
+        // no row fits
+        let outputs = environment
+            .infer(
+                &model,
+                &loading_info,
+                &[1, 2],
+                vec![0.1f32, 0.2],
+                &["indices", "rows"],
+            )
+            .await
+            .unwrap();
+        assert_eq!(outputs[0].shape, [0]);
+        assert_eq!(outputs[0].values::<i64>().unwrap(), Vec::<i64>::new());
+        assert_eq!(outputs[1].shape, [0, 2]);
     }
 
     #[tokio::test]
@@ -636,6 +771,7 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
         let model = RemoteModel {
@@ -645,7 +781,7 @@ mod tests {
         };
 
         let result = environment
-            .infer::<f32, i64>(&model, &loading_info, &[1, 2], vec![0.1, 0.2])
+            .infer(&model, &loading_info, &[1, 2], vec![0.1f32, 0.2], &["y"])
             .await;
         assert!(
             matches!(result, Err(MachineLearningError::WorkerAnswer { status, .. }) if status == StatusCode::SERVICE_UNAVAILABLE),

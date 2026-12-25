@@ -178,6 +178,7 @@ Class | Method | HTTP request | Description
  - [BoundingBox2D](docs/BoundingBox2D.md)
  - [BoxPlot](docs/BoxPlot.md)
  - [BoxPlotParameters](docs/BoxPlotParameters.md)
+ - [BoxesDetection](docs/BoxesDetection.md)
  - [Breakpoint](docs/Breakpoint.md)
  - [ClassHistogram](docs/ClassHistogram.md)
  - [ClassHistogramParameters](docs/ClassHistogramParameters.md)
@@ -222,6 +223,9 @@ Class | Method | HTTP request | Description
  - [DeriveOutRasterSpecsSource](docs/DeriveOutRasterSpecsSource.md)
  - [DerivedColor](docs/DerivedColor.md)
  - [DerivedNumber](docs/DerivedNumber.md)
+ - [DetectionColumn](docs/DetectionColumn.md)
+ - [DetectionCoordinates](docs/DetectionCoordinates.md)
+ - [DetectionOutput](docs/DetectionOutput.md)
  - [Downsampling](docs/Downsampling.md)
  - [DownsamplingMethod](docs/DownsamplingMethod.md)
  - [DownsamplingParameters](docs/DownsamplingParameters.md)
@@ -307,6 +311,7 @@ Class | Method | HTTP request | Description
  - [MetaDataDefinition](docs/MetaDataDefinition.md)
  - [MetaDataSuggestion](docs/MetaDataSuggestion.md)
  - [MlModel](docs/MlModel.md)
+ - [MlModelDetection](docs/MlModelDetection.md)
  - [MlModelInputDimOrder](docs/MlModelInputDimOrder.md)
  - [MlModelInputNoDataHandling](docs/MlModelInputNoDataHandling.md)
  - [MlModelInputNoDataHandlingVariant](docs/MlModelInputNoDataHandlingVariant.md)
@@ -358,6 +363,8 @@ Class | Method | HTTP request | Description
  - [OgrSourceTimeFormatCustom](docs/OgrSourceTimeFormatCustom.md)
  - [OgrSourceTimeFormatUnixTimeStamp](docs/OgrSourceTimeFormatUnixTimeStamp.md)
  - [Onnx](docs/Onnx.md)
+ - [OnnxObjectDetection](docs/OnnxObjectDetection.md)
+ - [OnnxObjectDetectionParameters](docs/OnnxObjectDetectionParameters.md)
  - [OnnxParameters](docs/OnnxParameters.md)
  - [OperatorQuota](docs/OperatorQuota.md)
  - [OrderBy](docs/OrderBy.md)
@@ -601,6 +608,7 @@ Class | Method | HTTP request | Description
  - [WmsService](docs/WmsService.md)
  - [WmsVersion](docs/WmsVersion.md)
  - [WrappedPlotOutput](docs/WrappedPlotOutput.md)
+ - [YoloDetection](docs/YoloDetection.md)
 
 
 To get access to the crate's generated documentation, use:

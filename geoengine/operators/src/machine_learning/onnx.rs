@@ -9,7 +9,7 @@ use crate::{
     error,
     machine_learning::{
         MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
-        error::InputTypeMismatch,
+        error::{DetectionModelInOnnx, InputTypeMismatch},
         inference::InferenceEnvironment,
         model_checks::{check_model_input_features, model_tile_size},
     },
@@ -76,6 +76,10 @@ impl RasterOperator for Onnx {
         let in_descriptor = source.result_descriptor();
 
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
+        ensure!(
+            model_loading_info.metadata.detection.is_none(),
+            DetectionModelInOnnx
+        );
 
         let tile_size = model_tile_size(
             &model_loading_info.metadata,
@@ -290,19 +294,8 @@ where
             .map(move |chunk| {
                 let remote_model = remote_model.clone();
                 async move {
-                    if chunk.len() != num_bands {
-                        // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
-                        if let Some(Err(e)) = chunk.into_iter().next_back() {
-                            return Err(e);
-                        }
-                        // if there is no error, the source did not produce all bands, which likely means a bug in an operator
-                        return Err(error::Error::MustNotHappen {
-                            message: "source did not produce all bands".to_string(),
-                        });
-                    }
-
                     // TODO: collect into a ndarray directly
-                    let tiles = chunk.into_iter().collect::<Result<Vec<_>>>()?;
+                    let tiles = window_bands(chunk, num_bands)?;
 
                     let first_tile = &tiles[0];
                     let time = first_tile.time;
@@ -316,7 +309,13 @@ where
                     let metadata = self.model_loading_info.metadata.clone();
                     let valid_pixels_only = metadata.input_is_single_pixel();
                     let input = crate::util::spawn_blocking(move || {
-                        model_input(&tiles, &metadata, tile_shape, in_no_data_value)
+                        model_input(
+                            &tiles,
+                            &metadata,
+                            tile_shape,
+                            metadata.halo(),
+                            in_no_data_value,
+                        )
                     })
                     .await?;
                     let Some(ModelInput {
@@ -336,11 +335,18 @@ where
                         ));
                     };
 
-                    // the worker returns the first output, which is the prediction (e.g. not the probabilities of a classification)
-                    let out_tensor_data: Vec<TOut> = self
+                    // the first output is the prediction (e.g. not the probabilities of a classification)
+                    let outputs = self
                         .inference_environment
-                        .infer(&remote_model, &self.model_loading_info, &shape, pixels)
+                        .infer(
+                            &remote_model,
+                            &self.model_loading_info,
+                            &shape,
+                            pixels,
+                            &[remote_model.output_name.as_str()],
+                        )
                         .await?;
+                    let out_tensor_data: Vec<TOut> = outputs[0].values()?;
 
                     let final_grid = crate::util::spawn_blocking(move || {
                         output_grid(
@@ -483,24 +489,42 @@ macro_rules! impl_no_data_value_none {
 // Use the macro to implement NoDataValue for i8, u8, i16, u16, etc.
 impl_no_data_value_none!(i8, u8, i16, u16, i32, u32, i64, u64);
 
-/// The model input of one tile, and which output pixels are valid.
-/// A model of single pixels gets only the valid ones, a tile model the whole window of the tile.
-struct ModelInput<TIn> {
-    shape: Vec<i64>,
-    pixels: Vec<TIn>,
-    output_mask: Grid2D<bool>,
+/// The tiles of all `num_bands` bands of one window from a chunk of a stream in the order time, tile, band.
+pub(super) fn window_bands<T>(
+    chunk: Vec<Result<RasterTile2D<T>>>,
+    num_bands: usize,
+) -> Result<Vec<RasterTile2D<T>>> {
+    if chunk.len() != num_bands {
+        // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
+        if let Some(Err(e)) = chunk.into_iter().next_back() {
+            return Err(e);
+        }
+        // if there is no error, the source did not produce all bands, which likely means a bug in an operator
+        return Err(error::Error::MustNotHappen {
+            message: "source did not produce all bands".to_string(),
+        });
+    }
+    chunk.into_iter().collect()
 }
 
-/// Builds the model input from the bands of the window of one tile, i.e. the tile and the model's
-/// halo around it, or `None` if the tile is skipped.
-fn model_input<TIn: Pixel>(
+/// The model input of one tile, and which output pixels are valid.
+/// A model of single pixels gets only the valid ones, a tile model the whole window of the tile.
+pub(super) struct ModelInput<TIn> {
+    pub(super) shape: Vec<i64>,
+    pub(super) pixels: Vec<TIn>,
+    pub(super) output_mask: Grid2D<bool>,
+}
+
+/// Builds the model input from the bands of the window of one tile, i.e. the tile and `halo` pixels
+/// `[y, x]` around it, or `None` if the tile is skipped.
+pub(super) fn model_input<TIn: Pixel>(
     tiles: &[RasterTile2D<TIn>],
     metadata: &MlModelMetadata,
     tile_shape: GridShape2D,
+    [halo_y, halo_x]: [usize; 2],
     in_no_data_value: TIn,
 ) -> Option<ModelInput<TIn>> {
     let num_bands = tiles.len();
-    let [halo_y, halo_x] = metadata.halo();
     let width = tile_shape.axis_size_x() + 2 * halo_x;
     let height = tile_shape.axis_size_y() + 2 * halo_y;
 
@@ -738,8 +762,9 @@ mod tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             };
-            model_input(&tiles, &metadata, shape, -1.).unwrap()
+            model_input(&tiles, &metadata, shape, metadata.halo(), -1.).unwrap()
         };
         let pixel_shape = MlTensorShape3D::new_single_pixel_bands(2);
         let skip = MlModelInputNoDataHandling::SkipIfNoData;
@@ -919,6 +944,7 @@ mod tests {
                 output_measurement: output_measurement.clone(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -1156,6 +1182,7 @@ mod tests {
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -1278,6 +1305,7 @@ mod tests {
                     output_measurement: Default::default(),
                     input_dim_order: MlModelInputDimOrder::BandsFirst,
                     resolution_independent: false,
+                    detection: None,
                 },
             },
         );
@@ -1421,6 +1449,7 @@ mod tests {
                 output_measurement: Default::default(),
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -1499,7 +1528,7 @@ mod tests {
 
 /// Tests of the model windows: halo and tile sizes other than the input's.
 #[cfg(test)]
-mod window_tests {
+pub(crate) mod window_tests {
     use super::{Onnx, OnnxParams, OnnxProcessor};
     use crate::engine::{
         BoxRasterQueryProcessor, Footprint, FootprintDetail, MockExecutionContext,
@@ -1537,11 +1566,11 @@ mod window_tests {
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::{Arc, Mutex};
 
-    fn t0() -> TimeInterval {
+    pub(crate) fn t0() -> TimeInterval {
         TimeInterval::new_unchecked(0, 5)
     }
 
-    fn model_name() -> MlModelName {
+    pub(crate) fn model_name() -> MlModelName {
         MlModelName {
             namespace: None,
             name: "model".into(),
@@ -1565,6 +1594,7 @@ mod window_tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         }
     }
@@ -1577,7 +1607,7 @@ mod window_tests {
     /// A source of `height`×`width` pixels from the origin in tiles of `tile_size`, with one
     /// tile per band and time step. `pixel` gives the value of (time, band, y, x), `None` is
     /// no-data.
-    fn source(
+    pub(crate) fn source(
         size: [usize; 2],
         tile_size: usize,
         times: &[TimeInterval],
@@ -1599,7 +1629,7 @@ mod window_tests {
     /// [`source`] with its upper left pixel corner at `origin` and pixels of 1×1. `pixel` gets
     /// the pixel (y, x) from the upper left of the data; the tiles start at the pixel edge
     /// nearest to (0, 0).
-    fn source_at(
+    pub(crate) fn source_at(
         origin: Coordinate2D,
         [height, width]: [usize; 2],
         tile_size: usize,
@@ -1888,9 +1918,9 @@ mod window_tests {
     }
 
     /// Records the queries of its source.
-    struct RecordingProcessor {
-        source: BoxRasterQueryProcessor<f32>,
-        queries: Arc<Mutex<Vec<GridBoundingBox2D>>>,
+    pub(crate) struct RecordingProcessor {
+        pub(crate) source: BoxRasterQueryProcessor<f32>,
+        pub(crate) queries: Arc<Mutex<Vec<GridBoundingBox2D>>>,
     }
 
     #[async_trait]
@@ -2058,6 +2088,7 @@ mod window_tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent: false,
+                detection: None,
             },
         };
 
@@ -2093,8 +2124,35 @@ mod window_tests {
                 output_measurement: Measurement::Unitless,
                 input_dim_order: MlModelInputDimOrder::BandsLast,
                 resolution_independent,
+                detection: None,
             },
         }
+    }
+
+    #[tokio::test]
+    async fn it_rejects_a_detection_model() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let mut model = pixel_model("test_classification", 1, false);
+        model.metadata.input_type = RasterDataType::U8;
+        model.metadata.detection = Some(crate::machine_learning::MlModelDetection::Yolo {
+            objectness: false,
+            angle: false,
+            coordinates: crate::machine_learning::DetectionCoordinates::Pixels,
+        });
+        exe_ctx.ml_models.insert(model_name(), model);
+        let gdal = GdalSource {
+            params: GdalSourceParameters::new(ndvi),
+        }
+        .typed();
+
+        let Err(error) = onnx(gdal)
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+        else {
+            panic!("a detection model must be rejected");
+        };
+        assert!(error.to_string().contains("OnnxObjectDetection"), "{error}");
     }
 
     #[tokio::test]
