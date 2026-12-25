@@ -11,10 +11,10 @@ Products (2022-06-16 KappaZeta weights, both a 13-channel 512x512 Unet):
   ``x_b = (DN_b * 1e-4 - min_v_b) / (max_v_b - min_v_b)`` with min_v = 0.
 - ``l2a``: features in km_predict order
   ``AOT, B01, B02, B03, B04, B05, B06, B08, B8A, B09, B11, B12, WVP``.
-  BOA band domain: ``(DN - 1000) * 1e-4 / max_v_b`` (L2A files carry the
-  1000 DN offset); AOT/WVP domain: ``(DN / 65535) / max_v_b`` where the
-  max_v values are the ``#l1c_v67`` physical maxima expressed in DN/65535
-  units (256 and 4953). km_predict clips the input at 0 (no upper clip).
+  BOA band domain: ``(DN - 1000) / 65535 / max_v_b`` (BOA bands have an
+  offset of 1000 since processing baseline 04.00); AOT/WVP domain:
+  ``DN / 65535 / max_v_b``. All max_v values are whole numbers divided by
+  65535. km_predict clips the input at 0 (no upper clip).
 
 Input:  (1, 512, 512, 13) float32, bands in the product's feature order,
         normalized into the model domain.
@@ -52,8 +52,8 @@ WEIGHTS_URL_BASE = "http://kappamask.s3-website.eu-central-1.amazonaws.com/model
 CACHE_DIR = Path.home() / ".cache" / "geoengine_kappamask"
 
 # km_predict normalization constants (`#l1c_v67` table): per-band max_v in
-# model units. L2A AOT/WVP maxima are the physical maxima 256 and 4953
-# expressed as DN/65535.
+# model units. The L2A maxima are whole numbers divided by 65535, e.g. 256 for AOT,
+# 18569 for B01 and 4953 for WVP.
 L1C_MAX_V = [0.21, 0.326, 0.264, 0.298, 0.245, 0.258, 0.266, 0.364, 0.259, 0.165, 0.055, 0.203, 0.208]
 L2A_MAX_V = [
     0.003906309604644775,
