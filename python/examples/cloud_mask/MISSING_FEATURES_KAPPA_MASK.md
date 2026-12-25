@@ -19,12 +19,12 @@ The effect on the classes is small.
 The tiles of `Onnx` start at the origin of the coordinate system, not at the corner of the granule, and there is no
 parameter to move them. km_predict cuts its windows from the corner of the granule. The network then sees another
 context for each pixel, which flips classes at the edges of clouds: 4.6% of the pixels differed from the reference in
-the measurement of 2026-10-05.
+the measurement of 2026-10-05, which had another scaling of the input.
 
 ## 4. A clip operator
 
-km_predict clips its input at 0, without an upper limit. Values far above 1 are normal, so clipping at 1 would change
-the result (CLOUD 44.8% → 39.6% of the window).
+km_predict clips its input at 0, without an upper limit. In the window of the notebook, clipping at 1 as well
+changes no pixel.
 **Workaround:** `max(…, 0.0)` in the `Expression` of each band.
 
 ## 5. More than 8 inputs of `RasterStacker`
@@ -43,6 +43,6 @@ Geo Engine cannot turn the class raster into the polygons that km_predict also w
 
 ## Normalization
 
-`x = max(DN * slope + offset, 0)`, with `slope = 1e-4 / max_v` and `offset = -1000 * slope` for the spectral bands, and
-`slope = 1 / (65535 * max_v)` and no offset for AOT and WVP. `max_v` is from the `#l1c_v67` table of km_predict and is
+`x = max((DN - offset) / (65535 * max_v), 0)`, with an offset of 1000 for the spectral bands and none for AOT and WVP.
+All `max_v` are whole numbers divided by 65535. `max_v` is from the `#l1c_v67` table of km_predict and is
 in `export_kappamask_onnx.py`.

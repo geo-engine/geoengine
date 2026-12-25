@@ -7,8 +7,8 @@
     "https://stac-extensions.github.io/raster/v2.0.0/schema.json"
   ],
   "id": "sentinel-2-l2a",
-  "title": "Sentinel-2 Level-2A (11 BOA bands at native GSD + AOT + WVP + TCI)",
-  "description": "Locally curated Sentinel-2 L2A subset for the KappaMask l2a_unet cloud-mask notebook: tiles 34VEN (2022-06-24) and 34WFT (2022-06-27). The 11 BOA spectral bands (B01-B06, B08, B8A, B09, B11, B12; uint16, reflectance x10000 minus the 1000 DN offset, surface reflectance product) plus the 10 m AOT and WVP atmospheric layers (uint16 DN / 65535) at their native 10/20/60 m ground sample distances, and the native 8-bit TCI, streamed from the public AWS S3 bucket sentinel-s2-l2a (new layout: R10m/R20m/R60m subfolders, one file per band).",
+  "title": "Sentinel-2 Level-2A (11 BOA bands at native GSD + AOT + WVP + TCI + SCL)",
+  "description": "Locally curated Sentinel-2 L2A subset for the KappaMask l2a_unet cloud-mask notebook: tiles 34VEN (2022-06-24) and 34WFT (2022-06-27). The 11 BOA spectral bands (B01-B06, B08, B8A, B09, B11, B12; uint16, reflectance x10000 minus the 1000 DN offset, surface reflectance product) plus the 10 m AOT and WVP atmospheric layers (uint16 DN / 65535) at their native 10/20/60 m ground sample distances, the native 8-bit TCI and the 20 m scene classification (SCL), streamed from the public AWS S3 bucket sentinel-s2-l2a (new layout: R10m/R20m/R60m subfolders, one file per band).",
   "license": "CC-BY-4.0",
   "extent": {
     "spatial": {
@@ -206,6 +206,18 @@
       "data_type": "uint8",
       "gsd": 10,
       "roles": ["data", "visual"]
+    },
+    "SCL_20m": {
+      "title": "SCL",
+      "type": "image/jp2",
+      "bands": [
+        {
+          "name": "SCL"
+        }
+      ],
+      "data_type": "uint8",
+      "gsd": 20,
+      "roles": ["data", "classification"]
     }
   },
   "links": []

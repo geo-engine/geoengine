@@ -253,6 +253,22 @@
           "proj:transform": [10, 0.0, 499980.0, 0.0, -10, 6800040.0],
           "proj:shape": [10980, 10980],
           "href": "https://sentinel-s2-l2a.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/R10m/TCI.jp2"
+        },
+        "SCL_20m": {
+          "title": "SCL",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "SCL"
+            }
+          ],
+          "data_type": "uint8",
+          "gsd": 20,
+          "roles": ["data", "classification"],
+          "proj:code": "EPSG:32634",
+          "proj:transform": [20, 0.0, 499980.0, 0.0, -20, 6800040.0],
+          "proj:shape": [5490, 5490],
+          "href": "https://sentinel-s2-l2a.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/R20m/SCL.jp2"
         }
       },
       "links": []
@@ -509,6 +525,22 @@
           "proj:transform": [10, 0.0, 600000.0, 0.0, -10, 7300020.0],
           "proj:shape": [10980, 10980],
           "href": "https://sentinel-s2-l2a.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/R10m/TCI.jp2"
+        },
+        "SCL_20m": {
+          "title": "SCL",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "SCL"
+            }
+          ],
+          "data_type": "uint8",
+          "gsd": 20,
+          "roles": ["data", "classification"],
+          "proj:code": "EPSG:32634",
+          "proj:transform": [20, 0.0, 600000.0, 0.0, -20, 7300020.0],
+          "proj:shape": [5490, 5490],
+          "href": "https://sentinel-s2-l2a.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/R20m/SCL.jp2"
         }
       },
       "links": []

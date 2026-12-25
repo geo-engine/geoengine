@@ -13,7 +13,7 @@ Each pixel gets one of the classes 0 UNDEFINED, 1 CLEAR, 2 CLOUD_SHADOW, 3 SEMI_
 | [`00_export_kappamask_onnx.ipynb`](00_export_kappamask_onnx.ipynb) | Runs the export script and checks the ONNX file.                                                                                                                                                                                                                                                                      |
 | [`export_kappamask_onnx.py`](export_kappamask_onnx.py)             | Downloads the weights, rebuilds the Keras U-Net and exports it to ONNX with its class map as output. A second file has the output cropped from 512×512 to the centre 480×480 pixels, so that `Onnx` reads 16 pixels around each tile. The files stay in `~/.cache/geoengine_kappamask/`, none are in this repository. |
 | [`setup_datasets.py`](setup_datasets.py)                           | Creates the datasets from the STAC catalog in `stac_catalog/`: tiles 34VEN (2022-06-24) and 34WFT (2022-06-27), streamed from the public bucket `sentinel-s2-l2a` without credentials.                                                                                                                                |
-| [`01_cloud_mask.ipynb`](01_cloud_mask.ipynb)                       | Registers the model, builds the processing graph, computes the mask of a 9.6 km window and, if TensorFlow is installed, compares it with a reference inference.                                                                                                                                                       |
+| [`01_cloud_mask.ipynb`](01_cloud_mask.ipynb)                       | Registers the model, builds the processing graph, computes the mask of a 9.6 km window and compares it with the scene classification (SCL) of the L2A product and, if TensorFlow is installed, with a reference inference.                                                                                            |
 | [`MISSING_FEATURES_KAPPA_MASK.md`](MISSING_FEATURES_KAPPA_MASK.md) | What Geo Engine lacks for this pipeline, and the workarounds.                                                                                                                                                                                                                                                         |
 
 ## Run
@@ -60,13 +60,17 @@ The notebooks are stored without outputs, as they need the model and the remote 
 Run on the files in the public bucket on 2026-12-25, with the patched OpenJPEG, with these settings in place of
 those above: `min_block_ttl_seconds` = 3600 instead of
 `default_ttl_seconds`, `CPL_VSIL_CURL_CACHE_SIZE` = 128 MB and `GDAL_CACHEMAX` = 64 MB.
-The notebook took 38 s, its query 23 s, and it downloaded 360 MB. Pixels per class:
+The notebook took 39 s, the query of the mask 23 s, and it downloaded 373 MB. Pixels per class, with the SCL mapped to
+the classes of KappaMask as in the notebook:
 
-| CLEAR  | CLOUD_SHADOW | SEMI_TRANSPARENT_CLOUD | CLOUD  | MISSING |
-| ------ | ------------ | ---------------------- | ------ | ------- |
-| 472938 | 29312        | 7227                   | 409762 | 2361    |
+|           | CLEAR  | CLOUD_SHADOW | SEMI_TRANSPARENT_CLOUD | CLOUD | MISSING |
+| --------- | ------ | ------------ | ---------------------- | ----- | ------- |
+| KappaMask | 750080 | 86260        | 1173                   | 84079 | 8       |
+| SCL       | 778000 | 70716        | 0                      | 72712 | 172     |
+
+93.2% of the pixels have the same class in both.
 
 This run had no TensorFlow, so it was not compared with the reference.
 
-With an earlier version of the pipeline (2026-10-05), 95.4% of the pixels of the window had the same class as in the
-TensorFlow reference. The windows of the two start at different pixels, which flips classes at the edges of clouds.
+With an earlier version of the pipeline (2026-10-05), which scaled the input of both wrongly, 95.4% of the
+pixels of the window had the same class as in the TensorFlow reference. The windows of the two start at different pixels, which flips classes at the edges of clouds.

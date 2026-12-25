@@ -3,8 +3,8 @@
 Recreates the Sentinel-2 datasets used by the KappaMask cloud-mask notebooks.
 
 By default this is the ``sentinel-2-l2a`` collection (11 BOA bands plus the
-10 m AOT and WVP layers, ``l2a_unet``); pass ``--collection sentinel-2-l1c`` for
-the L1C collection (13 spectral bands, ``l1c_unet``).
+10 m AOT and WVP layers, ``l2a_unet``, the TCI and the scene classification SCL);
+pass ``--collection sentinel-2-l1c`` for the L1C collection (13 spectral bands, ``l1c_unet``).
 
 Reads the local STAC catalog in ``stac_catalog/`` and builds the datasets with
 the geoengine Python API, using the same rules as ``stac-import``:
@@ -83,7 +83,7 @@ DESCRIPTIONS = {
     ),
     "sentinel-2-l2a_EPSG32634_U16_10": (
         "Sentinel-2 L2A 100 km tiles 34VEN (2022-06-24) and 34WFT (2022-06-27) with the native "
-        "10 m bands: AOT and WVP (atmospheric layers, DN / 65535) and B02/B03/B04/B08 (surface "
+        "10 m bands: AOT and WVP (atmospheric layers, no offset) and B02/B03/B04/B08 (surface "
         "reflectance, UInt16 DN with 1000 offset, x1e-4). Files are read directly from the public "
         "AWS S3 bucket sentinel-s2-l2a (R10m subfolder) via GDAL /vsicurl."
     ),
@@ -103,6 +103,11 @@ DESCRIPTIONS = {
         "8-bit true-color composite TCI (bands B04/B03/B02). Files are read directly from the "
         "public AWS S3 bucket sentinel-s2-l2a (R10m subfolder) via GDAL /vsicurl."
     ),
+    "sentinel-2-l2a_EPSG32634_U8_20": (
+        "Sentinel-2 L2A 100 km tiles 34VEN (2022-06-24) and 34WFT (2022-06-27) with the 20 m scene "
+        "classification SCL (classes 0-11). Files are read directly from the public AWS S3 bucket "
+        "sentinel-s2-l2a (R20m subfolder) via GDAL /vsicurl."
+    ),
 }
 
 DISPLAY_NAMES = {
@@ -114,6 +119,7 @@ DISPLAY_NAMES = {
     "sentinel-2-l2a_EPSG32634_U16_20": "Sentinel-2 L2A 20 m (B05/B06/B8A/B11/B12, 100 km tiles, EPSG:32634)",
     "sentinel-2-l2a_EPSG32634_U16_60": "Sentinel-2 L2A 60 m (B01/B09, 100 km tiles, EPSG:32634)",
     "sentinel-2-l2a_EPSG32634_U8_10": "Sentinel-2 L2A TCI (100 km tiles, EPSG:32634)",
+    "sentinel-2-l2a_EPSG32634_U8_20": "Sentinel-2 L2A SCL (100 km tiles, EPSG:32634)",
 }
 
 
