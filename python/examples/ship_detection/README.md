@@ -67,8 +67,8 @@ A vessel is hit if a detection is within 200 m of its annotation:
 
 | Notebook | Vessels hit | Detections | Time | Download |
 | -------- | ----------- | ---------- | ---- | -------- |
-| 01       | 33 of 34    | 68         | 51 s | 146 MB   |
-| 02       | 33 of 34    | 52         | 93 s | 207 MB   |
+| 01       | 33 of 34    | 68         | 52 s | 145 MB   |
+| 02       | 33 of 34    | 52         | 89 s | 168 MB   |
 
 With a confidence threshold of 0.01, notebook 02 finds all 34 vessels with 65 detections.
 
