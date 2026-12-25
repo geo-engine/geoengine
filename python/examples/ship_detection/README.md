@@ -9,11 +9,11 @@ Jupyter-notebook implementation of the vessel-detection pipeline from
 using Geo Engine's `OnnxObjectDetection` operator on Sentinel-2 L1C imagery
 (exact-match top-of-atmosphere reflectance, as the model was trained on).
 
-| Notebook                                                     | Purpose                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`00_export_yolo_onnx.ipynb`](00_export_yolo_onnx.ipynb)     | Downloads the paper's AGPL-3.0 weights `yolo11s_tci.pt` from HuggingFace and exports them to ONNX with `ultralytics`. No model files are in this repository.                                                                                                                                                      |
-| [`01_ship_detection.ipynb`](01_ship_detection.ipynb)         | Runs the model on reflectance bands that are rescaled to look like the true-colour product (TCI) it was trained on, over a 9.6 km window of the Finnish coast (T34VEN, 2022-06-24), and compares with the 34 vessels the paper annotated there. The input is outside the training data, so take it as a baseline. |
-| [`02_ship_detection_tci.ipynb`](02_ship_detection_tci.ipynb) | The same with the native 8-bit TCI, the model's training input, and overlapping windows.                                                                                                                                                                                                                          |
+| Notebook                                                     | Purpose                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`00_export_yolo_onnx.ipynb`](00_export_yolo_onnx.ipynb)     | Downloads the paper's AGPL-3.0 weights `yolo11s_tci.pt` from HuggingFace and exports them to ONNX with `ultralytics`. No model files are in this repository.                                                                                             |
+| [`01_ship_detection.ipynb`](01_ship_detection.ipynb)         | Runs the model on reflectance bands from which the notebook rebuilds the true-colour product (TCI) the model was trained on, over a 9.6 km window of the Finnish coast (T34VEN, 2022-06-24), and compares with the 34 vessels the paper annotated there. |
+| [`02_ship_detection_tci.ipynb`](02_ship_detection_tci.ipynb) | The same with the native 8-bit TCI, the model's training input, and overlapping windows.                                                                                                                                                                 |
 
 ## Run
 
@@ -67,7 +67,7 @@ A vessel is hit if a detection is within 200 m of its annotation:
 
 | Notebook | Vessels hit | Detections | Time | Download |
 | -------- | ----------- | ---------- | ---- | -------- |
-| 01       | 16 of 34    | 495        | 52 s | 148 MB   |
+| 01       | 33 of 34    | 68         | 51 s | 146 MB   |
 | 02       | 33 of 34    | 52         | 93 s | 207 MB   |
 
 With a confidence threshold of 0.01, notebook 02 finds all 34 vessels with 65 detections.
