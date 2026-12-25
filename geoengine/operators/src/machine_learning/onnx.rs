@@ -2141,6 +2141,8 @@ mod window_tests {
     async fn it_computes_a_zoomed_out_stack_on_the_full_resolution_if_not_resolution_independent() {
         let mut exe_ctx = MockExecutionContext::test_default();
         exe_ctx.inference_environment = test_worker_environment();
+        // the test worker runs 3 pixels at a time, so tiles of 512 would take it over a minute on few CPUs
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(16, 16);
         let ndvi = add_ndvi_dataset(&mut exe_ctx);
         // `test_regression.onnx`: 3 bands to 1, per pixel
         exe_ctx
