@@ -5,7 +5,8 @@
 //! - `POST /v2/repository/models/{name}/load` with the model file in `parameters["file:1/model.onnx"]` (base64)
 //! - `POST /v2/repository/models/{name}/unload`
 //! - `GET /v2/models/{name}` and `GET /v2/models/{name}/ready`
-//! - `POST /v2/models/{name}/infer` with the binary tensor extension (JSON header, then raw little-endian bytes)
+//! - `POST /v2/models/{name}/infer` with the binary tensor extension (JSON header, then raw little-endian bytes),
+//!   answering the requested `outputs` (the first output if none) in their order, each with its own binary part,
 //!   and, optionally, Triton's request parameter `timeout` in microseconds, after which the inference ends
 //!
 //! A busy worker answers `503` with `Retry-After`.
@@ -374,15 +375,15 @@ impl Model {
         run_options: &RunOptions,
         input: &InferInput,
         data: &[u8],
-        output_name: &str,
-    ) -> Result<RunOutput, ApiError> {
+        output_names: &[String],
+    ) -> Result<Vec<RunOutput>, ApiError> {
         let idle = self.sessions.lock().expect("no panic while locked").pop();
         let mut session = match idle {
             Some(session) => session,
             None => create_session(environment, &self.bytes, &self.weights)?,
         };
 
-        let result = run_session(&mut session, run_options, input, data, output_name);
+        let result = run_session(&mut session, run_options, input, data, output_names);
 
         self.sessions
             .lock()
@@ -457,11 +458,11 @@ fn run_session(
     run_options: &RunOptions,
     input: &InferInput,
     data: &[u8],
-    output_name: &str,
-) -> Result<RunOutput, ApiError> {
+    output_names: &[String],
+) -> Result<Vec<RunOutput>, ApiError> {
     with_datatype!(
         input.datatype.as_str(),
-        run_typed(session, run_options, input, data, output_name)
+        run_typed(session, run_options, input, data, output_names)
     )
 }
 
@@ -477,8 +478,8 @@ fn run_typed<T: PrimitiveTensorElementType + bytemuck::Pod + Debug>(
     run_options: &RunOptions,
     input: &InferInput,
     data: &[u8],
-    output_name: &str,
-) -> Result<RunOutput, ApiError> {
+    output_names: &[String],
+) -> Result<Vec<RunOutput>, ApiError> {
     // ONNX Runtime reads the request body in place; it is copied only if it lies unaligned in memory
     let values: Cow<[T]> = match bytemuck::try_cast_slice(data) {
         Ok(values) => Cow::Borrowed(values),
@@ -490,16 +491,22 @@ fn run_typed<T: PrimitiveTensorElementType + bytemuck::Pod + Debug>(
     let outputs = session
         .run_with_options(ort::inputs![input.name.as_str() => tensor], run_options)
         .map_err(|error| ApiError::onnx(&error))?;
-    let output = outputs
-        .get(output_name)
-        .ok_or_else(|| ApiError::bad_request(format!("the model has no output `{output_name}`")))?;
-    let datatype = output
-        .dtype()
-        .tensor_type()
-        .and_then(datatype_name)
-        .ok_or_else(|| ApiError::bad_request(format!("output `{output_name}` is no tensor")))?;
-
-    with_datatype!(datatype, run_output(datatype, output))
+    output_names
+        .iter()
+        .map(|output_name| {
+            let output = outputs.get(output_name).ok_or_else(|| {
+                ApiError::bad_request(format!("the model has no output `{output_name}`"))
+            })?;
+            let datatype = output
+                .dtype()
+                .tensor_type()
+                .and_then(datatype_name)
+                .ok_or_else(|| {
+                    ApiError::bad_request(format!("output `{output_name}` is no tensor"))
+                })?;
+            with_datatype!(datatype, run_output(datatype, output))
+        })
+        .collect()
 }
 
 /// The output of one run, copied out of ONNX Runtime.
@@ -524,44 +531,54 @@ struct RunOutput {
     data: Vec<u8>,
 }
 
-/// Writes the answer's body: the JSON header, then the outputs of the blocks of rows one after another.
+/// Writes the answer's body: the JSON header, then for each output its parts of the blocks of rows one after another.
+/// `runs` holds the outputs of each block of rows in the order of `output_names`.
 fn answer_body(
     model_name: &str,
-    output_name: &str,
-    outputs: &[RunOutput],
+    output_names: &[String],
+    runs: &[Vec<RunOutput>],
 ) -> Result<InferOutput, ApiError> {
-    let [first, rest @ ..] = outputs else {
-        return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "no run"));
-    };
-    let mut shape = first.shape.clone();
-    for output in rest {
-        // a model whose first input dimension is dynamic keeps it in its output, e.g. one label per pixel
-        let fits = output.datatype == first.datatype
-            && output.shape.get(1..) == first.shape.get(1..)
-            && !shape.is_empty();
-        if !fits {
-            return Err(ApiError::bad_request(
-                "the outputs of the blocks of rows do not fit together, set `onnx.rows_per_run` above the rows",
-            ));
+    let mut headers = Vec::with_capacity(output_names.len());
+    for (index, output_name) in output_names.iter().enumerate() {
+        let mut blocks = runs.iter().map(|run| &run[index]);
+        let first = blocks
+            .next()
+            .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "no run"))?;
+        let mut shape = first.shape.clone();
+        let mut data_length = first.data.len();
+        for output in blocks {
+            // a model whose first input dimension is dynamic keeps it in its output, e.g. one label per pixel
+            let fits = output.datatype == first.datatype
+                && output.shape.get(1..) == first.shape.get(1..)
+                && !shape.is_empty();
+            if !fits {
+                return Err(ApiError::bad_request(
+                    "the outputs of the blocks of rows do not fit together, set `onnx.rows_per_run` above the rows",
+                ));
+            }
+            shape[0] += output.shape[0];
+            data_length += output.data.len();
         }
-        shape[0] += output.shape[0];
-    }
-    let data_length: usize = outputs.iter().map(|output| output.data.len()).sum();
-
-    let mut body = serde_json::to_vec(&serde_json::json!({
-        "model_name": model_name,
-        "outputs": [{
+        headers.push(serde_json::json!({
             "name": output_name,
             "datatype": first.datatype,
             "shape": shape,
             "parameters": { "binary_data_size": data_length },
-        }],
+        }));
+    }
+    let data_length: usize = runs.iter().flatten().map(|output| output.data.len()).sum();
+
+    let mut body = serde_json::to_vec(&serde_json::json!({
+        "model_name": model_name,
+        "outputs": headers,
     }))
     .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let header_length = body.len();
     body.reserve_exact(data_length);
-    for output in outputs {
-        body.extend_from_slice(&output.data);
+    for index in 0..output_names.len() {
+        for run in runs {
+            body.extend_from_slice(&run[index].data);
+        }
     }
 
     Ok(InferOutput {
@@ -585,6 +602,37 @@ fn row_blocks(
             .map(|start| start..(start + rows_per_run).min(rows))
             .collect()
     })
+}
+
+/// The runs of a request, see [`row_blocks`]: its input and data, or its blocks of rows.
+fn runs(
+    model_shape: &[i64],
+    input: InferInput,
+    data: Bytes,
+    rows_per_run: usize,
+    outputs: usize,
+) -> Result<Vec<(InferInput, Bytes)>, ApiError> {
+    let Some(blocks) = row_blocks(model_shape, &input.shape, rows_per_run) else {
+        return Ok(vec![(input, data)]);
+    };
+    // joining the blocks' outputs along their first dimension is wrong for outputs like a count of detections
+    if outputs > 1 {
+        return Err(ApiError::bad_request(format!(
+            "several outputs are supported for at most `onnx.rows_per_run` ({rows_per_run}) rows"
+        )));
+    }
+    let row_bytes = data.len() / blocks.last().map_or(1, |rows| rows.end);
+    Ok(blocks
+        .into_iter()
+        .map(|rows| {
+            let mut block = input.clone();
+            block.shape[0] = (rows.end - rows.start) as i64;
+            (
+                block,
+                data.slice(rows.start * row_bytes..rows.end * row_bytes),
+            )
+        })
+        .collect())
 }
 
 /// The parts of a load request the worker reads; it ignores e.g. `config`.
@@ -794,12 +842,12 @@ async fn read_body(body: Body, limit: usize) -> Result<Bytes, ApiError> {
     })
 }
 
-/// The input of an inference request, its data, the requested output and the parameters, checked against the model.
+/// The input of an inference request, its data, the requested outputs and the parameters, checked against the model.
 fn parse_infer_request(
     model: &Model,
     header_length: usize,
     body: &Bytes,
-) -> Result<(InferInput, Bytes, String, InferParameters), ApiError> {
+) -> Result<(InferInput, Bytes, Vec<String>, InferParameters), ApiError> {
     if header_length > body.len() {
         return Err(ApiError::bad_request("the body is shorter than its header"));
     }
@@ -834,17 +882,24 @@ fn parse_infer_request(
         ));
     }
 
-    let output_name = match infer_request.outputs.first() {
-        Some(output) => output.name.clone(),
-        None => model
+    let output_names = if infer_request.outputs.is_empty() {
+        vec![
+            model
+                .outputs
+                .first()
+                .ok_or_else(|| ApiError::bad_request("the model has no tensor output"))?
+                .name
+                .clone(),
+        ]
+    } else {
+        infer_request
             .outputs
-            .first()
-            .ok_or_else(|| ApiError::bad_request("the model has no tensor output"))?
-            .name
-            .clone(),
+            .into_iter()
+            .map(|output| output.name)
+            .collect()
     };
 
-    Ok((input, data, output_name, infer_request.parameters))
+    Ok((input, data, output_names, infer_request.parameters))
 }
 
 async fn infer(
@@ -874,7 +929,8 @@ async fn infer(
     let in_flight = acquire(&state.in_flight, queue_deadline).await?;
     let body = read_body(body, state.config.max_infer_bytes).await?;
 
-    let (input, data, output_name, parameters) = parse_infer_request(&model, header_length, &body)?;
+    let (input, data, output_names, parameters) =
+        parse_infer_request(&model, header_length, &body)?;
 
     // after it, nobody waits for the answer
     let deadline = parameters
@@ -882,27 +938,13 @@ async fn infer(
         .map(|timeout| queued + Duration::from_micros(timeout));
     let session_deadline = deadline.map_or(queue_deadline, |deadline| deadline.min(queue_deadline));
 
-    let runs = match row_blocks(
+    let runs = runs(
         &model.inputs[0].shape,
-        &input.shape,
+        input,
+        data,
         state.config.rows_per_run,
-    ) {
-        Some(blocks) => {
-            let row_bytes = data.len() / blocks.last().map_or(1, |rows| rows.end);
-            blocks
-                .into_iter()
-                .map(|rows| {
-                    let mut block = input.clone();
-                    block.shape[0] = (rows.end - rows.start) as i64;
-                    (
-                        block,
-                        data.slice(rows.start * row_bytes..rows.end * row_bytes),
-                    )
-                })
-                .collect()
-        }
-        None => vec![(input, data)],
-    };
+        output_names.len(),
+    )?;
 
     let span = tracing::debug_span!(
         "inference",
@@ -917,9 +959,11 @@ async fn infer(
     // held until all runs are done, even if the request gets cancelled
     let in_flight = Arc::new(in_flight);
     // each run of the request waits for a session of its own, as a request does
+    let output_names = Arc::new(output_names);
     let runs = futures::future::try_join_all(runs.into_iter().map(|(input, data)| {
         let (state, model, run_options) = (state.clone(), model.clone(), run_options.clone());
-        let (in_flight, output_name, span) = (in_flight.clone(), output_name.clone(), span.clone());
+        let (in_flight, output_names, span) =
+            (in_flight.clone(), output_names.clone(), span.clone());
         async move {
             let session_permit = acquire(&model.permits, session_deadline).await?;
             tokio::task::spawn_blocking(move || {
@@ -930,7 +974,7 @@ async fn infer(
                     &run_options,
                     &input,
                     &data,
-                    &output_name,
+                    &output_names,
                 )
             })
             .await?
@@ -942,7 +986,7 @@ async fn infer(
             .map_err(|_| ApiError::new(StatusCode::GATEWAY_TIMEOUT, "the request timed out"))?,
         None => runs.await,
     }?;
-    let output = answer_body(&name, &output_name, &outputs)?;
+    let output = answer_body(&name, &output_names, &outputs)?;
     span.record("output_bytes", output.body.len() - output.header_length);
 
     Ok((
@@ -1024,6 +1068,16 @@ mod tests {
 
     /// `pixels` are rows of `width` values
     fn infer_request(model: &str, input_name: &str, pixels: &[f32], width: usize) -> Request {
+        infer_request_with_outputs(model, input_name, pixels, width, &[])
+    }
+
+    fn infer_request_with_outputs(
+        model: &str,
+        input_name: &str,
+        pixels: &[f32],
+        width: usize,
+        outputs: &[&str],
+    ) -> Request {
         let data: &[u8] = bytemuck::cast_slice(pixels);
         let header = serde_json::to_vec(&serde_json::json!({
             "inputs": [{
@@ -1032,6 +1086,7 @@ mod tests {
                 "datatype": "FP32",
                 "parameters": { "binary_data_size": data.len() },
             }],
+            "outputs": outputs.iter().map(|name| serde_json::json!({ "name": name })).collect::<Vec<_>>(),
         }))
         .unwrap();
         let mut body = header.clone();
@@ -1164,6 +1219,54 @@ mod tests {
             assert!((value - expected).abs() < 1e-6, "{values:?}");
         }
         assert_eq!(values.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn it_answers_the_requested_outputs_in_their_order() {
+        let (app, _) = app(State::new(config(), ENVIRONMENT.clone()));
+        let load = call(
+            &app,
+            load_request("two_outputs", &model_file("test_two_outputs.onnx")),
+        )
+        .await;
+        assert_eq!(load.status(), StatusCode::OK);
+
+        // the rows whose first value is greater than the second, and their indices
+        let pixels = [0.2f32, 0.1, 0.1, 0.2, 0.3, 0.1];
+        let response = call(
+            &app,
+            infer_request_with_outputs("two_outputs", "X", &pixels, 2, &["rows", "indices"]),
+        )
+        .await;
+        let (header, data) = answer(response).await;
+        assert_eq!(
+            header["outputs"],
+            serde_json::json!([
+                { "name": "rows", "datatype": "FP32", "shape": [2, 2], "parameters": { "binary_data_size": 16 } },
+                { "name": "indices", "datatype": "INT64", "shape": [2], "parameters": { "binary_data_size": 16 } },
+            ])
+        );
+        assert_eq!(pod_vec::<f32>(&data[..16]), [0.2, 0.1, 0.3, 0.1]);
+        assert_eq!(pod_vec::<i64>(&data[16..]), [0, 2]);
+
+        // 4 rows run in blocks of 3 and 1
+        let response = call(
+            &app,
+            infer_request_with_outputs(
+                "two_outputs",
+                "X",
+                &[pixels.as_slice(), &[0.5, 0.4]].concat(),
+                2,
+                &["rows", "indices"],
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let error = body(response).await;
+        assert!(
+            String::from_utf8_lossy(&error).contains("several outputs"),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
@@ -1341,20 +1444,20 @@ mod tests {
             parameters: BinaryDataParameters::default(),
         };
         let data: &[u8] = bytemuck::cast_slice(&[0.1f32, 0.2]);
-        let output_name = model.outputs[0].name.clone();
+        let output_names = [model.outputs[0].name.clone()];
 
         let terminated = RunOptions::new().unwrap();
         terminated.terminate().unwrap();
         assert!(
             model
-                .run(&ENVIRONMENT, &terminated, &input, data, &output_name)
+                .run(&ENVIRONMENT, &terminated, &input, data, &output_names)
                 .is_err()
         );
         // the session is back and runs the next inference
         let run_options = RunOptions::new().unwrap();
         assert!(
             model
-                .run(&ENVIRONMENT, &run_options, &input, data, &output_name)
+                .run(&ENVIRONMENT, &run_options, &input, data, &output_names)
                 .is_ok()
         );
         assert_eq!(model.sessions.lock().unwrap().len(), 1);
