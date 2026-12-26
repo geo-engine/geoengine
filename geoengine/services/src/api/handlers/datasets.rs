@@ -2211,6 +2211,7 @@ mod tests {
         spatial_reference::SpatialReferenceOption,
         util::{Identifier, assert_image_equals, test::assert_eq_two_list_of_tiles},
     };
+    use geoengine_error::{ClassifiedError, ErrorKind};
     use geoengine_operators::{
         engine::{
             ExecutionContext, InitializedVectorOperator, MetaData, MetaDataProvider,
@@ -7530,11 +7531,18 @@ mod tests {
         // a `[Y, X]` variable has no z axis and is one slice
         assert!(check_md_row(flat("md/grid_2d.nc"), |_| {}).await.is_ok());
 
-        // a missing array is an error, not a panic
-        assert!(matches!(
-            check_md_row(series(), |t| t.array_name = "no_such_array".to_owned()).await,
-            Err(AddDatasetMdTilesError::CannotOpenMdTileFile { .. })
-        ));
+        // a missing array or group is an error of the request, not a panic or a server fault
+        for edit in [
+            (|t| t.array_name = "no_such_array".to_owned()) as fn(&mut AddDatasetMdTile),
+            |t| t.array_group = Some("no_such_group".to_owned()),
+        ] {
+            let error = check_md_row(series(), edit).await.unwrap_err();
+            assert!(
+                matches!(error, AddDatasetMdTilesError::CannotOpenMdTileFile { .. }),
+                "{error:?}"
+            );
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error:?}");
+        }
         // every dimension needs exactly one valid role
         let short_mapping = MdRow {
             axis_mapping: vec![MdAxisMapping::Time, MdAxisMapping::Y],

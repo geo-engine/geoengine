@@ -168,6 +168,10 @@ fn tile_file_classification(source: &GdalProcessPoolError) -> ErrorLevel<'_> {
 fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
     match error {
         GdalProcessPoolError::IpcProcessError { source } => {
+            let source = match source {
+                IpcProcessError::OpenMdGroup { source, .. } => source,
+                source => source,
+            };
             source.is_file_not_found()
                 || matches!(
                     source,
@@ -175,7 +179,7 @@ fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
                         kind: IpcProcessGdalErrorKind::AccessDenied
                             | IpcProcessGdalErrorKind::InvalidDataset,
                         ..
-                    }
+                    } | IpcProcessError::NonFiniteMdCoordinate { .. }
                 )
         }
         GdalProcessPoolError::IpcError { .. }
