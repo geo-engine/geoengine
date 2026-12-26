@@ -1106,7 +1106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn md_axis_mapping_survives_ipc_encoding() {
+    fn it_keeps_md_axis_mappings_over_ipc() {
         let mapping = vec![
             MdAxisMapping::Time,
             MdAxisMapping::Fixed { index: 3 },
@@ -1120,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_md_axis_mapping_cases() {
+    fn it_validates_md_axis_mappings() {
         use MdAxisMapping::{Fixed, Time, X, Y};
 
         assert!(validate_md_axis_mapping(&[Y, X], &[10, 20]).is_ok());
@@ -1137,7 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_md_axis_roles_needs_no_sizes() {
+    fn it_validates_md_axis_roles_without_sizes() {
         use MdAxisMapping::{Fixed, Time, X, Y};
 
         assert!(validate_md_axis_roles(&[Y, X]).is_ok());

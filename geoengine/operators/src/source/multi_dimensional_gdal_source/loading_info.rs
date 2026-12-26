@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn z_slices_filters_by_band() {
+    fn it_filters_z_slices_by_band() {
         let files = vec![file(0, 0, 4), file(0, 4, 8), file(1, 0, 8)];
         let loading_info = loading_info(
             files,
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn z_slices_returns_every_file_holding_a_slice() {
+    fn it_returns_every_file_holding_a_z_slice() {
         // two spatial pieces of the same time steps (a mosaic), then a file for the next ones
         let files = vec![file(0, 0, 4), file(0, 0, 4), file(0, 4, 8)];
         let loading_info = loading_info(files, vec![time_variable("temperature")]);
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn z_slices_reports_missing_per_band() {
+    fn it_reports_missing_z_slices_per_band() {
         // band 0 only covers z 0..4, so z 4..8 is a gap
         let files = vec![file(0, 0, 4), file(1, 0, 8)];
         let loading_info = loading_info(
@@ -453,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn variable_names_must_be_unique() {
+    fn it_rejects_duplicate_variable_names() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
             vec![file(0, 0, 1)],
@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn files_must_refer_to_an_existing_variable() {
+    fn it_rejects_files_of_an_unknown_variable() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
             vec![file(1, 0, 1)],
@@ -487,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn time_and_fixed_variables_cannot_mix() {
+    fn it_rejects_mixed_time_and_fixed_variables() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
             vec![file(0, 0, 1), file(1, 0, 1)],
@@ -505,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn variables_may_all_have_no_time_axis() {
+    fn it_accepts_variables_without_a_time_axis() {
         let loading_info = loading_info(
             vec![file(0, 0, 1), file(1, 0, 1)],
             vec![fixed_variable("reflectance"), fixed_variable("brightness")],

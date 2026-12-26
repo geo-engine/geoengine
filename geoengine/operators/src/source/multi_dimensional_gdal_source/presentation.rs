@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_tile_west_of_seam() {
+    fn it_wraps_a_tile_west_of_the_seam() {
         // tile (−1, −1): covers world cols −512..−1 -> presented cols −180..−1 = stored 180..359
         let advises = wrap_read_advises(&wrap_params(), &tile(1.0, ([-512, -512], [-1, -1])));
         assert_eq!(advises.len(), 1);
@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_tile_east_of_seam() {
+    fn it_wraps_a_tile_east_of_the_seam() {
         // tile (0, −1): covers world cols 0..511 -> presented cols 0..179 = stored 0..179
         let advises = wrap_read_advises(&wrap_params(), &tile(1.0, ([-512, 0], [-1, 511])));
         assert_eq!(advises.len(), 1);
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_tile_straddling_seam_splits() {
+    fn it_splits_a_wrapped_tile_that_straddles_the_seam() {
         // a narrow tile crossing world lon 0° splits into two stored runs: lon −10..9 is stored
         // 350..369, lon 10 is stored 10
         let advises = wrap_read_advises(&wrap_params(), &tile(1.0, ([-45, -10], [-36, 10])));
@@ -330,13 +330,13 @@ mod tests {
     }
 
     #[test]
-    fn wrap_tile_outside_presented_extent_is_empty() {
+    fn it_reads_nothing_for_a_wrapped_tile_outside_the_extent() {
         let advises = wrap_read_advises(&wrap_params(), &tile(1.0, ([-45, 200], [-36, 300])));
         assert_eq!(advises, []);
     }
 
     #[test]
-    fn wrap_ascending_y_reads_array_rows_and_flips() {
+    fn it_wraps_an_ascending_y_axis_and_flips_its_rows() {
         // ascending latitudes (row 0 = south), 0..360 stored grid: edges lon 0..360, lat -5..5
         let p = params((0., -5.), (1., 1.), 360, 10);
         let tile_grid = SpatialGridDefinition::new(
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_non_zero_origin_shifts_the_seam() {
+    fn it_shifts_the_seam_for_a_non_zero_origin() {
         // stored lon 10..370 (a whole grid column ahead of 0°): presented lon −180..−1 is
         // stored 170..349 and lon −10..9 straddles the stored edge at 370°
         let p = params((10., 45.), (1., -1.), 360, 10);
@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_presents_the_grid_from_minus_180_whatever_the_stored_origin() {
+    fn it_presents_a_wrapped_grid_from_minus_180_whatever_the_stored_origin() {
         // south-up, lat −5..5: the presented north edge is 5°, the origin is at −180°
         let p = params((0., -5.), (1., 1.), 360, 10);
         let presented =
@@ -437,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_presents_pixel_centre_grids_half_a_pixel_west_of_minus_180() {
+    fn it_presents_pixel_centre_grids_half_a_pixel_west_of_minus_180() {
         // ERA5: lon centres 0, 0.25, .. 359.75, so the stored edges are −0.125 .. 359.875
         let p = params((-0.125, 90.125), (0.25, -0.25), 1440, 721);
         let presented =
@@ -459,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_splits_a_presented_window_at_the_stored_seam() {
+    fn it_splits_a_presented_window_at_the_stored_seam() {
         let raw = SpatialGridDefinition::new(
             GeoTransform::new_unchecked((0., 45.).into(), 1., -1.),
             GridBoundingBox2D::new_unchecked([0, 0], [9, 359]),
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn wrap_validation_rejects_what_it_cannot_show() {
+    fn it_rejects_a_wrap_that_it_cannot_show() {
         let validate = |p: &GdalDatasetParameters| MdPresentation::Wrap180.validate(p);
         assert!(validate(&wrap_params()).is_ok());
         assert!(validate(&params((0., 45.), (1., -1.), 361, 10)).is_err());

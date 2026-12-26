@@ -1629,7 +1629,7 @@ mod tests {
     use httptest::{Expectation, Server, matchers::request, responders};
 
     #[test]
-    fn md_read_window_uses_axis_roles_not_position_assumptions() {
+    fn it_builds_the_md_read_window_from_axis_roles() {
         let mapping = [MdAxisMapping::Y, MdAxisMapping::Time, MdAxisMapping::X];
         let window = GdalReadWindow {
             start_x: 10,
@@ -1723,7 +1723,7 @@ mod tests {
     /// Both fall out of `is_hit` looking only at the path, the open/config options and the open mode.
     #[test]
     #[serial_test::serial]
-    fn dataset_cache_is_keyed_on_the_file_not_the_request() {
+    fn it_keys_the_dataset_cache_on_the_file_not_the_request() {
         let params = get_params();
         let mut holder = GdalDatasetHolder::default();
         assert!(
@@ -1767,7 +1767,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn classic_open_reads_netcdf_subdataset_path() {
+    fn it_opens_a_netcdf_subdataset_path_without_the_multidim_flag() {
         let mut params = get_params();
         params.file_path = format!(
             "NETCDF:{}:/metric_1/ebv_cube",
@@ -3461,7 +3461,7 @@ mod md_slice_tests {
     }
 
     #[test]
-    fn md_slice_without_z_role_is_the_whole_buffer() {
+    fn it_gathers_an_md_slice_without_z_role_as_the_whole_buffer() {
         let mapping = [MdAxisMapping::Y, MdAxisMapping::X];
 
         let slice = gather_md_slice((0..4).collect(), &[2, 2], &mapping, NonZeroUsize::MIN);
@@ -3470,7 +3470,7 @@ mod md_slice_tests {
     }
 
     #[test]
-    fn md_slice_gathers_strided_x_axis() {
+    fn it_gathers_an_md_slice_with_a_strided_x_axis() {
         let mapping = [MdAxisMapping::X, MdAxisMapping::Time, MdAxisMapping::Y];
 
         let slice = gather_md_slice((0..4).collect(), &[2, 1, 2], &mapping, NonZeroUsize::MIN);
@@ -3479,7 +3479,7 @@ mod md_slice_tests {
     }
 
     #[test]
-    fn md_slice_gathers_every_second_row_and_column() {
+    fn it_gathers_every_second_row_and_column_of_an_md_slice() {
         // a 3 x 5 [y, x] slice: rows 0 and 2, columns 0, 2 and 4
         let mapping = [MdAxisMapping::Time, MdAxisMapping::Y, MdAxisMapping::X];
 
@@ -3571,7 +3571,7 @@ mod md_slice_tests {
     }
 
     #[test]
-    fn md_group_segments_skip_empty_segments() {
+    fn it_skips_empty_md_group_segments() {
         assert_eq!(md_group_segments(None).count(), 0);
         assert_eq!(md_group_segments(Some("/")).count(), 0);
         assert_eq!(
