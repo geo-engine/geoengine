@@ -141,21 +141,16 @@ impl MdLoadingInfo {
             time_steps.windows(2).all(|w| w[0] <= w[1]),
             "time_steps must be sorted"
         );
-        let mut bands: Vec<u32> = files.iter().map(|f| f.output_band).collect();
-        bands.sort_unstable();
-        bands.dedup();
-        for band in bands {
-            let band_files: Vec<&MdDatasetFile> =
-                files.iter().filter(|f| f.output_band == band).collect();
-            // ordered by z_start, possibly overlapping (spatial mosaic), and *not* contiguous:
-            // a z index that no file covers is a gap-filling step that `z_slices` reports with
-            // no files, and the reader turns into an empty tile
-            debug_assert!(
-                band_files.windows(2).all(|w| w[0].z_start <= w[1].z_start),
-                "files of a band must be ordered by z_start"
-            );
-        }
-
+        // possibly overlapping (spatial mosaic), and *not* contiguous: a z index that no file covers
+        // is a gap-filling step that `z_slices` reports with no files, and the reader turns into an
+        // empty tile
+        debug_assert!(
+            (0..variables.len()).all(|band| files
+                .iter()
+                .filter(|f| f.output_band as usize == band)
+                .is_sorted_by_key(|f| f.z_start)),
+            "files of a band must be ordered by z_start"
+        );
         debug_assert!(
             files
                 .iter()
