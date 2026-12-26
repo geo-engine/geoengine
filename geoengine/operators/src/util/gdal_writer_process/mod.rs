@@ -17,7 +17,7 @@ use crate::source::gdal_worker_process::process_impl::{
 use crate::util::raster_stream_to_geotiff::{
     GdalCompressionNumThreads, ToGeoTiffProgress, ToGeoTiffProgressConsumer,
 };
-use crate::util::{Result, abortable_query_execution, spawn_blocking};
+use crate::util::{Result, abortable_query_execution, spawn_blocking, spawn_query};
 use bytemuck::NoUninit;
 use futures::StreamExt;
 use futures::future::BoxFuture;
@@ -263,9 +263,7 @@ where
             async move {
                 let mut files: Vec<(TimeInterval, Vec<String>)> = Vec::new();
                 let mut processed_tiles = 0;
-                let mut tile_stream = processor
-                    .raster_query(query_rect.clone(), &query_ctx)
-                    .await?;
+                let mut tile_stream = spawn_query(processor, query_rect, Box::new(query_ctx));
 
                 // a send error means the writer stopped; the bridge result below says why
                 let _ = tx.send(WriterRequest::Begin(begin)).await;
