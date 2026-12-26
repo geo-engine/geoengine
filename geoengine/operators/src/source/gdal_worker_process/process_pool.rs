@@ -2796,6 +2796,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn it_fails_a_start_with_the_last_error_after_the_attempt_limit() {
+        let (broker_tx, _broker_rx) = mpsc::channel(1);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let start = tokio::time::Instant::now();
+
+        let error = GdalProcessPool::create_with_retry::<()>(
+            WorkerId(0),
+            "start",
+            Some(3),
+            &broker_tx,
+            move || {
+                let attempt = counted.fetch_add(1, Ordering::Relaxed) + 1;
+                Err(GdalProcessPoolError::IpcError {
+                    error_str: attempt.to_string(),
+                })
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            GdalProcessPoolError::IpcError { error_str } if error_str == "3"
+        ));
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+        // no wait after the last attempt
+        assert!(start.elapsed() < Duration::from_secs(1 + 2 + 4));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn it_times_out_clearance_when_the_broker_queue_is_full() {
         let (pool, _broker_rx) = pool_with_broker_channel(1);
         let (reply, _response) = oneshot::channel();
