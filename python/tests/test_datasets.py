@@ -1,6 +1,7 @@
 """Tests for the datasets module."""
 
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta
 
 import geoengine_api_client
@@ -389,6 +390,48 @@ class DatasetsTests(unittest.TestCase):
             self.assertEqual(
                 dataset_info.description,
                 "Land Cover 3",  # Now the third value, replaced with new dataset
+            )
+
+    def test_add_md_dataset_tiles(self):
+        """Test that MD tiles are posted in chunks, and an empty list as one empty chunk."""
+
+        def tile(file_path: str) -> geoengine_api_client.AddDatasetMdTile:
+            return geoengine_api_client.AddDatasetMdTile(
+                spatial_partition=ge.SpatialPartition2D(0.0, -8.0, 240.0, 0.0).to_api_dict(),
+                band=0,
+                z_index=0,
+                array_name="temperature",
+                time_steps=[ge.TimeInterval(datetime(2000, 1, 1), datetime(2000, 1, 2)).to_api_dict()],
+                params=geoengine_api_client.GdalDatasetParameters(
+                    file_path=file_path,
+                    rasterband_channel=1,
+                    geo_transform=ge.GeoTransform(
+                        x_min=0.0, y_max=0.0, x_pixel_size=30.0, y_pixel_size=-1.0
+                    ).to_api_dict(),
+                    width=8,
+                    height=8,
+                    file_not_found_handling=geoengine_api_client.FileNotFoundHandling.NODATA,
+                ),
+            )
+
+        # two of the large tiles exceed the 5 MB of a chunk
+        large, other_large, small = tile("a" * 3_000_000), tile("b" * 3_000_000), tile("c.nc")
+
+        for tiles, chunks in [
+            ([small, small], [[small, small]]),
+            ([large, other_large, small], [[large], [other_large, small]]),
+            ([], [[]]),
+        ]:
+            with (
+                unittest.mock.patch("geoengine.datasets.get_session") as get_session,
+                unittest.mock.patch("geoengine_api_client.DatasetsApi") as datasets_api,
+            ):
+                get_session.return_value.configuration = geoengine_api_client.Configuration()
+                ge.add_md_dataset_tiles("md_dataset", tiles, timeout=7)
+
+            self.assertEqual(
+                datasets_api.return_value.add_md_dataset_tiles_handler.call_args_list,
+                [unittest.mock.call("md_dataset", chunk, _request_timeout=7) for chunk in chunks],
             )
 
     def test_add_multiband_gdal_source(self):

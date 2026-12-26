@@ -475,6 +475,22 @@ class OperatorsTests(unittest.TestCase):
             {"type": "MultiBandGdalSource", "params": {"data": "multi_tile"}},
         )
 
+    def test_multi_dimensional_gdal_source(self):
+        from geoengine.datasets import DatasetName
+
+        for dataset in ["md_dataset", DatasetName("md_dataset")]:
+            processing_graph = wb.operators.MultiDimensionalGdalSource(dataset)
+
+            self.assertEqual(
+                processing_graph.to_dict(),
+                {"type": "MultiDimensionalGdalSource", "params": {"data": "md_dataset"}},
+            )
+
+            self.assertEqual(
+                wb.operators.RasterOperator.from_operator_dict(processing_graph.to_dict()).to_dict(),
+                processing_graph.to_dict(),
+            )
+
     def test_band_filter_by_names(self):
         source_operator = wb.operators.MultiBandGdalSource("multi_tile")
 
