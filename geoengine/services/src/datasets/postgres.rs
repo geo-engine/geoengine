@@ -1580,9 +1580,7 @@ fn md_files_from_rows(
 /// The dataset's time axis: the union of every file's per-slice intervals, gap-filled to cover
 /// `query_time`.
 ///
-/// Rows are read in `(band, (time).start, z_index)` order, i.e. by each file's *first* slice, so
-/// the concatenation is only monotonic while no two rows of a band overlap. Sorting gives the
-/// union regardless - and `md_files_from_rows` needs a sorted axis for its
+/// The rows come in no particular order, while `md_files_from_rows` needs a sorted axis for its
 /// `partition_point`. Equal neighbours are the same step stored once per spatial piece (or per
 /// overlapping file), so collapsing them keeps one step instead of N, which would otherwise
 /// leave every file but the first realigned onto one index and the rest of the axis as gap

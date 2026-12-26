@@ -7636,9 +7636,6 @@ mod tests {
         ));
     }
 
-    /// The array check is the only thing standing between a wrong `arrayName` and a dataset
-    /// that reads nothing, so it has to run on every data path - including external, where a
-    /// wrong CRS would otherwise be a permanent mislabel with nothing to catch it.
     /// Reads a tile's MD array header the way the handler does: in a GDAL worker.
     async fn md_tile_info(tile: &AddDatasetMdTile) -> Result<MdArrayInfo, AddDatasetMdTilesError> {
         let pool = geoengine_operators::source::GdalProcessPool::new(
@@ -7763,10 +7760,8 @@ mod tests {
         ));
     }
 
-    /// External data is never opened while a row is validated, so the declared axis is the
-    /// only thing that can be wrong about such a row. Out-of-order steps derive an inverted
-    /// file extent and a hole shifts every later slice - both have to be rejected on every
-    /// data path, not just the ones where a file can be opened.
+    /// Out-of-order steps derive an inverted file extent and a hole shifts every later slice, so
+    /// both have to be rejected on every data path, before the file is opened.
     #[test]
     fn it_rejects_a_bad_axis_on_external_rows() {
         let (md, tiles) = md_dataset_meta(
