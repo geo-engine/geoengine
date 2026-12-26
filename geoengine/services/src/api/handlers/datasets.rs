@@ -7116,6 +7116,27 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_rejects_md_tiles_for_a_dataset_that_is_not_md(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (_, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+        let (_, ndvi) = crate::util::tests::add_ndvi_to_datasets(&app_ctx).await;
+
+        let session = admin_login(&app_ctx).await;
+        let res = post_md_tiles(&app_ctx, session.id(), &ndvi.into(), &tiles).await?;
+
+        ProblemDetails::assert(
+            res,
+            400,
+            "dataset-is-not-md-gdal",
+            "Cannot add MD tiles to dataset that is not an MultiDimensionalGdalSource",
+        )
+        .await;
+
+        Ok(())
+    }
+
+    #[ge_context::test]
     async fn it_rejects_an_md_dataset_without_variables(
         app_ctx: PostgresContext<NoTls>,
     ) -> Result<()> {
