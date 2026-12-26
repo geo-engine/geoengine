@@ -600,7 +600,7 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
     Ok(StatusCode::OK)
 }
 
-/// Reads the shape and declared CRS of the tile's MD array in a GDAL worker.
+/// Reads the header of the tile's MD array in a GDAL worker.
 async fn read_md_tile_info(
     reader: &GdalPoolReader,
     tile: &AddDatasetMdTile,
@@ -620,7 +620,7 @@ async fn read_md_tile_info(
 
 /// Checks a tile's declared metadata against the array it names.
 ///
-/// This is the only place a wrong axis size, grid, slice count or CRS can be caught, so
+/// This is the only place a wrong data type, axis size, grid, slice count or CRS can be caught, so
 /// it runs on every data path, external included. `shape` comes from [`read_md_tile_info`].
 fn check_md_tile_against_array(
     tile: &AddDatasetMdTile,
@@ -629,6 +629,15 @@ fn check_md_tile_against_array(
     dataset_descriptor: &RasterResultDescriptor,
 ) -> Result<(), AddDatasetMdTilesError> {
     let file_path = tile.params.file_path.to_string_lossy().to_string();
+
+    ensure!(
+        shape.data_type == dataset_descriptor.data_type,
+        MdTileDataTypeMismatch {
+            expected: dataset_descriptor.data_type,
+            found: shape.data_type,
+            file_path,
+        }
+    );
 
     geoengine_operators::source::validate_md_axis_mapping(axis_mapping, &shape.axis_sizes)
         .map_err(|details| AddDatasetMdTilesError::MdTileAxisMappingInvalid {
@@ -7703,6 +7712,22 @@ mod tests {
             );
             assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error:?}");
         }
+        // the dataset declares F32, the file stores packed integers
+        assert!(matches!(
+            check_md_row(
+                MdRow {
+                    axis_mapping: vec![MdAxisMapping::Y, MdAxisMapping::X],
+                    ..MdRow::of("md/packed.nc", "Band1", 0, 1)
+                },
+                |_| {}
+            )
+            .await,
+            Err(AddDatasetMdTilesError::MdTileDataTypeMismatch {
+                expected: geoengine_datatypes::raster::RasterDataType::F32,
+                found: geoengine_datatypes::raster::RasterDataType::I16,
+                ..
+            })
+        ));
         // every dimension needs exactly one valid role
         let short_mapping = MdRow {
             axis_mapping: vec![MdAxisMapping::Time, MdAxisMapping::Y],

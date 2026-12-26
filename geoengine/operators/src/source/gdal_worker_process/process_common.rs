@@ -184,7 +184,7 @@ pub struct MdArrayRead {
 pub enum GdalHeaderKind {
     /// The data type and levels of band `rasterband_channel` and the dataset's CRS.
     Raster,
-    /// The shape and declared CRS of the MD array `array_name` (in `group`).
+    /// The data type, shape and declared CRS of the MD array `array_name` (in `group`).
     MdArray {
         group: Option<String>,
         array_name: String,
@@ -315,9 +315,11 @@ pub struct RasterLevelLayout {
     pub block_size_y: usize,
 }
 
-/// The shape and declared CRS of a multidim array, as read from its header.
+/// The data type, shape and declared CRS of a multidim array, as read from its header.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct MdArrayInfo {
+    /// the stored type, before scale and offset are applied, as an MD read returns its values
+    pub data_type: RasterDataType,
     /// the size of each array dimension, in source order
     pub axis_sizes: Vec<usize>,
     /// the array's CRS as GDAL resolves it, else its `crs`, `spatial_ref` or `grid_mapping`

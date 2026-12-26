@@ -188,6 +188,7 @@ fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
                             | IpcProcessGdalErrorKind::InvalidDataset,
                         ..
                     } | IpcProcessError::NonFiniteMdCoordinate { .. }
+                        | IpcProcessError::DataType { .. }
                 )
         }
         GdalProcessPoolError::IpcError { .. }
@@ -254,6 +255,15 @@ pub enum AddDatasetMdTilesError {
     )]
     MdTileUnpresentable {
         source: geoengine_operators::source::MultiDimensionalGdalSourceError,
+        file_path: String,
+    },
+    #[error(
+        invalid_input,
+        "MD tile '{file_path}' has an array of type {found:?}, but the dataset declares {expected:?}"
+    )]
+    MdTileDataTypeMismatch {
+        expected: geoengine_datatypes::raster::RasterDataType,
+        found: geoengine_datatypes::raster::RasterDataType,
         file_path: String,
     },
     #[error(

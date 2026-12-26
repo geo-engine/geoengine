@@ -20,7 +20,7 @@ use gdal::{
     Dataset as GdalDataset, DatasetOptions, GdalOpenFlags, Metadata as GdalMetadata,
     cpl::CslStringList,
     errors::GdalError,
-    raster::{GdalType, RasterBand as GdalRasterBand},
+    raster::{GdalDataType, GdalType, RasterBand as GdalRasterBand},
     spatial_ref::SpatialRef,
 };
 use gdal_sys::{GDALGetDataCoverageStatus, VSICurlPartialClearCache};
@@ -1178,7 +1178,7 @@ impl GdalHandling {
         })
     }
 
-    /// Reads the shape and declared CRS of a multidimensional array, without pixel data. It
+    /// Reads the header of a multidimensional array ([`MdArrayInfo`]), without pixel data. It
     /// continues the retries from `progress` and defers rate limited ones to the caller, see
     /// [`Self::open_with_retry`]. The result is an error if the file, group or array cannot be
     /// opened.
@@ -1431,11 +1431,22 @@ fn md_array_crs(
     })
 }
 
-/// The shape, CRS attribute and coordinates of an open MD array.
+/// The data type, shape, CRS attribute and coordinates of an open MD array.
 fn md_array_info(
     group: &gdal::raster::Group<'_>,
     md_array: &gdal::raster::MDArray<'_>,
 ) -> Result<MdArrayInfo, IpcProcessError> {
+    let gdal_data_type = md_array.datatype().numeric_datatype();
+    let data_type = GdalDataType::try_from(gdal_data_type)
+        .ok()
+        .and_then(|data_type| RasterDataType::from_gdal_data_type(data_type).ok())
+        .ok_or_else(|| IpcProcessError::DataType {
+            datatype: format!(
+                "MD array of class {:?} with GDAL data type {gdal_data_type}",
+                md_array.datatype().class()
+            )
+            .into(),
+        })?;
     let dimensions = md_array.dimensions()?;
     let axis_sizes = dimensions
         .iter()
@@ -1451,6 +1462,7 @@ fn md_array_info(
         .map(|dimension| md_axis_coordinates(group, dimension))
         .collect::<Result<_, _>>()?;
     Ok(MdArrayInfo {
+        data_type,
         axis_sizes,
         crs,
         coordinates,
