@@ -1449,7 +1449,7 @@ where
                 time_interval_intersects(time, $3) AND
                 band = ANY($4)
             ORDER BY
-                band, (time).start, z_index",
+                band, (time).start, z_index, id",
                 &[
                     &self.dataset_id,
                     &first,
@@ -1571,6 +1571,7 @@ fn md_files_from_rows(
             local_offset,
             steps: intervals,
             output_band: row.get(1),
+            z_index: row.get(0),
         });
     }
 
@@ -1947,6 +1948,8 @@ where
 
         batch_insert_md_tiles(&tx, dataset, &tiles).await?;
 
+        validate_md_z_index(&tx, dataset, &tiles).await?;
+
         update_dataset_extents(
             &tx,
             dataset,
@@ -2038,6 +2041,48 @@ async fn validate_md_tiles(
     if !duplicates.is_empty() {
         return Err(Error::DuplicateMdTiles {
             files: duplicates.iter().map(|row| row.get(0)).collect(),
+        });
+    }
+
+    Ok(())
+}
+
+/// Rejects a batch if one of its rows overlaps another row of the same band and `z_index` in
+/// space and time, as neither would win there. Runs after the insert, so that it also compares
+/// the rows of the batch with each other.
+async fn validate_md_z_index(
+    tx: &Transaction<'_>,
+    dataset: DatasetId,
+    tiles: &[AddDatasetMdTile],
+) -> Result<()> {
+    let batch = tiles
+        .iter()
+        .map(|tile| tile.params.file_path.to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    let conflicts = tx
+        .query(
+            r#"
+                SELECT DISTINCT
+                    (b.gdal_params).file_path
+                FROM
+                    dataset_md_tiles a JOIN dataset_md_tiles b
+                    ON (a.dataset_id = b.dataset_id AND
+                        a.band = b.band AND
+                        a.z_index = b.z_index AND
+                        a.id != b.id AND
+                        TIME_INTERVAL_INTERSECTS(a.time, b.time) AND
+                        SPATIAL_PARTITION2D_INTERSECTS(a.bbox, b.bbox))
+                WHERE
+                    b.dataset_id = $1 AND
+                    (b.gdal_params).file_path = ANY($2);
+                "#,
+            &[&dataset, &batch],
+        )
+        .await?;
+
+    if !conflicts.is_empty() {
+        return Err(Error::DatasetTileZIndexConflict {
+            files: conflicts.iter().map(|row| row.get(0)).collect(),
         });
     }
 

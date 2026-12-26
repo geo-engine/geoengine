@@ -7278,6 +7278,60 @@ mod tests {
         Ok(())
     }
 
+    /// Where files of a band overlap, the one with the higher `z_index` wins, also if it starts
+    /// earlier; two overlapping files with the same `z_index` have no winner and are rejected.
+    #[ge_context::test]
+    async fn it_orders_overlapping_md_files_by_z_index(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let row = |path, z_start, z_index| MdRow {
+            z_index,
+            ..MdRow::of(path, "temperature", z_start, 4)
+        };
+        let (meta_data, tiles) = md_dataset_meta(
+            &[
+                row("md/time_series_split_a.nc", 0, 10),
+                row("md/time_series_split_b.nc", 2, 0),
+            ],
+            vec![api_band("temperature")],
+        );
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let mut same_z_index = tiles.clone();
+        same_z_index[0].z_index = 0;
+        assert!(matches!(
+            add_md_dataset(&db, "md same z index", meta_data.clone(), same_z_index).await,
+            Err(crate::error::Error::DatasetTileZIndexConflict { .. })
+        ));
+
+        let id_and_name = add_md_dataset(&db, "md overlap", meta_data, tiles).await?;
+        let loading_info = md_provider(&db, id_and_name.id)
+            .await?
+            .loading_info(md_query(RasterQueryRectangle::new(
+                geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                TimeInterval::new_unchecked(MD_EPOCH_2000, MD_EPOCH_2000 + 6 * MD_DAY),
+                BandSelection::first(),
+            )))
+            .await?;
+
+        let slices = loading_info.z_slices(&[2], 0);
+        let painted: Vec<_> = slices[0]
+            .reads
+            .iter()
+            .map(|read| loading_info.files()[read.file_idx].params.file_path.clone())
+            .collect();
+        assert_eq!(painted.len(), 2);
+        assert!(
+            painted[1].ends_with("time_series_split_a.nc"),
+            "the file with the higher z_index must be painted last: {painted:?}"
+        );
+
+        Ok(())
+    }
+
     /// Variables need not have the same files: here `precipitation` lacks the middle file.
     /// The axis must still be the union over all bands, whichever bands a query selects. An
     /// axis built from one band would hold a single gap step for days 5..9, and

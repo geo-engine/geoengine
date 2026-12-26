@@ -59,6 +59,8 @@ pub struct MdDatasetFile {
     /// index into `GdalMdMetaData::variables` of the variable this file holds
     #[serde(default)]
     pub output_band: u32,
+    /// where files of one band overlap in a time step, the one with the higher `z_index` wins
+    pub z_index: i64,
 }
 
 /// The query for an `MdLoadingInfo`. Set `fetch_files` to false to get only the time steps,
@@ -212,7 +214,7 @@ impl MdLoadingInfo {
     /// Maps each ascending global z index to every file of `output_band` that holds it, with
     /// the file-local z index in each; a z index that no file covers maps to no files.
     /// Several files hold one z index when they are spatial pieces of the same time step;
-    /// the reader blits them into one tile.
+    /// the reader blits them into one tile, so they are in ascending `z_index` order.
     #[must_use]
     pub fn z_slices(&self, global_z: &[usize], output_band: u32) -> Vec<ZSlice> {
         // candidate files of the requested band, sorted by z_start.
@@ -237,10 +239,15 @@ impl MdLoadingInfo {
             .map(|&gz| {
                 let first = candidates.partition_point(|&i| self.files[i].z_start + longest <= gz);
                 let last = candidates.partition_point(|&i| self.files[i].z_start <= gz);
-                let covering = candidates[first..last]
+                let mut covering: Vec<usize> = candidates[first..last]
                     .iter()
-                    .filter(|&&i| gz < self.files[i].z_end)
-                    .map(|&file_idx| {
+                    .copied()
+                    .filter(|&i| gz < self.files[i].z_end)
+                    .collect();
+                covering.sort_by_key(|&i| self.files[i].z_index);
+                let reads = covering
+                    .into_iter()
+                    .map(|file_idx| {
                         let file = &self.files[file_idx];
                         MdTileRequest {
                             file_idx,
@@ -248,10 +255,7 @@ impl MdLoadingInfo {
                         }
                     })
                     .collect();
-                ZSlice {
-                    z: gz,
-                    reads: covering,
-                }
+                ZSlice { z: gz, reads }
             })
             .collect()
     }
@@ -308,6 +312,7 @@ mod tests {
             local_offset: 0,
             steps: intervals,
             output_band: band,
+            z_index: 0,
         }
     }
 
@@ -399,6 +404,36 @@ mod tests {
             }
         );
         assert_eq!(slices[5].reads.len(), 1);
+    }
+
+    /// The reader paints the files of a slice in order, so the higher `z_index` must come last,
+    /// even if its file starts earlier.
+    #[test]
+    fn it_orders_the_files_of_a_slice_by_z_index() {
+        let top = MdDatasetFile {
+            z_index: 10,
+            ..file(0, 0, 5, 5)
+        };
+        let loading_info = loading_info(
+            vec![top, file(0, 3, 8, 5)],
+            vec![time_variable("temperature")],
+        );
+
+        let slices = loading_info.z_slices(&[4], 0);
+
+        assert_eq!(
+            slices[0].reads,
+            vec![
+                MdTileRequest {
+                    file_idx: 1,
+                    local_z: 1
+                },
+                MdTileRequest {
+                    file_idx: 0,
+                    local_z: 4
+                },
+            ]
+        );
     }
 
     #[test]
