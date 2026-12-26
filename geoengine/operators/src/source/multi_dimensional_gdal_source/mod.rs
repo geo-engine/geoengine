@@ -58,9 +58,10 @@ mod loading_info;
 mod presentation;
 mod reader;
 
-pub use error::MultiDimensionalGdalSourceError;
+pub use error::{MdVariablesError, MultiDimensionalGdalSourceError};
 pub use loading_info::{
     GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle, MdVariable,
+    validate_md_variables,
 };
 pub use presentation::MdPresentation;
 

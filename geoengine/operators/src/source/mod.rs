@@ -29,8 +29,8 @@ pub use self::multi_band_gdal_source::{
 };
 pub use self::multi_dimensional_gdal_source::{
     GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle, MdPresentation,
-    MdVariable, MultiDimensionalGdalSource, MultiDimensionalGdalSourceError,
-    MultiDimensionalGdalSourceParameters,
+    MdVariable, MdVariablesError, MultiDimensionalGdalSource, MultiDimensionalGdalSourceError,
+    MultiDimensionalGdalSourceParameters, validate_md_variables,
 };
 pub use self::ogr_source::{
     AttributeFilter, CsvHeader, FormatSpecifics, OgrSource, OgrSourceColumnSpec, OgrSourceDataset,

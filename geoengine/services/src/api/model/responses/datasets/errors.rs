@@ -42,6 +42,14 @@ pub enum CreateDatasetError {
         "MD variable '{variable}' has an invalid axis mapping: {details}"
     )]
     MdVariableAxisMappingInvalid { variable: String, details: String },
+    #[error(
+        invalid_input,
+        caused_by,
+        "The variables of the MD dataset cannot be queried together"
+    )]
+    MdVariablesInvalid {
+        source: geoengine_operators::source::MdVariablesError,
+    },
 }
 
 problem_response_error!(CreateDatasetError);

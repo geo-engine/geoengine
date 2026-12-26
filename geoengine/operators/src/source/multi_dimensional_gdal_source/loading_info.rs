@@ -2,8 +2,9 @@ use geoengine_datatypes::primitives::{
     CacheHint, CacheTtlSeconds, RasterQueryRectangle, TimeInterval,
 };
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 
-use super::error::MultiDimensionalGdalSourceError;
+use super::error::{InvalidVariables, MdVariablesError, MultiDimensionalGdalSourceError};
 use super::reader::MdTileRequest;
 use crate::engine::RasterResultDescriptor;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, MdAxisMapping};
@@ -34,6 +35,32 @@ pub struct MdVariable {
     pub name: String,
     /// one entry per source dimension, in array order
     pub axis_mapping: Vec<MdAxisMapping>,
+}
+
+/// Checks what the variables of a dataset have to share to be queried together: unique names, and
+/// a time axis in all of them or in none.
+pub fn validate_md_variables(variables: &[MdVariable]) -> Result<(), MdVariablesError> {
+    for (i, variable) in variables.iter().enumerate() {
+        if variables[..i]
+            .iter()
+            .any(|other| other.name == variable.name)
+        {
+            return Err(MdVariablesError::DuplicateVariableName {
+                name: variable.name.clone(),
+            });
+        }
+    }
+    // shortcut: every variable's time axis is the one shared `time_steps`, so a variable
+    // with a `Time` dimension cannot be mixed with one that has none, upgrade when each
+    // variable can carry its own axis
+    let with_time = variables
+        .iter()
+        .filter(|variable| variable.axis_mapping.contains(&MdAxisMapping::Time))
+        .count();
+    if with_time != 0 && with_time != variables.len() {
+        return Err(MdVariablesError::MixedZAxisKinds);
+    }
+    Ok(())
 }
 
 /// One MD array file together with its slice range within the concatenated z axis.
@@ -100,16 +127,7 @@ impl MdLoadingInfo {
         cache_ttl: Option<CacheTtlSeconds>,
         wrap: bool,
     ) -> Result<Self, MultiDimensionalGdalSourceError> {
-        for (i, variable) in variables.iter().enumerate() {
-            if variables[..i]
-                .iter()
-                .any(|other| other.name == variable.name)
-            {
-                return Err(MultiDimensionalGdalSourceError::DuplicateVariableName {
-                    name: variable.name.clone(),
-                });
-            }
-        }
+        validate_md_variables(&variables).context(InvalidVariables)?;
         if let Some(file) = files
             .iter()
             .find(|f| f.output_band as usize >= variables.len())
@@ -118,16 +136,6 @@ impl MdLoadingInfo {
                 index: file.output_band,
                 count: variables.len(),
             });
-        }
-        // shortcut: every variable's time axis is the one shared `time_steps`, so a variable
-        // with a `Time` dimension cannot be mixed with one that has none, upgrade when each
-        // variable can carry its own axis
-        let with_time = variables
-            .iter()
-            .filter(|variable| variable.axis_mapping.contains(&MdAxisMapping::Time))
-            .count();
-        if with_time != 0 && with_time != variables.len() {
-            return Err(MultiDimensionalGdalSourceError::MixedZAxisKinds);
         }
 
         debug_assert!(!time_steps.is_empty(), "time_steps must not be empty");
@@ -476,7 +484,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(MultiDimensionalGdalSourceError::DuplicateVariableName { name }) if name == "temperature"
+            Err(MultiDimensionalGdalSourceError::InvalidVariables {
+                source: MdVariablesError::DuplicateVariableName { name }
+            }) if name == "temperature"
         ));
     }
 
@@ -508,7 +518,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(MultiDimensionalGdalSourceError::MixedZAxisKinds)
+            Err(MultiDimensionalGdalSourceError::InvalidVariables {
+                source: MdVariablesError::MixedZAxisKinds
+            })
         ));
     }
 

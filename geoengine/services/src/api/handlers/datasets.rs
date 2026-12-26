@@ -2011,7 +2011,7 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
 }
 
 /// The per-dataset rules every MD tile relies on: one variable per band, each with valid axis
-/// roles.
+/// roles, that can be queried together.
 fn validate_md_meta_data(
     md: &crate::api::model::operators::GdalMdMetaData,
 ) -> Result<(), CreateDatasetError> {
@@ -2023,20 +2023,17 @@ fn validate_md_meta_data(
             bands: md.result_descriptor.bands.count(),
         }
     );
-    for variable in &md.variables {
-        let axis_mapping: Vec<geoengine_operators::source::MdAxisMapping> = variable
-            .axis_mapping
-            .iter()
-            .map(|&axis| axis.into())
-            .collect();
-        geoengine_operators::source::validate_md_axis_roles(&axis_mapping).map_err(|details| {
-            CreateDatasetError::MdVariableAxisMappingInvalid {
+    let variables: Vec<geoengine_operators::source::MdVariable> =
+        md.variables.iter().cloned().map(Into::into).collect();
+    for variable in &variables {
+        geoengine_operators::source::validate_md_axis_roles(&variable.axis_mapping).map_err(
+            |details| CreateDatasetError::MdVariableAxisMappingInvalid {
                 variable: variable.name.clone(),
                 details,
-            }
-        })?;
+            },
+        )?;
     }
-    Ok(())
+    geoengine_operators::source::validate_md_variables(&variables).context(MdVariablesInvalid)
 }
 
 /// Creates a new dataset referencing files.
@@ -6860,6 +6857,24 @@ mod tests {
         Ok(send_test_request(req, app_ctx.clone()).await)
     }
 
+    /// Replaces the loading info of the MD dataset `dataset_name` by `meta_data`.
+    async fn put_md_loading_info(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        dataset_name: &DatasetName,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<TestResponse> {
+        let meta_data: MetaDataDefinition =
+            crate::datasets::storage::MetaDataDefinition::from(meta_data).into();
+        let req = TestRequest::put()
+            .uri(&format!("/dataset/{dataset_name}/loadingInfo"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&meta_data)?);
+        Ok(send_test_request(req, app_ctx.clone()).await)
+    }
+
     /// Posts `tiles` to the MD dataset `dataset_name`.
     async fn post_md_tiles(
         app_ctx: &PostgresContext<NoTls>,
@@ -7154,6 +7169,48 @@ mod tests {
             "MD variable 'temperature' has an invalid axis mapping",
         )
         .await;
+
+        Ok(())
+    }
+
+    /// Two variables of one name, or only one of two with a time axis, fail every query, so they
+    /// are rejected when the dataset is created or its loading info is updated.
+    #[ge_context::test]
+    async fn it_rejects_md_variables_that_cannot_be_queried_together(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+        let bands = || vec![api_band("temperature"), api_band("precipitation")];
+        let detail = "The variables of the MD dataset cannot be queried together";
+
+        let (valid, _) = md_dataset_meta(&gap_rows(), bands());
+        let mut same_name = valid.clone();
+        same_name.variables[1].name = "temperature".to_owned();
+        let mut mixed_time = valid.clone();
+        mixed_time.variables[1].axis_mapping[0] =
+            geoengine_operators::source::MdAxisMapping::Fixed { index: 0 };
+
+        let dataset_name = post_md_dataset(&app_ctx, session.id(), "md variables", valid).await?;
+
+        for (invalid, cause) in [
+            (
+                same_name,
+                "The variable name 'temperature' is used more than once",
+            ),
+            (
+                mixed_time,
+                "Some variables have a time axis and some have none, but all variables must share one time axis",
+            ),
+        ] {
+            let res =
+                send_md_dataset(&app_ctx, session.id(), "md invalid", invalid.clone()).await?;
+            ProblemDetails::assert_with_causes(res, 400, "md-variables-invalid", detail, &[cause])
+                .await;
+
+            let res = put_md_loading_info(&app_ctx, session.id(), &dataset_name, invalid).await?;
+            ProblemDetails::assert_with_causes(res, 400, "md-variables-invalid", detail, &[cause])
+                .await;
+        }
 
         Ok(())
     }
