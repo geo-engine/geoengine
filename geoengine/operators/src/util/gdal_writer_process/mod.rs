@@ -170,7 +170,7 @@ fn tile_request<P: Pixel + NoUninit>(
     })
 }
 
-/// Writes the raster stream of `query_rect` into one file per time step in `out_dir`,
+/// Writes the raster stream of `query_rect` into one file per time step and band in `out_dir`,
 /// using a `gdalwriter-process` spawned with `worker_config`. Reports each written tile to
 /// `progress_consumer`.
 ///
