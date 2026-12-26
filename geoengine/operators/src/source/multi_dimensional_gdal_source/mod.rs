@@ -1078,6 +1078,7 @@ mod tests {
             .await
             .unwrap()
             .optimize(geoengine_datatypes::primitives::SpatialResolution::new_unchecked(1.0, 1.0))
+            .await
             .unwrap();
         let TypedRasterOperator::MultiDimensionalGdalSource(optimized) = optimized else {
             panic!("the optimized operator should be an MD GDAL source, was {optimized:?}");
@@ -1089,6 +1090,7 @@ mod tests {
             .await
             .unwrap()
             .optimize(geoengine_datatypes::primitives::SpatialResolution::new_unchecked(1.0, 1.0))
+            .await
             .expect_err("level 3 is no power of two");
         assert!(
             matches!(
