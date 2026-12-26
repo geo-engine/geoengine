@@ -212,6 +212,7 @@ impl<Op, Columns> InitializedStatistics<Op, Columns> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedStatistics<Box<dyn InitializedVectorOperator>, String> {
     fn result_descriptor(&self) -> &PlotResultDescriptor {
         &self.result_descriptor
@@ -232,20 +233,23 @@ impl InitializedPlotOperator for InitializedStatistics<Box<dyn InitializedVector
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
         Ok(Statistics {
             params: self.optimized_params(self.columns.clone()),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Vector(self.source.optimize(target_resolution)?),
+                source: RasterOrVectorOperator::Vector(
+                    self.source.optimize(target_resolution).await?,
+                ),
             },
         }
         .typed())
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator
     for InitializedStatistics<Box<dyn InitializedRasterOperator>, SelectedBand>
 {
@@ -268,7 +272,7 @@ impl InitializedPlotOperator
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
@@ -276,10 +280,9 @@ impl InitializedPlotOperator
             params: self
                 .optimized_params(self.columns.iter().map(|band| band.name.clone()).collect()),
             sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Raster(optimize_raster_plot_source(
-                    self.source.as_ref(),
-                    target_resolution,
-                )?),
+                source: RasterOrVectorOperator::Raster(
+                    optimize_raster_plot_source(self.source.as_ref(), target_resolution).await?,
+                ),
             },
         }
         .typed())

@@ -97,7 +97,7 @@
                 </geoengine-operator-output-name>
                 <geoengine-symbology-creator #symbologyCreator />
                 @if (lastError(); as lastError) {
-                    <p class="error">{{ lastError }}</p>
+                    <geoengine-error-message class="error" [error]="lastError" defaultMessage="Could not add the layer" />
                 }
             </ng-container>
             <ng-container actions>

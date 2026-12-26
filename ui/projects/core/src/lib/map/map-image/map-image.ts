@@ -1,5 +1,5 @@
 import {Signal, inject, signal} from '@angular/core';
-import {NotificationService, errorMessage} from '@geoengine/common';
+import {NotificationService} from '@geoengine/common';
 import {MapContainerComponent} from '../map-container/map-container.component';
 
 /**
@@ -44,7 +44,7 @@ export function mapImageDownload(): MapImageDownload {
                 link.click();
                 link.remove();
             } catch (error) {
-                notificationService.error(`The map image could not be created: ${errorMessage(error)}`);
+                await notificationService.errorOf(error, 'Unknown error', 'The map image could not be created');
             } finally {
                 loading.set(false);
             }

@@ -348,7 +348,7 @@ macro_rules! impl_wildlive_traits {
                 let auth = $request_auth
                     .await
                     .map_err(|error| geoengine_operators::error::Error::MetaData {
-                        source: Box::new(error),
+                        source: geoengine_error::ClassifiedBox::boxed(error),
                     })?;
                 $self.connector().ogr_meta_data_as(&auth, id).await
             }
@@ -746,7 +746,7 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
 
         self.meta_data(layer_id, auth).await.map_err(|error| {
             geoengine_operators::error::Error::MetaData {
-                source: Box::new(error),
+                source: geoengine_error::ClassifiedBox::boxed(error),
             }
         })
     }

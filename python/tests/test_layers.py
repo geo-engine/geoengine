@@ -4,7 +4,7 @@ import unittest
 from uuid import UUID
 
 import geoengine as ge
-from geoengine import BadRequestException, StoredDataset, api
+from geoengine import NotFoundException, StoredDataset, api
 from geoengine.layers import Layer, LayerId, LayerProviderId
 from geoengine.permissions import REGISTERED_USER_ROLE_ID, Permission, PermissionListing, Role
 from geoengine.resource_identifier import LAYER_DB_PROVIDER_ID, Resource
@@ -115,18 +115,6 @@ class LayerTests(unittest.TestCase):
                             description="Land cover classes from MODIS without a time",
                         ),
                         ge.LayerListing(
-                            listing_id=ge.LayerId("cd1e7d80-dd84-488c-9440-cf7bac70a143"),
-                            provider_id=LAYER_DB_PROVIDER_ID,
-                            name="NDVI",
-                            description="Monthly NDVI from MODIS in the first half of 2014",
-                        ),
-                        ge.LayerListing(
-                            listing_id=ge.LayerId("7ce0e68e-59bc-48f3-a87b-69e781018ed6"),
-                            provider_id=LAYER_DB_PROVIDER_ID,
-                            name="NDVI UTM 32N",
-                            description="NDVI of April 2014 over Central Europe in EPSG:32632",
-                        ),
-                        ge.LayerListing(
                             listing_id=ge.LayerCollectionId("52ef9e16-acd1-4c61-9a80-7d5b335d0d5a"),
                             provider_id=LAYER_DB_PROVIDER_ID,
                             name="Natural Earth II – R",
@@ -137,6 +125,18 @@ class LayerTests(unittest.TestCase):
                             provider_id=LAYER_DB_PROVIDER_ID,
                             name="Natural Earth II – RGB",
                             description="A raster with three bands for RGB visualization",
+                        ),
+                        ge.LayerListing(
+                            listing_id=ge.LayerId("cd1e7d80-dd84-488c-9440-cf7bac70a143"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="NDVI",
+                            description="Monthly NDVI from MODIS in the first half of 2014",
+                        ),
+                        ge.LayerListing(
+                            listing_id=ge.LayerId("7ce0e68e-59bc-48f3-a87b-69e781018ed6"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="NDVI UTM 32N",
+                            description="NDVI of April 2014 over Central Europe in EPSG:32632",
                         ),
                         ge.LayerListing(
                             listing_id=ge.LayerId("ecbbaca1-e804-493a-9e4c-79da1f8283b8"),
@@ -258,8 +258,10 @@ class LayerTests(unittest.TestCase):
                 metadata={},
             )
 
-            with self.assertRaises(BadRequestException):
+            with self.assertRaises(NotFoundException) as ctx:
                 layer.save_as_dataset()
+
+            self.assertEqual(ge.GeoEngineException(ctx.exception).name, "unknown-provider-id")
 
     def test_layer_repr_html_does_not_crash(self):
         """Test `layer._repr_html_`."""

@@ -74,6 +74,7 @@ impl RasterOperator for RasterTypeConversion {
     span_fn!(RasterTypeConversion);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRasterTypeConversionOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -104,7 +105,7 @@ impl InitializedRasterOperator for InitializedRasterTypeConversionOperator {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -113,7 +114,7 @@ impl InitializedRasterOperator for InitializedRasterTypeConversionOperator {
                 output_data_type: self.result_descriptor.data_type,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

@@ -199,6 +199,6 @@ class WmsTests(unittest.TestCase):
 
                 self.assertEqual(
                     str(ctx.exception),
-                    "OGC API error: \n        Could not open gdal dataset for file path "
-                    '"test_data/does_not_exist"\n    ',
+                    "\n        Could not open gdal dataset for file path "
+                    '"test_data/does_not_exist"\n     (OGC API error)',
                 )

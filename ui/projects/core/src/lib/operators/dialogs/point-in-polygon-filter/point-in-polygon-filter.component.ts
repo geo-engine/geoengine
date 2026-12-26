@@ -13,7 +13,6 @@ import {
     colorToDict,
     geoengineValidators,
     FxLayoutDirective,
-    GeoEngineError,
 } from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
@@ -101,7 +100,7 @@ export class PointInPolygonFilterOperatorComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+            await this.notificationService.errorOf(error, 'Could not add the layer');
         }
     }
 }

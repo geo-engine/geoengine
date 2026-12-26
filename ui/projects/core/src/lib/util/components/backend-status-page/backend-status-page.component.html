@@ -48,7 +48,7 @@
                 </mat-list-item>
                 <mat-list-item>
                     <h3 matLine>Error message</h3>
-                    <p class="error" matLine>{{ error.message }}</p>
+                    <geoengine-error-message class="error" matLine [error]="error" defaultMessage="Unknown error" />
                 </mat-list-item>
             </mat-card-content>
         }

@@ -28,6 +28,7 @@ const WAIT_FOR_PROJECT = {timeout: 5000};
 describe('test project methods in projectService', () => {
     let notificationServiceSpy: {
         error: Mock;
+        errorOf: Mock;
     };
     let mapServiceSpy: {
         viewportSize: WritableSignal<ViewportSize>;
@@ -58,6 +59,7 @@ describe('test project methods in projectService', () => {
     beforeEach(() => {
         notificationServiceSpy = {
             error: vi.fn().mockName('NotificationService.error'),
+            errorOf: vi.fn().mockName('NotificationService.errorOf'),
         };
         mapServiceSpy = {
             viewportSize: signal<ViewportSize>({extent: [0, 0, 100, 100], resolution: 10}),
@@ -218,7 +220,7 @@ describe('test project methods in projectService', () => {
             TestBed.tick();
 
             await vi.waitFor(() => expect(projectService.project()?.id).toBe('new-project'), WAIT_FOR_PROJECT);
-            expect(notificationServiceSpy.error).toHaveBeenCalled();
+            expect(notificationServiceSpy.errorOf).toHaveBeenCalled();
         });
 
         it('keeps the project of the newest session if an older one loads later', async () => {

@@ -8,7 +8,7 @@ import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatNavList, MatListItem, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {DatasetListing} from '@geoengine/api-client';
-import {CommonConfig, DatasetsService, NotificationService, PagedItems, GeoEngineError, dialogClosed} from '@geoengine/common';
+import {CommonConfig, DatasetsService, NotificationService, PagedItems, dialogClosed} from '@geoengine/common';
 import {AddDatasetComponent} from '../add-dataset/add-dataset.component';
 
 @Component({
@@ -140,9 +140,7 @@ export class DatasetListComponent {
     }
 
     private load(loading: Promise<void>): void {
-        loading.catch(async (error: unknown) =>
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the datasets')),
-        );
+        loading.catch((error: unknown) => this.notificationService.errorOf(error, 'Could not load the datasets'));
     }
 
     protected calculateInitialNumberOfElements(): number {

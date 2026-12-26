@@ -1255,6 +1255,7 @@ async fn it_optimizes_to_a_coarser_resolution() {
 
     let optimized = rasterization
         .optimize(SpatialResolution::new(4., 4.).unwrap())
+        .await
         .unwrap();
 
     let TypedRasterOperator::PolygonRasterization(optimized) = optimized else {
@@ -1270,6 +1271,7 @@ async fn it_optimizes_to_a_coarser_resolution() {
 
     let unchanged = rasterization
         .optimize(SpatialResolution::new(1., 1.).unwrap())
+        .await
         .unwrap();
     let TypedRasterOperator::PolygonRasterization(unchanged) = unchanged else {
         panic!("optimized operator should be a polygon rasterization");
@@ -1282,6 +1284,7 @@ async fn it_optimizes_to_a_coarser_resolution() {
     assert!(
         rasterization
             .optimize(SpatialResolution::new(0.5, 0.5).unwrap())
+            .await
             .is_err(),
         "a finer resolution is rejected"
     );

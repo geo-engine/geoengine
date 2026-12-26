@@ -3,7 +3,7 @@ import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCard} from '@angular/material/card';
 import {MatIcon} from '@angular/material/icon';
 import {MatList, MatListItem, MatListItemIcon, MatListItemMeta, MatDivider} from '@angular/material/list';
-import {NotificationService, Notification} from '@geoengine/common';
+import {CopyRequestIdButtonComponent, NotificationService, Notification} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 @Component({
@@ -12,6 +12,7 @@ import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.compon
     styleUrls: ['./notifications.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        CopyRequestIdButtonComponent,
         PanelHeaderComponent,
         MatCard,
         MatList,

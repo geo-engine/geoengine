@@ -30,7 +30,6 @@ import {
     VectorData,
     VectorLayerMetadata,
     bboxDictToExtent,
-    errorMessage,
     extentToBboxDict,
     unixTimestampToIsoString,
     UUID,
@@ -125,7 +124,7 @@ export class ProjectLayerState implements LayerState {
                 try {
                     return LayerMetadata.fromDict(await context.processingGraphsService.getMetadata(processingGraphId));
                 } catch (error) {
-                    context.notificationService.error(`${untracked(this.layer).name}: ${errorMessage(error)}`);
+                    await context.notificationService.errorOf(error, 'Unknown error', untracked(this.layer).name);
                     throw error;
                 }
             },
@@ -252,7 +251,7 @@ export class ProjectLayerState implements LayerState {
                     return await this.loadVectorData(query, abortSignal);
                 } catch (error) {
                     if (!abortSignal.aborted) {
-                        this.context.notificationService.error(`${untracked(this.layer).name}: ${errorMessage(error)}`);
+                        await this.context.notificationService.errorOf(error, 'Unknown error', untracked(this.layer).name);
                     }
                     throw error;
                 }

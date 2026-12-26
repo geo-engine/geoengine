@@ -7,7 +7,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {PieChartParametersTypeEnum, VectorOperator} from '@geoengine/api-client';
-import {geoengineValidators, Layer, NotificationService, Plot, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
+import {geoengineValidators, Layer, NotificationService, Plot, ResultTypes, VectorLayer} from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
@@ -102,7 +102,7 @@ export class PieChartComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+            await this.notificationService.errorOf(error, 'Could not add the plot');
         }
     }
 }

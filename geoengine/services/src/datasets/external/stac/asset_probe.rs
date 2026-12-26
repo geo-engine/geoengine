@@ -8,6 +8,7 @@
 //! The header is read by the `gdalsource-process` workers (`GdalRequest::Header`), like every
 //! other GDAL read, and kept in the pool's header cache.
 
+use geoengine_error::classified_error;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use geoengine_operators::source::gdal_worker_process::{
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
-use snafu::{OptionExt, ResultExt, Snafu};
+use snafu::{OptionExt, ResultExt};
 
 use super::StacProviderS3Config;
 use super::common;
@@ -42,24 +43,35 @@ pub struct AssetProbe {
     pub spatial_reference: Option<SpatialReference>,
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]
+#[classified_error(module = error)]
 pub enum AssetProbeError {
-    #[snafu(display("Could not read the header of {}: {source}", path.display()))]
+    #[error(
+        external,
+        internal_message,
+        caused_by,
+        "Could not read the header of {}: {source}",
+        path.display()
+    )]
     Read {
         path: PathBuf,
         source: GdalProcessPoolError,
     },
-    #[snafu(display("{} has no geo transform", path.display()))]
+    #[error(external, internal_message, "{} has no geo transform", path.display())]
     NoGeoTransform { path: PathBuf },
-    #[snafu(display("{} has an invalid geo transform: {source}", path.display()))]
+    #[error(
+        external,
+        internal_message,
+        caused_by,
+        "{} has an invalid geo transform: {source}",
+        path.display()
+    )]
     GeoTransform {
         path: PathBuf,
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(display("{} has no raster band", path.display()))]
+    #[error(external, internal_message, "{} has no raster band", path.display())]
     NoBand { path: PathBuf },
-    #[snafu(display("{} has a raster without pixels", path.display()))]
+    #[error(external, internal_message, "{} has a raster without pixels", path.display())]
     NoPixels { path: PathBuf },
 }
 

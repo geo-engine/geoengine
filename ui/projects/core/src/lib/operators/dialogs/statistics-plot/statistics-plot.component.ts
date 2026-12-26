@@ -16,7 +16,6 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
-    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {ProjectService} from '../../../project/project.service';
@@ -154,7 +153,7 @@ export class StatisticsPlotComponent {
 
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+            await this.notificationService.errorOf(error, 'Could not add the plot');
         }
     }
 }

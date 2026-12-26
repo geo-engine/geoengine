@@ -50,11 +50,11 @@ The request and response bodies are described in the OpenAPI specification and t
 | `PUT`    | `/layerDb/collections/{collection}`                               | yes     | Update a collection                                                                           |
 | `DELETE` | `/layerDb/collections/{collection}`                               | yes     | Remove a collection                                                                           |
 | `POST`   | `/layerDb/collections/{collection}/collections`                   | yes     | Add a new collection to an existing collection                                                |
+| `POST`   | `/layerDb/collections/{collection}/collections/{sub_collection}`  | yes     | Add an existing collection to a collection                                                    |
+| `DELETE` | `/layerDb/collections/{collection}/collections/{sub_collection}`  | yes     | Delete a collection from a collection                                                         |
 | `POST`   | `/layerDb/collections/{collection}/layers`                        | yes     | Add a new layer to a collection                                                               |
 | `POST`   | `/layerDb/collections/{collection}/layers/{layer}`                | yes     | Add an existing layer to a collection                                                         |
 | `DELETE` | `/layerDb/collections/{collection}/layers/{layer}`                | yes     | Remove a layer from a collection                                                              |
-| `POST`   | `/layerDb/collections/{parent}/collections/{collection}`          | yes     | Add an existing collection to a collection                                                    |
-| `DELETE` | `/layerDb/collections/{parent}/collections/{collection}`          | yes     | Delete a collection from a collection                                                         |
 | `PUT`    | `/layerDb/layers/{layer}`                                         | yes     | Update a layer                                                                                |
 | `DELETE` | `/layerDb/layers/{layer}`                                         | yes     | Remove a collection                                                                           |
 | `GET`    | `/layerDb/providers`                                              | yes     | List all providers                                                                            |
@@ -81,20 +81,20 @@ The request and response bodies are described in the OpenAPI specification and t
 
 ## OGC API
 
-| Method | Path                                                                                                                       | Session | Description                                  |
-| ------ | -------------------------------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------- |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/`                                                                                        | yes     | OGC API Landing Page                         |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections`                                                                             | yes     | OGC API Collections List                     |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}`                                                                   | yes     | OGC API Collection Metadata                  |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles`                                                    | yes     | OGC API Collection Coverage Tilesets List    |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}`                                  | yes     | OGC API Collection Coverage Tileset Metadata |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | yes     | OGC API Coverage Tile                        |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles`                                                         | yes     | OGC API Collection Tilesets List             |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}`                                       | yes     | OGC API Collection Tileset Metadata          |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`      | yes     | OGC API Tile                                 |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/conformance`                                                                             | yes     | OGC API Conformance Classes                  |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/tileMatrixSets`                                                                          | yes     | OGC API Tile Matrix Set List                 |
-| `GET`  | `/ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId}`                                                        | yes     | OGC API Tile Matrix Set Definition           |
+| Method | Path                                                                                                                            | Session | Description                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------- |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/`                                                                                             | yes     | OGC API Landing Page                         |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections`                                                                                  | yes     | OGC API Collections List                     |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}`                                                                   | yes     | OGC API Collection Metadata                  |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles`                                                    | yes     | OGC API Collection Coverage Tilesets List    |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}`                                  | yes     | OGC API Collection Coverage Tileset Metadata |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | yes     | OGC API Coverage Tile                        |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles`                                                         | yes     | OGC API Collection Tilesets List             |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}`                                       | yes     | OGC API Collection Tileset Metadata          |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`      | yes     | OGC API Tile                                 |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/conformance`                                                                                  | yes     | OGC API Conformance Classes                  |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/tileMatrixSets`                                                                               | yes     | OGC API Tile Matrix Set List                 |
+| `GET`  | `/ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId}`                                                             | yes     | OGC API Tile Matrix Set Definition           |
 
 ## OGC WCS
 
@@ -141,6 +141,7 @@ The request and response bodies are described in the OpenAPI specification and t
 | `GET`  | `/processingGraphs/{id}/metadata`        | yes     | Gets the result metadata of a processing graph                                                                                                                                        |
 | `GET`  | `/processingGraphs/{id}/provenance`      | yes     | Gets the provenance of all datasets used in a processing graph.                                                                                                                       |
 | `GET`  | `/processingGraphs/{id}/rasterStream`    | yes     | Query a processing graph raster result as a stream of tiles via a websocket connection.                                                                                               |
+| `GET`  | `/processingGraphs/{id}/vectorStream`    | yes     | Query a processing graph vector result as a stream of features via a websocket connection.                                                                                            |
 
 ## Projects
 

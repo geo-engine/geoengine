@@ -1,9 +1,11 @@
+use crate::util::route_filter::RouteFilter;
+use crate::util::server::routes;
 use crate::{
     api::model::{
         datatypes::SpatialPartition2D,
         operators::{GdalDatasetParameters, GdalLoadingInfoTemporalSlice, GdalMetaDataList},
         responses::{
-            ErrorResponse,
+            ProblemDetails,
             datasets::{DatasetNameResponse, errors::*},
         },
         services::{
@@ -23,14 +25,15 @@ use crate::{
     permissions::{Permission, PermissionDb, Role},
     projects::Symbology,
     util::{
-        extractors::{ValidatedJson, ValidatedQuery},
+        extractors::{Json, JsonLimit, Path, ValidatedJson, ValidatedQuery},
         path_with_base_path,
+        server::AppState,
     },
 };
-use actix_web::{
-    FromRequest, HttpResponse, HttpResponseBuilder, Responder,
-    web::{self, Json},
-};
+use axum::Extension;
+use axum::extract::{FromRequestParts, State};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use gdal::{
     DatasetOptions,
     vector::{Layer, LayerAccess, OGRFieldType},
@@ -62,58 +65,40 @@ use snafu::{ResultExt, ensure};
 use std::{
     collections::HashMap,
     convert::{TryFrom, TryInto},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use utoipa::{ToResponse, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_dataset_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_dataset_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
     let config_dataset_json_limit = get_config_element::<DatasetService>()
         .expect("DatasetService config element not found")
         .json_size_limit;
-    let json_config = web::JsonConfig::default().limit(config_dataset_json_limit);
 
-    cfg.service(
-        web::scope("/dataset")
-            .app_data(json_config)
-            .service(
-                web::resource("/suggest").route(web::post().to(suggest_meta_data_handler::<C>)),
-            )
-            .service(web::resource("/auto").route(web::post().to(auto_create_dataset_handler::<C>)))
-            .service(
-                web::resource("/volumes/{volume_name}/files/{file_name}/layers")
-                    .route(web::get().to(list_volume_file_layers_handler::<C>)),
-            )
-            .service(web::resource("/volumes").route(web::get().to(list_volumes_handler::<C>)))
-            .service(
-                web::resource("/{dataset}/loadingInfo")
-                    .route(web::get().to(get_loading_info_handler::<C>))
-                    .route(web::put().to(update_loading_info_handler::<C>)),
-            )
-            .service(
-                web::resource("/{dataset}/symbology")
-                    .route(web::put().to(update_dataset_symbology_handler::<C>)),
-            )
-            .service(
-                web::resource("/{dataset}/provenance")
-                    .route(web::put().to(update_dataset_provenance_handler::<C>)),
-            )
-            .service(
-                web::resource("/{dataset}/tiles")
-                    .route(web::post().to(add_dataset_tiles_handler::<C>)),
-            )
-            .service(
-                web::resource("/{dataset}")
-                    .route(web::get().to(get_dataset_handler::<C>))
-                    .route(web::post().to(update_dataset_handler::<C>))
-                    .route(web::delete().to(delete_dataset_handler::<C>)),
-            )
-            .service(web::resource("").route(web::post().to(create_dataset_handler::<C>))), // must come last to not match other routes
+    let dataset_routes = routes!(
+        OpenApiRouter::new(),
+        filter,
+        suggest_meta_data_handler,
+        auto_create_dataset_handler,
+        list_volume_file_layers_handler,
+        list_volumes_handler,
+        get_loading_info_handler,
+        update_loading_info_handler,
+        update_dataset_symbology_handler,
+        update_dataset_provenance_handler,
+        add_dataset_tiles_handler,
+        get_dataset_handler,
+        update_dataset_handler,
+        delete_dataset_handler,
+        create_dataset_handler,
     )
-    .service(web::resource("/datasets").route(web::get().to(list_datasets_handler::<C>)));
+    .layer(Extension(JsonLimit(config_dataset_json_limit)));
+
+    routes!(dataset_routes, filter, list_datasets_handler,)
 }
 
 /// Lists available volumes.
@@ -136,13 +121,12 @@ where
         ("session_token" = [])
     )
 )]
-#[allow(clippy::unused_async)]
 pub async fn list_volumes_handler<C: ApplicationContext>(
-    app_ctx: web::Data<C>,
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
     session: C::Session,
-) -> Result<impl Responder> {
+) -> Result<impl IntoResponse> {
     let volumes = app_ctx.session_context(session).volumes()?;
-    Ok(web::Json(volumes))
+    Ok(axum::Json(volumes))
 }
 
 /// Lists available datasets.
@@ -183,16 +167,15 @@ pub async fn list_volumes_handler<C: ApplicationContext>(
 )]
 pub async fn list_datasets_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    options: ValidatedQuery<DatasetListOptions>,
-) -> Result<impl Responder> {
-    let options = options.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    ValidatedQuery(options): ValidatedQuery<DatasetListOptions>,
+) -> Result<impl IntoResponse> {
     let list = app_ctx
         .session_context(session)
         .db()
         .list_datasets(options)
         .await?;
-    Ok(web::Json(list))
+    Ok(axum::Json(list))
 }
 
 /// Add a tile to a gdal dataset.
@@ -213,14 +196,13 @@ pub async fn list_datasets_handler<C: ApplicationContext>(
 )]
 pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    dataset: web::Path<DatasetName>,
-    tiles: Json<Vec<AddDatasetTile>>,
-) -> Result<HttpResponse, AddDatasetTilesError> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(dataset): Path<DatasetName>,
+    Json(tiles): Json<Vec<AddDatasetTile>>,
+) -> Result<StatusCode, AddDatasetTilesError> {
     let session_context = app_ctx.session_context(session);
     let db = session_context.db();
 
-    let dataset = dataset.into_inner();
     let dataset_id = db
         .resolve_dataset_name_to_id(&dataset)
         .await
@@ -246,8 +228,6 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
     let TypedResultDescriptor::Raster(dataset_descriptor) = dataset.result_descriptor else {
         return Err(AddDatasetTilesError::DatasetIsNotGdalMultiBand);
     };
-
-    let tiles = tiles.into_inner();
 
     let data_path = dataset
         .data_path
@@ -278,13 +258,13 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
         .await
         .context(CannotAddTilesToDataset)?;
 
-    Ok(HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 async fn validate_tile(
     tile: &AddDatasetTile,
     data_path: &DataPath,
-    data_path_file_path: &Path,
+    data_path_file_path: &std::path::Path,
     dataset_descriptor: &RasterResultDescriptor,
     reader: &GdalPoolReader,
 ) -> Result<(), AddDatasetTilesError> {
@@ -444,10 +424,14 @@ pub struct AddDatasetTile {
                 "sourceOperator": "OgrSource"
             })
         ),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
+        (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "error": "CannotLoadDataset",
-                "message": "CannotLoadDataset: UnknownDatasetName"
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                "title": "Unknown dataset name",
+                "status": 404,
+                "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -460,13 +444,11 @@ pub struct AddDatasetTile {
     )
 )]
 pub async fn get_dataset_handler<C: ApplicationContext>(
-    dataset: web::Path<DatasetName>,
+    Path(real_dataset): Path<DatasetName>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder, GetDatasetError> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse, GetDatasetError> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -487,7 +469,7 @@ pub async fn get_dataset_handler<C: ApplicationContext>(
 
     let dataset: Dataset = dataset.into();
 
-    Ok(web::Json(dataset))
+    Ok(axum::Json(dataset))
 }
 
 /// Update details about a dataset using the internal name.
@@ -498,10 +480,15 @@ pub async fn get_dataset_handler<C: ApplicationContext>(
     request_body = UpdateDataset,
     responses(
         (status = 200, description = "OK" ),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
+        (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Referenced an unknown dataset" = (value = json!({
-                "error": "CannotLoadDataset",
-                "message": "CannotLoadDataset: UnknownDatasetName"
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                "title": "Unknown dataset name",
+                "status": 404,
+                "detail": "Cannot load dataset for update",
+                "causes": ["Dataset with name 'ndvi' does not exist or is not accessible"],
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -514,14 +501,12 @@ pub async fn get_dataset_handler<C: ApplicationContext>(
     )
 )]
 pub async fn update_dataset_handler<C: ApplicationContext>(
-    dataset: web::Path<DatasetName>,
+    Path(real_dataset): Path<DatasetName>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-    update: ValidatedJson<UpdateDataset>,
-) -> Result<impl Responder, UpdateDatasetError> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    ValidatedJson(update): ValidatedJson<UpdateDataset>,
+) -> Result<impl IntoResponse, UpdateDatasetError> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -536,11 +521,11 @@ pub async fn update_dataset_handler<C: ApplicationContext>(
         .context(CannotLoadDatasetForUpdate)?;
 
     session_ctx
-        .update_dataset(dataset_id, update.into_inner())
+        .update_dataset(dataset_id, update)
         .await
         .context(CannotUpdateDataset)?;
 
-    Ok(HttpResponse::Ok())
+    Ok(StatusCode::OK)
 }
 
 /// Retrieves the loading information of a dataset
@@ -559,13 +544,11 @@ pub async fn update_dataset_handler<C: ApplicationContext>(
     )
 )]
 pub async fn get_loading_info_handler<C: ApplicationContext>(
-    dataset: web::Path<DatasetName>,
+    Path(real_dataset): Path<DatasetName>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<web::Json<MetaDataDefinition>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<axum::Json<MetaDataDefinition>> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -578,7 +561,7 @@ pub async fn get_loading_info_handler<C: ApplicationContext>(
 
     let dataset = session_ctx.load_loading_info(&dataset_id).await?;
 
-    Ok(web::Json(dataset.into()))
+    Ok(axum::Json(dataset.into()))
 }
 
 /// Updates the dataset's loading info
@@ -589,7 +572,7 @@ pub async fn get_loading_info_handler<C: ApplicationContext>(
     request_body = MetaDataDefinition,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
     ),
     params(
@@ -601,13 +584,11 @@ pub async fn get_loading_info_handler<C: ApplicationContext>(
 )]
 pub async fn update_loading_info_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    dataset: web::Path<DatasetName>,
-    meta_data: web::Json<MetaDataDefinition>,
-) -> Result<HttpResponse> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(real_dataset): Path<DatasetName>,
+    Json(meta_data): Json<MetaDataDefinition>,
+) -> Result<StatusCode> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -619,10 +600,10 @@ pub async fn update_loading_info_handler<C: ApplicationContext>(
     })?;
 
     session_ctx
-        .update_dataset_loading_info(dataset_id, &meta_data.into_inner().into())
+        .update_dataset_loading_info(dataset_id, &meta_data.into())
         .await?;
 
-    Ok(HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 /// Updates the dataset's symbology
@@ -633,7 +614,7 @@ pub async fn update_loading_info_handler<C: ApplicationContext>(
     request_body = Symbology,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
     ),
     params(
@@ -645,13 +626,11 @@ pub async fn update_loading_info_handler<C: ApplicationContext>(
 )]
 pub async fn update_dataset_symbology_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    dataset: web::Path<DatasetName>,
-    symbology: web::Json<Symbology>,
-) -> Result<impl Responder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(real_dataset): Path<DatasetName>,
+    Json(symbology): Json<Symbology>,
+) -> Result<impl IntoResponse> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -663,10 +642,10 @@ pub async fn update_dataset_symbology_handler<C: ApplicationContext>(
     })?;
 
     session_ctx
-        .update_dataset_symbology(dataset_id, &symbology.into_inner())
+        .update_dataset_symbology(dataset_id, &symbology)
         .await?;
 
-    Ok(HttpResponse::Ok())
+    Ok(StatusCode::OK)
 }
 
 /// Updates the dataset's provenance.
@@ -677,7 +656,7 @@ pub async fn update_dataset_symbology_handler<C: ApplicationContext>(
     request_body = Provenances,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse),
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
     ),
     params(
@@ -689,13 +668,11 @@ pub async fn update_dataset_symbology_handler<C: ApplicationContext>(
 )]
 pub async fn update_dataset_provenance_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    dataset: web::Path<DatasetName>,
-    provenance: ValidatedJson<Provenances>,
-) -> Result<HttpResponseBuilder> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Path(real_dataset): Path<DatasetName>,
+    ValidatedJson(provenance): ValidatedJson<Provenances>,
+) -> Result<StatusCode> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -707,7 +684,6 @@ pub async fn update_dataset_provenance_handler<C: ApplicationContext>(
     })?;
 
     let provenance = provenance
-        .into_inner()
         .provenances
         .into_iter()
         .map(Into::into)
@@ -717,17 +693,17 @@ pub async fn update_dataset_provenance_handler<C: ApplicationContext>(
         .update_dataset_provenance(dataset_id, &provenance)
         .await?;
 
-    Ok(HttpResponse::Ok())
+    Ok(StatusCode::OK)
 }
 
 pub async fn create_upload_dataset<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     upload_id: UploadId,
     mut definition: DatasetDefinition,
-) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
+) -> Result<axum::Json<DatasetNameResponse>, CreateDatasetError> {
     let db = app_ctx.session_context(session).db();
-    let upload = db.load_upload(upload_id).await.context(UploadNotFound)?;
+    let upload = db.load_upload(upload_id).await.context(CannotLoadUpload)?;
 
     add_tag(&mut definition.properties, "upload".to_owned());
 
@@ -743,7 +719,7 @@ pub async fn create_upload_dataset<C: ApplicationContext>(
         .await
         .context(CannotCreateDataset)?;
 
-    Ok(web::Json(result.name.into()))
+    Ok(axum::Json(result.name.into()))
 }
 
 pub fn adjust_meta_data_path<A: AdjustFilePath>(
@@ -799,34 +775,57 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
     request_body = AutoCreateDataset,
     responses(
         (status = 200, description = "Name of the created dataset", body = DatasetNameResponse),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Body is invalid json" = (value = json!({
-                "error": "BodyDeserializeError",
-                "message": "expected `,` or `}` at line 13 column 7"
+                "type": "https://geoengine.io/errors/#invalid-body",
+                "title": "Invalid body",
+                "status": 400,
+                "detail": "The request body is invalid",
+                "causes": ["expected `,` or `}` at line 13 column 7"],
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Failed to read body" = (value = json!({
-                "error": "Payload",
-                "message": "Error that occur during reading payload: Can not decode content-encoding."
-            }))),
-            ("Referenced an unknown upload" = (value = json!({
-                "error": "UnknownUploadId",
-                "message": "Unknown upload id"
+                "type": "https://geoengine.io/errors/#unreadable-payload",
+                "title": "Unreadable payload",
+                "status": 400,
+                "detail": "Could not read the request body",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Dataset name is empty" = (value = json!({
-                "error": "InvalidDatasetName",
-                "message": "Invalid dataset name"
+                "type": "https://geoengine.io/errors/#invalid-dataset-name",
+                "title": "Invalid dataset name",
+                "status": 400,
+                "detail": "Invalid dataset name",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Upload filename is invalid" = (value = json!({
-                "error": "InvalidUploadFileName",
-                "message": "Invalid upload file name"
-            }))),
-            ("File does not exist" = (value = json!({
-                "error": "GdalError",
-                "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
+                "type": "https://geoengine.io/errors/#invalid-upload-file-name",
+                "title": "Invalid upload file name",
+                "status": 400,
+                "detail": "Invalid upload file name",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("Dataset has no auto-importable layer" = (value = json!({
-                "error": "DatasetHasNoAutoImportableLayer",
-                "message": "Dataset has no auto importable layer"
+                "type": "https://geoengine.io/errors/#dataset-has-no-auto-importable-layer",
+                "title": "Dataset has no auto importable layer",
+                "status": 400,
+                "detail": "Dataset has no auto importable layer",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        )),
+        (status = 404, description = "Unknown upload", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Referenced an unknown upload" = (value = json!({
+                "type": "https://geoengine.io/errors/#unknown-upload-id",
+                "title": "Unknown upload id",
+                "status": 404,
+                "detail": "Unknown upload id",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse),
@@ -839,13 +838,11 @@ pub fn add_tag(properties: &mut AddDataset, tag: String) {
 )]
 pub async fn auto_create_dataset_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    create: ValidatedJson<AutoCreateDataset>,
-) -> Result<web::Json<DatasetNameResponse>> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    ValidatedJson(create): ValidatedJson<AutoCreateDataset>,
+) -> Result<axum::Json<DatasetNameResponse>> {
     let db = app_ctx.session_context(session).db();
     let upload = db.load_upload(create.upload).await?;
-
-    let create = create.into_inner();
 
     let main_file_path = upload.id.root_path()?.join(&create.main_file);
     let meta_data = auto_detect_vector_meta_data_definition(&main_file_path, &create.layer_name)?;
@@ -869,7 +866,7 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
         )
         .await?;
 
-    Ok(web::Json(result.name.into()))
+    Ok(axum::Json(result.name.into()))
 }
 
 /// Inspects an upload and suggests metadata that can be used when creating a new dataset based on it.
@@ -920,30 +917,33 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
                 }
             })
         ),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
-            ("Missing field in query string" = (value = json!({
-                "error": "UnableToParseQueryString",
-                "message": "Unable to parse query string: missing field `offset`"
-            }))),
-            ("Number in query string contains letters" = (value = json!({
-                "error": "UnableToParseQueryString",
-                "message": "Unable to parse query string: invalid digit found in string"
-            }))),
-            ("Referenced an unknown upload" = (value = json!({
-                "error": "UnknownUploadId",
-                "message": "Unknown upload id"
+        (status = 400, description = "Bad request", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Body is invalid json" = (value = json!({
+                "type": "https://geoengine.io/errors/#invalid-body",
+                "title": "Invalid body",
+                "status": 400,
+                "detail": "The request body is invalid",
+                "causes": ["expected `,` or `}` at line 13 column 7"],
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             }))),
             ("No suitable mainfile found" = (value = json!({
-                "error": "NoMainFileCandidateFound",
-                "message": "No main file candidate found"
-            }))),
-            ("File does not exist" = (value = json!({
-                "error": "GdalError",
-                "message": "GdalError: GDAL method 'GDALOpenEx' returned a NULL pointer. Error msg: 'upload/0bdd1062-7796-4d44-a655-e548144281a6/asdf: No such file or directory'"
-            }))),
-            ("Dataset has no auto-importable layer" = (value = json!({
-                "error": "DatasetHasNoAutoImportableLayer",
-                "message": "Dataset has no auto importable layer"
+                "type": "https://geoengine.io/errors/#no-main-file-candidate-found",
+                "title": "No main file candidate found",
+                "status": 400,
+                "detail": "No main file candidate found",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        )),
+        (status = 404, description = "Unknown upload", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Referenced an unknown upload" = (value = json!({
+                "type": "https://geoengine.io/errors/#unknown-upload-id",
+                "title": "Unknown upload id",
+                "status": 404,
+                "detail": "Unknown upload id",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -954,11 +954,9 @@ pub async fn auto_create_dataset_handler<C: ApplicationContext>(
 )]
 pub async fn suggest_meta_data_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    suggest: web::Json<SuggestMetaData>,
-) -> Result<impl Responder> {
-    let suggest = suggest.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Json(suggest): Json<SuggestMetaData>,
+) -> Result<impl IntoResponse> {
     let (root_path, main_file) = match suggest.data_path {
         DataPath::Upload(upload) => {
             let upload = app_ctx
@@ -998,7 +996,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
 
             // Validate that the file path is a valid external path (GDAL VSI path)
             DataPath::External
-                .validate_file_path(Path::new(&main_file))
+                .validate_file_path(std::path::Path::new(&main_file))
                 .map_err(|_| error::Error::InvalidPath)?;
 
             // For external data, the file path is already absolute; no root path to resolve against
@@ -1009,10 +1007,10 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
     let layer_name = suggest.layer_name;
 
     let main_file_path = if let Some(ref root_path) = root_path {
-        path_with_base_path(root_path, Path::new(&main_file))?
+        path_with_base_path(root_path, std::path::Path::new(&main_file))?
     } else {
         // For external data, the file path is already absolute
-        Path::new(&main_file).to_path_buf()
+        std::path::Path::new(&main_file).to_path_buf()
     };
 
     let dataset = gdal_open_dataset(&main_file_path)?;
@@ -1024,7 +1022,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
 
         let meta_data = crate::datasets::storage::MetaDataDefinition::OgrMetaData(meta_data);
 
-        Ok(web::Json(MetaDataSuggestion {
+        Ok(axum::Json(MetaDataSuggestion {
             main_file,
             layer_name,
             meta_data: meta_data.into(),
@@ -1039,7 +1037,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
         }
         let result_descriptor = raster_descriptor_from_dataset(&dataset, 1)?;
 
-        Ok(web::Json(MetaDataSuggestion {
+        Ok(axum::Json(MetaDataSuggestion {
             main_file,
             layer_name: String::new(),
             meta_data: MetaDataDefinition::GdalMetaDataList(GdalMetaDataList {
@@ -1093,7 +1091,7 @@ fn select_layer_from_dataset<'a>(
 
 #[allow(clippy::ref_option)]
 fn auto_detect_vector_meta_data_definition(
-    main_file_path: &Path,
+    main_file_path: &std::path::Path,
     layer_name: &Option<String>,
 ) -> Result<StaticMetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>> {
     let dataset = gdal_open_dataset(main_file_path)?;
@@ -1104,7 +1102,7 @@ fn auto_detect_vector_meta_data_definition(
 #[allow(clippy::ref_option)]
 fn auto_detect_vector_meta_data_definition_from_dataset(
     dataset: &gdal::Dataset,
-    main_file_path: &Path,
+    main_file_path: &std::path::Path,
     layer_name: &Option<String>,
 ) -> Result<StaticMetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>> {
     let layer = select_layer_from_dataset(dataset, layer_name)?;
@@ -1182,7 +1180,7 @@ fn auto_detect_vector_meta_data_definition_from_dataset(
 }
 
 /// create Gdal dataset with autodetect parameters based on available columns
-fn gdal_autodetect(path: &Path, columns: &[String]) -> Option<GdalAutoDetect> {
+fn gdal_autodetect(path: &std::path::Path, columns: &[String]) -> Option<GdalAutoDetect> {
     let columns_lower = columns.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
 
     // TODO: load candidates from config
@@ -1465,14 +1463,24 @@ fn column_map_to_column_vecs(columns: &HashMap<String, ColumnDataType>) -> Colum
     path = "/dataset/{dataset}",
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "Bad request", body = ErrorResponse, examples(
-            ("Referenced an unknown dataset" = (value = json!({
-                "error": "UnknownDatasetName",
-                "message": "Unknown dataset name"
-            }))),
+        (status = 403, description = "Permission denied", body = ProblemDetails, content_type = "application/problem+json", examples(
             ("Given dataset can only be deleted by owner" = (value = json!({
-                "error": "OperationRequiresOwnerPermission",
-                "message": "Operation requires owner permission"
+                "type": "https://geoengine.io/errors/#operation-requires-owner-permission",
+                "title": "Operation requires owner permission",
+                "status": 403,
+                "detail": "Operation requires owner permission",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+            })))
+        )),
+        (status = 404, description = "Unknown dataset", body = ProblemDetails, content_type = "application/problem+json", examples(
+            ("Referenced an unknown dataset" = (value = json!({
+                "type": "https://geoengine.io/errors/#unknown-dataset-name",
+                "title": "Unknown dataset name",
+                "status": 404,
+                "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+                "retryable": false,
+                "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
             })))
         )),
         (status = 401, response = crate::api::model::responses::UnauthorizedUserResponse)
@@ -1485,13 +1493,11 @@ fn column_map_to_column_vecs(columns: &HashMap<String, ColumnDataType>) -> Colum
     )
 )]
 pub async fn delete_dataset_handler<C: ApplicationContext>(
-    dataset: web::Path<DatasetName>,
+    Path(real_dataset): Path<DatasetName>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<HttpResponse> {
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<StatusCode> {
     let session_ctx = app_ctx.session_context(session).db();
-
-    let real_dataset = dataset.into_inner();
 
     let dataset_id = session_ctx
         .resolve_dataset_name_to_id(&real_dataset)
@@ -1504,7 +1510,7 @@ pub async fn delete_dataset_handler<C: ApplicationContext>(
 
     session_ctx.delete_dataset(dataset_id).await?;
 
-    Ok(actix_web::HttpResponse::Ok().finish())
+    Ok(StatusCode::OK)
 }
 
 #[derive(Deserialize, Serialize, ToSchema, ToResponse)]
@@ -1530,12 +1536,10 @@ pub struct VolumeFileLayersResponse {
     )
 )]
 pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
-    path: web::Path<(VolumeName, String)>,
+    Path((volume_name, file_name)): Path<(VolumeName, String)>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
-    let (volume_name, file_name) = path.into_inner();
-
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+) -> Result<impl IntoResponse> {
     let session_ctx = app_ctx.session_context(session);
     let volumes = session_ctx.volumes()?;
 
@@ -1551,7 +1555,10 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
         });
     };
 
-    let file_path = path_with_base_path(Path::new(volume_path), Path::new(&file_name))?;
+    let file_path = path_with_base_path(
+        std::path::Path::new(volume_path),
+        std::path::Path::new(&file_name),
+    )?;
 
     let layers = crate::util::spawn_blocking(move || {
         let dataset = gdal_open_dataset(&file_path)?;
@@ -1561,7 +1568,7 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
     })
     .await??;
 
-    Ok(web::Json(VolumeFileLayersResponse { layers }))
+    Ok(axum::Json(VolumeFileLayersResponse { layers }))
 }
 
 /// Creates a new dataset referencing files.
@@ -1581,10 +1588,9 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
 )]
 async fn create_dataset_handler<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
-    create: web::Json<CreateDataset>,
-) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
-    let create = create.into_inner();
+    State(AppState { app_ctx, .. }): State<AppState<C>>,
+    Json(create): Json<CreateDataset>,
+) -> Result<axum::Json<DatasetNameResponse>, CreateDatasetError> {
     match create {
         CreateDataset {
             data_path: DataPath::Volume(upload),
@@ -1603,10 +1609,10 @@ async fn create_dataset_handler<C: ApplicationContext>(
 
 async fn create_system_dataset<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     volume_name: VolumeName,
     mut definition: DatasetDefinition,
-) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
+) -> Result<axum::Json<DatasetNameResponse>, CreateDatasetError> {
     let volumes = Volumes::default().volumes;
     let volume = volumes
         .iter()
@@ -1641,14 +1647,14 @@ async fn create_system_dataset<C: ApplicationContext>(
         .boxed_context(crate::error::PermissionDb)
         .context(DatabaseAccess)?;
 
-    Ok(web::Json(dataset.name.into()))
+    Ok(axum::Json(dataset.name.into()))
 }
 
 async fn create_external_dataset<C: ApplicationContext>(
     session: C::Session,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     definition: DatasetDefinition,
-) -> Result<web::Json<DatasetNameResponse>, CreateDatasetError> {
+) -> Result<axum::Json<DatasetNameResponse>, CreateDatasetError> {
     let db = app_ctx.session_context(session).db();
 
     let dataset = db
@@ -1674,7 +1680,7 @@ async fn create_external_dataset<C: ApplicationContext>(
         .boxed_context(crate::error::PermissionDb)
         .context(DatabaseAccess)?;
 
-    Ok(web::Json(dataset.name.into()))
+    Ok(axum::Json(dataset.name.into()))
 }
 
 #[cfg(test)]
@@ -1682,6 +1688,7 @@ mod tests {
     use geoengine_datatypes::util::NonZeroFiniteF64;
 
     use super::*;
+    use crate::util::tests::{Bearer, TestRequest, read_body, read_body_json_as};
     use crate::{
         api::model::{
             datatypes::{
@@ -1721,9 +1728,7 @@ mod tests {
             admin_login, read_body_json, read_body_string, send_test_request,
         },
     };
-    use actix_web;
-    use actix_web::http::header;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use futures::{StreamExt as _, TryStreamExt};
     use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::{
@@ -1756,6 +1761,26 @@ mod tests {
     use serde_json::{Value, json};
     use std::str::FromStr;
     use tokio_postgres::NoTls;
+
+    #[ge_context::test]
+    async fn it_accepts_json_bodies_up_to_the_dataset_limit(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+
+        // larger than the default JSON limit of 2 MiB, smaller than the dataset limit
+        let body = format!("{}{{}}", " ".repeat(3_000_000));
+        let req = TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_payload(body);
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem: ProblemDetails = read_body_json_as(res).await;
+        assert_eq!(
+            problem.r#type, "https://geoengine.io/errors/#invalid-body",
+            "{problem:?}"
+        );
+    }
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
@@ -1836,7 +1861,7 @@ mod tests {
         let DatasetIdAndName { id: id2, name: _ } =
             db.add_dataset(ds.into(), meta, None).await.unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/datasets?{}",
                 serde_urlencoded::to_string([
@@ -1923,14 +1948,14 @@ mod tests {
             test_data!("vector/data/ne_10m_ports/ne_10m_ports.cpg").to_path_buf(),
         ];
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
             .set_multipart_files(&files);
         let res = send_test_request(req, app_ctx).await;
         assert_eq!(res.status(), 200);
 
-        let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         let root = upload.id.root_path()?;
 
         for file in files {
@@ -2019,7 +2044,7 @@ mod tests {
             }
         });
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
@@ -2027,7 +2052,7 @@ mod tests {
         let res = send_test_request(req, app_ctx).await;
         assert_eq!(res.status(), 200, "response: {res:?}");
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         dataset_name
     }
 
@@ -2145,7 +2170,7 @@ mod tests {
         };
 
         // create via admin session
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -2154,10 +2179,10 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
 
         // assert dataset is accessible via regular session
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -2198,7 +2223,7 @@ mod tests {
 
         // create via admin session
         let admin_session = admin_login(&app_ctx).await;
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((
@@ -2210,10 +2235,10 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
 
         // assert dataset is accessible via regular session
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
@@ -2709,6 +2734,56 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_answers_inaccessible_datasets_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+        let (dataset_id, dataset_name) =
+            crate::util::tests::add_ndvi_to_datasets2(&app_ctx, false, false).await;
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |name: String| {
+            let app_ctx = app_ctx.clone();
+            let session_id = session.id();
+            async move {
+                let req = TestRequest::get()
+                    .uri(&format!("/dataset/{name}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let mut problem = crate::api::model::responses::ProblemDetails::read(
+                    res,
+                    404,
+                    "unknown-dataset-name",
+                )
+                .await;
+                problem.request_id = uuid::Uuid::nil();
+                // the name is the one of the request
+                problem.detail = problem.detail.replace(&name, "<name>");
+                problem
+            }
+        };
+
+        let inaccessible = problem(dataset_name.to_string()).await;
+        assert_eq!(
+            inaccessible.detail,
+            "Dataset with name '<name>' does not exist or is not accessible"
+        );
+        assert_eq!(inaccessible.causes, Vec::<String>::new());
+        assert_eq!(inaccessible, problem("unknown_dataset".to_string()).await);
+
+        // who may read the dataset learns that the permission to delete it is missing
+        app_ctx
+            .session_context(crate::users::UserSession::admin_session())
+            .db()
+            .add_permission(Role::anonymous_role_id(), dataset_id, Permission::Read)
+            .await
+            .unwrap();
+        let req = TestRequest::delete()
+            .uri(&format!("/dataset/{dataset_name}"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 403);
+    }
+
+    #[ge_context::test]
     async fn get_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
@@ -2756,7 +2831,7 @@ mod tests {
             name: dataset_name,
         } = db.add_dataset(ds.into(), meta, None).await?;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
@@ -2836,7 +2911,7 @@ mod tests {
               }"#,
         )];
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/upload")
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .set_multipart(body.clone());
@@ -2845,7 +2920,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
+        let upload: IdResponse<UploadId> = read_body_json_as(res).await;
         test_data.uploads.push(upload.id);
 
         let upload_content =
@@ -2853,7 +2928,7 @@ mod tests {
 
         assert_eq!(&upload_content, body[0].1);
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset/suggest")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -2928,7 +3003,7 @@ mod tests {
             })
         );
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset/suggest")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -2985,7 +3060,7 @@ mod tests {
             },
         };
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -2993,7 +3068,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
 
         let db = ctx.db();
         let dataset_id = db
@@ -3003,7 +3078,7 @@ mod tests {
             .unwrap();
         assert!(db.load_dataset(&dataset_id).await.is_ok());
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3066,7 +3141,7 @@ mod tests {
             name: dataset_name,
         } = db.add_dataset(ds.into(), meta, None).await?;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/dataset/{dataset_name}/loadingInfo"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
@@ -3177,7 +3252,7 @@ mod tests {
             })
             .into();
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri(&format!("/dataset/{dataset_name}/loadingInfo"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3225,7 +3300,7 @@ mod tests {
             },
         });
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri(&format!("/dataset/{dataset_name}/symbology"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3259,7 +3334,7 @@ mod tests {
             tags: vec!["foo".to_string(), "bar".to_string()],
         };
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3297,7 +3372,7 @@ mod tests {
             }],
         };
 
-        let req = actix_web::test::TestRequest::put()
+        let req = TestRequest::put()
             .uri(&format!("/dataset/{dataset_name}/provenance"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3372,7 +3447,7 @@ mod tests {
         let volume_name = "test_data";
         let file_name = "vector%2Fdata%2Ftwo_layers.gpkg";
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/dataset/volumes/{volume_name}/files/{file_name}/layers"
             ))
@@ -3382,7 +3457,7 @@ mod tests {
 
         assert_eq!(res.status(), 200, "{res:?}");
 
-        let layers: VolumeFileLayersResponse = actix_web::test::read_body_json(res).await;
+        let layers: VolumeFileLayersResponse = read_body_json_as(res).await;
 
         assert_eq!(
             layers.layers,
@@ -3490,7 +3565,7 @@ mod tests {
 
         // create via admin session
         let admin_session = admin_login(&app_ctx).await;
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((
@@ -3502,9 +3577,9 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
         assert_eq!(res.status(), 200);
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
@@ -3538,7 +3613,7 @@ mod tests {
 
         assert!(db.load_dataset(&dataset_id).await.is_ok());
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
@@ -3592,7 +3667,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
@@ -3637,7 +3712,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3645,7 +3720,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -3654,7 +3729,7 @@ mod tests {
 
         assert!(db.load_dataset(&dataset_id).await.is_ok());
 
-        let req = actix_web::test::TestRequest::delete()
+        let req = TestRequest::delete()
             .uri(&format!("/dataset/{dataset_name}"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3700,7 +3775,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3708,7 +3783,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -3720,7 +3795,7 @@ mod tests {
         // add tiles
         let tiles = create_ndvi_tiles();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3789,7 +3864,7 @@ mod tests {
             ("time", "2014-01-01T00:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -3800,7 +3875,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         // geoengine_datatypes::util::test::save_test_bytes(&image_bytes, "wms.png");
 
@@ -3932,7 +4007,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -3940,7 +4015,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -3951,7 +4026,7 @@ mod tests {
 
         // Add tiles through the API handler — validate_tile now checks that the paths
         // are valid http URLs (which they are), so this succeeds.
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -4020,7 +4095,7 @@ mod tests {
             ("time", "2014-01-01T00:00:00.0Z"),
         ];
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,
@@ -4031,7 +4106,7 @@ mod tests {
 
         assert_eq!(res.status(), 200);
 
-        let image_bytes = actix_web::test::read_body(res).await;
+        let image_bytes = read_body(res).await;
 
         assert_image_equals(test_data!("raster/multi_tile/wms.png"), &image_bytes);
 
@@ -4157,7 +4232,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -4165,7 +4240,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -4185,7 +4260,7 @@ mod tests {
             ))?)?
         };
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
@@ -5194,7 +5269,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5202,7 +5277,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -5214,7 +5289,7 @@ mod tests {
         // add tiles
         let tiles = create_ndvi_tiles();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5233,7 +5308,7 @@ mod tests {
         )
         .into();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5242,14 +5317,19 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-
-        let read_body: ErrorResponse = actix_web::test::read_body_json(res).await;
-
-        assert_eq!(read_body, ErrorResponse {
-            error: "CannotAddTilesToDataset".to_string(),
-            message: "Cannot add tiles to dataset: Dataset tile times `[TimeInterval [1388534400000, 1388707200000)]` conflict with dataset regularity RegularTimeDimension { origin: TimeInstance(0), step: TimeStep { granularity: Months, step: 1 } }".to_string(),
-        });
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "dataset-tile-regular-time-conflict",
+            "Cannot add tiles to dataset",
+        )
+        .await;
+        assert_eq!(
+            problem.causes,
+            [
+                "Dataset tile times `[TimeInterval [1388534400000, 1388707200000)]` conflict with dataset regularity RegularTimeDimension { origin: TimeInstance(0), step: TimeStep { granularity: Months, step: 1 } }"
+            ]
+        );
 
         Ok(())
     }
@@ -5287,7 +5367,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5295,7 +5375,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -5307,7 +5387,7 @@ mod tests {
         // add tiles
         let tiles = create_ndvi_tiles();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5326,7 +5406,7 @@ mod tests {
         )
         .into();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5335,14 +5415,19 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-
-        let read_body: ErrorResponse = actix_web::test::read_body_json(res).await;
-
-        assert_eq!(read_body, ErrorResponse {
-            error: "CannotAddTilesToDataset".to_string(),
-            message: "Cannot add tiles to dataset: Dataset tile time `[TimeInterval [1388534400000, 1388707200000)]` conflict with existing times `[TimeInterval [1388534400000, 1391212800000)]`".to_string(),
-        });
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "dataset-tile-time-conflict",
+            "Cannot add tiles to dataset",
+        )
+        .await;
+        assert_eq!(
+            problem.causes,
+            [
+                "Dataset tile time `[TimeInterval [1388534400000, 1388707200000)]` conflict with existing times `[TimeInterval [1388534400000, 1391212800000)]`"
+            ]
+        );
 
         Ok(())
     }
@@ -5380,7 +5465,7 @@ mod tests {
 
         let db = ctx.db();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri("/dataset")
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5388,7 +5473,7 @@ mod tests {
             .set_payload(serde_json::to_string(&create)?);
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let DatasetNameResponse { dataset_name } = read_body_json_as(res).await;
         let dataset_id = db
             .resolve_dataset_name_to_id(&dataset_name)
             .await
@@ -5400,7 +5485,7 @@ mod tests {
         // add tiles
         let tiles = create_ndvi_tiles();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5414,7 +5499,7 @@ mod tests {
         // try to insert tiles with z index that conflicts with existing tiles
         let tiles = tiles[..1].to_vec();
 
-        let req = actix_web::test::TestRequest::post()
+        let req = TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::CONTENT_LENGTH, 0))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
@@ -5423,20 +5508,20 @@ mod tests {
 
         let res = send_test_request(req, app_ctx.clone()).await;
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-
-        let read_body: ErrorResponse = actix_web::test::read_body_json(res).await;
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "dataset-tile-z-index-conflict",
+            "Cannot add tiles to dataset",
+        )
+        .await;
 
         let conflict_tile = "raster/modis_ndvi/tiled/MOD13A2_M_NDVI_2014-01-01_1_1.tif";
-
         assert_eq!(
-            read_body,
-            ErrorResponse {
-                error: "CannotAddTilesToDataset".to_string(),
-                message: format!(
-                    "Cannot add tiles to dataset: Dataset tile z-index of files `[\"{conflict_tile}\"]` conflict with existing tiles with the same z-indexes",
-                ),
-            }
+            problem.causes,
+            [format!(
+                "Dataset tile z-index of files `[\"{conflict_tile}\"]` conflict with existing tiles with the same z-indexes",
+            )]
         );
 
         Ok(())

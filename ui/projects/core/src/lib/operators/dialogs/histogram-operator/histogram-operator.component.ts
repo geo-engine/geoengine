@@ -17,7 +17,6 @@ import {
     VectorColumnDataTypes,
     FxLayoutDirective,
     FxFlexDirective,
-    GeoEngineError,
 } from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
@@ -160,7 +159,7 @@ export class HistogramOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+            await this.notificationService.errorOf(error, 'Could not add the plot');
         }
     }
 }

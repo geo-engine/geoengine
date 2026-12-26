@@ -10,6 +10,7 @@ import {Completion} from '@codemirror/autocomplete';
 import {RasterDataType as ApiRasterDataType} from '@geoengine/api-client';
 import {
     CodeEditorComponent,
+    ErrorMessageComponent,
     GeoEngineError,
     MeasurementComponent,
     RasterDataType,
@@ -57,6 +58,7 @@ interface ExpressionModel {
     styleUrls: ['./expression-operator.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
@@ -140,7 +142,7 @@ export class ExpressionOperatorComponent {
 
     readonly completions = computed(() => expressionCompletions(this.bandVariables()));
 
-    readonly lastError = signal<string | undefined>(undefined);
+    readonly lastError = signal<GeoEngineError | undefined>(undefined);
 
     /** The expression that was suggested last. It is only replaced as long as the user does not change it. */
     private suggestedExpression = '';
@@ -212,7 +214,7 @@ export class ExpressionOperatorComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.from(error));
         }
     }
 

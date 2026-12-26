@@ -105,6 +105,7 @@ pub struct InitializedBandwiseExpression {
     map_no_data: bool,
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedBandwiseExpression {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -141,14 +142,14 @@ impl InitializedRasterOperator for InitializedBandwiseExpression {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
         Ok(BandwiseExpression {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

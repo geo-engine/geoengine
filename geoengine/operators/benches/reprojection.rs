@@ -9,18 +9,43 @@
 //! query the one output tile that contains 10°E 50°N, so all three return the same number of
 //! pixels and their times compare directly.
 //!
+//! The group `vector_reprojection` reprojects synthetic point and polygon chunks over Europe from
+//! EPSG:4326, so that the time is the reprojection of the chunks and not reading them: to
+//! EPSG:3857 and EPSG:32632, which Geodesy projects, and to ESRI:102013 (Europe Albers), which only
+//! PROJ knows.
+//!
 //! `cargo bench -p geoengine-operators --bench reprojection`
-#![allow(clippy::unwrap_used, reason = "okay in benchmarks")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::print_stderr,
+    reason = "okay in benchmarks"
+)]
 
 mod common;
 
 use common::{Area, Case, Env, mercator, reproject, stack};
 use criterion::{Criterion, criterion_group, criterion_main};
+use futures::StreamExt;
 use geoengine_datatypes::{
-    primitives::{Coordinate2D, SpatialPartition2D, SpatialResolution},
-    spatial_reference::SpatialReference,
+    collections::{FeatureCollectionInfos, MultiPointCollection, MultiPolygonCollection},
+    primitives::{
+        BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, MultiPoint, MultiPolygon,
+        SpatialPartition2D, SpatialResolution, TimeInterval, VectorQueryRectangle,
+    },
+    spatial_reference::{SpatialReference, SpatialReferenceAuthority},
 };
-use geoengine_operators::processing::{WarpDownsampling, WarpUpsampling};
+use geoengine_operators::{
+    engine::{
+        InitializedVectorOperator, ProcessingGraphOperatorPath, QueryProcessor,
+        SingleRasterOrVectorSource, TypedVectorOperator, TypedVectorQueryProcessor, VectorOperator,
+    },
+    mock::MockFeatureCollectionSource,
+    processing::{
+        DeriveOutRasterSpecsSource, Reprojection, ReprojectionParams, WarpDownsampling,
+        WarpUpsampling,
+    },
+};
+use std::collections::HashMap;
 fn reprojection(c: &mut Criterion) {
     let env = Env::new();
     let mut cases = vec![
@@ -258,5 +283,189 @@ fn resampling(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(name = benches; config = common::criterion(); targets = reprojection, resampling);
+/// The area of the synthetic features: Europe, inside the area of use of every target.
+const VECTOR_AREA: ([f64; 2], [f64; 2]) = ([-5., 40.], [25., 60.]);
+
+fn vector_reprojection(c: &mut Criterion) {
+    // 1,000 features per chunk; CI only the smaller size, which keeps the PROJ polygons at ~60 ms
+    let chunk_counts: &[usize] = if common::ci() { &[5] } else { &[5, 50] };
+    let targets = [
+        (
+            "3857",
+            SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857),
+        ),
+        (
+            "32632",
+            SpatialReference::new(SpatialReferenceAuthority::Epsg, 32632),
+        ),
+        (
+            "esri102013",
+            SpatialReference::new(SpatialReferenceAuthority::Esri, 102_013),
+        ),
+    ];
+    let env = Env::new();
+    let mut group = common::group(c, "vector_reprojection");
+    for &chunks in chunk_counts {
+        for (target_name, target) in targets {
+            for (kind, source) in [
+                ("points", point_source(chunks)),
+                ("polygons", polygon_source(chunks)),
+            ] {
+                let name = format!("{kind}{chunks}_{target_name}");
+                let processor = env.runtime.block_on(vector_processor(&env, source, target));
+                let query = VectorQueryRectangle::new(
+                    BoundingBox2D::new_unchecked((-1e8, -1e8).into(), (1e8, 1e8).into()),
+                    TimeInterval::default(),
+                    ColumnSelection::all(),
+                );
+                let features = env
+                    .runtime
+                    .block_on(count_features(&processor, &query, &env));
+                eprintln!("{name}: {chunks} chunks, {features} features");
+                group.bench_function(&name, |b| {
+                    b.to_async(&env.runtime)
+                        .iter(|| count_features(&processor, &query, &env));
+                });
+            }
+        }
+    }
+    group.finish();
+}
+
+/// `chunks` chunks of 1,000 points on a grid over [`VECTOR_AREA`]
+fn point_source(chunks: usize) -> TypedVectorOperator {
+    let collections = (0..chunks)
+        .map(|chunk| {
+            let points = (0..1000)
+                .map(|i| {
+                    MultiPoint::new(vec![vector_coordinate(chunk * 1000 + i, chunks * 1000)])
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            MultiPointCollection::from_data(
+                points,
+                vec![TimeInterval::default(); 1000],
+                HashMap::new(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+        })
+        .collect();
+    MockFeatureCollectionSource::multiple(collections).typed()
+}
+
+/// `chunks` chunks of 1,000 squares with 20 vertices each over [`VECTOR_AREA`]
+fn polygon_source(chunks: usize) -> TypedVectorOperator {
+    const SIZE: f64 = 0.05;
+    let collections = (0..chunks)
+        .map(|chunk| {
+            let polygons = (0..1000)
+                .map(|i| {
+                    let c = vector_coordinate(chunk * 1000 + i, chunks * 1000);
+                    let edge = |from: Coordinate2D, to: Coordinate2D| {
+                        (0..5).map(move |step| {
+                            let t = f64::from(step) / 5.;
+                            Coordinate2D::new(
+                                from.x + (to.x - from.x) * t,
+                                from.y + (to.y - from.y) * t,
+                            )
+                        })
+                    };
+                    let corners = [
+                        c,
+                        Coordinate2D::new(c.x + SIZE, c.y),
+                        Coordinate2D::new(c.x + SIZE, c.y + SIZE),
+                        Coordinate2D::new(c.x, c.y + SIZE),
+                    ];
+                    let mut ring = (0..4)
+                        .flat_map(|k| edge(corners[k], corners[(k + 1) % 4]))
+                        .collect::<Vec<_>>();
+                    ring.push(c);
+                    MultiPolygon::new(vec![vec![ring]]).unwrap()
+                })
+                .collect::<Vec<_>>();
+            MultiPolygonCollection::from_data(
+                polygons,
+                vec![TimeInterval::default(); 1000],
+                HashMap::new(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+        })
+        .collect();
+    MockFeatureCollectionSource::multiple(collections).typed()
+}
+
+/// The `index`th of `count` coordinates on a grid over [`VECTOR_AREA`]
+fn vector_coordinate(index: usize, count: usize) -> Coordinate2D {
+    let ([x0, y0], [x1, y1]) = VECTOR_AREA;
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "small grid"
+    )]
+    let columns = (count as f64).sqrt().ceil() as usize;
+    #[allow(clippy::cast_precision_loss, reason = "small grid")]
+    let (column, row, columns) = (
+        (index % columns) as f64,
+        (index / columns) as f64,
+        columns as f64,
+    );
+    Coordinate2D::new(
+        x0 + (x1 - x0) * column / columns,
+        y0 + (y1 - y0) * row / columns,
+    )
+}
+
+async fn vector_processor(
+    env: &Env,
+    source: TypedVectorOperator,
+    target: SpatialReference,
+) -> TypedVectorQueryProcessor {
+    VectorOperator::typed(Reprojection {
+        params: ReprojectionParams {
+            target_spatial_reference: target,
+            derive_out_spec: DeriveOutRasterSpecsSource::ProjectionBounds,
+        },
+        sources: SingleRasterOrVectorSource {
+            source: source.into(),
+        },
+    })
+    .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
+    .await
+    .unwrap()
+    .query_processor()
+    .unwrap()
+}
+
+/// Runs the query and returns the number of features, which must not be 0.
+async fn count_features(
+    processor: &TypedVectorQueryProcessor,
+    query: &VectorQueryRectangle,
+    env: &Env,
+) -> usize {
+    let ctx = env.query_ctx.as_ref();
+    let features = match processor {
+        TypedVectorQueryProcessor::MultiPoint(p) => {
+            p.query(query.clone(), ctx)
+                .await
+                .unwrap()
+                .fold(0, |n, c| async move { n + c.unwrap().len() })
+                .await
+        }
+        TypedVectorQueryProcessor::MultiPolygon(p) => {
+            p.query(query.clone(), ctx)
+                .await
+                .unwrap()
+                .fold(0, |n, c| async move { n + c.unwrap().len() })
+                .await
+        }
+        _ => unreachable!("the bench has only points and polygons"),
+    };
+    assert_ne!(features, 0);
+    features
+}
+
+criterion_group!(name = benches; config = common::criterion(); targets = reprojection, resampling, vector_reprojection);
 criterion_main!(benches);

@@ -21,8 +21,9 @@ import {
     MatRow,
 } from '@angular/material/table';
 import {Permission, PermissionListing} from '@geoengine/api-client';
-import {ConfirmationService, PermissionsService, ResourceType, UserService, GeoEngineError} from '@geoengine/common';
+import {ConfirmationService, PermissionsService, ResourceType, UserService} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
+import {ErrorSnackBarService} from '../util/error-snack-bar.service';
 
 export interface PermissionForm {
     role: FormControl<string>;
@@ -60,6 +61,7 @@ export interface PermissionForm {
     ],
 })
 export class PermissionsComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly permissionsService = inject(PermissionsService);
     private readonly userService = inject(UserService);
     private readonly snackBar = inject(MatSnackBar);
@@ -113,8 +115,7 @@ export class PermissionsComponent {
             this.snackBar.open('Permission successfully deleted', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Deleting permission failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Deleting permission failed.');
         }
     }
 
@@ -126,8 +127,7 @@ export class PermissionsComponent {
         try {
             roleId = await this.userService.getRoleByName(roleName);
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Getting role by name failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Getting role by name failed.');
             return;
         }
 
@@ -136,8 +136,7 @@ export class PermissionsComponent {
             this.snackBar.open('Permission successfully added', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Adding permission failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Adding permission failed.');
         }
     }
 

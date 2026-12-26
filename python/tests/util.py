@@ -29,6 +29,29 @@ def is_url_match(url1: str, url2: str) -> bool:
 
 NOT_FOUND_UUID: UUID = UUID("9d70d443-0f9f-4455-87a7-9ce2d406af07")
 
+REQUEST_ID: str = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+
+
+def problem_details(
+    status: int,
+    name: str,
+    title: str,
+    detail: str,
+    causes: list[str] | None = None,
+) -> dict:
+    """A problem details body of the Geo Engine backend with the request id `REQUEST_ID`"""
+    problem: dict = {
+        "type": f"https://geoengine.io/errors/#{name}",
+        "title": title,
+        "status": status,
+        "detail": detail,
+        "retryable": False,
+        "requestId": REQUEST_ID,
+    }
+    if causes:
+        problem["causes"] = causes
+    return problem
+
 
 class UrllibMocker:
     """Mock urllib3 requests"""
@@ -37,7 +60,16 @@ class UrllibMocker:
     _matchers: list
     request_history: list
 
-    STATUS_CODE_REASON_MAP = {200: "OK", 400: "Bad Request", 404: "Not Found"}
+    STATUS_CODE_REASON_MAP = {
+        200: "OK",
+        400: "Bad Request",
+        401: "Unauthorized",
+        403: "Forbidden",
+        404: "Not Found",
+        409: "Conflict",
+        500: "Internal Server Error",
+        502: "Bad Gateway",
+    }
 
     def __enter__(self):
         """
@@ -95,6 +127,7 @@ class UrllibMocker:
                 status=matcher["statusCode"],
                 reason=UrllibMocker.STATUS_CODE_REASON_MAP[matcher["statusCode"]],
                 body=matcher["body"],
+                headers=matcher["headers"],
             )
 
         # Note: Use for debgging
@@ -116,6 +149,7 @@ class UrllibMocker:
         json=None,
         text=None,
         body=None,
+        headers=None,
     ):
         """
         Register a URI matcher for HTTP requests.
@@ -129,6 +163,7 @@ class UrllibMocker:
             json (dict, optional): The JSON response body. Defaults to None.
             text (str, optional): The text response body. Defaults to None.
             body (bytes, optional): The response body as bytes. Defaults to None.
+            headers (dict, optional): The headers of the response. Defaults to None.
         """
 
         matcher = {
@@ -138,6 +173,7 @@ class UrllibMocker:
             "expectedRequestBody": expected_request_body,
             "statusCode": status_code,
             "body": b"",
+            "headers": headers,
         }
         if json is not None:
             matcher["body"] = dumps(json).encode("utf-8")

@@ -1,0 +1,5 @@
+error: variant `Forgotten` has no `#[classify(...)]` attribute; every variant is classified, e.g. with `#[classify(internal)]` or `#[classify(wrapping)]`
+  --> tests/compile-fail/unclassified_variant.rs:11:5
+   |
+11 |     Forgotten,
+   |     ^^^^^^^^^

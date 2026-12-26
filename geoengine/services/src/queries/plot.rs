@@ -74,6 +74,7 @@ pub(crate) async fn plot<C: SessionContext>(
             processing_graph_spatial_ref,
             request_spatial_ref,
             true,
+            execution_context.crs_metadata().as_ref(),
         )?;
         repr_spatial_query.map(|r| {
             PlotQueryRectangle::new(r, query_rect.time_interval(), *query_rect.attributes())
@@ -147,12 +148,14 @@ async fn rewrite_for_request_resolution(
             request_resolution,
             request_spatial_ref,
             processing_graph_spatial_ref,
+            execution_context.crs_metadata().as_ref(),
         )
     };
 
     let optimized: Result<TypedPlotOperator, String> = match resolution {
         Ok(resolution) => initialized
             .optimize(resolution)
+            .await
             .map_err(|error| error.to_string()),
         Err(error) => Err(error.to_string()),
     };

@@ -166,9 +166,10 @@ mod tests {
         UpdateProject,
     };
     use crate::users::{UserAuth, UserSession};
-    use crate::util::tests::{create_project_helper, read_body_string, send_test_request};
-    use actix_web::{http::header, test};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use crate::util::tests::{
+        Bearer, TestRequest, create_project_helper, read_body_string, send_test_request,
+    };
+    use axum::http::header;
     use geoengine_datatypes::primitives::Coordinate2D;
     use geoengine_operators::engine::{PlotOperator, TypedOperator, VectorOperator};
     use geoengine_operators::mock::{MockPointSource, MockPointSourceParams};
@@ -259,7 +260,7 @@ mod tests {
         session: &UserSession,
         uri: &str,
     ) -> (u16, Value) {
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(uri)
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
         let res = send_test_request(req, app_ctx.clone()).await;

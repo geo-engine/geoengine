@@ -3,7 +3,7 @@ import {ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, s
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
-import {GeoEngineError, NotificationService} from '@geoengine/common';
+import {NotificationService} from '@geoengine/common';
 import {LayoutService} from '../layout.service';
 import {LazyComponent} from '../util/lazy-component';
 import {clamp} from '../util/math';
@@ -171,7 +171,7 @@ export class SheetComponent {
             try {
                 component = await component.load();
             } catch (error) {
-                this.notificationService.error(await GeoEngineError.toText(error, 'The content of the sheet could not be loaded.'));
+                await this.notificationService.errorOf(error, 'The content of the sheet could not be loaded.');
                 if (this.sheetService.content() === content) {
                     this.sheetService.close(); // so that showing it again tries to load it again
                 }

@@ -200,16 +200,16 @@ export class LayersService {
     async addCollectionToCollection(collection: UUID, parent: UUID): Promise<void> {
         const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.addExistingCollectionToCollection({
-            parent,
-            collection,
+            collection: parent,
+            subCollection: collection,
         });
     }
 
     async removeCollectionFromCollection(collection: UUID, parent: UUID): Promise<void> {
         const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.removeCollectionFromCollection({
-            parent,
-            collection,
+            collection: parent,
+            subCollection: collection,
         });
     }
 
