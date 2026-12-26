@@ -1355,13 +1355,13 @@ where
         })?;
 
         // Not filtered by bbox or band: the axis is a property of the dataset. Every band's
-        // rows are read, so a file one variable lacks still contributes its steps; the
-        // per-band copies of a shared step collapse in `md_time_axis`. Filtered by time like
-        // the multi-band time query, so a gap at the query's edge is filled from that edge.
+        // rows are read, so a file one variable lacks still contributes its steps. Filtered by
+        // time like the multi-band time query, so a gap at the query's edge is filled from that
+        // edge.
         let rows = conn
             .query(
                 "
-            SELECT
+            SELECT DISTINCT
                 time_steps
             FROM
                 dataset_md_tiles
@@ -2119,7 +2119,7 @@ async fn validate_md_z_index(
         .collect::<Vec<_>>();
     let conflicts = tx
         .query(
-            r#"
+            "
                 SELECT DISTINCT
                     (b.gdal_params).file_path
                 FROM
@@ -2133,7 +2133,7 @@ async fn validate_md_z_index(
                 WHERE
                     b.dataset_id = $1 AND
                     (b.gdal_params).file_path = ANY($2);
-                "#,
+                ",
             &[&dataset, &batch],
         )
         .await?;
