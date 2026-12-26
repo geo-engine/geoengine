@@ -1,14 +1,19 @@
+use crate::util::route_filter::RouteFilter;
+use crate::util::server::AppState;
+use crate::util::server::routes;
 use crate::{
     api::model::responses::UnauthorizedAdminResponse, contexts::ApplicationContext, error::Result,
 };
-use actix_web::{FromRequest, HttpResponse, web};
+use axum::extract::{FromRequestParts, State};
+use axum::http::StatusCode;
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_cache_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_cache_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/cache/clear").route(web::post().to(clear_handler::<C>)));
+    routes!(OpenApiRouter::new(), filter, clear_handler,)
 }
 
 /// Clear operator results, STAC query metadata and GDAL worker caches.
@@ -30,11 +35,11 @@ where
     security(("session_token" = []))
 )]
 async fn clear_handler<C: ApplicationContext>(
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<HttpResponse> {
-    app_ctx.clear_caches(session).await?;
-    Ok(HttpResponse::NoContent().finish())
+) -> Result<StatusCode> {
+    state.app_ctx.clear_caches(session).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -43,10 +48,12 @@ mod tests {
         contexts::{PostgresContext, Session},
         ge_context,
         users::UserAuth,
-        util::tests::{admin_login, register_ndvi_processing_graph_helper, send_test_request},
+        util::tests::{
+            Bearer, TestRequest, admin_login, read_body, register_ndvi_processing_graph_helper,
+            send_test_request,
+        },
     };
-    use actix_web::{http::header, test::TestRequest};
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use tokio_postgres::NoTls;
 
     #[ge_context::test]
@@ -64,7 +71,7 @@ mod tests {
             app_ctx.clone(),
         )
         .await;
-        assert_eq!(response.status(), 401);
+        assert_eq!(response.status(), 403);
 
         let admin = admin_login(&app_ctx).await;
         // Repeated clearing is supported; caching is not disabled by the endpoint.
@@ -95,7 +102,7 @@ mod tests {
             )
             .await;
             assert_eq!(response.status(), 200);
-            actix_web::test::read_body(response).await
+            read_body(response).await
         };
 
         let before = get_map().await;

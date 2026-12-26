@@ -144,9 +144,10 @@ export class TaskListComponent {
             const tasksApi = await this.userService.api(TasksApi);
             await tasksApi.abortHandler({id: taskId});
         } catch (error) {
-            const message = await GeoEngineError.toText(error, '');
+            const geoEngineError = await GeoEngineError.from(error);
+            const message = geoEngineError.toText('');
             if (message) {
-                this.notificationService.error(message);
+                this.notificationService.error(message, geoEngineError);
             }
         }
         this.refreshPage();

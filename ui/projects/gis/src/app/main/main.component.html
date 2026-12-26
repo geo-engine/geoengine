@@ -4,6 +4,7 @@
     <geoengine-map-container #map [grid]="isGrid()" [viewPadding]="overlay.viewPadding()" [showAttribution]="false">
         @let projectTime = projectService.time();
         @let projectSpatialReference = projectService.spatialReference();
+        @let tileMatrixSetOfProject = tileMatrixSet();
         @if (sessionToken(); as sessionToken) {
             @for (layer of layersReverse(); track layer.id) {
                 @if (layer.layerType === 'vector') {
@@ -16,7 +17,7 @@
                         (mapRedraw)="map.layerForcesRedraw()"
                     />
                 }
-                @if (layer.layerType === 'raster' && projectTime && projectSpatialReference) {
+                @if (layer.layerType === 'raster' && projectTime && projectSpatialReference && tileMatrixSetOfProject) {
                     <geoengine-ol-ogc-api-map-tile-layer
                         [layerId]="layer.id"
                         [dataConnectorId]="projectService.projectsDataConnectorId"
@@ -25,6 +26,7 @@
                         [isVisible]="layer.isVisible"
                         [sessionToken]="sessionToken"
                         [spatialReference]="projectSpatialReference"
+                        [tmsId]="tileMatrixSetOfProject"
                         [time]="projectTime"
                         (loadState)="projectService.reportRasterLayerLoadState(layer.id, $event)"
                         (mapRedraw)="map.layerForcesRedraw()"

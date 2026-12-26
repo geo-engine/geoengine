@@ -217,12 +217,12 @@ pub async fn add_collection(configuration: &configuration::Configuration, collec
     }
 }
 
-pub async fn add_existing_collection_to_collection(configuration: &configuration::Configuration, parent: &str, collection: &str) -> Result<(), Error<AddExistingCollectionToCollectionError>> {
+pub async fn add_existing_collection_to_collection(configuration: &configuration::Configuration, collection: &str, sub_collection: &str) -> Result<(), Error<AddExistingCollectionToCollectionError>> {
     // add a prefix to parameters to efficiently prevent name collisions
-    let p_path_parent = parent;
     let p_path_collection = collection;
+    let p_path_sub_collection = sub_collection;
 
-    let uri_str = format!("{}/layerDb/collections/{parent}/collections/{collection}", configuration.base_path, parent=crate::apis::urlencode(p_path_parent), collection=crate::apis::urlencode(p_path_collection));
+    let uri_str = format!("{}/layerDb/collections/{collection}/collections/{sub_collection}", configuration.base_path, collection=crate::apis::urlencode(p_path_collection), sub_collection=crate::apis::urlencode(p_path_sub_collection));
     let mut req_builder = configuration.client.request(reqwest::Method::POST, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {
@@ -786,12 +786,12 @@ pub async fn remove_collection(configuration: &configuration::Configuration, col
     }
 }
 
-pub async fn remove_collection_from_collection(configuration: &configuration::Configuration, parent: &str, collection: &str) -> Result<(), Error<RemoveCollectionFromCollectionError>> {
+pub async fn remove_collection_from_collection(configuration: &configuration::Configuration, collection: &str, sub_collection: &str) -> Result<(), Error<RemoveCollectionFromCollectionError>> {
     // add a prefix to parameters to efficiently prevent name collisions
-    let p_path_parent = parent;
     let p_path_collection = collection;
+    let p_path_sub_collection = sub_collection;
 
-    let uri_str = format!("{}/layerDb/collections/{parent}/collections/{collection}", configuration.base_path, parent=crate::apis::urlencode(p_path_parent), collection=crate::apis::urlencode(p_path_collection));
+    let uri_str = format!("{}/layerDb/collections/{collection}/collections/{sub_collection}", configuration.base_path, collection=crate::apis::urlencode(p_path_collection), sub_collection=crate::apis::urlencode(p_path_sub_collection));
     let mut req_builder = configuration.client.request(reqwest::Method::DELETE, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {

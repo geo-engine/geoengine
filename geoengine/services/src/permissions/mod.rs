@@ -6,9 +6,10 @@ use crate::projects::ProjectId;
 use crate::users::UserId;
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataProviderId, DatasetId, LayerId};
+use geoengine_error::classified_error;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::str::FromStr;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -191,33 +192,49 @@ pub struct PermissionListing {
     pub permission: Permission,
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(PermissionDbError)))]
+#[classified_error(strict)]
 pub enum PermissionDbError {
-    #[snafu(display("Permission {permission} for resource {resource_id} denied."))]
+    #[error(
+        permission_denied,
+        "Permission {permission} for resource {resource_id} denied."
+    )]
     PermissionDenied {
         resource_id: ResourceId,
         permission: Permission,
     },
-    #[snafu(display("Must be admin to perform this action."))]
+    /// The resource does not exist, or the user has no permission on it at all, which is
+    /// answered alike so that the answer does not reveal whether it exists.
+    #[error(
+        not_found,
+        "Resource {resource_id} does not exist or is not accessible."
+    )]
+    ResourceNotFound { resource_id: ResourceId },
+    #[error(permission_denied, "Must be admin to perform this action.")]
     MustBeAdmin,
-    #[snafu(display(
-        "Permission {permission} for resource {resource_id} and roles {} not found.", role_ids.iter().map(std::string::ToString::to_string).collect::<Vec<String>>().join(", ")
-    ))]
+    #[error(
+        not_found,
+        "Permission {permission} for resource {resource_id} and roles {} not found.",
+        role_ids.iter().map(std::string::ToString::to_string).collect::<Vec<String>>().join(", ")
+    )]
     PermissionNotFound {
         resource_id: ResourceId,
         permission: Permission,
         role_ids: Vec<RoleId>,
     },
-    #[snafu(display("Cannot revoke own permission"))]
+    #[error(invalid_input, "Cannot revoke own permission")]
     CannotRevokeOwnPermission,
-    #[snafu(display("Cannot grant Owner permission, because there can only be one owner."))]
+    #[error(
+        invalid_input,
+        "Cannot grant Owner permission, because there can only be one owner."
+    )]
     CannotGrantOwnerPermission,
-    #[snafu(display("Resource Id {resource_id} is not a valid Uuid."))]
+    #[error(not_found, "Role with id {role_id} does not exist.")]
+    RoleIdDoesNotExist { role_id: RoleId },
+    #[error(invalid_input, "Resource Id {resource_id} is not a valid Uuid.")]
     ResourceIdIsNotAValidUuid { resource_id: String },
-    #[snafu(display("An unexpected database error occurred."))]
+    #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
-    #[snafu(display("An unexpected database error occurred."))]
+    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
     Bb8 {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },

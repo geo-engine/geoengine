@@ -1,55 +1,47 @@
 use arrow::error::ArrowError;
-use snafu::prelude::*;
 
 use crate::error::Error;
 use crate::primitives::PrimitivesError;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error]
 pub enum FeatureCollectionError {
-    #[snafu(display("Arrow internal error: {:?}", source))]
-    ArrowInternal {
-        source: ArrowError,
-    },
+    #[error(internal, "Arrow internal error: {:?}", source)]
+    ArrowInternal { source: ArrowError },
 
-    CannotAccessReservedColumn {
-        name: String,
-    },
+    #[error(invalid_input)]
+    CannotAccessReservedColumn { name: String },
 
-    ColumnDoesNotExist {
-        name: String,
-    },
+    #[error(invalid_input)]
+    ColumnDoesNotExist { name: String },
 
-    ColumnAlreadyExists {
-        name: String,
-    },
+    #[error(invalid_input)]
+    ColumnAlreadyExists { name: String },
 
-    ColumnDuplicate {
-        name: String,
-    },
+    #[error(invalid_input)]
+    ColumnDuplicate { name: String },
 
+    #[error(internal)]
     EmptyPredicate,
 
-    Primitives {
-        source: PrimitivesError,
-    },
+    #[error(label)]
+    Primitives { source: PrimitivesError },
 
-    UnmatchedLength {
-        a: usize,
-        b: usize,
-    },
+    #[error(internal)]
+    UnmatchedLength { a: usize, b: usize },
 
-    UnmatchedSchema {
-        a: Vec<String>,
-        b: Vec<String>,
-    },
+    #[error(internal)]
+    UnmatchedSchema { a: Vec<String>, b: Vec<String> },
 
+    #[error(internal)]
     WrongDataType,
 
+    #[error(internal)]
     MissingColumnArray,
 
+    #[error(internal)]
     MissingTime,
+    #[error(internal)]
     MissingGeo,
 }
 

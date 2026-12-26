@@ -24,7 +24,7 @@
                     [completions]="completions()"
                 />
                 @if (lastError(); as lastError) {
-                    <p class="error">{{ lastError }}</p>
+                    <geoengine-error-message class="error" [error]="lastError" defaultMessage="Could not add the layer" />
                 }
                 <mat-checkbox [formField]="form.mapNoData">Map No-Data with expression</mat-checkbox>
                 <mat-form-field>

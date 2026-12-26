@@ -18,7 +18,6 @@ import { instanceOfExpression, ExpressionFromJSONTyped, ExpressionToJSON, } from
 import { instanceOfGdalSource, GdalSourceFromJSONTyped, GdalSourceToJSON, } from './GdalSource';
 import { instanceOfInterpolation, InterpolationFromJSONTyped, InterpolationToJSON, } from './Interpolation';
 import { instanceOfMultiBandGdalSource, MultiBandGdalSourceFromJSONTyped, MultiBandGdalSourceToJSON, } from './MultiBandGdalSource';
-import { instanceOfMultiDimensionalGdalSource, MultiDimensionalGdalSourceFromJSONTyped, MultiDimensionalGdalSourceToJSON, } from './MultiDimensionalGdalSource';
 import { instanceOfNeighborhoodAggregate, NeighborhoodAggregateFromJSONTyped, NeighborhoodAggregateToJSON, } from './NeighborhoodAggregate';
 import { instanceOfOnnx, OnnxFromJSONTyped, OnnxToJSON, } from './Onnx';
 import { instanceOfPolygonRasterization, PolygonRasterizationFromJSONTyped, PolygonRasterizationToJSON, } from './PolygonRasterization';
@@ -57,8 +56,6 @@ export function RasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
             return Object.assign({}, InterpolationFromJSONTyped(json, true), { type: 'Interpolation' });
         case 'MultiBandGdalSource':
             return Object.assign({}, MultiBandGdalSourceFromJSONTyped(json, true), { type: 'MultiBandGdalSource' });
-        case 'MultiDimensionalGdalSource':
-            return Object.assign({}, MultiDimensionalGdalSourceFromJSONTyped(json, true), { type: 'MultiDimensionalGdalSource' });
         case 'NeighborhoodAggregate':
             return Object.assign({}, NeighborhoodAggregateFromJSONTyped(json, true), { type: 'NeighborhoodAggregate' });
         case 'Onnx':
@@ -115,8 +112,6 @@ export function RasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
             return Object.assign({}, InterpolationToJSON(value), { 'type': 'Interpolation' });
         case 'MultiBandGdalSource':
             return Object.assign({}, MultiBandGdalSourceToJSON(value), { 'type': 'MultiBandGdalSource' });
-        case 'MultiDimensionalGdalSource':
-            return Object.assign({}, MultiDimensionalGdalSourceToJSON(value), { 'type': 'MultiDimensionalGdalSource' });
         case 'NeighborhoodAggregate':
             return Object.assign({}, NeighborhoodAggregateToJSON(value), { 'type': 'NeighborhoodAggregate' });
         case 'Onnx':
@@ -161,7 +156,6 @@ export function instanceOfRasterOperator(value) {
         || instanceOfGdalSource(value)
         || instanceOfInterpolation(value)
         || instanceOfMultiBandGdalSource(value)
-        || instanceOfMultiDimensionalGdalSource(value)
         || instanceOfNeighborhoodAggregate(value)
         || instanceOfOnnx(value)
         || instanceOfPolygonRasterization(value)

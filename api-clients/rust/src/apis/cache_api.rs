@@ -18,7 +18,7 @@ use super::{Error, configuration, ContentType};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ClearHandlerError {
-    Status401(models::ErrorResponse),
+    Status401(models::ProblemDetails),
     Status500(),
     UnknownValue(serde_json::Value),
 }

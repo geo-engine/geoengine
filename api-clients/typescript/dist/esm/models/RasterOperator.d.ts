@@ -16,7 +16,6 @@ import type { Expression } from './Expression';
 import type { GdalSource } from './GdalSource';
 import type { Interpolation } from './Interpolation';
 import type { MultiBandGdalSource } from './MultiBandGdalSource';
-import type { MultiDimensionalGdalSource } from './MultiDimensionalGdalSource';
 import type { NeighborhoodAggregate } from './NeighborhoodAggregate';
 import type { Onnx } from './Onnx';
 import type { PolygonRasterization } from './PolygonRasterization';
@@ -53,8 +52,6 @@ export type RasterOperator = {
 } & Interpolation | {
     type: 'MultiBandGdalSource';
 } & MultiBandGdalSource | {
-    type: 'MultiDimensionalGdalSource';
-} & MultiDimensionalGdalSource | {
     type: 'NeighborhoodAggregate';
 } & NeighborhoodAggregate | {
     type: 'Onnx';

@@ -1,9 +1,8 @@
-use crate::error::ErrorSource;
 use crate::primitives::TimeInstance;
 use chrono::{Datelike, NaiveDate, Timelike};
+use geoengine_error::{ErrorSource, classified_error};
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::Snafu;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt::Display;
@@ -508,15 +507,13 @@ impl Serialize for DateTimeParseFormat {
     }
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)), module(error))] // disables default `Snafu` suffix
+#[classified_error(module = error)]
 pub enum DateTimeError {
-    #[snafu(display("Failed to parse date: {}", source))]
-    DateParse {
-        source: Box<dyn ErrorSource>,
-    },
+    #[error(invalid_input, internal_message, "Failed to parse date: {}", source)]
+    DateParse { source: Box<dyn ErrorSource> },
+    #[error(invalid_input)]
     CannotParseOnlyDateWithTimeZone,
+    #[error(invalid_input)]
     OutOfBounds,
 }
 

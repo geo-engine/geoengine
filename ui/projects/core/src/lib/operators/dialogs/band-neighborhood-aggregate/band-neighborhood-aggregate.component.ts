@@ -5,7 +5,15 @@ import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-to
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/material/input';
 import {BandNeighborhoodAggregateMethod} from '@geoengine/api-client';
-import {GeoEngineError, geoengineValidators, RasterLayer, RasterSymbology, ResultTypes, SingleBandRasterColorizer} from '@geoengine/common';
+import {
+    ErrorMessageComponent,
+    GeoEngineError,
+    geoengineValidators,
+    RasterLayer,
+    RasterSymbology,
+    ResultTypes,
+    SingleBandRasterColorizer,
+} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {ProjectService} from '../../../project/project.service';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
@@ -29,6 +37,7 @@ interface BandNeighborhoodAggregateModel {
     styleUrls: ['./band-neighborhood-aggregate.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
@@ -49,7 +58,7 @@ export class BandNeighborhoodAggregateComponent {
 
     readonly RASTER_TYPE = [ResultTypes.RASTER];
 
-    readonly lastError = signal<string | undefined>(undefined);
+    readonly lastError = signal<GeoEngineError | undefined>(undefined);
 
     readonly model = signal<BandNeighborhoodAggregateModel>({
         rasterLayer: null,
@@ -117,7 +126,7 @@ export class BandNeighborhoodAggregateComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.from(error));
         }
     }
 

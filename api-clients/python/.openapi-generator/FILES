@@ -5,7 +5,6 @@
 README.md
 docs/AccessConstraints.md
 docs/AddDataset.md
-docs/AddDatasetMdTile.md
 docs/AddDatasetTile.md
 docs/AddLayer.md
 docs/AddLayerCollection.md
@@ -98,7 +97,6 @@ docs/DownsamplingResolutionResolution.md
 docs/EbvPortalDataProviderDefinition.md
 docs/EdrDataProviderDefinition.md
 docs/EdrVectorSpec.md
-docs/ErrorResponse.md
 docs/Expression.md
 docs/ExpressionParameters.md
 docs/Extent.md
@@ -113,7 +111,6 @@ docs/FormatSpecificsCsv.md
 docs/GbifDataProviderDefinition.md
 docs/GdalDatasetParameters.md
 docs/GdalLoadingInfoTemporalSlice.md
-docs/GdalMdMetaData.md
 docs/GdalMetaDataList.md
 docs/GdalMetaDataRegular.md
 docs/GdalMetaDataStatic.md
@@ -172,12 +169,6 @@ docs/LinearGradient.md
 docs/Link.md
 docs/LogarithmicGradient.md
 docs/MLApi.md
-docs/MdAxisMapping.md
-docs/MdAxisMappingFixed.md
-docs/MdAxisMappingTime.md
-docs/MdAxisMappingX.md
-docs/MdAxisMappingY.md
-docs/MdVariable.md
 docs/MeanRasterPixelValuesOverTime.md
 docs/MeanRasterPixelValuesOverTimeParameters.md
 docs/MeanRasterPixelValuesOverTimePosition.md
@@ -185,6 +176,7 @@ docs/Measurement.md
 docs/MetaDataDefinition.md
 docs/MetaDataSuggestion.md
 docs/MlModel.md
+docs/MlModelInputDimOrder.md
 docs/MlModelInputNoDataHandling.md
 docs/MlModelInputNoDataHandlingVariant.md
 docs/MlModelMetadata.md
@@ -199,7 +191,6 @@ docs/MockPointSource.md
 docs/MockPointSourceParameters.md
 docs/MultiBandGdalSource.md
 docs/MultiBandRasterColorizer.md
-docs/MultiDimensionalGdalSource.md
 docs/MultiLineString.md
 docs/MultiPoint.md
 docs/MultiPolygon.md
@@ -272,6 +263,7 @@ docs/PolygonRasterizationValueAttribute.md
 docs/PolygonRasterizationValueConstant.md
 docs/PolygonRasterizationValueCount.md
 docs/PolygonSymbology.md
+docs/ProblemDetails.md
 docs/ProcessingGraph.md
 docs/ProcessingGraphReadStatus.md
 docs/ProcessingGraphsApi.md
@@ -516,7 +508,6 @@ geoengine_api_client/exceptions.py
 geoengine_api_client/models/__init__.py
 geoengine_api_client/models/access_constraints.py
 geoengine_api_client/models/add_dataset.py
-geoengine_api_client/models/add_dataset_md_tile.py
 geoengine_api_client/models/add_dataset_tile.py
 geoengine_api_client/models/add_layer.py
 geoengine_api_client/models/add_layer_collection.py
@@ -607,7 +598,6 @@ geoengine_api_client/models/downsampling_resolution_resolution.py
 geoengine_api_client/models/ebv_portal_data_provider_definition.py
 geoengine_api_client/models/edr_data_provider_definition.py
 geoengine_api_client/models/edr_vector_spec.py
-geoengine_api_client/models/error_response.py
 geoengine_api_client/models/expression.py
 geoengine_api_client/models/expression_parameters.py
 geoengine_api_client/models/extent.py
@@ -622,7 +612,6 @@ geoengine_api_client/models/format_specifics_csv.py
 geoengine_api_client/models/gbif_data_provider_definition.py
 geoengine_api_client/models/gdal_dataset_parameters.py
 geoengine_api_client/models/gdal_loading_info_temporal_slice.py
-geoengine_api_client/models/gdal_md_meta_data.py
 geoengine_api_client/models/gdal_meta_data_list.py
 geoengine_api_client/models/gdal_meta_data_regular.py
 geoengine_api_client/models/gdal_meta_data_static.py
@@ -678,12 +667,6 @@ geoengine_api_client/models/line_symbology.py
 geoengine_api_client/models/linear_gradient.py
 geoengine_api_client/models/link.py
 geoengine_api_client/models/logarithmic_gradient.py
-geoengine_api_client/models/md_axis_mapping.py
-geoengine_api_client/models/md_axis_mapping_fixed.py
-geoengine_api_client/models/md_axis_mapping_time.py
-geoengine_api_client/models/md_axis_mapping_x.py
-geoengine_api_client/models/md_axis_mapping_y.py
-geoengine_api_client/models/md_variable.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time_parameters.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time_position.py
@@ -691,6 +674,7 @@ geoengine_api_client/models/measurement.py
 geoengine_api_client/models/meta_data_definition.py
 geoengine_api_client/models/meta_data_suggestion.py
 geoengine_api_client/models/ml_model.py
+geoengine_api_client/models/ml_model_input_dim_order.py
 geoengine_api_client/models/ml_model_input_no_data_handling.py
 geoengine_api_client/models/ml_model_input_no_data_handling_variant.py
 geoengine_api_client/models/ml_model_metadata.py
@@ -705,7 +689,6 @@ geoengine_api_client/models/mock_point_source.py
 geoengine_api_client/models/mock_point_source_parameters.py
 geoengine_api_client/models/multi_band_gdal_source.py
 geoengine_api_client/models/multi_band_raster_colorizer.py
-geoengine_api_client/models/multi_dimensional_gdal_source.py
 geoengine_api_client/models/multi_line_string.py
 geoengine_api_client/models/multi_point.py
 geoengine_api_client/models/multi_polygon.py
@@ -772,6 +755,7 @@ geoengine_api_client/models/polygon_rasterization_value_attribute.py
 geoengine_api_client/models/polygon_rasterization_value_constant.py
 geoengine_api_client/models/polygon_rasterization_value_count.py
 geoengine_api_client/models/polygon_symbology.py
+geoengine_api_client/models/problem_details.py
 geoengine_api_client/models/processing_graph.py
 geoengine_api_client/models/processing_graph_read_status.py
 geoengine_api_client/models/project.py
@@ -993,7 +977,6 @@ test-requirements.txt
 test/__init__.py
 test/test_access_constraints.py
 test/test_add_dataset.py
-test/test_add_dataset_md_tile.py
 test/test_add_dataset_tile.py
 test/test_add_layer.py
 test/test_add_layer_collection.py
@@ -1086,7 +1069,6 @@ test/test_downsampling_resolution_resolution.py
 test/test_ebv_portal_data_provider_definition.py
 test/test_edr_data_provider_definition.py
 test/test_edr_vector_spec.py
-test/test_error_response.py
 test/test_expression.py
 test/test_expression_parameters.py
 test/test_extent.py
@@ -1101,7 +1083,6 @@ test/test_format_specifics_csv.py
 test/test_gbif_data_provider_definition.py
 test/test_gdal_dataset_parameters.py
 test/test_gdal_loading_info_temporal_slice.py
-test/test_gdal_md_meta_data.py
 test/test_gdal_meta_data_list.py
 test/test_gdal_meta_data_regular.py
 test/test_gdal_meta_data_static.py
@@ -1159,12 +1140,6 @@ test/test_line_symbology.py
 test/test_linear_gradient.py
 test/test_link.py
 test/test_logarithmic_gradient.py
-test/test_md_axis_mapping.py
-test/test_md_axis_mapping_fixed.py
-test/test_md_axis_mapping_time.py
-test/test_md_axis_mapping_x.py
-test/test_md_axis_mapping_y.py
-test/test_md_variable.py
 test/test_mean_raster_pixel_values_over_time.py
 test/test_mean_raster_pixel_values_over_time_parameters.py
 test/test_mean_raster_pixel_values_over_time_position.py
@@ -1173,6 +1148,7 @@ test/test_meta_data_definition.py
 test/test_meta_data_suggestion.py
 test/test_ml_api.py
 test/test_ml_model.py
+test/test_ml_model_input_dim_order.py
 test/test_ml_model_input_no_data_handling.py
 test/test_ml_model_input_no_data_handling_variant.py
 test/test_ml_model_metadata.py
@@ -1187,7 +1163,6 @@ test/test_mock_point_source.py
 test/test_mock_point_source_parameters.py
 test/test_multi_band_gdal_source.py
 test/test_multi_band_raster_colorizer.py
-test/test_multi_dimensional_gdal_source.py
 test/test_multi_line_string.py
 test/test_multi_point.py
 test/test_multi_polygon.py
@@ -1260,6 +1235,7 @@ test/test_polygon_rasterization_value_attribute.py
 test/test_polygon_rasterization_value_constant.py
 test/test_polygon_rasterization_value_count.py
 test/test_polygon_symbology.py
+test/test_problem_details.py
 test/test_processing_graph.py
 test/test_processing_graph_read_status.py
 test/test_processing_graphs_api.py

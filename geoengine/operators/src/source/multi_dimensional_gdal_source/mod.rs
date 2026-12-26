@@ -384,6 +384,7 @@ pub struct InitializedMultiDimensionalGdalSourceOperator {
     pub max_overview_level: Option<NonZeroU32>,
 }
 
+#[async_trait]
 impl InitializedRasterOperator for InitializedMultiDimensionalGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
@@ -422,7 +423,7 @@ impl InitializedRasterOperator for InitializedMultiDimensionalGdalSourceOperator
         Some(self.data_name.to_string())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> crate::util::Result<TypedRasterOperator, OptimizationError> {

@@ -1,0 +1,23 @@
+error: unknown `classify` option `not_fund`; expected a kind (invalid_input, not_found, unauthenticated, permission_denied, conflict, external, internal, cancelled), a modifier (transient, internal_message, public_message, transience = path), wrapping, label, caused_by, embedding, recover(...), recover_with = path, fallback(...) or with = path
+ --> tests/compile-fail/malformed_attributes.rs:7:16
+  |
+7 |     #[classify(not_fund)]
+  |                ^^^^^^^^
+
+error: a level has one kind, but `internal` is already given
+  --> tests/compile-fail/malformed_attributes.rs:11:26
+   |
+11 |     #[classify(internal, not_found)]
+   |                          ^^^^^^^^^
+
+error: `WrappingWithoutSource` has no source field (named `source` or marked with `#[snafu(source)]`) for this classification
+  --> tests/compile-fail/malformed_attributes.rs:15:16
+   |
+15 |     #[classify(wrapping)]
+   |                ^^^^^^^^
+
+error: a recovered `wrapping` needs `fallback(...)` for a source that cannot be recovered
+  --> tests/compile-fail/malformed_attributes.rs:19:26
+   |
+19 |     #[classify(wrapping, recover(Error))]
+   |                          ^^^^^^^

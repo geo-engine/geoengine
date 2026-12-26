@@ -108,6 +108,7 @@ pub struct InitializedMeanRasterPixelValuesOverTime {
     state: MeanRasterPixelValuesOverTimeParams,
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedMeanRasterPixelValuesOverTime {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let input_processor = self.raster.query_processor()?;
@@ -131,14 +132,15 @@ impl InitializedPlotOperator for InitializedMeanRasterPixelValuesOverTime {
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
         Ok(MeanRasterPixelValuesOverTime {
             params: self.state.clone(),
             sources: SingleRasterSource {
-                raster: optimize_raster_plot_source(self.raster.as_ref(), target_resolution)?,
+                raster: optimize_raster_plot_source(self.raster.as_ref(), target_resolution)
+                    .await?,
             },
         }
         .typed())

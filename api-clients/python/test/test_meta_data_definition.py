@@ -101,15 +101,7 @@ class TestMetaDataDefinition(unittest.TestCase):
                     end = 56, ),
                 start = 56,
                 end = 56,
-                band_offset = 0,
-                variables = [
-                    geoengine_api_client.models.md_variable.MdVariable(
-                        name = '', 
-                        axis_mapping = [
-                            null
-                            ], )
-                    ],
-                wrap = True
+                band_offset = 0
             )
         else:
             return MetaDataDefinition(
@@ -176,14 +168,6 @@ class TestMetaDataDefinition(unittest.TestCase):
                 start = 56,
                 end = 56,
                 band_offset = 0,
-                variables = [
-                    geoengine_api_client.models.md_variable.MdVariable(
-                        name = '', 
-                        axis_mapping = [
-                            null
-                            ], )
-                    ],
-                wrap = True,
         )
         """
 

@@ -201,11 +201,11 @@ where
 /// Gets a connection from the pool
 macro_rules! get_connection {
     ($connection:expr) => {{
-        use geoengine_datatypes::error::BoxedResultExt;
+        use snafu::ResultExt;
         $connection
             .get()
             .await
-            .boxed_context(crate::datasets::external::netcdfcf::error::DatabaseConnection)?
+            .context(crate::datasets::external::netcdfcf::error::DatabaseConnection)?
     }};
 }
 pub(crate) use get_connection;

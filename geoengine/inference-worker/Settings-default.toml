@@ -1,0 +1,57 @@
+# The defaults of the inference worker; they are compiled into the binary.
+# Override them in a `Settings-inference-worker.toml` in the working directory or with environment variables
+# `INFERENCE_WORKER__<SECTION>__<KEY>`, e.g. `INFERENCE_WORKER__WEB__API_KEY=<key>`.
+
+[web]
+bind_address = "127.0.0.1:8000"
+# Clients send it as `Authorization: Bearer <api_key>`. Required: the worker does not start without one.
+# Set it outside of files, with INFERENCE_WORKER__WEB__API_KEY.
+api_key = ""
+# HTTP worker threads, 0 for one per CPU that the worker may use (e.g. the CPU limit of its container)
+http_workers = 0
+# Inference requests in progress at the same time, each holding its input and output; at least 1.
+# A request counts from before its body is read, so this times `max_infer_mb` bounds the memory of the inputs.
+max_in_flight = 64
+# how long a request waits for a free slot before it gets 503
+queue_timeout_ms = 30_000
+# largest model file, base64-encoded
+max_model_mb = 512
+# Largest input of one inference.
+# A tile of the server is width × height × bands × the size of the input type, e.g. 512 × 512 × 128 × 8 bytes
+# (F64) = 256 MB.
+max_infer_mb = 256
+
+[onnx]
+# threads of the one ONNX Runtime thread pool of all models, 0 for one per CPU that the worker may use
+intra_threads = 0
+# inferences of one model running at the same time, each in a session of its own; at least 1
+sessions_per_model = 4
+# The most rows of one run, for models whose first input dimension is dynamic, e.g. the pixels of a model that
+# predicts each pixel on its own: a larger request runs in blocks, each on a session of its own. ONNX Runtime runs a
+# tree ensemble on few cores; the blocks of a 512×512 tile in 16384 rows ran in a third of the time, and the
+# throughput rose by a quarter.
+rows_per_run = 16_384
+# memory of the loaded models in MiB, each counted as its file times (`sessions_per_model` + 1): the worker keeps
+# the file to create sessions, and each session has a copy of the weights; a larger model is not loaded
+max_models_mb = 4096
+# models loaded at the same time, each holding its base64 body (up to `web.max_model_mb`) and the decoded file
+parallel_loads = 1
+
+[logging]
+# Parsed by `tracing_subscriber::EnvFilter`, as in the server, e.g. `info,geoengine_inference_worker=debug`.
+# ONNX Runtime logs every step of loading a model at info.
+log_spec = "info,ort=warn"
+
+# Whether the logs should be also written to files.
+# Log files are rotated once per day. The last 7 files will be kept.
+log_to_file = false
+
+# Changes the first part of the log filename.
+filename_prefix = "inference_worker"
+
+# By default logs are saved in the current working directory.
+#log_directory = "/var/log/"
+
+[open_telemetry]
+enabled = false
+endpoint = "http://127.0.0.1:4317"
