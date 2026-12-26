@@ -1847,6 +1847,9 @@ mod tests {
     fn it_rejects_external_paths_that_read_local_files() {
         let valid = |path: &str| DataPath::External.validate_file_path(path.as_ref()).is_ok();
 
+        assert!(!valid("/etc/passwd"));
+        assert!(!valid("/vsizip//etc/archive.zip/data.nc"));
+        assert!(!valid("/vsigzip//etc/data.nc.gz"));
         assert!(!valid("/vsihdfs/file:/etc/passwd"));
         assert!(!valid("/vsicurl/file:///etc/passwd"));
         assert!(!valid("/vsicurl_streaming/FILE:///etc/passwd"));
