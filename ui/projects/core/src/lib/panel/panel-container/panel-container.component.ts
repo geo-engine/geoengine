@@ -7,7 +7,7 @@ import {MatFormField, MatPrefix, MatLabel, MatInput} from '@angular/material/inp
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatToolbar} from '@angular/material/toolbar';
 import {MatTooltip} from '@angular/material/tooltip';
-import {GeoEngineError, NotificationService} from '@geoengine/common';
+import {NotificationService} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {resolveComponent} from '../../util/lazy-component';
 import {PanelRef} from '../panel-ref.service';
@@ -51,7 +51,7 @@ export class PanelContainerComponent {
                 const component = await resolveComponent(panelConfig.component);
                 return new ComponentPortal(component, null, null, null, panelConfig.bindings);
             } catch (error) {
-                this.notificationService.error(await GeoEngineError.toText(error, 'The panel could not be loaded.'));
+                await this.notificationService.errorOf(error, 'The panel could not be loaded.');
                 // back to the panel before, so that the navigation does not show the failed panel as open
                 if (this.layoutService.panel() === panelConfig) {
                     this.layoutService.setPanel(this.layoutService.backPanel());

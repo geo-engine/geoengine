@@ -109,12 +109,13 @@ pub enum TileMatrixSetsError {
 
 
 /// Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
-pub async fn collection(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str) -> Result<models::Collection, Error<CollectionError>> {
+pub async fn collection(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str) -> Result<models::Collection, Error<CollectionError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id));
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {
@@ -150,13 +151,14 @@ pub async fn collection(configuration: &configuration::Configuration, data_conne
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
-pub async fn collection_coverage_tileset(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str) -> Result<models::TileSet, Error<CollectionCoverageTilesetError>> {
+pub async fn collection_coverage_tileset(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str, tile_matrix_set_id: &str) -> Result<models::TileSet, Error<CollectionCoverageTilesetError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
     let p_path_tile_matrix_set_id = tile_matrix_set_id;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string());
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string());
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {
@@ -192,12 +194,13 @@ pub async fn collection_coverage_tileset(configuration: &configuration::Configur
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
-pub async fn collection_coverage_tilesets(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str) -> Result<models::TileSets, Error<CollectionCoverageTilesetsError>> {
+pub async fn collection_coverage_tilesets(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str) -> Result<models::TileSets, Error<CollectionCoverageTilesetsError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id));
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {
@@ -233,13 +236,14 @@ pub async fn collection_coverage_tilesets(configuration: &configuration::Configu
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
-pub async fn collection_tileset(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str) -> Result<models::TileSet, Error<CollectionTilesetError>> {
+pub async fn collection_tileset(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str, tile_matrix_set_id: &str) -> Result<models::TileSet, Error<CollectionTilesetError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
     let p_path_tile_matrix_set_id = tile_matrix_set_id;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string());
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string());
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {
@@ -275,12 +279,13 @@ pub async fn collection_tileset(configuration: &configuration::Configuration, da
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
-pub async fn collection_tilesets(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str) -> Result<models::TileSets, Error<CollectionTilesetsError>> {
+pub async fn collection_tilesets(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str) -> Result<models::TileSets, Error<CollectionTilesetsError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id));
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref user_agent) = configuration.user_agent {
@@ -414,10 +419,11 @@ pub async fn conformance(configuration: &configuration::Configuration, data_conn
 }
 
 /// Returns the raw values of the tile as `GeoTIFF`, with one band per selected field. The tile covers the exact spatial extent of the tile and has the tile size in pixels as its number of cells.  Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html) (field selection and tiled coverage data).
-pub async fn coverage_tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>, properties: Option<&str>, exclude_properties: Option<&str>) -> Result<reqwest::Response, Error<CoverageTileError>> {
+pub async fn coverage_tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>, properties: Option<&str>, exclude_properties: Option<&str>) -> Result<reqwest::Response, Error<CoverageTileError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
     let p_path_tile_matrix_set_id = tile_matrix_set_id;
     let p_path_tile_matrix = tile_matrix;
     let p_path_tile_row = tile_row;
@@ -426,7 +432,7 @@ pub async fn coverage_tile(configuration: &configuration::Configuration, data_co
     let p_query_properties = properties;
     let p_query_exclude_properties = exclude_properties;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string(), tileMatrix=p_path_tile_matrix, tileRow=p_path_tile_row, tileCol=p_path_tile_col);
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string(), tileMatrix=p_path_tile_matrix, tileRow=p_path_tile_row, tileCol=p_path_tile_col);
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref param_value) = p_query_datetime {
@@ -501,17 +507,18 @@ pub async fn landing_page(configuration: &configuration::Configuration, data_con
 }
 
 /// Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).  ## Sketch  ```text pointOfOrigin (cornerOfOrigin=topLeft)  tileMatrixMinX, tileMatrixMaxY                                               tileMatrixMaxX        |                                                                            |        v                                                                            v        +---------------------------+---------------------------+-----+---------------------------+ ---> tileCol axis        | 0,0                       | 1,0                       | ... | matrixWidth-1,0           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,1                       | 1,1                       | ... | matrixWidth-1,1           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | ...                       | ...                       | ... | ...                       |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,                        | 1,                        | ... | matrixWidth-1,            |  v     |   matrixHeight-1          |   matrixHeight-1          |     |   matrixHeight-1          | --+ tileHeight tileMatrixMinY                     |                           |     |                           |   | (in pixels)        +---------------------------+---------------------------+-----+---------------------------+ --+  |                                                                   |<-       tileWidth       ->|  v                                                                   |        (in pixels)        | tileRow axis ```  
-pub async fn tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>) -> Result<reqwest::Response, Error<TileError>> {
+pub async fn tile(configuration: &configuration::Configuration, data_connector_id: &str, layer_id: &str, collection_id: &str, tile_matrix_set_id: &str, tile_matrix: i32, tile_row: i64, tile_col: i64, datetime: Option<&str>) -> Result<reqwest::Response, Error<TileError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_data_connector_id = data_connector_id;
     let p_path_layer_id = layer_id;
+    let p_path_collection_id = collection_id;
     let p_path_tile_matrix_set_id = tile_matrix_set_id;
     let p_path_tile_matrix = tile_matrix;
     let p_path_tile_row = tile_row;
     let p_path_tile_col = tile_col;
     let p_query_datetime = datetime;
 
-    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string(), tileMatrix=p_path_tile_matrix, tileRow=p_path_tile_row, tileCol=p_path_tile_col);
+    let uri_str = format!("{}/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}", configuration.base_path, dataConnectorId=crate::apis::urlencode(p_path_data_connector_id), layerId=crate::apis::urlencode(p_path_layer_id), collectionId=crate::apis::urlencode(p_path_collection_id), tileMatrixSetId=p_path_tile_matrix_set_id.to_string(), tileMatrix=p_path_tile_matrix, tileRow=p_path_tile_row, tileCol=p_path_tile_col);
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
     if let Some(ref param_value) = p_query_datetime {

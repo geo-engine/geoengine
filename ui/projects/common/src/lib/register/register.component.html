@@ -22,7 +22,7 @@
                             }
                         </mat-form-field>
                         @if (registrationError(); as errorMsg) {
-                            <p class="error">{{ errorMsg }}</p>
+                            <geoengine-error-message class="error" [error]="errorMsg" defaultMessage="Registration failed." />
                         }
                     }
                     @case (true) {

@@ -3,4 +3,4 @@ pub mod processing_graph;
 pub mod registry;
 mod websocket_stream;
 
-pub use websocket_stream::{WebsocketStreamTask, handle_websocket_message, send_websocket_message};
+pub use websocket_stream::{WebsocketStreamTask, stream_to_websocket};

@@ -7,7 +7,7 @@
 //! End-to-end WMS queries through `services`, `operators` and `datatypes`.
 //!
 //! Each case registers a processing graph on the local NDVI test dataset and times
-//! `GetMap` requests through the full actix app (handler, processing graph, operators, PNG encoding).
+//! `GetMap` requests through the full app (handler, processing graph, operators, PNG encoding).
 //! Needs the Postgres from `Settings-default.toml`; every run uses its own temporary schema.
 //!
 //! Compare build settings with criterion baselines, e.g. `-- --save-baseline fat` on one build and `-- --baseline fat` on the other.
@@ -16,8 +16,7 @@
 #[path = "../../operators/benches/common/mod.rs"]
 mod common;
 
-use actix_web::http::header;
-use actix_web_httpauth::headers::authorization::Bearer;
+use axum::http::header;
 use common::{downsample, gdal_source, interpolate, mean, mercator, neighborhood_sum, scale};
 use criterion::{Criterion, SamplingMode, criterion_group, criterion_main};
 use geoengine_datatypes::{dataset::NamedData, primitives::TimeStep};
@@ -26,7 +25,10 @@ use geoengine_services::{
     contexts::{ApplicationContext, PostgresContext, Session, SessionContext},
     processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
     users::UserSession,
-    util::tests::{add_ndvi_to_datasets, admin_login, send_test_request, with_temp_context},
+    util::tests::{
+        Bearer, TestRequest, add_ndvi_to_datasets, admin_login, read_body, send_test_request,
+        with_temp_context,
+    },
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -112,13 +114,13 @@ async fn register(
 }
 
 /// Sends the request and returns the PNG.
-async fn get_map(app_ctx: PostgresContext<NoTls>, uri: &str, token: &str) -> actix_web::web::Bytes {
-    let req = actix_web::test::TestRequest::get()
+async fn get_map(app_ctx: PostgresContext<NoTls>, uri: &str, token: &str) -> axum::body::Bytes {
+    let req = TestRequest::get()
         .uri(uri)
         .append_header((header::AUTHORIZATION, Bearer::new(token.to_string())));
     let res = send_test_request(req, app_ctx).await;
     let status = res.status();
-    let body = actix_web::test::read_body(res).await;
+    let body = read_body(res).await;
     assert_eq!(status, 200, "{uri}: {}", String::from_utf8_lossy(&body));
     body
 }

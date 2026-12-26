@@ -13,7 +13,12 @@
                     @if (!notification.type) {
                         <mat-icon matListItemIcon>notifications</mat-icon>
                     }
-                    <p>{{ notification.message }}</p>
+                    <p>
+                        {{ notification.message }}
+                        @if (notification.requestId; as requestId) {
+                            <geoengine-copy-request-id-button [requestId]="requestId" />
+                        }
+                    </p>
                     <button
                         type="button"
                         class="deleteIcon"

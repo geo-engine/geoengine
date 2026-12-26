@@ -14,7 +14,6 @@ import {
     UserService,
     timeStepGranularityOptions,
     UUID,
-    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {DatasetService} from '../dataset.service';
@@ -134,7 +133,7 @@ export class UploadComponent {
             stepper.next();
         } catch (error) {
             this.progress.set(undefined);
-            this.notificationService.error('File upload failed: ' + (await GeoEngineError.toText(error, 'Unknown error')));
+            await this.notificationService.errorOf(error, 'Unknown error', 'File upload failed');
         }
     }
 
@@ -147,7 +146,7 @@ export class UploadComponent {
             const dataset = await this.datasetService.getDataset(this.datasetName);
             await this.datasetService.addDatasetToMap(dataset);
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the dataset to the map'));
+            await this.notificationService.errorOf(error, 'Could not add the dataset to the map');
         }
     }
 
@@ -193,7 +192,7 @@ export class UploadComponent {
 
             stepper.next();
         } catch (error) {
-            this.notificationService.error('Create dataset failed: ' + (await GeoEngineError.toText(error, 'Unknown error')));
+            await this.notificationService.errorOf(error, 'Unknown error', 'Create dataset failed');
         }
     }
 

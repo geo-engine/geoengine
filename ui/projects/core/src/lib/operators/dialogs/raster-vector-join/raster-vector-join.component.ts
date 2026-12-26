@@ -18,7 +18,6 @@ import {
     StaticColor,
     VectorLayer,
     FxLayoutDirective,
-    GeoEngineError,
 } from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
@@ -185,7 +184,7 @@ export class RasterVectorJoinComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+            await this.notificationService.errorOf(error, 'Could not add the layer');
         }
     }
 

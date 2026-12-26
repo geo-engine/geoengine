@@ -1376,7 +1376,7 @@ class RasterColorizer:
         if isinstance(inner, geoengine_api_client.MultiBandRasterColorizer):
             return MultiBandRasterColorizer.from_multi_band_response(inner)
 
-        raise GeoEngineException({"message": "Unknown RasterColorizer type"})
+        raise GeoEngineException({"title": "Unexpected response", "detail": "Unknown RasterColorizer type"})
 
     @abstractmethod
     def to_api_dict(self) -> geoengine_api_client.RasterColorizer:
@@ -1513,7 +1513,7 @@ class DataId:  # pylint: disable=too-few-public-methods
         if isinstance(inner, geoengine_api_client.ExternalDataId):
             return ExternalDataId.from_response_external(inner)
 
-        raise GeoEngineException({"message": "Unknown DataId type"})
+        raise GeoEngineException({"title": "Unexpected response", "detail": "Unknown DataId type"})
 
     @abstractmethod
     def to_api_dict(self) -> geoengine_api_client.DataId:

@@ -154,6 +154,7 @@ struct InitializedMockDatasetDataSource<R: ResultDescriptor, Q> {
     loading_info: Box<dyn MetaData<MockDatasetDataSourceLoadingInfo, R, Q>>,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator
     for InitializedMockDatasetDataSource<VectorResultDescriptor, VectorQueryRectangle>
 {
@@ -183,7 +184,7 @@ impl InitializedVectorOperator
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         _target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {

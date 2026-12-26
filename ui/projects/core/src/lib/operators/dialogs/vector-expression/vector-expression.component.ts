@@ -22,6 +22,7 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
+    ErrorMessageComponent,
     GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
@@ -54,6 +55,7 @@ interface VectorExpressionModel {
     styleUrls: ['./vector-expression.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
@@ -163,7 +165,7 @@ export class VectorExpressionComponent {
         return source ? `Expression on ${source.name}` : '';
     });
 
-    readonly lastError = signal<string | undefined>(undefined);
+    readonly lastError = signal<GeoEngineError | undefined>(undefined);
 
     constructor() {
         // the columns belong to the source
@@ -226,7 +228,7 @@ export class VectorExpressionComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.from(error));
         }
     }
 }

@@ -136,7 +136,7 @@ impl ExpressionParser {
     /// This only checks the syntax of the expression, not whether the variables exist.
     pub fn free_variables(input: &str) -> Result<BTreeSet<String>> {
         let pairs = _ExpressionParser::parse(Rule::main, input)
-            .map_err(ExpressionParserError::from_syntactic_error)?;
+            .map_err(|error| ExpressionParserError::from_syntactic_error(&error))?;
 
         let mut free_variables = BTreeSet::new();
         let mut defined = HashSet::new();
@@ -153,7 +153,7 @@ impl ExpressionParser {
         }
 
         let pairs = _ExpressionParser::parse(Rule::main, input)
-            .map_err(ExpressionParserError::from_syntactic_error)?;
+            .map_err(|error| ExpressionParserError::from_syntactic_error(&error))?;
 
         let mut variables: HashMap<Identifier, DataType> = self
             .parameters
@@ -669,9 +669,24 @@ fn collect_free_variables(
 mod tests {
     use super::*;
     use crate::codegen::Prelude;
+    use indoc::indoc;
     use pretty_assertions::assert_str_eq;
     use proc_macro2::TokenStream;
     use quote::{ToTokens, quote};
+
+    trait SentenceAndFrame {
+        /// The sentence of the error, and its code frame below it.
+        fn sentence_and_frame(&self) -> String;
+    }
+
+    impl SentenceAndFrame for ExpressionParserError {
+        fn sentence_and_frame(&self) -> String {
+            match std::error::Error::source(self) {
+                Some(frame) => format!("{self}\n{frame}"),
+                None => self.to_string(),
+            }
+        }
+    }
 
     fn parse(name: &str, parameters: &[&str], input: &str) -> String {
         let parameters: Vec<Parameter> = parameters
@@ -1112,8 +1127,13 @@ mod tests {
         assert_eq!(
             try_parse("will_not_compile", &[], DataType::Number, "max(1, 2, 3)")
                 .unwrap_err()
-                .to_string(),
-            " --> 1:1\n  |\n1 | max(1, 2, 3)\n  | ^----------^\n  |\n  = Invalid function arguments for function `max`: expected [number, number], got [number, number, number]"
+                .sentence_and_frame(),
+            indoc! {"
+            Invalid function arguments for function `max`: expected [number, number], got [number, number, number]
+             --> 1:1
+              |
+            1 | max(1, 2, 3)
+              | ^----------^"}
         );
     }
 
@@ -1316,8 +1336,13 @@ mod tests {
                 a + b",
             )
             .unwrap_err()
-            .to_string(),
-            " --> 2:25\n  |\n2 |                 let b = C;\n  |                         ^\n  |\n  = The variable `C` was not defined. Available variables: `A`, `b`",
+            .sentence_and_frame(),
+            indoc! {"
+            The variable `C` was not defined. Available variables: `A`, `b`
+             --> 2:25
+              |
+            2 |                 let b = C;
+              |                         ^"},
             "no access before declaration"
         );
 
@@ -1330,8 +1355,14 @@ mod tests {
                 a",
             )
             .unwrap_err()
-            .to_string(),
-            " --> 1:1\n  |\n1 | let A = 2;\n2 |                 a\n  | ^---------------^\n  |\n  = The variable `A` was already defined",
+            .sentence_and_frame(),
+            indoc! {"
+            The variable `A` was already defined
+             --> 1:1
+              |
+            1 | let A = 2;
+            2 |                 a
+              | ^---------------^"},
             "no shadowing"
         );
     }
@@ -1349,8 +1380,13 @@ mod tests {
                 "if true { A } else { B }",
             )
             .unwrap_err()
-            .to_string(),
-            " --> 1:1\n  |\n1 | if true { A } else { B }\n  | ^----------------------^\n  |\n  = All branches of an if-then-else expression must output the same type",
+            .sentence_and_frame(),
+            indoc! {"
+            All branches of an if-then-else expression must output the same type
+             --> 1:1
+              |
+            1 | if true { A } else { B }
+              | ^----------------------^"},
             "cannot use branches of different data types"
         );
 
@@ -1365,8 +1401,13 @@ mod tests {
                 "if B IS NODATA { A } else { A }",
             )
             .unwrap_err()
-            .to_string(),
-            " --> 1:4\n  |\n1 | if B IS NODATA { A } else { A }\n  |    ^---------^\n  |\n  = Comparisons can only be used with numbers",
+            .sentence_and_frame(),
+            indoc! {"
+            Comparisons can only be used with numbers
+             --> 1:4
+              |
+            1 | if B IS NODATA { A } else { A }
+              |    ^---------^"},
             "cannot use non-numeric comparison"
         );
 
@@ -1378,8 +1419,13 @@ mod tests {
                 "A + 1",
             )
             .unwrap_err()
-            .to_string(),
-            " --> 1:3\n  |\n1 | A + 1\n  |   ^\n  |\n  = Operators can only be used with numbers",
+            .sentence_and_frame(),
+            indoc! {"
+            Operators can only be used with numbers
+             --> 1:3
+              |
+            1 | A + 1
+              |   ^"},
             "cannot use non-numeric operators"
         );
 
@@ -1391,16 +1437,21 @@ mod tests {
                 "sqrt(A)",
             )
             .unwrap_err()
-            .to_string(),
-            " --> 1:1\n  |\n1 | sqrt(A)\n  | ^-----^\n  |\n  = Invalid function arguments for function `sqrt`: expected [number], got [geometry (multipoint)]",
+            .sentence_and_frame(),
+            indoc! {"
+            Invalid function arguments for function `sqrt`: expected [number], got [geometry (multipoint)]
+             --> 1:1
+              |
+            1 | sqrt(A)
+              | ^-----^"},
             "cannot call numeric fn with geom"
         );
 
         assert_eq!(
             try_parse("expression", &[], DataType::MultiPoint, "1",)
                 .unwrap_err()
-                .to_string(),
-            " --> 1:1\n  |\n1 | \n  | ^---\n  |\n  = The expression was expected to output `geometry (multipoint)`, but it outputs `number`",
+                .sentence_and_frame(),
+            "The expression was expected to output `geometry (multipoint)`, but it outputs `number`",
             "cannot call with wrong output"
         );
     }
@@ -1477,14 +1528,24 @@ mod tests {
         );
 
         assert_eq!(
-            parse("let A = 1; A").unwrap_err().to_string(),
-            " --> 1:1\n  |\n1 | let A = 1; A\n  | ^----------^\n  |\n  = The variable `A` was already defined",
+            parse("let A = 1; A").unwrap_err().sentence_and_frame(),
+            indoc! {"
+            The variable `A` was already defined
+             --> 1:1
+              |
+            1 | let A = 1; A
+              | ^----------^"},
             "aliases cannot be shadowed"
         );
 
         assert_eq!(
-            parse("C").unwrap_err().to_string(),
-            " --> 1:1\n  |\n1 | C\n  | ^\n  |\n  = The variable `C` was not defined. Available variables: `nir`, `red`",
+            parse("C").unwrap_err().sentence_and_frame(),
+            indoc! {"
+            The variable `C` was not defined. Available variables: `nir`, `red`
+             --> 1:1
+              |
+            1 | C
+              | ^"},
             "aliases are not listed as available variables"
         );
     }

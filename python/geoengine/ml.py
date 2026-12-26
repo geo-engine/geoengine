@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import geoengine_api_client
-from geoengine_api_client.models import MlModel, MlModelMetadata, MlTensorShape3D, RasterDataType
+from geoengine_api_client.models import (
+    MlModel,
+    MlModelInputDimOrder,
+    MlModelMetadata,
+    MlTensorShape3D,
+    RasterDataType,
+)
 from onnx import ModelProto, TensorProto, TypeProto
 from onnx.helper import tensor_dtype_to_string
 
@@ -40,6 +46,7 @@ def register_ml_model(
         output_type=model_config.metadata.output_type,
         input_shape=model_config.metadata.input_shape,
         out_shape=model_config.metadata.output_shape,
+        bands_first=model_config.metadata.input_dim_order == MlModelInputDimOrder.BANDSFIRST,
     )
     check_backend_constraints(model_config.metadata.input_shape, model_config.metadata.output_shape)
 
@@ -69,6 +76,38 @@ def register_ml_model(
         )
         res_name = ml_api.add_ml_model(model, _request_timeout=register_timeout)
         return MlModelName.from_response(res_name)
+
+
+def dims_to_list(model_dims) -> list[int]:
+    """The sizes of ONNX dimensions, -1 for dynamic ones"""
+    return [dim.dim_value if dim.dim_value > 0 else -1 for dim in model_dims]
+
+
+def model_dims_fit(model_dims, shape: MlTensorShape3D, bands_first: bool = False) -> bool:
+    """Whether the dimensions of an ONNX tensor accept the shape that Geo Engine sends or expects.
+
+    A dynamic dimension fits any size, e.g. the height and width of models that run on tiles of any size.
+    A leading batch dimension is optional; for models of single pixels, it holds the pixels of a tile.
+    `bands_first` is the order `[bands, y, x]`, instead of `[y, x, bands]`.
+    """
+
+    if shape.x == 1 and shape.y == 1:
+        sizes = [shape.bands]
+    elif bands_first:
+        sizes = [shape.bands, shape.y, shape.x]
+    else:
+        sizes = [shape.y, shape.x, shape.bands]
+    # a single band may also be left out
+    without_band = sizes[1:] if bands_first else sizes[:-1]
+
+    def fits(dims: list[int], sizes: list[int]) -> bool:
+        return len(dims) == len(sizes) and all(dim in (-1, size) for dim, size in zip(dims, sizes, strict=True))
+
+    def fit(dims: list[int]) -> bool:
+        return fits(dims, sizes) or (shape.bands == 1 and fits(dims, without_band))
+
+    dims = dims_to_list(model_dims)
+    return fit(dims) or (len(dims) > 0 and dims[0] in (-1, 1) and fit(dims[1:]))
 
 
 def model_dim_to_tensorshape(model_dims):
@@ -122,6 +161,7 @@ def validate_model_config(
     output_type: RasterDataType,
     input_shape: MlTensorShape3D,
     out_shape: MlTensorShape3D,
+    bands_first: bool = False,
 ):
     """Validates the model config. Raises an exception if the model config is invalid"""
 
@@ -145,19 +185,16 @@ def validate_model_config(
     check_data_type(model_inputs[0].type, input_type, "input")
 
     dim = model_inputs[0].type.tensor_type.shape.dim
-
-    in_ts3d = model_dim_to_tensorshape(dim)
-    if not in_ts3d == input_shape:
-        raise InputException(f"Input shape {in_ts3d} and metadata {input_shape} not equal!")
+    if not model_dims_fit(dim, input_shape, bands_first):
+        raise InputException(f"Input dimensions {dims_to_list(dim)} do not fit the metadata {input_shape}!")
 
     if len(model_outputs) < 1:
         raise InputException("Models with no outputs are not supported")
     check_data_type(model_outputs[0].type, output_type, "output")
 
     dim = model_outputs[0].type.tensor_type.shape.dim
-    out_ts3d = model_dim_to_tensorshape(dim)
-    if not out_ts3d == out_shape:
-        raise InputException(f"Output shape {out_ts3d} and metadata {out_shape} not equal!")
+    if not model_dims_fit(dim, out_shape, bands_first):
+        raise InputException(f"Output dimensions {dims_to_list(dim)} do not fit the metadata {out_shape}!")
 
 
 RASTER_TYPE_TO_ONNX_TYPE = {

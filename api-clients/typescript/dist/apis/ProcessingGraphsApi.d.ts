@@ -108,6 +108,24 @@ export interface RegisterProcessingGraphHandlerRequest {
      */
     processingGraph: ProcessingGraph;
 }
+export interface VectorStreamWebsocketRequest {
+    /**
+     * Processing graph id
+     */
+    id: string;
+    /**
+     * `minX,minY,maxX,maxY` in the spatial reference of the processing graph.
+     */
+    spatialBounds: string;
+    /**
+     *
+     */
+    timeInterval: string;
+    /**
+     *
+     */
+    resultType: RasterStreamWebsocketResultType;
+}
 /**
  *
  */
@@ -208,4 +226,16 @@ export declare class ProcessingGraphsApi extends runtime.BaseAPI {
      * Registers a new processing graph.
      */
     registerProcessingGraphHandler(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse>;
+    /**
+     * Creates request options for vectorStreamWebsocket without sending the request
+     */
+    vectorStreamWebsocketRequestOpts(requestParameters: VectorStreamWebsocketRequest): Promise<runtime.RequestOpts>;
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocketRaw(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>>;
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocket(requestParameters: VectorStreamWebsocketRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void>;
 }

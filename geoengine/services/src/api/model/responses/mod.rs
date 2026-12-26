@@ -1,12 +1,10 @@
 pub mod datasets;
 pub mod ml_models;
 
-use actix_http::StatusCode;
-use actix_web::{HttpResponse, dev::ServiceResponse};
-use convert_case::{Converter, Pattern};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use utoipa::{ToResponse, ToSchema, openapi::schema::SchemaType};
+use uuid::Uuid;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
 pub struct IdResponse<T> {
@@ -55,192 +53,289 @@ impl<'a, T> ToResponse<'a> for IdResponse<T> {
     }
 }
 
+/// An error response of the API: a problem details object of
+/// [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), sent with the content type
+/// `application/problem+json`.
+///
+/// Only messages that may be shown to API users reach `detail` and `causes`; the full cause
+/// chain of the error is in the server log, under the `requestId`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-pub struct ErrorResponse {
-    pub error: String,
-    pub message: String,
+#[serde(rename_all = "camelCase")]
+#[schema(example = json!({
+    "type": "https://geoengine.io/errors/#unknown-dataset-name",
+    "title": "Unknown dataset name",
+    "status": 404,
+    "detail": "Dataset with name 'ndvi' does not exist or is not accessible",
+    "retryable": false,
+    "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+}))]
+pub struct ProblemDetails {
+    /// A URI that identifies the type of the problem, e.g.
+    /// `https://geoengine.io/errors/#unknown-dataset-name`.
+    #[serde(rename = "type")]
+    #[schema(format = Uri)]
+    pub r#type: String,
+    /// A short summary of the type of the problem.
+    pub title: String,
+    /// The HTTP status code of the response.
+    pub status: u16,
+    /// What went wrong in this occurrence of the problem.
+    pub detail: String,
+    /// The causes of `detail`, the most direct cause first.
+    /// Omitted if there are none that may be shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<String>,
+    /// Whether retrying the same request may succeed, e.g. after a timeout.
+    pub retryable: bool,
+    /// The id of the request, also sent in the `x-request-id` header.
+    /// Report it to the administrator to find the request in the server log.
+    pub request_id: Uuid,
+    /// The path of the operator in the processing graph that failed, if the error occurred in
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_path: Option<String>,
 }
 
-impl ErrorResponse {
-    /// Assert that a `Response` has a certain `status` and `error` message.
+impl ProblemDetails {
+    /// Asserts that `res` is a problem details response with `status`, the problem type
+    /// `https://geoengine.io/errors/#<problem_type>` and `detail`, and returns the problem
+    /// details for further assertions.
     ///
     /// # Panics
-    /// Panics if `status` or `error` do not match.
-    ///
-    pub async fn assert(res: ServiceResponse, status: u16, error: &str, message: &str) {
-        assert_eq!(res.status(), status);
-
-        let body: Self = actix_web::test::read_body_json(res).await;
-        assert_eq!(
-            body,
-            Self {
-                error: error.to_string(),
-                message: message.to_string(),
-            }
-        );
-    }
-
-    /// Assert that a `Response` has a certain `status` and `error` message starts with a given prefix.
-    ///
-    /// # Panics
-    /// Panics if `status` or `error` do not match.
-    ///
-    pub async fn assert_eq_message_starts_with(
-        res: ServiceResponse,
+    /// Panics if the response does not match.
+    pub async fn assert(
+        res: crate::util::tests::TestResponse,
         status: u16,
-        error: &str,
-        message: &str,
-    ) {
-        assert_eq!(res.status(), status);
-
-        let body: Self = actix_web::test::read_body_json(res).await;
-        assert_eq!(&body.error, error);
-        assert!(&body.message.starts_with(message));
+        problem_type: &str,
+        detail: &str,
+    ) -> Self {
+        let problem = Self::read(res, status, problem_type).await;
+        assert_eq!(problem.detail, detail, "unexpected detail of {problem:?}");
+        problem
     }
 
-    /// Extracts the inner variant from a service error and
-    /// generates a response based on that.
-    /// This leads to more specific error codes for `Operator`
-    /// and `DataType` errors.
-    pub fn from_service_error(error: &crate::error::Error) -> Self {
-        match error {
-            crate::error::Error::DataType { source } => Self::from(source),
-            crate::error::Error::Operator { source } => match source {
-                geoengine_operators::error::Error::DataType { source } => Self::from(source),
-                _ => Self::from(source),
-            },
-            _ => Self::from(error),
-        }
-    }
-}
-
-impl<'a, T> From<&'a T> for ErrorResponse
-where
-    T: snafu::Error,
-    &'a T: Into<&'static str>, // from strum::IntoStaticStr
-{
-    /// Generates a response based on a general error.
+    /// Asserts that `res` is a problem details response with `status`, the problem type
+    /// `https://geoengine.io/errors/#<problem_type>`, `detail` and `causes`, and returns the
+    /// problem details for further assertions.
     ///
-    /// If you have a [service error](crate::error::Error), please use the more specific
-    /// function [`ErrorResponse::from_service_error`] to have better error codes.
-    fn from(value: &'a T) -> Self {
-        let variant_name: &str = value.into();
-        let mut message = value.to_string();
+    /// # Panics
+    /// Panics if the response does not match.
+    pub async fn assert_with_causes(
+        res: crate::util::tests::TestResponse,
+        status: u16,
+        problem_type: &str,
+        detail: &str,
+        causes: &[&str],
+    ) -> Self {
+        let problem = Self::assert(res, status, problem_type, detail).await;
+        assert_eq!(problem.causes, causes, "unexpected causes of {problem:?}");
+        problem
+    }
 
-        if message == variant_name {
-            // error variant was not tagged with custom display
-            // => derive more sensible default than snafu
-            let conv = Converter::new()
-                .set_pattern(Pattern::Sentence)
-                .set_delimiter(' ');
-            message = conv.convert(variant_name);
-        }
-        ErrorResponse {
-            error: variant_name.to_string(),
-            message,
-        }
+    /// Asserts that `res` is a problem details response with `status`, the problem type
+    /// `https://geoengine.io/errors/#<problem_type>` and a `detail` that starts with `detail`,
+    /// and returns the problem details for further assertions.
+    ///
+    /// # Panics
+    /// Panics if the response does not match.
+    pub async fn assert_detail_starts_with(
+        res: crate::util::tests::TestResponse,
+        status: u16,
+        problem_type: &str,
+        detail: &str,
+    ) -> Self {
+        let problem = Self::read(res, status, problem_type).await;
+        assert!(
+            problem.detail.starts_with(detail),
+            "the detail of {problem:?} should start with {detail:?}"
+        );
+        problem
+    }
+
+    /// Asserts that `res` is a problem details response with `status` and the problem type
+    /// `https://geoengine.io/errors/#<problem_type>`, and returns the problem details for further
+    /// assertions.
+    ///
+    /// # Panics
+    /// Panics if the response does not match.
+    pub async fn read(
+        res: crate::util::tests::TestResponse,
+        status: u16,
+        problem_type: &str,
+    ) -> Self {
+        let response_status = res.status();
+        let content_type = res
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(ToString::to_string);
+        let body = crate::util::tests::read_body(res).await;
+        let problem: Self = serde_json::from_slice(&body).unwrap_or_else(|error| {
+            panic!(
+                "the body should be problem details ({error}): {}",
+                String::from_utf8_lossy(&body)
+            )
+        });
+
+        assert_eq!(response_status, status, "unexpected status of {problem:?}");
+        assert_eq!(
+            content_type.as_deref(),
+            Some(crate::util::problem::PROBLEM_JSON),
+        );
+        assert_eq!(
+            problem.r#type,
+            format!(
+                "{}{problem_type}",
+                crate::util::problem::PROBLEM_TYPE_BASE_URI
+            ),
+            "unexpected type of {problem:?}"
+        );
+        assert_eq!(problem.status, status);
+        problem
     }
 }
 
-impl actix_web::ResponseError for ErrorResponse {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(self)
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
-    }
-}
-
-impl fmt::Display for ErrorResponse {
+impl fmt::Display for ProblemDetails {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}: {}", self.error, self.message)
+        write!(f, "{}: {}", self.title, self.detail)?;
+        for cause in &self.causes {
+            write!(f, ": {cause}")?;
+        }
+        Ok(())
     }
 }
 
 #[derive(ToResponse)]
-#[response(description = "Media type of application/json is expected", example = json!({
-    "error": "UnsupportedMediaType",
-    "message": "Unsupported content type header."
+#[response(description = "Media type of application/json is expected", content_type = "application/problem+json", example = json!({
+    "type": "https://geoengine.io/errors/#unsupported-media-type",
+    "title": "Unsupported media type",
+    "status": 415,
+    "detail": "The content type of the request body must be `application/json`",
+    "retryable": false,
+    "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
 }))]
 #[allow(dead_code)]
-pub struct UnsupportedMediaTypeForJsonResponse(ErrorResponse);
+pub struct UnsupportedMediaTypeForJsonResponse(ProblemDetails);
 
 #[derive(ToResponse)]
-#[response(description = "Payload too large", examples(
-    ("Unknown payload size" = (value = json!({
-        "error": "Overflow",
-        "message": "JSON payload has exceeded limit (2097152 bytes)."
-    }))),
-    ("Known payload size" = (value = json!({
-        "error": "Overflow",
-        "message": "JSON payload (XXX bytes) is larger than allowed (limit: 2097152 bytes)."
-    })))
-))]
+#[response(description = "Payload too large", content_type = "application/problem+json", example = json!({
+    "type": "https://geoengine.io/errors/#payload-too-large",
+    "title": "Payload too large",
+    "status": 413,
+    "detail": "The request body is larger than allowed (limit: 2097152 bytes)",
+    "retryable": false,
+    "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+}))]
 #[allow(dead_code)]
-pub struct PayloadTooLargeResponse(ErrorResponse);
+pub struct PayloadTooLargeResponse(ProblemDetails);
 
 #[derive(ToResponse)]
-#[response(description = "Authorization failed", examples(
+#[response(description = "Authorization failed", content_type = "application/problem+json", examples(
     ("Authorization Header is missing" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Header with authorization token not provided."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Header with authorization token not provided.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Authorization Scheme other than Bearer is used" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Authentication scheme must be Bearer."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Authentication scheme must be Bearer.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Provided auth token has an invalid format" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Identifier does not have the right format."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Identifier does not have the right format.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Session id is invalid" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: The session id is invalid."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "The session id is invalid.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Auth token does not correspond to an admin" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Invalid admin token"
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Invalid admin token",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     })))
 ))]
 #[allow(dead_code)]
-pub struct UnauthorizedAdminResponse(ErrorResponse);
+pub struct UnauthorizedAdminResponse(ProblemDetails);
 
 #[derive(ToResponse)]
-#[response(description = "Authorization failed", examples(
+#[response(description = "Authorization failed", content_type = "application/problem+json", examples(
     ("Authorization Header is missing" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Header with authorization token not provided."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Header with authorization token not provided.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Authorization Scheme other than Bearer is used" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Authentication scheme must be Bearer."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Authentication scheme must be Bearer.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Provided auth token has an invalid format" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: Identifier does not have the right format."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "Identifier does not have the right format.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Session id is invalid" = (value = json!({
-        "error": "Unauthorized",
-        "message": "Authorization error: The session id is invalid."
+        "type": "https://geoengine.io/errors/#unauthorized",
+        "title": "Unauthorized",
+        "status": 401,
+        "detail": "The session id is invalid.",
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     })))
 ))]
 #[allow(dead_code)]
-pub struct UnauthorizedUserResponse(ErrorResponse);
+pub struct UnauthorizedUserResponse(ProblemDetails);
 
 #[derive(ToResponse)]
-#[response(description = "Bad request", examples(
+#[response(description = "Bad request", content_type = "application/problem+json", examples(
     ("Missing field in query string" = (value = json!({
-        "error": "UnableToParseQueryString",
-        "message": "Unable to parse query string: missing field `offset`"
+        "type": "https://geoengine.io/errors/#invalid-query",
+        "title": "Invalid query",
+        "status": 400,
+        "detail": "The query string is invalid",
+        "causes": ["missing field `offset`"],
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     }))),
     ("Number in query string contains letters" = (value = json!({
-        "error": "UnableToParseQueryString",
-        "message": "Unable to parse query string: invalid digit found in string"
+        "type": "https://geoengine.io/errors/#invalid-query",
+        "title": "Invalid query",
+        "status": 400,
+        "detail": "The query string is invalid",
+        "causes": ["invalid digit found in string"],
+        "retryable": false,
+        "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     })))
 ))]
 #[allow(dead_code)]
-pub struct BadRequestQueryResponse(ErrorResponse);
+pub struct BadRequestQueryResponse(ProblemDetails);
 
 // #[derive(ToResponse)]
 // #[response(description = "ZIP Archive", content_type = "application/zip", example = json!("zip bytes"))]
@@ -318,43 +413,5 @@ mod bytes_fix {
 
             ("ZipResponse", response)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn it_extracts_inner_variant_and_derives_message() {
-        let inner_error = geoengine_datatypes::error::Error::InvalidUuid;
-        assert_eq!(
-            inner_error.to_string(),
-            "InvalidUuid",
-            "Precondition failed. InvalidUuid error should not have display annotation."
-        );
-        let wrapped_error = crate::error::Error::Operator {
-            source: geoengine_operators::error::Error::DataType {
-                source: inner_error,
-            },
-        };
-
-        let json_default = ErrorResponse::from(&wrapped_error);
-        assert_eq!(
-            json_default,
-            ErrorResponse {
-                error: "Operator".to_owned(),
-                message: "InvalidUuid".to_owned()
-            }
-        );
-
-        let json_pretty = ErrorResponse::from_service_error(&wrapped_error);
-        assert_eq!(
-            json_pretty,
-            ErrorResponse {
-                error: "InvalidUuid".to_owned(),
-                message: "Invalid uuid".to_owned()
-            }
-        );
     }
 }

@@ -1,7 +1,7 @@
 import {ChangeDetectionStrategy, Component} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {NotificationService} from '@geoengine/common';
+import {CommonConfig, DEFAULT_COMMON_CONFIG, NotificationService} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {LazyComponent} from '../../util/lazy-component';
 import {PanelRef} from '../panel-ref.service';
@@ -19,7 +19,14 @@ describe('PanelContainerComponent', () => {
     let notificationService: NotificationService;
 
     beforeEach(() => {
-        TestBed.configureTestingModule({providers: [LayoutService, PanelRef, NotificationService]});
+        TestBed.configureTestingModule({
+            providers: [
+                LayoutService,
+                PanelRef,
+                NotificationService,
+                {provide: CommonConfig, useValue: {DELAYS: DEFAULT_COMMON_CONFIG.DELAYS}},
+            ],
+        });
         layoutService = TestBed.inject(LayoutService);
         notificationService = TestBed.inject(NotificationService);
     });

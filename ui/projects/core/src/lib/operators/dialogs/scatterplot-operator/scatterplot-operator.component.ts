@@ -5,16 +5,7 @@ import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {
-    geoengineValidators,
-    Layer,
-    NotificationService,
-    Plot,
-    ResultTypes,
-    VectorColumnDataTypes,
-    VectorLayer,
-    GeoEngineError,
-} from '@geoengine/common';
+import {geoengineValidators, Layer, NotificationService, Plot, ResultTypes, VectorColumnDataTypes, VectorLayer} from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
@@ -100,7 +91,7 @@ export class ScatterplotOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+            await this.notificationService.errorOf(error, 'Could not add the plot');
         }
     }
 }

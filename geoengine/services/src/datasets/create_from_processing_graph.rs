@@ -16,11 +16,11 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::DatasetId;
-use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::{BandSelection, CacheTtlSeconds, TimeInterval};
 use geoengine_datatypes::raster::{BoundedGrid, GridSize, SpatialGridDefinition};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
+use geoengine_error::ErrorSource;
 use geoengine_operators::call_on_generic_raster_processor;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, OperatorName, ProcessingGraphOperatorPath,
@@ -281,14 +281,10 @@ pub async fn schedule_raster_dataset_from_processing_graph_task<C: SessionContex
     if let Some(dataset_name) = &info.name {
         let db = ctx.db();
 
-        // try to resolve the dataset name to an id
-        let potential_id_result = db.resolve_dataset_name_to_id(dataset_name).await?;
-
         // handle the case where the dataset name is already taken
-        if let Some(dataset_id) = potential_id_result {
+        if db.resolve_dataset_name_to_id(dataset_name).await?.is_some() {
             return Err(error::Error::DatasetNameAlreadyExists {
                 dataset_name: dataset_name.to_string(),
-                dataset_id: dataset_id.into(),
             });
         }
     }

@@ -51,6 +51,8 @@ export * from './lib/time/time-input/time-input.component';
 export * from './lib/time/time-input/time-input.component';
 export * from './lib/time/time-interval-input/time-interval-input.component';
 export * from './lib/util/components/code-editor.component';
+export * from './lib/util/components/copy-request-id-button.component';
+export * from './lib/util/components/error-message.component';
 
 // Models
 export * from './lib/colors/color-breakpoint.model';

@@ -63,7 +63,7 @@ export class AddProcessingGraphComponent {
                 this.notificationService.error('Adding this processing graph type is unimplemented, yet');
             }
         } catch (error) {
-            this.notificationService.error(await this.errorText(error, processingGraphId));
+            await this.notifyError(error, processingGraphId);
         }
     }
 
@@ -108,10 +108,12 @@ export class AddProcessingGraphComponent {
         await this.projectService.addLayer(layer);
     }
 
-    private async errorText(error: unknown, processingGraphId: UUID): Promise<string> {
-        if ((await GeoEngineError.from(error)).code === 'NoProcessingGraphForGivenId') {
-            return `No processing graph found for id: ${processingGraphId}`;
+    private async notifyError(error: unknown, processingGraphId: UUID): Promise<void> {
+        const geoEngineError = await GeoEngineError.from(error);
+        if (geoEngineError.code === 'no-processing-graph-for-given-id') {
+            this.notificationService.error(`No processing graph found for id: ${processingGraphId}`);
+            return;
         }
-        return `Unknown error -> ${await GeoEngineError.toText(error, 'Unknown error')}`;
+        this.notificationService.error(`Unknown error -> ${geoEngineError.toText('Unknown error')}`, geoEngineError);
     }
 }

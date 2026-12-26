@@ -392,8 +392,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -465,8 +465,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -538,8 +538,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -588,7 +588,7 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 
@@ -683,10 +683,11 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "DatasetNameResponse",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
-            '413': "ErrorResponse",
-            '415': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
+            '413': "ProblemDetails",
+            '415': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -753,10 +754,11 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "DatasetNameResponse",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
-            '413': "ErrorResponse",
-            '415': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
+            '413': "ProblemDetails",
+            '415': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -823,10 +825,11 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "DatasetNameResponse",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
-            '413': "ErrorResponse",
-            '415': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
+            '413': "ProblemDetails",
+            '415': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -871,7 +874,8 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/json', 
+                    'application/problem+json'
                 ]
             )
 
@@ -1237,8 +1241,9 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '403': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1305,8 +1310,9 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '403': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1373,8 +1379,9 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '403': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1419,7 +1426,7 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 
@@ -1501,8 +1508,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "Dataset",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1569,8 +1576,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "Dataset",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1637,8 +1644,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "Dataset",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1683,7 +1690,8 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/json', 
+                    'application/problem+json'
                 ]
             )
 
@@ -2039,8 +2047,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[DatasetListing]",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2123,8 +2131,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[DatasetListing]",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2207,8 +2215,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[DatasetListing]",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2276,7 +2284,8 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/json', 
+                    'application/problem+json'
                 ]
             )
 
@@ -2627,7 +2636,7 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[Volume]",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2690,7 +2699,7 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[Volume]",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2753,7 +2762,7 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[Volume]",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2795,7 +2804,8 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/json', 
+                    'application/problem+json'
                 ]
             )
 
@@ -2877,8 +2887,9 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "MetaDataSuggestion",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2945,8 +2956,9 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "MetaDataSuggestion",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3013,8 +3025,9 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "MetaDataSuggestion",
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3059,7 +3072,8 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/json', 
+                    'application/problem+json'
                 ]
             )
 
@@ -3158,8 +3172,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3230,8 +3244,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3302,8 +3316,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '401': "ProblemDetails",
+            '404': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3351,7 +3365,7 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 
@@ -3450,8 +3464,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3522,8 +3536,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3594,8 +3608,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3643,7 +3657,7 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 
@@ -3742,8 +3756,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3814,8 +3828,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3886,8 +3900,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3935,7 +3949,7 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 
@@ -4034,8 +4048,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4106,8 +4120,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4178,8 +4192,8 @@ class DatasetsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
-            '400': "ErrorResponse",
-            '401': "ErrorResponse",
+            '400': "ProblemDetails",
+            '401': "ProblemDetails",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4227,7 +4241,7 @@ class DatasetsApi:
         if not any(key.lower() == 'accept' for key in _header_params):
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/json'
+                    'application/problem+json'
                 ]
             )
 

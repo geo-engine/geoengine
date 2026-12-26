@@ -1,53 +1,64 @@
-use snafu::Snafu;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)))]
-#[snafu(context(suffix(false)))]
+#[classified_error]
 pub enum CacheError {
+    #[error(internal)]
     LandingZoneRatioMustBeLargerThanZero,
+    #[error(internal)]
     LandingZoneRatioMustBeSmallerThenHalfCacheSize,
+    #[error(internal)]
     ElementAndQueryDoNotIntersect,
+    #[error(internal)]
     NotEnoughSpaceInLandingZone,
+    #[error(internal)]
     NotEnoughSpaceInCache,
+    #[error(internal)]
     QueryNotFoundInLandingZone,
+    #[error(internal)]
     OperatorCacheEntryNotFound,
+    #[error(internal)]
     InvalidTypeForInsertion,
-    #[snafu(display("The Element inserted into the cache is already expired"))]
+    #[error(internal, "The Element inserted into the cache is already expired")]
     TileExpiredBeforeInsertion,
+    #[error(internal)]
     NegativeSizeOfLandingZone,
+    #[error(internal)]
     NegativeSizeOfCache,
+    #[error(internal)]
     QueryIdAlreadyInLandingZone,
+    #[error(internal)]
     CacheEntryIdAlreadyInCache,
+    #[error(internal)]
     CouldNotFilterResults,
-    #[snafu(display("Compressed element could not be decompressed"))]
+    #[error(internal, "Compressed element could not be decompressed")]
     CouldNotDecompressElement {
         source: lz4_flex::block::DecompressError,
     },
+    #[error(internal)]
     BlockingElementConversion,
-    #[snafu(display("A shared read panicked"))]
+    #[error(internal, "A shared read panicked")]
     SharedReadFailed,
-    #[snafu(display("Could not run compression task"))]
-    CouldNotRunCompressionTask {
-        source: tokio::task::JoinError,
-    },
-    #[snafu(display("Could not run decompression task"))]
-    CouldNotRunDecompressionTask {
-        source: tokio::task::JoinError,
-    },
-    #[snafu(display("Could not convert Arrow element to bytes"))]
-    CouldNotWriteElementToBytes {
-        source: arrow::error::ArrowError,
-    },
-    #[snafu(display("Could not convert bytes to Arrow element"))]
-    CouldNotReadElementFromBytes {
-        source: arrow::error::ArrowError,
-    },
-    #[snafu(display("The type of the cached element does not match the requested type"))]
+    #[error(internal, "Could not run compression task")]
+    CouldNotRunCompressionTask { source: tokio::task::JoinError },
+    #[error(internal, "Could not run decompression task")]
+    CouldNotRunDecompressionTask { source: tokio::task::JoinError },
+    #[error(internal, "Could not convert Arrow element to bytes")]
+    CouldNotWriteElementToBytes { source: arrow::error::ArrowError },
+    #[error(internal, "Could not convert bytes to Arrow element")]
+    CouldNotReadElementFromBytes { source: arrow::error::ArrowError },
+    #[error(
+        internal,
+        "The type of the cached element does not match the requested type"
+    )]
     InvalidTypeForRetrieval,
-    #[snafu(display("The wrapped operator did not produce a tile for the requested query"))]
+    #[error(
+        internal,
+        "The wrapped operator did not produce a tile for the requested query"
+    )]
     SourceProducedNoTile,
-    #[snafu(display("Could not resolve the time query needed to look up the cache: {message}"))]
-    TimeQueryFailed {
-        message: String,
-    },
+    #[error(
+        internal,
+        "Could not resolve the time query needed to look up the cache: {message}"
+    )]
+    TimeQueryFailed { message: String },
 }

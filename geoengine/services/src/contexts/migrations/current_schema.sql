@@ -1185,13 +1185,20 @@ CREATE TYPE "MlModelOutputNoDataHandling" AS (
     no_data_value real
 );
 
+CREATE TYPE "MlModelInputDimOrder" AS ENUM (
+    'BandsLast',
+    'BandsFirst'
+);
+
 CREATE TYPE "MlModelMetadata" AS (
     input_type "RasterDataType",
     output_type "RasterDataType",
     input_shape "MlTensorShape3D",
     output_shape "MlTensorShape3D",
     input_no_data_handling "MlModelInputNoDataHandling",
-    output_no_data_handling "MlModelOutputNoDataHandling"
+    output_no_data_handling "MlModelOutputNoDataHandling",
+    output_measurement "Measurement",
+    input_dim_order "MlModelInputDimOrder"
 );
 
 CREATE TYPE "MlModelName" AS (namespace text, name text);
@@ -1485,7 +1492,7 @@ CREATE TYPE "TileEntry" AS (
 );
 
 -- one row per MD array file of an MultiDimensionalGdalSource dataset;
--- see migration_0047_md_dataset_tiles
+-- see migration_0048_md_dataset_tiles
 CREATE TABLE dataset_md_tiles (
     id uuid NOT NULL PRIMARY KEY,
     -- rows go with their dataset

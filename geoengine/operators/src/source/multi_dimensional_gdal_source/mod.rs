@@ -384,6 +384,7 @@ pub struct InitializedMultiDimensionalGdalSourceOperator {
     pub max_overview_level: Option<NonZeroU32>,
 }
 
+#[async_trait]
 impl InitializedRasterOperator for InitializedMultiDimensionalGdalSourceOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
@@ -422,7 +423,7 @@ impl InitializedRasterOperator for InitializedMultiDimensionalGdalSourceOperator
         Some(self.data_name.to_string())
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: geoengine_datatypes::primitives::SpatialResolution,
     ) -> crate::util::Result<TypedRasterOperator, OptimizationError> {
@@ -1077,6 +1078,7 @@ mod tests {
             .await
             .unwrap()
             .optimize(geoengine_datatypes::primitives::SpatialResolution::new_unchecked(1.0, 1.0))
+            .await
             .unwrap();
         let TypedRasterOperator::MultiDimensionalGdalSource(optimized) = optimized else {
             panic!("the optimized operator should be an MD GDAL source, was {optimized:?}");
@@ -1088,6 +1090,7 @@ mod tests {
             .await
             .unwrap()
             .optimize(geoengine_datatypes::primitives::SpatialResolution::new_unchecked(1.0, 1.0))
+            .await
             .expect_err("level 3 is no power of two");
         assert!(
             matches!(

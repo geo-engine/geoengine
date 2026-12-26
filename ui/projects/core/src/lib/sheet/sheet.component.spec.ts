@@ -1,7 +1,7 @@
 import {ChangeDetectionStrategy, Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it} from 'vitest';
-import {NotificationService} from '@geoengine/common';
+import {CommonConfig, DEFAULT_COMMON_CONFIG, NotificationService} from '@geoengine/common';
 import {LayoutService} from '../layout.service';
 import {LazyComponent} from '../util/lazy-component';
 import {SheetComponent, sheetHeightPercentage} from './sheet.component';
@@ -45,7 +45,9 @@ describe('sheetHeightPercentage', () => {
 describe('SheetComponent', () => {
     beforeEach(() => {
         createdContents = 0;
-        TestBed.configureTestingModule({providers: [LayoutService, NotificationService]});
+        TestBed.configureTestingModule({
+            providers: [LayoutService, NotificationService, {provide: CommonConfig, useValue: {DELAYS: DEFAULT_COMMON_CONFIG.DELAYS}}],
+        });
     });
 
     it('keeps its content while it is collapsed', () => {

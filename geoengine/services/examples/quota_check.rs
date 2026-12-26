@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout, clippy::print_stderr)] // okay in benchmarks
 
-use actix_http::header::{self, CONTENT_TYPE};
-use actix_web_httpauth::headers::authorization::Bearer;
+use axum::http::header::{self, CONTENT_TYPE};
 use geoengine_datatypes::{
     operations::image::{Colorizer, RgbaColor},
     primitives::{TimeGranularity, TimeStep},
@@ -16,7 +15,9 @@ use geoengine_services::{
     contexts::{ApplicationContext, SessionContext},
     processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
     users::{UserAuth, UserDb},
-    util::tests::{add_ndvi_to_datasets2, send_test_request, with_temp_context},
+    util::tests::{
+        Bearer, TestRequest, add_ndvi_to_datasets2, send_test_request, with_temp_context,
+    },
 };
 use std::time::Instant;
 
@@ -110,7 +111,7 @@ async fn bench() {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wms/{}?{}",
                 id,

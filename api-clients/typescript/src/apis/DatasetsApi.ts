@@ -48,11 +48,6 @@ import {
     DatasetNameResponseToJSON,
 } from '../models/DatasetNameResponse';
 import {
-    type ErrorResponse,
-    ErrorResponseFromJSON,
-    ErrorResponseToJSON,
-} from '../models/ErrorResponse';
-import {
     type MetaDataDefinition,
     MetaDataDefinitionFromJSON,
     MetaDataDefinitionToJSON,
@@ -67,6 +62,11 @@ import {
     OrderByFromJSON,
     OrderByToJSON,
 } from '../models/OrderBy';
+import {
+    type ProblemDetails,
+    ProblemDetailsFromJSON,
+    ProblemDetailsToJSON,
+} from '../models/ProblemDetails';
 import {
     type Provenances,
     ProvenancesFromJSON,
