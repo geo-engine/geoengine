@@ -2661,25 +2661,30 @@ mod tests {
 
     impl MockRasterProcessingGraphLayerDescription {
         fn new(has_time: bool, time_shift_millis: i32) -> Self {
-            let data: Vec<RasterTile2D<u8>> = vec![
-                RasterTile2D {
-                    time: TimeInterval::new_unchecked(1_671_868_800_000, 1_671_955_200_000),
-                    tile_position: TileIdx::new_y_x(-1, 0),
-                    band: 0,
-                    global_geo_transform: TestDefault::test_default(),
-                    grid_array: Grid::new([2, 2].into(), vec![1, 2, 3, 4]).unwrap().into(),
-                    properties: Default::default(),
-                    cache_hint: CacheHint::no_cache(),
-                },
-                RasterTile2D {
-                    time: TimeInterval::new_unchecked(1_671_955_200_000, 1_672_041_600_000),
-                    tile_position: TileIdx::new_y_x(-1, 0),
-                    band: 0,
-                    global_geo_transform: TestDefault::test_default(),
-                    grid_array: Grid::new([2, 2].into(), vec![7, 8, 9, 10]).unwrap().into(),
-                    properties: Default::default(),
-                    cache_hint: CacheHint::no_cache(),
-                },
+            let tile = |start, end, band, values: Vec<u8>| RasterTile2D {
+                time: TimeInterval::new_unchecked(start, end),
+                tile_position: TileIdx::new_y_x(-1, 0),
+                band,
+                global_geo_transform: TestDefault::test_default(),
+                grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
+                properties: Default::default(),
+                cache_hint: CacheHint::no_cache(),
+            };
+            let data = vec![
+                tile(1_671_868_800_000, 1_671_955_200_000, 0, vec![1, 2, 3, 4]),
+                tile(
+                    1_671_868_800_000,
+                    1_671_955_200_000,
+                    1,
+                    vec![11, 12, 13, 14],
+                ),
+                tile(1_671_955_200_000, 1_672_041_600_000, 0, vec![7, 8, 9, 10]),
+                tile(
+                    1_671_955_200_000,
+                    1_672_041_600_000,
+                    1,
+                    vec![17, 18, 19, 20],
+                ),
             ];
 
             let result_descriptor = RasterResultDescriptor {
@@ -2697,7 +2702,7 @@ mod tests {
                     GeoTransform::test_default(),
                     GridBoundingBox2D::new_min_max(-2, 0, 0, 2).unwrap(),
                 ),
-                bands: RasterBandDescriptors::new_single_band(),
+                bands: RasterBandDescriptors::new_multiple_bands(2),
             };
 
             let raster_source = MockRasterSource {
@@ -2738,7 +2743,7 @@ mod tests {
                     1_671_868_800_000 - i64::from(time_shift_millis),
                     1_672_041_600_000 - i64::from(time_shift_millis),
                 ),
-                BandSelection::first(),
+                BandSelection::first_n(2),
             );
 
             MockRasterProcessingGraphLayerDescription {
@@ -2852,6 +2857,23 @@ mod tests {
         let _test_uploads = TestDataUploads {
             uploads: vec![response.upload],
         };
+
+        let manifest = std::fs::read(
+            crate::datasets::upload::UploadRootPath::root_path(&response.upload)
+                .unwrap()
+                .join(crate::datasets::DATASET_MANIFEST_FILE_NAME),
+        );
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest.unwrap()).unwrap();
+        let tiles: Vec<crate::api::handlers::datasets::AddDatasetTile> =
+            serde_json::from_value(manifest["tiles"].clone()).unwrap();
+        assert!(tiles.iter().any(|tile| tile.band == 1));
+        for tile in tiles {
+            let file_name = tile.params.file_path.to_string_lossy().into_owned();
+            assert!(
+                file_name.ends_with(&format!("_b{}.tif", tile.band)),
+                "{file_name}"
+            );
+        }
 
         // query the layer
         let processing_graph_operator = mock_source.processing_graph.operator.get_raster().unwrap();
