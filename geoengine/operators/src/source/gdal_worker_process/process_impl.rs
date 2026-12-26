@@ -488,6 +488,10 @@ impl GdalDatasetHolder {
     }
 }
 
+/// The most bytes of source pixels that one GDAL read of a strided MD read loads, see
+/// [`read_md_slice`].
+const MD_STRIDED_READ_BYTES: usize = 64 * 1024 * 1024;
+
 /// Builds GDAL's per-dimension `[start, count]` vectors from the explicit axis mapping.
 fn md_read_window(
     axis_mapping: &[MdAxisMapping],
@@ -1244,8 +1248,14 @@ impl GdalHandling {
                 md_read_window(axis_mapping, z_index, read_advise.gdal_read_widow)?;
 
             let read_start = Instant::now();
-            let data = md_array.read_as::<T>(array_start_index, array_count.clone())?;
-            let data = gather_md_slice(data, &array_count, axis_mapping, step);
+            let data = read_md_slice(
+                |start, count| Ok(md_array.read_as::<T>(start, count)?),
+                array_start_index,
+                &array_count,
+                axis_mapping,
+                step,
+                MD_STRIDED_READ_BYTES,
+            )?;
             // the server builds its grid from these bounds and would panic on a mismatch
             if data.len() != read_advise.read_window_bounds.number_of_elements() {
                 return Err(IpcProcessError::IpcOther {
@@ -1470,6 +1480,50 @@ fn md_axis_coordinates(
     }))
 }
 
+/// Reads the window `start`, `count` of an MD array with `read` and gathers every `step`-th row and
+/// column of it, see [`gather_md_slice`]. A strided window is up to `step`² times larger than its
+/// result, so it is read in strips of rows of at most `max_bytes` (but at least one row).
+fn read_md_slice<T: Copy>(
+    read: impl Fn(Vec<u64>, Vec<usize>) -> Result<Vec<T>, IpcProcessError>,
+    start: Vec<u64>,
+    count: &[usize],
+    axis_mapping: &[MdAxisMapping],
+    step: NonZeroUsize,
+    max_bytes: usize,
+) -> Result<Vec<T>, IpcProcessError> {
+    if step == NonZeroUsize::MIN {
+        let data = read(start, count.to_vec())?;
+        return Ok(gather_md_slice(data, count, axis_mapping, step));
+    }
+
+    let y_axis = md_axis_position(axis_mapping, MdAxisMapping::Y);
+    let (size_y, size_x) = (
+        count[y_axis],
+        count[md_axis_position(axis_mapping, MdAxisMapping::X)],
+    );
+    let max_rows = max_bytes / (size_x * size_of::<T>()).max(1);
+    // a strip starts and ends with a picked row, the rows up to the next strip are not read
+    let strip_rows = max_rows.saturating_sub(1) / step * step.get() + 1;
+
+    let mut slice = Vec::with_capacity(size_y.div_ceil(step.get()) * size_x.div_ceil(step.get()));
+    for first_row in (0..size_y).step_by(strip_rows + step.get() - 1) {
+        let (mut strip_start, mut strip_count) = (start.clone(), count.to_vec());
+        strip_start[y_axis] += first_row as u64;
+        strip_count[y_axis] = strip_rows.min(size_y - first_row);
+        let data = read(strip_start, strip_count.clone())?;
+        slice.extend(gather_md_slice(data, &strip_count, axis_mapping, step));
+    }
+    Ok(slice)
+}
+
+/// The position of the axis `role` (X or Y) in a mapping that `validate_md_axis_mapping` accepted.
+fn md_axis_position(axis_mapping: &[MdAxisMapping], role: MdAxisMapping) -> usize {
+    axis_mapping
+        .iter()
+        .position(|axis| *axis == role)
+        .expect("an MD axis mapping has one X and one Y axis")
+}
+
 /// Gathers every `step`-th row and column of the z-slice of a worker buffer, from the first,
 /// into row-major `[y, x]` order. The buffer has the array's own axis order with `axis_sizes`, as
 /// validated by `validate_md_axis_mapping`; the worker reads one z index, so a z axis has size 1.
@@ -1479,13 +1533,8 @@ fn gather_md_slice<T: Copy>(
     axis_mapping: &[MdAxisMapping],
     step: NonZeroUsize,
 ) -> Vec<T> {
-    let axis = |role: MdAxisMapping| {
-        axis_mapping
-            .iter()
-            .position(|axis| *axis == role)
-            .expect("an MD axis mapping has one X and one Y axis")
-    };
-    let (y_axis, x_axis) = (axis(MdAxisMapping::Y), axis(MdAxisMapping::X));
+    let y_axis = md_axis_position(axis_mapping, MdAxisMapping::Y);
+    let x_axis = md_axis_position(axis_mapping, MdAxisMapping::X);
 
     let mut strides = vec![1usize; axis_sizes.len()];
     for axis in (0..axis_sizes.len().saturating_sub(1)).rev() {
@@ -3336,6 +3385,75 @@ mod md_slice_tests {
         let slice = gather_md_slice(transposed, &[5, 3], &mapping, NonZeroUsize::new(2).unwrap());
 
         assert_eq!(slice, vec![0, 2, 4, 10, 12, 14]);
+    }
+
+    /// A strided read in strips gives the pixels of one read of the whole window, for every axis
+    /// order, and no read is larger than the budget.
+    #[test]
+    fn it_reads_a_strided_md_slice_in_strips() {
+        use MdAxisMapping::{Fixed, Time, X, Y};
+
+        const COLUMNS: usize = 9;
+        // two rows of the window at most
+        const MAX_BYTES: usize = 2 * COLUMNS * size_of::<u32>();
+
+        let window = GdalReadWindow::new([3, 2].into(), [11, COLUMNS].into());
+        for mapping in [
+            vec![Time, Y, X],
+            vec![X, Time, Y],
+            vec![Y, X, Fixed { index: 1 }],
+        ] {
+            let (start, count) = md_read_window(&mapping, 4, window).unwrap();
+            // an array whose values are the indices of its elements, in the array's own axis order
+            let read = |start: Vec<u64>, count: Vec<usize>| {
+                let mut data = Vec::new();
+                for i in 0..count[0] {
+                    for j in 0..count[1] {
+                        for k in 0..count[2] {
+                            data.push(
+                                (start[0] as u32 + i as u32) * 10_000
+                                    + (start[1] as u32 + j as u32) * 100
+                                    + start[2] as u32
+                                    + k as u32,
+                            );
+                        }
+                    }
+                }
+                Ok::<_, IpcProcessError>(data)
+            };
+            let whole = read(start.clone(), count.clone()).unwrap();
+
+            for step in 1..=5 {
+                let step = NonZeroUsize::new(step).unwrap();
+                let reads = std::cell::RefCell::new(Vec::new());
+                let slice = read_md_slice(
+                    |start, count| {
+                        let data = read(start, count)?;
+                        reads.borrow_mut().push(size_of_val(data.as_slice()));
+                        Ok(data)
+                    },
+                    start.clone(),
+                    &count,
+                    &mapping,
+                    step,
+                    MAX_BYTES,
+                )
+                .unwrap();
+
+                assert_eq!(
+                    slice,
+                    gather_md_slice(whole.clone(), &count, &mapping, step),
+                    "{mapping:?} step {step}"
+                );
+                let reads = reads.into_inner();
+                if step == NonZeroUsize::MIN {
+                    assert_eq!(reads.len(), 1);
+                } else {
+                    assert!(reads.len() > 1);
+                    assert!(reads.iter().all(|&bytes| bytes <= MAX_BYTES), "{reads:?}");
+                }
+            }
+        }
     }
 
     #[test]
