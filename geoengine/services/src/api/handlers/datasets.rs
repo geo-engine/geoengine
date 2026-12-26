@@ -7332,6 +7332,55 @@ mod tests {
         Ok(())
     }
 
+    /// All files of a dataset share one time axis, so a file with one step over two days cannot
+    /// join daily files: every query over them would fail.
+    #[ge_context::test]
+    async fn it_rejects_md_time_steps_that_overlap_unequal_ones(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series_split_a.nc", "temperature", 0, 4)],
+            vec![api_band("temperature")],
+        );
+        let mut two_days = tiles[0].clone();
+        two_days.params.file_path = "md/time_series_split_b.nc".into();
+        two_days.z_index = 1;
+        two_days.time_steps[0].end = two_days.time_steps[1].end;
+        two_days.time_steps.truncate(1);
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        // within one batch
+        let batch = vec![tiles[0].clone(), two_days.clone()];
+        let error = add_md_dataset(&db, "md mixed batch", meta_data.clone(), batch)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::error::Error::MdTileTimeConflict { .. }),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+
+        // against an existing row
+        let id_and_name = add_md_dataset(&db, "md mixed rows", meta_data, tiles).await?;
+        assert!(matches!(
+            db.add_md_dataset_tiles(id_and_name.id, vec![two_days.clone()])
+                .await,
+            Err(crate::error::Error::MdTileTimeConflict { .. })
+        ));
+
+        // it fits after the stored steps
+        let four_days = geoengine_datatypes::primitives::TimeStep::days(4).unwrap();
+        let time: TimeInterval = two_days.time_steps[0].into();
+        two_days.time_steps[0] = (time + four_days)?.into();
+        db.add_md_dataset_tiles(id_and_name.id, vec![two_days])
+            .await?;
+
+        Ok(())
+    }
+
     /// Variables need not have the same files: here `precipitation` lacks the middle file.
     /// The axis must still be the union over all bands, whichever bands a query selects. An
     /// axis built from one band would hold a single gap step for days 5..9, and

@@ -1592,26 +1592,34 @@ fn md_time_axis(
     times: &[Vec<TimeInterval>],
     query_time: TimeInterval,
 ) -> Result<Vec<TimeInterval>> {
-    let mut intervals: Vec<TimeInterval> = times.iter().flatten().copied().collect();
-    intervals.sort_by_key(TimeInterval::start);
-    intervals.dedup();
-    // steps that overlap without being equal (e.g. bands with different steps) have no z index
-    // on a shared axis; `md_files_from_rows` would place files onto the wrong steps
-    if let Some(steps) = intervals.windows(2).find(|w| w[1].start() < w[0].end()) {
-        return Err(geoengine_operators::error::Error::from(
-            geoengine_operators::source::MultiDimensionalGdalSourceError::OverlappingTimeSteps {
-                first: steps[0],
-                second: steps[1],
-            },
-        )
-        .into());
-    }
-
-    intervals
+    md_time_steps_union(times)
+        .map_err(|(first, second)| {
+            geoengine_operators::error::Error::from(
+                geoengine_operators::source::MultiDimensionalGdalSourceError::OverlappingTimeSteps {
+                    first,
+                    second,
+                },
+            )
+        })?
         .into_iter()
         .map(Result::Ok)
         .try_time_irregular_range_fill(query_time)
         .collect()
+}
+
+/// The distinct steps of `times` in ascending order. Steps that overlap without being equal (e.g.
+/// bands with different steps) have no z index on a shared axis, `md_files_from_rows` would place
+/// files onto the wrong steps; the error is the first such pair.
+fn md_time_steps_union(
+    times: &[Vec<TimeInterval>],
+) -> std::result::Result<Vec<TimeInterval>, (TimeInterval, TimeInterval)> {
+    let mut steps: Vec<TimeInterval> = times.iter().flatten().copied().collect();
+    steps.sort_by_key(TimeInterval::start);
+    steps.dedup();
+    match steps.windows(2).find(|pair| pair[0].intersects(&pair[1])) {
+        Some(pair) => Err((pair[0], pair[1])),
+        None => Ok(steps),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
@@ -1946,6 +1954,8 @@ where
 
         validate_md_tiles(&tx, dataset, &tiles).await?;
 
+        validate_md_time_steps(&tx, dataset, &tiles).await?;
+
         batch_insert_md_tiles(&tx, dataset, &tiles).await?;
 
         validate_md_z_index(&tx, dataset, &tiles).await?;
@@ -2043,6 +2053,55 @@ async fn validate_md_tiles(
             files: duplicates.iter().map(|row| row.get(0)).collect(),
         });
     }
+
+    Ok(())
+}
+
+/// Rejects MD tiles whose time steps overlap those of an existing row or another tile of the batch
+/// without being equal: the files of a dataset share one time axis, so every query over such steps
+/// would fail.
+async fn validate_md_time_steps(
+    tx: &Transaction<'_>,
+    dataset: DatasetId,
+    tiles: &[AddDatasetMdTile],
+) -> Result<()> {
+    let mut file_times: Vec<TimeInterval> = tiles
+        .iter()
+        .map(|tile| tile.file_time_bounds().into())
+        .collect();
+    file_times.sort_by_key(|time| (time.start(), time.end()));
+    file_times.dedup();
+
+    let rows = tx
+        .query(
+            r#"
+                SELECT DISTINCT
+                    dt.time_steps
+                FROM
+                    dataset_md_tiles dt JOIN
+                    unnest($2::"TimeInterval"[]) as nt
+                    ON (time_interval_intersects(dt.time, nt))
+                WHERE
+                    dataset_id = $1;
+                "#,
+            &[&dataset, &file_times],
+        )
+        .await?;
+
+    let times: Vec<Vec<TimeInterval>> = rows
+        .iter()
+        .map(|row| row.get(0))
+        .chain(
+            tiles
+                .iter()
+                .map(|tile| tile.time_steps.iter().map(|&step| step.into()).collect()),
+        )
+        .collect();
+
+    md_time_steps_union(&times).map_err(|(first, second)| Error::MdTileTimeConflict {
+        first: first.into(),
+        second: second.into(),
+    })?;
 
     Ok(())
 }
