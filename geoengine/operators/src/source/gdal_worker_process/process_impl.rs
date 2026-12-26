@@ -492,6 +492,10 @@ impl GdalDatasetHolder {
 /// [`read_md_slice`].
 const MD_STRIDED_READ_BYTES: usize = 64 * 1024 * 1024;
 
+/// The most coordinates of one axis that a header read loads, far more than any raster has rows or
+/// columns.
+const MD_MAX_COORDINATES: usize = 10_000_000;
+
 /// Builds GDAL's per-dimension `[start, count]` vectors from the explicit axis mapping.
 fn md_read_window(
     axis_mapping: &[MdAxisMapping],
@@ -1472,7 +1476,7 @@ fn md_array_info(
 /// The coordinate variable of `dimension`, by the CF/Zarr convention of an array with the
 /// dimension's name. Only degrees and metres are read, the units a geo transform is stated in;
 /// e.g. the scan angles of a geostationary product are skipped. Fails if the first or last
-/// coordinate is not finite.
+/// coordinate is not finite, or if there are more than [`MD_MAX_COORDINATES`].
 fn md_axis_coordinates(
     group: &gdal::raster::Group<'_>,
     dimension: &gdal::raster::Dimension<'_>,
@@ -1483,6 +1487,14 @@ fn md_axis_coordinates(
     let unit = coordinates.unit();
     if coordinates.num_dimensions() != 1 || !(unit.starts_with("degree") || unit == "m") {
         return Ok(None);
+    }
+    // the size is only declared: a small file can state one that does not fit into memory
+    if dimension.size() > MD_MAX_COORDINATES {
+        return Err(IpcProcessError::TooManyMdCoordinates {
+            dimension: dimension.name(),
+            size: dimension.size(),
+            limit: MD_MAX_COORDINATES,
+        });
     }
     let Ok(values) = coordinates.read_as::<f64>(vec![0], vec![dimension.size()]) else {
         return Ok(None);
@@ -3395,6 +3407,57 @@ mod md_slice_tests {
         let error = md_array_scale_offset(&dataset, None, "no_such_array").unwrap_err();
         assert!(
             matches!(error, IpcProcessError::GdalError { .. }),
+            "{error:?}"
+        );
+    }
+
+    /// A Zarr array only declares its size, so a few bytes can state a coordinate array of 80 GB.
+    #[test]
+    #[serial_test::serial]
+    fn it_rejects_a_huge_md_coordinate_array() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: serde_json::Value| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content.to_string()).unwrap();
+        };
+        write(".zgroup", serde_json::json!({"zarr_format": 2}));
+        for name in ["lat", "data"] {
+            write(
+                &format!("{name}/.zarray"),
+                serde_json::json!({
+                    "zarr_format": 2,
+                    "shape": [10_000_000_000_u64],
+                    "chunks": [1000],
+                    "dtype": "<f8",
+                    "compressor": null,
+                    "fill_value": 0.0,
+                    "order": "C",
+                    "filters": null,
+                }),
+            );
+            write(
+                &format!("{name}/.zattrs"),
+                serde_json::json!({"_ARRAY_DIMENSIONS": ["lat"], "units": "degrees_north"}),
+            );
+        }
+        let dataset = GdalDataset::open_ex(
+            dir.path(),
+            DatasetOptions {
+                open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER,
+                ..DatasetOptions::default()
+            },
+        )
+        .unwrap();
+
+        let error = with_md_array(&dataset, None, "data", md_array_info).unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                IpcProcessError::TooManyMdCoordinates { dimension, size: 10_000_000_000, .. }
+                    if dimension == "lat"
+            ),
             "{error:?}"
         );
     }

@@ -803,6 +803,16 @@ pub enum IpcProcessError {
         "The coordinate variable of MD dimension `{dimension}` is not finite"
     )]
     NonFiniteMdCoordinate { dimension: String },
+
+    #[error(
+        internal,
+        "The coordinate variable of MD dimension `{dimension}` has {size} values, more than the {limit} that are read"
+    )]
+    TooManyMdCoordinates {
+        dimension: String,
+        size: usize,
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for IpcProcessGdalErrorKind {

@@ -188,6 +188,7 @@ fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
                             | IpcProcessGdalErrorKind::InvalidDataset,
                         ..
                     } | IpcProcessError::NonFiniteMdCoordinate { .. }
+                        | IpcProcessError::TooManyMdCoordinates { .. }
                         | IpcProcessError::DataType { .. }
                 )
         }
